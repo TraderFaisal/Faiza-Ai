@@ -1,0 +1,297 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  Sliders,
+  Smartphone,
+} from 'lucide-react';
+import { CinematicJarvisLayout } from '../../components/HUD/layouts/CinematicJarvisLayout.tsx';
+import { CommandCenterLayout } from '../../components/HUD/layouts/CommandCenterLayout.tsx';
+import { MinimalFuturisticLayout } from '../../components/HUD/layouts/MinimalFuturisticLayout.tsx';
+import { NeuralCoreLayout } from '../../components/HUD/layouts/NeuralCoreLayout.tsx';
+import { UI_DESIGN_OPTIONS, type UiDesignMeta } from '../../components/HUD/hudHelpers.ts';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import type { UiDesignId } from '../../types/faiza.ts';
+
+const renderDesignPreview = (id: UiDesignId, compact = true) => {
+  switch (id) {
+    case 'minimal':
+      return <MinimalFuturisticLayout compactPreview={compact} />;
+    case 'neural':
+      return <NeuralCoreLayout compactPreview={compact} />;
+    case 'command':
+      return <CommandCenterLayout compactPreview={compact} />;
+    case 'cinematic':
+    default:
+      return <CinematicJarvisLayout compactPreview={compact} />;
+  }
+};
+
+export const DesignLabPage: React.FC = () => {
+  const { preferences, updatePreferences, setActivePage } = useFaiza();
+  const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [fullscreenDesign, setFullscreenDesign] = useState<UiDesignMeta | null>(null);
+  const [savingId, setSavingId] = useState<UiDesignId | null>(null);
+
+  const handleSelectDesign = async (design: UiDesignMeta) => {
+    setSavingId(design.id);
+    try {
+      const accent =
+        design.id === 'minimal' || design.id === 'command'
+          ? 'cyan'
+          : 'violet';
+      await updatePreferences({ uiDesign: design.id, accentColor: accent });
+      setFullscreenDesign(null);
+      setActivePage('hud');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-white dark:bg-[#070911] p-4 sm:p-8">
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* Top Design Lab Header */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-white/10 pb-5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActivePage('hud')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
+              </button>
+              <span className="font-mono text-[11px] tracking-[0.18em] text-[#77DDF7]">
+                UI DESIGN LAB · LIVE INTERCHANGEABLE WORKSPACES
+              </span>
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-[#EAF0FA]">
+              Choose FAIZA’s Interface Architecture
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-[#8E9BB2]">
+              Preview all 4 live JARVIS interfaces in desktop or mobile view, inspect fullscreen, and switch your active UI anytime.
+            </p>
+          </div>
+
+          {/* Desktop / Mobile Viewport Toggle */}
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 self-start">
+            <button
+              type="button"
+              onClick={() => setViewportMode('desktop')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                viewportMode === 'desktop'
+                  ? 'bg-[#17112A] text-[#77DDF7] border border-[#77DDF7]/40'
+                  : 'text-slate-500 dark:text-[#8E9BB2]'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>Desktop View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewportMode('mobile')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                viewportMode === 'mobile'
+                  ? 'bg-[#17112A] text-[#B78CFF] border border-[#B78CFF]/40'
+                  : 'text-slate-500 dark:text-[#8E9BB2]'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Mobile View</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 4 Live Interactive Design Cards */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {UI_DESIGN_OPTIONS.map((opt) => {
+            const isActive = (preferences.uiDesign || 'cinematic') === opt.id;
+            return (
+              <section
+                key={opt.id}
+                className={`rounded-2xl border bg-slate-50/70 dark:bg-[#0C1220] overflow-hidden flex flex-col transition-colors ${
+                  isActive
+                    ? 'border-[#77DDF7] ring-1 ring-[#77DDF7]/30'
+                    : 'border-slate-200 dark:border-white/10'
+                }`}
+              >
+                {/* Live Component Preview Frame */}
+                <div className="relative h-72 sm:h-80 bg-[#05070D] border-b border-slate-200 dark:border-white/10 flex items-center justify-center p-3 overflow-hidden">
+                  <div
+                    className={`h-full flex flex-col rounded-xl overflow-hidden border border-white/15 shadow-2xl transition-all duration-300 ${
+                      viewportMode === 'mobile' ? 'w-56' : 'w-full'
+                    }`}
+                  >
+                    {renderDesignPreview(opt.id, true)}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenDesign(opt)}
+                    className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#070911]/85 text-[#EAF0FA] border border-white/15 hover:border-[#77DDF7] backdrop-blur-sm transition-colors"
+                  >
+                    <Maximize2 className="w-3 h-3 text-[#77DDF7]" />
+                    <span>Fullscreen Preview</span>
+                  </button>
+                </div>
+
+                {/* Details & Actions */}
+                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="font-mono text-[11px] tracking-[0.16em]"
+                        style={{ color: opt.accentHex }}
+                      >
+                        {opt.optionLabel.toUpperCase()} · {opt.tagline.toUpperCase()}
+                      </span>
+                      {isActive && (
+                        <span className="font-mono text-[11px] text-[#77DDF7] inline-flex items-center gap-1">
+                          <Check className="w-3.5 h-3.5" />
+                          ACTIVE
+                        </span>
+                      )}
+                    </div>
+
+                    <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                      {opt.name}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-[#8E9BB2] leading-relaxed">
+                      {opt.description}
+                    </p>
+
+                    <ul className="pt-1 space-y-1 text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      {opt.highlights.map((h) => (
+                        <li key={h} className="flex items-center gap-2">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: opt.accentHex }}
+                          />
+                          <span>{h}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectDesign(opt)}
+                      disabled={savingId === opt.id}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-medium transition-colors ${
+                        isActive
+                          ? 'bg-[#77DDF7] text-[#070911]'
+                          : 'bg-[#17112A] text-[#EAF0FA] border border-[#B78CFF]/45 hover:border-[#77DDF7]'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>
+                        {savingId === opt.id
+                          ? 'Applying...'
+                          : isActive
+                            ? 'Open Active HUD'
+                            : 'Select Design'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenDesign(opt)}
+                      className="px-3.5 py-2.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/15 text-slate-700 dark:text-[#EAF0FA] hover:border-[#77DDF7]/50"
+                    >
+                      Preview
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActivePage('settings')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/15 text-slate-600 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]"
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                      <span>Customize</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Fullscreen Interactive Live Preview Modal */}
+      {fullscreenDesign && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Fullscreen preview: ${fullscreenDesign.name}`}
+          className="fixed inset-0 z-50 bg-[#05070D] flex flex-col"
+        >
+          <div className="h-14 shrink-0 border-b border-white/10 bg-[#070911] px-4 sm:px-6 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setFullscreenDesign(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-white/15 text-[#EAF0FA] hover:border-[#77DDF7]"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Exit Preview</span>
+              </button>
+              <div className="min-w-0">
+                <p className="font-mono text-xs text-[#77DDF7] truncate">
+                  {fullscreenDesign.optionLabel.toUpperCase()} · {fullscreenDesign.name}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden sm:inline-flex items-center gap-1 p-1 rounded-lg bg-[#0C1220] border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setViewportMode('desktop')}
+                  className={`px-2.5 py-1 rounded text-xs ${
+                    viewportMode === 'desktop' ? 'bg-[#17112A] text-[#77DDF7]' : 'text-[#8E9BB2]'
+                  }`}
+                >
+                  Desktop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewportMode('mobile')}
+                  className={`px-2.5 py-1 rounded text-xs ${
+                    viewportMode === 'mobile' ? 'bg-[#17112A] text-[#B78CFF]' : 'text-[#8E9BB2]'
+                  }`}
+                >
+                  Mobile
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSelectDesign(fullscreenDesign)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[#77DDF7] text-[#070911] hover:bg-[#9ae7fb]"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Select Design</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 flex items-center justify-center p-2 sm:p-6 overflow-hidden">
+            <div
+              className={`h-full flex flex-col overflow-hidden rounded-2xl border border-white/15 shadow-2xl transition-all duration-300 ${
+                viewportMode === 'mobile' ? 'w-full max-w-[390px]' : 'w-full'
+              }`}
+            >
+              {renderDesignPreview(fullscreenDesign.id, false)}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

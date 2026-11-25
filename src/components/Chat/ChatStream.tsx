@@ -1,0 +1,279 @@
+import React, { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Pencil,
+  RotateCcw,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Wrench,
+} from 'lucide-react';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import type { ChatMessage } from '../../types/faiza.ts';
+
+interface ChatStreamProps {
+  onStartEdit: (msg: ChatMessage) => void;
+}
+
+export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
+  const {
+    messages,
+    hasMoreMessages,
+    loadOlderMessages,
+    streamingText,
+    isStreaming,
+    chatError,
+    setChatError,
+    sendMessage,
+    deleteMessage,
+    speakText,
+    stopSpeaking,
+    isSpeaking,
+  } = useFaiza();
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, streamingText]);
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleSpeak = async (msg: ChatMessage) => {
+    if (isSpeaking && speakingMsgId === msg.id) {
+      stopSpeaking();
+      setSpeakingMsgId(null);
+    } else {
+      setSpeakingMsgId(msg.id);
+      await speakText(msg.content, msg.metadata?.emotion);
+      setSpeakingMsgId(null);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-5">
+      {hasMoreMessages && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => void loadOlderMessages()}
+            className="text-xs font-medium text-[#77DDF7] hover:underline py-1.5 px-3"
+          >
+            Load earlier messages
+          </button>
+        </div>
+      )}
+
+      {messages.map((msg) => {
+        const isUser = msg.role === 'user';
+        const timeStr = new Date(msg.createdAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+
+        return (
+          <div
+            key={msg.id}
+            className={`group flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+          >
+            <div
+              className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed ${
+                isUser
+                  ? 'bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA]'
+                  : 'bg-white dark:bg-[#0C1220] border border-slate-200 dark:border-[#B78CFF]/20 text-slate-900 dark:text-[#EAF0FA]'
+              }`}
+            >
+              {/* Attachments metadata */}
+              {msg.metadata?.attachments && msg.metadata.attachments.length > 0 && (
+                <div className="mb-2 text-xs font-mono text-slate-500 dark:text-[#77DDF7]">
+                  Attached: {msg.metadata.attachments.map((a) => a.name).join(' · ')}
+                </div>
+              )}
+
+              {/* Executed real tools summary */}
+              {msg.metadata?.toolCalls && msg.metadata.toolCalls.length > 0 && (
+                <div className="mb-2.5 space-y-1 text-xs text-slate-500 dark:text-[#8E9BB2] border-b border-slate-200 dark:border-white/10 pb-2">
+                  {msg.metadata.toolCalls.map((tc, idx) => {
+                    const phase = tc.phase || (tc.result?.success === true ? 'COMPLETED' : 'FAILED');
+                    const argHint =
+                      (typeof tc.args?.query === 'string' && tc.args.query) ||
+                      (typeof tc.args?.city === 'string' && tc.args.city) ||
+                      (typeof tc.args?.url === 'string' && tc.args.url) ||
+                      (typeof tc.args?.title === 'string' && tc.args.title) ||
+                      (typeof tc.args?.expression === 'string' && tc.args.expression) ||
+                      '';
+                    return (
+                      <div key={idx} className="flex items-center justify-between gap-3 font-mono">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <Wrench className="w-3 h-3 text-[#77DDF7] shrink-0" />
+                          <span className="truncate">
+                            {tc.name}
+                            {argHint ? ` (${argHint})` : ''}
+                          </span>
+                        </span>
+                        <span
+                          className={`text-[10px] shrink-0 ${
+                            phase === 'COMPLETED' ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {phase}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {isUser ? (
+                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+              ) : (
+                <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#070911] prose-pre:border prose-pre:border-white/10 prose-pre:rounded-lg prose-code:text-[#77DDF7] prose-a:text-[#77DDF7]">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                </div>
+              )}
+
+              {/* Grounding sources */}
+              {msg.metadata?.groundingSources && msg.metadata.groundingSources.length > 0 && (
+                <div className="mt-3 pt-2 border-t border-slate-200 dark:border-white/10 flex flex-wrap gap-3 text-xs">
+                  {msg.metadata.groundingSources
+                    .filter((src) => /^https?:\/\//i.test(src.uri))
+                    .slice(0, 5)
+                    .map((src, idx) => (
+                      <a
+                        key={idx}
+                        href={src.uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[#77DDF7] hover:underline"
+                      >
+                        <span className="truncate max-w-[180px]">{src.title}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            {/* Metadata + Message Actions */}
+            <div className="mt-1.5 px-1 flex items-center gap-3 text-[11px] text-slate-400 dark:text-[#8E9BB2]">
+              <span className="font-mono">{timeStr}</span>
+              {!isUser && msg.metadata?.emotion && msg.metadata.emotion.emotion !== 'Neutral' && (
+                <span className="font-mono text-[#F0A8D5]/90">
+                  · {msg.metadata.emotion.emotion}
+                </span>
+              )}
+
+              <div className="flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(msg.id, msg.content)}
+                  aria-label="Copy message"
+                  className="p-1 hover:text-slate-900 dark:hover:text-[#EAF0FA]"
+                >
+                  {copiedId === msg.id ? (
+                    <Check className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                {!isUser && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleSpeak(msg)}
+                      aria-label={isSpeaking && speakingMsgId === msg.id ? 'Stop voice' : 'Listen to FAIZA'}
+                      className="p-1 hover:text-[#F0A8D5]"
+                    >
+                      {isSpeaking && speakingMsgId === msg.id ? (
+                        <VolumeX className="w-3.5 h-3.5 text-[#F0A8D5]" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendMessage({ text: '', regenerateFromMessageId: msg.id })
+                      }
+                      aria-label="Regenerate response"
+                      className="p-1 hover:text-[#B78CFF]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+
+                {isUser && (
+                  <button
+                    type="button"
+                    onClick={() => onStartEdit(msg)}
+                    aria-label="Edit and resend"
+                    className="p-1 hover:text-[#77DDF7]"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void deleteMessage(msg.id)}
+                  aria-label="Delete message"
+                  className="p-1 hover:text-rose-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Live Streaming Bubble */}
+      {isStreaming && (
+        <div className="flex flex-col items-start">
+          <div className="max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed bg-white dark:bg-[#0C1220] border border-[#B78CFF]/35 text-slate-900 dark:text-[#EAF0FA]">
+            {streamingText ? (
+              <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#070911] prose-pre:border prose-pre:border-white/10 prose-code:text-[#77DDF7]">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
+              </div>
+            ) : (
+              <span className="text-xs font-mono text-[#B78CFF]">FAIZA is thinking...</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Honest Error Notice */}
+      {chatError && (
+        <div className="rounded-xl p-3.5 bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-3">
+          <span>{chatError}</span>
+          <button
+            type="button"
+            onClick={() => setChatError(null)}
+            className="text-rose-200 hover:underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div ref={bottomRef} />
+    </div>
+  );
+};

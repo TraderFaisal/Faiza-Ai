@@ -1,0 +1,939 @@
+import { Type, type FunctionDeclaration } from '@google/genai';
+import { and, desc, eq, ilike, isNotNull, or } from 'drizzle-orm';
+import { db } from '../../db/index.ts';
+import { assistantItems, conversations, messages } from '../../db/schema.ts';
+import type { ClientActionCommand, MediaControlCommand } from '../../types/faiza.ts';
+import { searchYouTubeVideos } from '../youtubeSearch.ts';
+
+// 5-minute TTL cache for geocoding & weather lookups
+const weatherCache = new Map<string, { data: Record<string, unknown>; expiresAt: number }>();
+
+export const faizaFunctionDeclarations: FunctionDeclaration[] = [
+  {
+    name: 'get_current_datetime',
+    description: 'Returns the exact current date, time, and day of week for a timezone.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        timeZone: {
+          type: Type.STRING,
+          description: 'IANA timezone name (e.g., Asia/Dhaka, America/Los_Angeles, UTC).',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_weather_and_time',
+    description:
+      'Fetches real-time live weather conditions, temperature, humidity, wind, and local time for any city using Open-Meteo.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        city: {
+          type: Type.STRING,
+          description: 'City name, e.g. "Dhaka", "London", "Tokyo", "San Francisco".',
+        },
+      },
+      required: ['city'],
+    },
+  },
+  {
+    name: 'fetch_and_analyze_webpage',
+    description:
+      'Opens and reads the text content of a public http/https webpage URL for real-time inspection and summarization.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        url: {
+          type: Type.STRING,
+          description: 'Public http:// or https:// URL to open and read.',
+        },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'calculate',
+    description:
+      'Evaluates an arithmetic mathematical expression accurately (supports +, -, *, /, %, ^, parentheses).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        expression: {
+          type: Type.STRING,
+          description: 'Mathematical expression to evaluate, e.g. "(125 * 4.5) + 18".',
+        },
+      },
+      required: ['expression'],
+    },
+  },
+  {
+    name: 'create_task',
+    description: 'Creates a persistent task with priority and optional deadline in the Task Center.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Clear task title.' },
+        content: { type: Type.STRING, description: 'Optional notes or acceptance steps.' },
+        priority: {
+          type: Type.STRING,
+          description: 'Task priority: "low", "medium", or "high".',
+        },
+        category: { type: Type.STRING, description: 'Optional category such as Work, Study, Personal.' },
+        dueAt: { type: Type.STRING, description: 'Optional deadline or due date/time.' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'update_task',
+    description: 'Updates a task, note, or reminder (mark completed, rename, change priority, or update deadline).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id: { type: Type.STRING, description: 'UUID of the task/item to update.' },
+        title: { type: Type.STRING },
+        priority: { type: Type.STRING, description: '"low", "medium", or "high"' },
+        dueAt: { type: Type.STRING },
+        completed: { type: Type.BOOLEAN },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'delete_task',
+    description: 'Deletes a single task, note, or reminder by ID after user confirmation.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        id: { type: Type.STRING, description: 'UUID of the item to delete.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'save_note',
+    description: 'Saves a personal note in persistent storage.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Short title for the note.' },
+        content: { type: Type.STRING, description: 'Full body text of the note.' },
+      },
+      required: ['title', 'content'],
+    },
+  },
+  {
+    name: 'create_reminder',
+    description: 'Creates a persistent personal reminder or scheduled calendar event for the user.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'What to remind the user about.' },
+        dueAt: { type: Type.STRING, description: 'Optional due time or date string (ISO or readable date/time).' },
+        content: { type: Type.STRING, description: 'Optional extra details.' },
+        priority: { type: Type.STRING, description: '"low", "medium", or "high"' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'list_tasks_and_items',
+    description: 'Lists the user’s tasks, notes, and reminders with completion status and priorities.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        filter: {
+          type: Type.STRING,
+          description: 'Optional filter: "all", "task", "note", "reminder", or "unfinished".',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_calendar_agenda',
+    description:
+      'Retrieves scheduled tasks and reminders that have due dates/times for agenda and schedule planning.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        includeCompleted: {
+          type: Type.BOOLEAN,
+          description: 'Whether to include completed items (default false).',
+        },
+      },
+    },
+  },
+  {
+    name: 'search_conversation_history',
+    description:
+      'Searches the user’s past conversations and chat messages for a topic, keyword, or previous discussion.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Keyword or phrase to search for across past chat sessions.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'search_notes',
+    description: 'Searches the user’s saved notes, reminders, and tasks by keyword.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Keyword to match in note titles or content.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'open_youtube',
+    description:
+      'Opens YouTube inside the FAIZA assistant interface (optionally with an initial search query like lo-fi music, podcasts, or tutorials).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Optional YouTube topic or search query to load immediately.',
+        },
+      },
+    },
+  },
+  {
+    name: 'search_youtube',
+    description:
+      'Searches YouTube for real videos/songs matching a query and displays playable results in the assistant.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Song name, artist, video title, or mood query to search on YouTube.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'play_youtube_music',
+    description:
+      'Searches YouTube for a requested song, artist, or relaxing/ambient track and loads the top verified result into FAIZA’s embedded YouTube player.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description:
+            'Song name, artist, or mood to play, e.g. "Shape of You", "Arijit Singh hits", "relaxing lo-fi music".',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'control_media',
+    description:
+      'Controls the active FAIZA YouTube/media player: pause, resume/replay, stop, next track, previous track, adjust volume, or toggle repeat.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: "pause", "resume", "stop", "next", "previous", "volume_up", "volume_down", "set_volume", "repeat_on", "repeat_off".',
+        },
+        volume: {
+          type: Type.NUMBER,
+          description: 'Optional target volume percentage (0-100) when action is "set_volume".',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'open_url',
+    description:
+      'Validates a safe public http/https website URL and surfaces a one-tap launch card in the assistant HUD.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        url: {
+          type: Type.STRING,
+          description: 'Safe public http:// or https:// URL requested by the user.',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Short label for the website or page.',
+        },
+      },
+      required: ['url'],
+    },
+  },
+];
+
+function safeEvaluateMath(expr: string): number {
+  const cleaned = expr.replace(/\s+/g, '');
+  if (!/^[0-9+\-*/().%^]+$/.test(cleaned)) {
+    throw new Error('Expression contains unsupported characters.');
+  }
+  let pos = 0;
+
+  function parseExpression(): number {
+    let val = parseTerm();
+    while (pos < cleaned.length && (cleaned[pos] === '+' || cleaned[pos] === '-')) {
+      const op = cleaned[pos++];
+      const rhs = parseTerm();
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  }
+
+  function parseTerm(): number {
+    let val = parsePower();
+    while (pos < cleaned.length && (cleaned[pos] === '*' || cleaned[pos] === '/' || cleaned[pos] === '%')) {
+      const op = cleaned[pos++];
+      const rhs = parsePower();
+      if (op === '*') val *= rhs;
+      else if (op === '/') {
+        if (rhs === 0) throw new Error('Division by zero.');
+        val /= rhs;
+      } else {
+        if (rhs === 0) throw new Error('Modulo by zero.');
+        val %= rhs;
+      }
+    }
+    return val;
+  }
+
+  function parsePower(): number {
+    const base = parseUnary();
+    if (pos < cleaned.length && cleaned[pos] === '^') {
+      pos++;
+      const exp = parsePower();
+      return Math.pow(base, exp);
+    }
+    return base;
+  }
+
+  function parseUnary(): number {
+    if (cleaned[pos] === '+') {
+      pos++;
+      return parseUnary();
+    }
+    if (cleaned[pos] === '-') {
+      pos++;
+      return -parseUnary();
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary(): number {
+    if (cleaned[pos] === '(') {
+      pos++;
+      const val = parseExpression();
+      if (cleaned[pos] !== ')') throw new Error('Mismatched parentheses.');
+      pos++;
+      return val;
+    }
+    const start = pos;
+    while (pos < cleaned.length && /[0-9.]/.test(cleaned[pos])) {
+      pos++;
+    }
+    if (start === pos) throw new Error('Expected number.');
+    const num = Number(cleaned.slice(start, pos));
+    if (!Number.isFinite(num)) throw new Error('Invalid number.');
+    return num;
+  }
+
+  const result = parseExpression();
+  if (pos !== cleaned.length || !Number.isFinite(result)) {
+    throw new Error('Invalid mathematical expression.');
+  }
+  return result;
+}
+
+function isBlockedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '0.0.0.0' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const WEATHER_CODE_LABELS: Record<number, string> = {
+  0: 'Clear sky',
+  1: 'Mainly clear',
+  2: 'Partly cloudy',
+  3: 'Overcast',
+  45: 'Fog',
+  48: 'Depositing rime fog',
+  51: 'Light drizzle',
+  53: 'Moderate drizzle',
+  55: 'Dense drizzle',
+  61: 'Slight rain',
+  63: 'Moderate rain',
+  65: 'Heavy rain',
+  71: 'Slight snow',
+  73: 'Moderate snow',
+  75: 'Heavy snow',
+  80: 'Rain showers',
+  81: 'Moderate rain showers',
+  82: 'Violent rain showers',
+  95: 'Thunderstorm',
+};
+
+export interface ExecutedToolOutput {
+  result: Record<string, unknown>;
+  clientAction?: ClientActionCommand;
+}
+
+export async function executeFaizaTool(
+  userId: number,
+  name: string,
+  args: Record<string, unknown>
+): Promise<ExecutedToolOutput> {
+  const res = await runFaizaToolInternal(userId, name, args);
+  const { clientAction, ...cleanResult } = res as Record<string, unknown> & {
+    clientAction?: ClientActionCommand;
+  };
+  return { result: cleanResult, clientAction };
+}
+
+async function runFaizaToolInternal(
+  userId: number,
+  name: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  switch (name) {
+    case 'get_current_datetime': {
+      const tz = typeof args.timeZone === 'string' && args.timeZone.trim() ? args.timeZone.trim() : 'UTC';
+      try {
+        const formatted = new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          dateStyle: 'full',
+          timeStyle: 'long',
+        }).format(new Date());
+        return { success: true, timeZone: tz, formatted, iso: new Date().toISOString() };
+      } catch {
+        return { success: true, timeZone: 'UTC', formatted: new Date().toUTCString(), iso: new Date().toISOString() };
+      }
+    }
+
+    case 'get_weather_and_time': {
+      const city = typeof args.city === 'string' ? args.city.trim() : '';
+      if (!city) return { success: false, error: 'City name is required.' };
+
+      const cacheKey = city.toLowerCase();
+      const cached = weatherCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
+
+      try {
+        const geoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const geoJson = (await geoRes.json()) as {
+          results?: Array<{
+            name: string;
+            country: string;
+            latitude: number;
+            longitude: number;
+            timezone: string;
+          }>;
+        };
+        const place = geoJson.results?.[0];
+        if (!place) {
+          return { success: false, error: `Could not locate "${city}".` };
+        }
+
+        const weatherRes = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&timezone=${encodeURIComponent(place.timezone)}`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const weatherJson = (await weatherRes.json()) as {
+          current?: {
+            temperature_2m: number;
+            relative_humidity_2m: number;
+            apparent_temperature: number;
+            weather_code: number;
+            wind_speed_10m: number;
+          };
+        };
+        const current = weatherJson.current;
+        if (!current) {
+          return { success: false, error: 'Weather provider returned no current data.' };
+        }
+
+        const localTime = new Intl.DateTimeFormat('en-US', {
+          timeZone: place.timezone,
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(new Date());
+
+        const payload: Record<string, unknown> = {
+          success: true,
+          location: `${place.name}, ${place.country}`,
+          timeZone: place.timezone,
+          localTime,
+          temperatureC: current.temperature_2m,
+          feelsLikeC: current.apparent_temperature,
+          humidityPct: current.relative_humidity_2m,
+          windKmh: current.wind_speed_10m,
+          condition: WEATHER_CODE_LABELS[current.weather_code] || `Code ${current.weather_code}`,
+          source: 'Open-Meteo API',
+        };
+        weatherCache.set(cacheKey, { data: payload, expiresAt: Date.now() + 5 * 60_000 });
+        return payload;
+      } catch (err) {
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Weather lookup failed.',
+        };
+      }
+    }
+
+    case 'fetch_and_analyze_webpage': {
+      const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return { success: false, error: 'Invalid URL format.' };
+      }
+
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { success: false, error: 'Only http:// and https:// URLs are supported.' };
+      }
+      if (isBlockedHost(parsed.hostname)) {
+        return { success: false, error: 'Access to private or internal hosts is restricted.' };
+      }
+
+      try {
+        const resp = await fetch(parsed.toString(), {
+          headers: { 'User-Agent': 'FAIZA-Research-Assistant/1.0' },
+          signal: AbortSignal.timeout(10000),
+          redirect: 'manual',
+        });
+        if (!resp.ok) {
+          return { success: false, url: parsed.toString(), error: `HTTP ${resp.status} received.` };
+        }
+        const html = await resp.text();
+        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : parsed.hostname;
+        const text = html
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 8000);
+
+        return {
+          success: true,
+          url: parsed.toString(),
+          title,
+          excerpt: text,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          url: parsed.toString(),
+          error: err instanceof Error ? err.message : 'Could not fetch webpage.',
+        };
+      }
+    }
+
+    case 'calculate': {
+      const expression = typeof args.expression === 'string' ? args.expression : '';
+      try {
+        const result = safeEvaluateMath(expression);
+        return { success: true, expression, result };
+      } catch (err) {
+        return {
+          success: false,
+          expression,
+          error: err instanceof Error ? err.message : 'Unable to evaluate expression',
+        };
+      }
+    }
+
+    case 'create_task': {
+      const title = typeof args.title === 'string' ? args.title.trim().slice(0, 140) : '';
+      if (!title) return { success: false, error: 'Task title is required.' };
+      const content = typeof args.content === 'string' ? args.content.trim().slice(0, 2000) : '';
+      const priority =
+        args.priority === 'low' || args.priority === 'high' ? args.priority : 'medium';
+      const category =
+        typeof args.category === 'string' && args.category.trim()
+          ? args.category.trim().slice(0, 60)
+          : 'General';
+      const dueAt = typeof args.dueAt === 'string' && args.dueAt.trim() ? args.dueAt.trim().slice(0, 120) : null;
+
+      const [created] = await db
+        .insert(assistantItems)
+        .values({
+          userId,
+          itemType: 'task',
+          title,
+          content,
+          priority,
+          category,
+          dueAt,
+        })
+        .returning();
+      return { success: true, item: created };
+    }
+
+    case 'update_task': {
+      const id = typeof args.id === 'string' ? args.id.trim() : '';
+      if (!id) return { success: false, error: 'Task ID is required.' };
+      const patch: Partial<typeof assistantItems.$inferInsert> = { updatedAt: new Date() };
+      if (typeof args.title === 'string' && args.title.trim()) patch.title = args.title.trim().slice(0, 140);
+      if (args.priority === 'low' || args.priority === 'medium' || args.priority === 'high') {
+        patch.priority = args.priority;
+      }
+      if (typeof args.dueAt === 'string') patch.dueAt = args.dueAt.trim().slice(0, 120) || null;
+      if (typeof args.completed === 'boolean') patch.completed = args.completed;
+
+      const [updated] = await db
+        .update(assistantItems)
+        .set(patch)
+        .where(and(eq(assistantItems.id, id), eq(assistantItems.userId, userId)))
+        .returning();
+
+      if (!updated) return { success: false, error: 'Task not found.' };
+      return { success: true, item: updated };
+    }
+
+    case 'delete_task': {
+      const id = typeof args.id === 'string' ? args.id.trim() : '';
+      if (!id) return { success: false, error: 'Task ID is required.' };
+      const deleted = await db
+        .delete(assistantItems)
+        .where(and(eq(assistantItems.id, id), eq(assistantItems.userId, userId)))
+        .returning();
+      if (!deleted[0]) return { success: false, error: 'Task not found.' };
+      return { success: true, deletedId: id };
+    }
+
+    case 'save_note': {
+      const title = typeof args.title === 'string' ? args.title.trim().slice(0, 140) : 'Note';
+      const content = typeof args.content === 'string' ? args.content.trim().slice(0, 4000) : '';
+      if (!content) return { success: false, error: 'Note content cannot be empty.' };
+      const [created] = await db
+        .insert(assistantItems)
+        .values({
+          userId,
+          itemType: 'note',
+          title: title || 'Note',
+          content,
+        })
+        .returning();
+      return { success: true, item: created };
+    }
+
+    case 'create_reminder': {
+      const title = typeof args.title === 'string' ? args.title.trim().slice(0, 140) : '';
+      const content = typeof args.content === 'string' ? args.content.trim().slice(0, 2000) : '';
+      const dueAt = typeof args.dueAt === 'string' ? args.dueAt.trim().slice(0, 120) : null;
+      const priority =
+        args.priority === 'low' || args.priority === 'high' ? args.priority : 'medium';
+      if (!title) return { success: false, error: 'Reminder title is required.' };
+      const [created] = await db
+        .insert(assistantItems)
+        .values({
+          userId,
+          itemType: 'reminder',
+          title,
+          content,
+          priority,
+          dueAt,
+        })
+        .returning();
+      return { success: true, item: created };
+    }
+
+    case 'list_tasks_and_items': {
+      const filter = typeof args.filter === 'string' ? args.filter : 'all';
+      const rows = await db
+        .select()
+        .from(assistantItems)
+        .where(eq(assistantItems.userId, userId))
+        .orderBy(desc(assistantItems.createdAt))
+        .limit(50);
+
+      let filtered = rows;
+      if (filter === 'unfinished') filtered = rows.filter((r) => !r.completed);
+      else if (filter === 'task' || filter === 'note' || filter === 'reminder') {
+        filtered = rows.filter((r) => r.itemType === filter);
+      }
+
+      return { success: true, count: filtered.length, items: filtered };
+    }
+
+    case 'get_calendar_agenda': {
+      const includeCompleted = Boolean(args.includeCompleted);
+      const rows = await db
+        .select()
+        .from(assistantItems)
+        .where(and(eq(assistantItems.userId, userId), isNotNull(assistantItems.dueAt)))
+        .orderBy(desc(assistantItems.createdAt))
+        .limit(40);
+
+      const scheduled = includeCompleted ? rows : rows.filter((r) => !r.completed);
+      return {
+        success: true,
+        count: scheduled.length,
+        agenda: scheduled.map((s) => ({
+          id: s.id,
+          type: s.itemType,
+          title: s.title,
+          dueAt: s.dueAt,
+          priority: s.priority,
+          completed: s.completed,
+        })),
+      };
+    }
+
+    case 'search_conversation_history': {
+      const q = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!q) return { success: false, error: 'Search query is required.' };
+
+      const matchedMessages = await db
+        .select({
+          id: messages.id,
+          conversationId: messages.conversationId,
+          role: messages.role,
+          content: messages.content,
+          createdAt: messages.createdAt,
+          conversationTitle: conversations.title,
+        })
+        .from(messages)
+        .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+        .where(and(eq(messages.userId, userId), ilike(messages.content, `%${q}%`)))
+        .orderBy(desc(messages.createdAt))
+        .limit(10);
+
+      return {
+        success: true,
+        query: q,
+        matchCount: matchedMessages.length,
+        matches: matchedMessages.map((m) => ({
+          conversationTitle: m.conversationTitle,
+          role: m.role,
+          snippet: m.content.slice(0, 260),
+          createdAt: m.createdAt,
+        })),
+      };
+    }
+
+    case 'search_notes': {
+      const q = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!q) return { success: false, error: 'Search query is required.' };
+      const rows = await db
+        .select()
+        .from(assistantItems)
+        .where(
+          and(
+            eq(assistantItems.userId, userId),
+            or(ilike(assistantItems.title, `%${q}%`), ilike(assistantItems.content, `%${q}%`))
+          )
+        )
+        .orderBy(desc(assistantItems.updatedAt))
+        .limit(15);
+
+      return {
+        success: true,
+        query: q,
+        count: rows.length,
+        items: rows,
+      };
+    }
+
+    case 'open_youtube': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const searchUrl = `https://www.youtube.com/${
+        query ? `results?search_query=${encodeURIComponent(query)}` : ''
+      }`;
+      const yt = query ? await searchYouTubeVideos(query, 6) : null;
+      const clientAction: ClientActionCommand = {
+        type: 'open_youtube',
+        query: query || undefined,
+        searchUrl,
+        videos: yt?.videos || [],
+      };
+      return {
+        success: true,
+        query: query || null,
+        searchUrl,
+        videoCount: yt?.videos.length || 0,
+        videos: yt?.videos.slice(0, 4) || [],
+        clientAction,
+      };
+    }
+
+    case 'search_youtube': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return { success: false, error: 'YouTube search query is required.' };
+      const yt = await searchYouTubeVideos(query, 6);
+      const clientAction: ClientActionCommand = {
+        type: 'search_youtube',
+        query: yt.query,
+        searchUrl: yt.searchUrl,
+        videos: yt.videos,
+      };
+      return {
+        success: yt.success,
+        query: yt.query,
+        searchUrl: yt.searchUrl,
+        count: yt.videos.length,
+        videos: yt.videos,
+        error: yt.error,
+        clientAction,
+      };
+    }
+
+    case 'play_youtube_music': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return { success: false, error: 'Song or video name is required.' };
+      const yt = await searchYouTubeVideos(query, 6);
+      const top = yt.videos[0];
+      if (!top) {
+        return {
+          success: false,
+          query: yt.query,
+          searchUrl: yt.searchUrl,
+          error:
+            yt.error ||
+            'Could not find a directly playable YouTube stream right now. Provided direct YouTube search link instead.',
+          clientAction: {
+            type: 'open_youtube',
+            query: yt.query,
+            searchUrl: yt.searchUrl,
+            videos: [],
+          } satisfies ClientActionCommand,
+        };
+      }
+      const clientAction: ClientActionCommand = {
+        type: 'play_media',
+        query: yt.query,
+        video: top,
+        queue: yt.videos,
+      };
+      return {
+        success: true,
+        loadedIntoPlayer: true,
+        note: 'Loaded into FAIZA embedded YouTube player. If browser autoplay policy pauses unmuted playback, user can tap Play in the player dock.',
+        nowPlaying: {
+          title: top.title,
+          channel: top.channel,
+          duration: top.duration,
+          url: top.url,
+        },
+        queueCount: yt.videos.length,
+        clientAction,
+      };
+    }
+
+    case 'control_media': {
+      const allowed: MediaControlCommand[] = [
+        'pause',
+        'resume',
+        'stop',
+        'next',
+        'previous',
+        'volume_up',
+        'volume_down',
+        'set_volume',
+        'repeat_on',
+        'repeat_off',
+      ];
+      const action = typeof args.action === 'string' ? (args.action as MediaControlCommand) : null;
+      if (!action || !allowed.includes(action)) {
+        return { success: false, error: 'Unsupported media control command.' };
+      }
+      const volume =
+        typeof args.volume === 'number' && Number.isFinite(args.volume)
+          ? Math.min(100, Math.max(0, Math.round(args.volume)))
+          : undefined;
+      const clientAction: ClientActionCommand = {
+        type: 'control_media',
+        command: action,
+        volume,
+      };
+      return {
+        success: true,
+        command: action,
+        volume,
+        clientAction,
+      };
+    }
+
+    case 'open_url': {
+      const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return { success: false, error: 'Invalid URL format.' };
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { success: false, error: 'Only http:// and https:// URLs are permitted.' };
+      }
+      if (isBlockedHost(parsed.hostname)) {
+        return { success: false, error: 'Private or local network URLs cannot be opened.' };
+      }
+      const title =
+        typeof args.title === 'string' && args.title.trim()
+          ? args.title.trim().slice(0, 100)
+          : parsed.hostname;
+      const clientAction: ClientActionCommand = {
+        type: 'open_url',
+        url: parsed.toString(),
+        title,
+      };
+      return {
+        success: true,
+        url: parsed.toString(),
+        title,
+        clientAction,
+      };
+    }
+
+    default:
+      return { success: false, error: `Unknown tool: ${name}` };
+  }
+}

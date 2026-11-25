@@ -1,0 +1,297 @@
+import React, { useRef, useState } from 'react';
+import {
+  AudioLines,
+  Globe,
+  Mic,
+  MicOff,
+  Paperclip,
+  Send,
+  Smile,
+  Square,
+  X,
+} from 'lucide-react';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { startVoiceCapture, type RecognitionSession } from '../../services/voice/speechRecognition.ts';
+import type { ChatAttachment, ChatMessage } from '../../types/faiza.ts';
+
+interface ChatComposerProps {
+  editingMessage: ChatMessage | null;
+  onCancelEdit: () => void;
+  draftText: string;
+  setDraftText: React.Dispatch<React.SetStateAction<string>>;
+}
+
+const QUICK_EMOJIS = ['😊', '✨', '💜', '🌙', '☕', '🎯', '🚀', '🌸', '🙏', '🔥'];
+
+export const ChatComposer: React.FC<ChatComposerProps> = ({
+  editingMessage,
+  onCancelEdit,
+  draftText,
+  setDraftText,
+}) => {
+  const {
+    sendMessage,
+    isStreaming,
+    stopGeneration,
+    setCallModeOpen,
+    preferences,
+    setJarvisState,
+    setAudioLevel,
+    setChatError,
+  } = useFaiza();
+
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [useWebSearch, setUseWebSearch] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<RecognitionSession | null>(null);
+
+  const handleSend = async () => {
+    const trimmed = draftText.trim();
+    if ((!trimmed && attachments.length === 0) || isStreaming) return;
+
+    const currentAttachments = [...attachments];
+    const editId = editingMessage?.id;
+
+    setDraftText('');
+    setAttachments([]);
+    if (editId) onCancelEdit();
+
+    await sendMessage({
+      text: trimmed,
+      attachments: currentAttachments,
+      useWebSearch,
+      editMessageId: editId,
+    });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, 4);
+    for (const file of files) {
+      if (file.size > 6 * 1024 * 1024) {
+        setChatError(`"${file.name}" exceeds the 6 MB attachment limit.`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const base64 = result.includes(',') ? result.split(',')[1] : result;
+        setAttachments((prev) => [
+          ...prev.slice(0, 3),
+          {
+            name: file.name,
+            mimeType: file.type || 'text/plain',
+            data: base64,
+            size: file.size,
+          },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    }
+    e.target.value = '';
+  };
+
+  const toggleDictation = async () => {
+    const idleState = preferences.quietMode ? 'QUIET_MODE' : 'READY';
+    if (isDictating) {
+      recognitionRef.current?.stop();
+      setIsDictating(false);
+      setJarvisState(idleState);
+      return;
+    }
+
+    setIsDictating(true);
+    setJarvisState('LISTENING');
+    const baseText = draftText;
+
+    recognitionRef.current = await startVoiceCapture({
+      language: preferences.language,
+      onLevel: setAudioLevel,
+      onInterim: (interim) => {
+        setDraftText(baseText ? `${baseText} ${interim}` : interim);
+      },
+      onFinal: (finalText) => {
+        setDraftText(baseText ? `${baseText} ${finalText}` : finalText);
+      },
+      onError: (errMsg) => {
+        setChatError(errMsg);
+      },
+      onEnd: () => {
+        setIsDictating(false);
+        setJarvisState(idleState);
+      },
+    });
+  };
+
+  return (
+    <div className="shrink-0 border-t border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#070911]/95 px-3 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {editingMessage && (
+        <div className="mb-2 flex items-center justify-between text-xs text-[#77DDF7] bg-[#77DDF7]/10 border border-[#77DDF7]/25 rounded-lg px-3 py-1.5">
+          <span>Editing message — sending will regenerate from this point</span>
+          <button type="button" onClick={onCancelEdit} className="hover:underline">
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {attachments.map((att, idx) => (
+            <div
+              key={`${att.name}-${idx}`}
+              className="inline-flex items-center gap-2 text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#EAF0FA]"
+            >
+              <span className="truncate max-w-[160px]">{att.name}</span>
+              <button
+                type="button"
+                onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                aria-label="Remove attachment"
+                className="text-slate-400 hover:text-rose-400"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="relative rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#0C1220] focus-within:border-[#B78CFF]/60 transition-colors">
+        <textarea
+          rows={1}
+          value={draftText}
+          onChange={(e) => setDraftText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              void handleSend();
+            }
+          }}
+          placeholder={
+            isDictating
+              ? 'Listening to your voice...'
+              : 'Message FAIZA in English, Bangla, or Banglish...'
+          }
+          className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-sm sm:text-[15px] text-slate-900 dark:text-[#EAF0FA] placeholder:text-slate-400 dark:placeholder:text-[#8E9BB2] focus:outline-none max-h-36"
+        />
+
+        <div className="px-2.5 pb-2.5 flex items-center justify-between gap-2">
+          {/* Left Controls */}
+          <div className="flex items-center gap-1">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,application/pdf,.txt,.md,.json,.csv,.ts,.tsx,.js,.py"
+              onChange={(e) => void handleFileChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach file"
+              title="Attach image or document"
+              className="p-2 rounded-lg text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowEmoji((v) => !v)}
+                aria-label="Insert emoji"
+                title="Emoji"
+                className="p-2 rounded-lg text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+              >
+                <Smile className="w-4 h-4" />
+              </button>
+              {showEmoji && (
+                <div className="absolute bottom-11 left-0 z-20 p-2 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-white/15 shadow-lg flex items-center gap-1">
+                  {QUICK_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => {
+                        setDraftText((prev) => prev + em);
+                        setShowEmoji(false);
+                      }}
+                      className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-base flex items-center justify-center"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setUseWebSearch((v) => !v)}
+              aria-label="Toggle live web search grounding"
+              title="Enable live Google Search grounding"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                useWebSearch
+                  ? 'bg-[#77DDF7]/15 text-[#77DDF7] border border-[#77DDF7]/40'
+                  : 'text-slate-500 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 border border-transparent'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Search</span>
+            </button>
+          </div>
+
+          {/* Right Voice & Send Controls */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void toggleDictation()}
+              aria-label={isDictating ? 'Stop dictation' : 'Voice dictation'}
+              title={isDictating ? 'Stop listening' : 'Dictate message'}
+              className={`p-2 rounded-lg transition-colors ${
+                isDictating
+                  ? 'bg-[#77DDF7]/20 text-[#77DDF7] border border-[#77DDF7]/40'
+                  : 'text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] hover:bg-slate-200/60 dark:hover:bg-white/5'
+              }`}
+            >
+              {isDictating ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCallModeOpen(true)}
+              aria-label="Open live Call Mode"
+              title="Live Call Mode"
+              className="p-2 rounded-lg text-[#B78CFF] hover:bg-[#B78CFF]/15 transition-colors"
+            >
+              <AudioLines className="w-4 h-4" />
+            </button>
+
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={stopGeneration}
+                aria-label="Stop generation"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition-colors"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleSend()}
+                disabled={!draftText.trim() && attachments.length === 0}
+                aria-label="Send message"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#B78CFF] text-[#070911] hover:bg-[#c8a8ff] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

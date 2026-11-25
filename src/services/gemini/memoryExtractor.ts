@@ -1,0 +1,183 @@
+import { Type } from '@google/genai';
+import { desc, eq } from 'drizzle-orm';
+import { db } from '../../db/index.ts';
+import { memories } from '../../db/schema.ts';
+import type { MemoryItem } from '../../types/faiza.ts';
+import { getGeminiClient, isGeminiConfigured } from './serverClient.ts';
+
+const VALID_CATEGORIES = new Set([
+  'PROFILE',
+  'PREFERENCES',
+  'GOALS',
+  'INTERESTS',
+  'PROJECTS',
+  'LEARNING_PROGRESS',
+  'IMPORTANT_CONTEXT',
+  'COMMUNICATION_STYLE',
+]);
+
+const SENSITIVE_PATTERN =
+  /\b(AIza[0-9A-Za-z\-_]{20,}|sk-[0-9A-Za-z]{20,}|ghp_[0-9A-Za-z]{20,}|password\s*[:=]|otp\s*[:=]|\b\d{13,19}\b)\b/i;
+
+export function selectRelevantMemories(
+  allMemories: MemoryItem[],
+  queryText: string,
+  limit = 12
+): MemoryItem[] {
+  if (allMemories.length <= limit) return allMemories;
+
+  const tokens = queryText
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length >= 2);
+
+  const scored = allMemories.map((m) => {
+    let score = (m.isPinned ? 50 : 0) + (m.importance || 3) * 4;
+    if (m.memoryType === 'PROFILE' || m.memoryType === 'COMMUNICATION_STYLE') {
+      score += 10;
+    }
+    const haystack = `${m.title} ${m.memoryContent} ${m.memoryType}`.toLowerCase();
+    for (const token of tokens) {
+      if (haystack.includes(token)) {
+        score += 12;
+      }
+    }
+    return { memory: m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((s) => s.memory);
+}
+
+export async function extractAndPersistMemories(params: {
+  userId: number;
+  userMessage: string;
+  assistantMessage: string;
+}) {
+  const { userId, userMessage, assistantMessage } = params;
+  if (!isGeminiConfigured()) return;
+  if (!userMessage || userMessage.trim().length < 10) return;
+  if (SENSITIVE_PATTERN.test(userMessage)) return;
+
+  try {
+    const existing = await db
+      .select()
+      .from(memories)
+      .where(eq(memories.userId, userId))
+      .orderBy(desc(memories.updatedAt))
+      .limit(40);
+
+    const existingSummary = existing
+      .map((m) => `[${m.id}] (${m.memoryType}) ${m.title}: ${m.memoryContent}`)
+      .join('\n');
+
+    const ai = getGeminiClient();
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.1-flash-lite',
+      contents: `Analyze this latest conversation turn and decide if there are any STABLE, USEFUL, NON-SENSITIVE facts worth remembering long-term about the user.
+
+STRICT PRIVACY & QUALITY RULES:
+- NEVER store passwords, API keys, tokens, OTPs, credit cards, financial account numbers, government IDs, or private secrets.
+- NEVER store trivial one-off greetings ("hi", "ok", "thanks", "hmm", "accha") or ephemeral chit-chat.
+- ONLY extract meaningful durable facts: user's name, background, preferences, goals, interests, active projects, learning progress (what they're studying or practicing), communication style (e.g. prefers Banglish, likes short replies), or important life context.
+- If an existing memory already covers the same topic and needs updating, return action "update" with its existingId. If redundant, omit it.
+- Return an empty array [] if nothing worth saving was shared.
+
+EXISTING MEMORIES:
+${existingSummary || '(none)'}
+
+LATEST TURN:
+User: ${userMessage}
+FAIZA: ${assistantMessage}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              action: {
+                type: Type.STRING,
+                description: '"create" or "update"',
+              },
+              existingId: {
+                type: Type.STRING,
+                description: 'UUID of existing memory if action is "update", otherwise empty string',
+              },
+              title: {
+                type: Type.STRING,
+                description: 'Concise 2-5 word title',
+              },
+              memoryType: {
+                type: Type.STRING,
+                description:
+                  'One of: PROFILE, PREFERENCES, GOALS, INTERESTS, PROJECTS, LEARNING_PROGRESS, IMPORTANT_CONTEXT, COMMUNICATION_STYLE',
+              },
+              memoryContent: {
+                type: Type.STRING,
+                description: 'Clear 1-2 sentence factual memory summary',
+              },
+              importance: {
+                type: Type.INTEGER,
+                description: 'Importance from 1 (low) to 5 (high)',
+              },
+            },
+            required: ['action', 'title', 'memoryType', 'memoryContent', 'importance'],
+          },
+        },
+      },
+    });
+
+    const raw = (response.text ?? '[]').trim();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return;
+
+    for (const item of parsed.slice(0, 3)) {
+      if (!item || typeof item !== 'object') continue;
+      const memoryType = VALID_CATEGORIES.has(item.memoryType)
+        ? item.memoryType
+        : 'IMPORTANT_CONTEXT';
+      const title = String(item.title || '').trim().slice(0, 120);
+      const memoryContent = String(item.memoryContent || '').trim().slice(0, 800);
+      const importance = Math.min(5, Math.max(1, Number(item.importance) || 3));
+
+      if (!title || !memoryContent) continue;
+      if (SENSITIVE_PATTERN.test(title) || SENSITIVE_PATTERN.test(memoryContent)) continue;
+
+      if (item.action === 'update' && typeof item.existingId === 'string' && item.existingId.length > 10) {
+        const match = existing.find((e) => e.id === item.existingId);
+        if (match) {
+          await db
+            .update(memories)
+            .set({
+              title,
+              memoryType,
+              memoryContent,
+              importance,
+              updatedAt: new Date(),
+            })
+            .where(eq(memories.id, match.id));
+          continue;
+        }
+      }
+
+      const duplicate = existing.find(
+        (e) =>
+          e.title.toLowerCase() === title.toLowerCase() ||
+          e.memoryContent.toLowerCase() === memoryContent.toLowerCase()
+      );
+      if (duplicate) continue;
+
+      await db.insert(memories).values({
+        userId,
+        title,
+        memoryType,
+        memoryContent,
+        importance,
+        isPinned: importance >= 5,
+      });
+    }
+  } catch (error) {
+    console.error('Background memory extraction error:', error);
+  }
+}
