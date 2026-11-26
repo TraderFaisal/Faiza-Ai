@@ -112,10 +112,151 @@ export type SilenceBehavior = 'Silent' | 'GentlePrompt' | 'Adaptive';
 export type UiDesignId = 'cinematic' | 'minimal' | 'neural' | 'command';
 export type RoutingMode = 'auto' | 'fast' | 'smart' | 'deep';
 export type RoutingTier = 'FAST' | 'SMART' | 'DEEP';
-export type AppPage = 'hud' | 'designlab' | 'tasks' | 'memory' | 'personality' | 'settings' | 'admin';
+export type AppPage = 'hud' | 'designlab' | 'tasks' | 'memory' | 'personality' | 'billing' | 'userpanel' | 'settings' | 'admin';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type AvatarGesture = 'greeting' | 'farewell' | null;
 export type HudToolModal = 'tools' | 'youtube' | 'calculator' | 'reminder' | null;
+
+export type AdminRoleType = 'SUPER_ADMIN' | 'ADMIN' | 'SUPPORT';
+export type AccountStatus = 'ACTIVE' | 'SUSPENDED' | 'BANNED';
+export type RedeemCodeStatus = 'AVAILABLE' | 'REDEEMED' | 'DISABLED' | 'EXPIRED' | 'REVOKED';
+export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
+
+export interface PlanLimits {
+  dailyMessages: number;
+  dailyVoiceMinutes: number;
+  maxMemories: number;
+  allowedModelTier: 'FAST' | 'SMART' | 'DEEP';
+  voiceLiveAccess: boolean;
+  youtubeCommands: boolean;
+  advancedTools: boolean;
+  experimentalFeatures: boolean;
+  priorityProcessing: boolean;
+  customPersonality: boolean;
+}
+
+export interface PlanFeatureItem {
+  id: string;
+  planId: string;
+  featureKey: string;
+  label: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface SubscriptionPlan {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  priceCents: number;
+  currency: string;
+  badge: string;
+  color: string;
+  displayOrder: number;
+  isActive: boolean;
+  isPublic: boolean;
+  lifetimeAvailable: boolean;
+  limits: PlanLimits;
+  features: PlanFeatureItem[];
+}
+
+export interface LicenseRecord {
+  id: string;
+  licenseNumber: string;
+  userId: number;
+  planId: string;
+  planCode?: string;
+  planName?: string;
+  licenseType: 'REDEEM' | 'PAYMENT' | 'ADMIN_GRANT';
+  isLifetime: boolean;
+  status: 'ACTIVE' | 'REVOKED' | 'SUPERSEDED';
+  activationDate: string;
+  redeemCodeId: string | null;
+  paymentId: string | null;
+  boundDeviceId: string | null;
+  deviceName: string | null;
+  devicePlatform: string | null;
+  lastDeviceActivity: string | null;
+  activatedIp: string | null;
+  createdBy: string;
+  revokedDate: string | null;
+  revocationReason: string | null;
+}
+
+export interface RegisteredDeviceRecord {
+  id: string;
+  userId: number;
+  deviceId: string;
+  deviceName: string;
+  devicePlatform: string;
+  status: 'ACTIVE' | 'RESET' | 'BLOCKED';
+  lastActivityAt: string;
+  lastIp: string | null;
+  createdAt: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  userId: number;
+  userEmail?: string;
+  userName?: string | null;
+  planId: string;
+  planCode?: string;
+  planName?: string;
+  amountCents: number;
+  currency: string;
+  paymentMethod: string;
+  paymentProvider: string;
+  paymentStatus: PaymentStatus;
+  paymentReference: string;
+  gatewayTransactionId: string | null;
+  refundStatus: 'NONE' | 'REQUESTED' | 'REFUNDED';
+  paymentDate: string;
+  verifiedAt: string | null;
+}
+
+export interface PaymentMethodInfo {
+  id: string;
+  code: string;
+  label: string;
+  accountValue: string;
+  accountType: string;
+  instructions: string;
+  accentColor: string;
+  isActive: boolean;
+  displayOrder: number;
+  updatedAt?: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: number | null;
+  targetPlanCode: string | null;
+  title: string;
+  message: string;
+  category: 'LICENSE' | 'PLAN' | 'SECURITY' | 'ANNOUNCEMENT' | 'SYSTEM';
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface UserEntitlement {
+  effectivePlanCode: string;
+  effectivePlanName: string;
+  accountPlanCode: string;
+  accountPlanName: string;
+  badge: string;
+  color: string;
+  isLifetime: boolean;
+  limits: PlanLimits;
+  dailyMessagesUsed: number;
+  memoryCount: number;
+  activeLicense: LicenseRecord | null;
+  deviceAuthorized: boolean;
+  deviceMismatchMessage: string | null;
+  currentDeviceId: string | null;
+  registeredDevices: RegisteredDeviceRecord[];
+}
 
 export interface UserProfile {
   id: number;
@@ -123,6 +264,9 @@ export interface UserProfile {
   email: string;
   displayName: string | null;
   isAdmin: boolean;
+  adminRole?: AdminRoleType | null;
+  accountStatus?: AccountStatus;
+  suspensionReason?: string | null;
 }
 
 export interface UserPreferences {
@@ -238,3 +382,91 @@ export interface SystemHealthStatus {
   defaultModel: string;
   timestamp: string;
 }
+
+export type ApiKeyProvider = 'GEMINI' | 'YOUTUBE' | 'CUSTOM';
+
+export interface ManagedApiKeyInfo {
+  id: string;
+  label: string;
+  provider: ApiKeyProvider;
+  keyMasked: string;
+  isActive: boolean;
+  priority: number;
+  modelOverride: string | null;
+  dailyQuotaLimit: number | null;
+  requestsToday: number;
+  quotaDate: string;
+  totalRequests: number;
+  errorCount: number;
+  lastUsedAt: string | null;
+  lastTestStatus: 'UNTESTED' | 'VALID' | 'INVALID' | 'RATE_LIMITED';
+  lastTestedAt: string | null;
+  lastError: string | null;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiKeyControlsSettings {
+  useEnvFallback: boolean;
+  preferManagedKeysFirst: boolean;
+  autoRotateOnQuota: boolean;
+  allowUserBringOwnKey: boolean;
+  maintenanceMode: boolean;
+}
+
+export interface UserApiKeyStatus {
+  allowedByAdmin: boolean;
+  hasKey: boolean;
+  key: {
+    id: string;
+    label: string;
+    provider: string;
+    keyMasked: string;
+    isActive: boolean;
+    lastTestStatus: string;
+    lastTestedAt: string | null;
+    updatedAt: string;
+  } | null;
+}
+
+export interface UserShortcutItem {
+  id: string;
+  title: string;
+  prompt: string;
+  category: string;
+  useVoice: boolean;
+  isPinned: boolean;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserPanelDashboardData {
+  stats: {
+    totalConversations: number;
+    totalMessages: number;
+    userMessagesCount: number;
+    memoriesCount: number;
+    tasksTotal: number;
+    tasksCompleted: number;
+    notesCount: number;
+    remindersCount: number;
+  };
+  weeklyActivity: Array<{
+    date: string;
+    label: string;
+    messages: number;
+  }>;
+  recentActivity: Array<{
+    id: string;
+    action: string;
+    deviceId: string | null;
+    ipAddress: string | null;
+    createdAt: string;
+  }>;
+  shortcuts: UserShortcutItem[];
+  personalKey: UserApiKeyStatus;
+}
+
+

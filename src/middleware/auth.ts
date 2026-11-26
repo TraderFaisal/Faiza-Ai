@@ -2,6 +2,14 @@ import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
+import {
+  ensureUserProfile,
+  extractClientIp,
+  getAdminRoleForUser,
+  touchUserDeviceIp,
+  verifyRequestDevice,
+} from '../services/licensing/licenseEngine.ts';
+import type { AccountStatus, AdminRoleType } from '../types/faiza.ts';
 
 export interface DbUser {
   id: number;
@@ -13,6 +21,35 @@ export interface DbUser {
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
   dbUser?: DbUser;
+  adminRole?: AdminRoleType | null;
+  accountStatus?: AccountStatus;
+  suspensionReason?: string | null;
+  clientIp?: string;
+  verifiedDevice?: {
+    verified: boolean;
+    deviceId: string | null;
+    deviceName: string | null;
+    devicePlatform: string | null;
+  };
+}
+
+function readCookie(req: Request, name: string): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
 }
 
 export const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -33,6 +70,66 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
       typeof decodedToken.name === 'string' ? decodedToken.name : null
     );
     req.dbUser = dbUser;
+
+    const clientIp = extractClientIp(
+      req.headers as Record<string, string | string[] | undefined>,
+      req.socket?.remoteAddress
+    );
+    req.clientIp = clientIp;
+
+    const profile = await ensureUserProfile(dbUser.id);
+    req.accountStatus = (profile?.accountStatus as AccountStatus) || 'ACTIVE';
+    req.suspensionReason = profile?.suspensionReason ?? null;
+
+    if (profile?.forceLogoutAfter && typeof decodedToken.auth_time === 'number') {
+      if (decodedToken.auth_time * 1000 < profile.forceLogoutAfter.getTime()) {
+        return res.status(401).json({
+          error: 'Session terminated by administrator. Please sign in again.',
+          code: 'FORCE_LOGOUT',
+        });
+      }
+    }
+
+    if (req.accountStatus === 'BANNED') {
+      return res.status(403).json({
+        error: `This FAIZA account has been permanently banned.${
+          req.suspensionReason ? ` Reason: ${req.suspensionReason}` : ''
+        }`,
+        code: 'ACCOUNT_BANNED',
+      });
+    }
+
+    if (
+      req.accountStatus === 'SUSPENDED' &&
+      !req.originalUrl.startsWith('/api/me') &&
+      !req.originalUrl.startsWith('/api/notifications') &&
+      !req.originalUrl.startsWith('/api/license/dashboard') &&
+      !req.originalUrl.startsWith('/api/devices/register')
+    ) {
+      return res.status(403).json({
+        error: `This FAIZA account is currently suspended.${
+          req.suspensionReason ? ` Reason: ${req.suspensionReason}` : ''
+        }`,
+        code: 'ACCOUNT_SUSPENDED',
+      });
+    }
+
+    const headerDeviceId =
+      typeof req.headers['x-device-id'] === 'string' ? req.headers['x-device-id'] : null;
+    const headerProof =
+      typeof req.headers['x-device-proof'] === 'string'
+        ? req.headers['x-device-proof']
+        : readCookie(req, 'faiza_dev_proof');
+
+    req.verifiedDevice = await verifyRequestDevice({
+      userId: dbUser.id,
+      deviceId: headerDeviceId,
+      deviceProof: headerProof,
+    });
+
+    req.adminRole = await getAdminRoleForUser(dbUser.id, dbUser.email);
+    void touchUserDeviceIp(dbUser.id, clientIp);
+
     next();
   } catch (error) {
     console.error('Error verifying Firebase ID token:', error);
@@ -44,16 +141,23 @@ const DEFAULT_ADMIN_EMAIL = 'faisal.sokal55@gmail.com';
 
 export function isAdminEmail(email?: string | null): boolean {
   if (!email) return false;
-  const configured = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL)
+  const configured = (process.env.ADMIN_EMAIL || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  return configured.includes(email.toLowerCase());
+  const allAdmins = new Set([DEFAULT_ADMIN_EMAIL, ...configured]);
+  return allAdmins.has(email.toLowerCase());
 }
 
 export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
-  if (!req.user || !isAdminEmail(req.user.email)) {
+  if (!req.dbUser) {
     return res.status(403).json({ error: 'Forbidden: Administrator access required' });
   }
+  const role = req.adminRole ?? (await getAdminRoleForUser(req.dbUser.id, req.dbUser.email));
+  if (!role && !isAdminEmail(req.dbUser.email)) {
+    return res.status(403).json({ error: 'Forbidden: Administrator access required' });
+  }
+  req.adminRole = role || 'ADMIN';
   next();
 };
+

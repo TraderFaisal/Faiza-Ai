@@ -11,9 +11,11 @@ import {
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   Sliders,
   Terminal,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -27,6 +29,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
   const {
+    firebaseUser,
     conversations,
     activeConversationId,
     selectConversation,
@@ -38,7 +41,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
     activePage,
     setActivePage,
     userProfile,
+    entitlement,
   } = useFaiza();
+
+  const isAdminUser = Boolean(
+    userProfile?.isAdmin ||
+      firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -297,6 +306,37 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
 
         <button
           type="button"
+          onClick={() => navigate('billing')}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'billing'
+              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
+              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-[#B78CFF]" />
+            <span>Plans &amp; License</span>
+          </span>
+          {entitlement && (
+            <span className="font-mono text-[10px] text-[#77DDF7]">{entitlement.effectivePlanCode}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('userpanel')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'userpanel'
+              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
+              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <User className="w-4 h-4 text-[#77DDF7]" />
+          <span>User Panel</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => navigate('settings')}
           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
             activePage === 'settings'
@@ -308,7 +348,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           <span>Voice &amp; Settings</span>
         </button>
 
-        {userProfile?.isAdmin && (
+        {isAdminUser && (
           <button
             type="button"
             onClick={() => navigate('admin')}
@@ -319,7 +359,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
             }`}
           >
             <Terminal className="w-4 h-4 text-[#77DDF7]" />
-            <span>Developer Panel</span>
+            <span>Admin Panel</span>
           </button>
         )}
       </div>

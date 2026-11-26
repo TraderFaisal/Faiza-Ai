@@ -3,7 +3,7 @@ import { desc, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { memories } from '../../db/schema.ts';
 import type { MemoryItem } from '../../types/faiza.ts';
-import { getGeminiClient, isGeminiConfigured } from './serverClient.ts';
+import { runWithGeminiFailover } from './serverClient.ts';
 
 const VALID_CATEGORIES = new Set([
   'PROFILE',
@@ -55,7 +55,6 @@ export async function extractAndPersistMemories(params: {
   assistantMessage: string;
 }) {
   const { userId, userMessage, assistantMessage } = params;
-  if (!isGeminiConfigured()) return;
   if (!userMessage || userMessage.trim().length < 10) return;
   if (SENSITIVE_PATTERN.test(userMessage)) return;
 
@@ -71,8 +70,8 @@ export async function extractAndPersistMemories(params: {
       .map((m) => `[${m.id}] (${m.memoryType}) ${m.title}: ${m.memoryContent}`)
       .join('\n');
 
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
+    const response = await runWithGeminiFailover(userId, ({ ai }) =>
+      ai.models.generateContent({
       model: 'gemini-3.1-flash-lite',
       contents: `Analyze this latest conversation turn and decide if there are any STABLE, USEFUL, NON-SENSITIVE facts worth remembering long-term about the user.
 
@@ -126,7 +125,7 @@ FAIZA: ${assistantMessage}`,
           },
         },
       },
-    });
+    }));
 
     const raw = (response.text ?? '[]').trim();
     const parsed = JSON.parse(raw);

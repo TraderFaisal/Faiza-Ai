@@ -13,6 +13,8 @@ import { MemoryCenter } from './pages/Memory/MemoryCenter.tsx';
 import { PersonalityStudio } from './pages/PersonalityStudio/PersonalityStudio.tsx';
 import { SettingsPage } from './pages/Settings/SettingsPage.tsx';
 import { AdminPanel } from './pages/Admin/AdminPanel.tsx';
+import { BillingDashboard } from './pages/Billing/BillingDashboard.tsx';
+import { UserPanelPage } from './pages/UserPanel/UserPanelPage.tsx';
 import { VoiceModeOverlay } from './pages/Voice/VoiceModeOverlay.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 
@@ -29,6 +31,8 @@ const FaizaShell: React.FC = () => {
     setMemoryCategoryFilter,
     userProfile,
     preferences,
+    accountBlocked,
+    logout,
   } = useFaiza();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
@@ -50,6 +54,32 @@ const FaizaShell: React.FC = () => {
   if (!firebaseUser) {
     return <ActivationScreen />;
   }
+
+  if (accountBlocked?.status === 'BANNED') {
+    return (
+      <div className="min-h-screen bg-[#070911] text-[#EAF0FA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-rose-500/40 bg-[#0C1220] p-6 space-y-4">
+          <h1 className="font-display text-xl font-semibold text-rose-300">Account Access Restricted</h1>
+          <p className="text-sm text-[#CBD5EA] leading-relaxed">{accountBlocked.message}</p>
+          <p className="text-xs text-[#8E9BB2]">
+            If you believe this is an error, contact FAIZA support at faisal.sokal55@gmail.com.
+          </p>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="w-full py-2.5 rounded-lg border border-white/15 text-xs font-medium hover:border-[#77DDF7]"
+          >
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const isAdminUser = Boolean(
+    userProfile?.isAdmin ||
+      firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+  );
 
   const isPhotoCinematicHud =
     activePage === 'hud' && (preferences.uiDesign || 'cinematic') === 'cinematic';
@@ -75,8 +105,10 @@ const FaizaShell: React.FC = () => {
           {activePage === 'tasks' && <TaskCenter />}
           {activePage === 'memory' && <MemoryCenter />}
           {activePage === 'personality' && <PersonalityStudio />}
+          {activePage === 'billing' && <BillingDashboard />}
+          {activePage === 'userpanel' && <UserPanelPage />}
           {activePage === 'settings' && <SettingsPage />}
-          {activePage === 'admin' && userProfile?.isAdmin && <AdminPanel />}
+          {activePage === 'admin' && isAdminUser && <AdminPanel />}
         </main>
       </div>
 
@@ -144,6 +176,15 @@ const FaizaShell: React.FC = () => {
         </button>
         <button
           type="button"
+          onClick={() => setActivePage('billing')}
+          className={`px-2 py-1.5 rounded-lg transition-colors ${
+            activePage === 'billing' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
+          }`}
+        >
+          Plans
+        </button>
+        <button
+          type="button"
           onClick={() => setActivePage('settings')}
           className={`px-2 py-1.5 rounded-lg transition-colors ${
             activePage === 'settings' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
@@ -151,6 +192,17 @@ const FaizaShell: React.FC = () => {
         >
           Settings
         </button>
+        {isAdminUser && (
+          <button
+            type="button"
+            onClick={() => setActivePage('admin')}
+            className={`px-2 py-1.5 rounded-lg transition-colors ${
+              activePage === 'admin' ? 'text-[#77DDF7] bg-[#77DDF7]/15 font-semibold' : 'text-[#77DDF7]'
+            }`}
+          >
+            Admin
+          </button>
+        )}
       </nav>
 
       <MediaPlayerDock />

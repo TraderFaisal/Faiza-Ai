@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Download,
+  KeyRound,
   LayoutTemplate,
   LogOut,
   Mic,
+  Shield,
   Trash2,
+  User,
   Volume2,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -49,6 +52,7 @@ const VOICE_OPTIONS = [
 
 export const SettingsPage: React.FC = () => {
   const {
+    firebaseUser,
     preferences,
     updatePreferences,
     userProfile,
@@ -61,6 +65,10 @@ export const SettingsPage: React.FC = () => {
     setActivePage,
     selectConversation,
   } = useFaiza();
+  const isAdminUser = Boolean(
+    userProfile?.isAdmin ||
+      firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+  );
 
   const [tab, setTab] = useState<SettingsTab>('GENERAL');
   const [micPermission, setMicPermission] = useState<string>('Checking...');
@@ -184,6 +192,7 @@ export const SettingsPage: React.FC = () => {
                     className="w-full px-3 py-2.5 rounded-lg text-sm bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
                   >
                     <option value="hud">Assistant HUD</option>
+                    <option value="userpanel">User Panel</option>
                     <option value="designlab">UI Design Lab</option>
                     <option value="tasks">Task Center</option>
                     <option value="memory">Memory Center</option>
@@ -263,8 +272,11 @@ export const SettingsPage: React.FC = () => {
                   onChange={(e) => void updatePreferences({ model: e.target.value })}
                   className="w-full px-3 py-2.5 rounded-lg text-sm bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
                 >
+                  <option value="gemini-3.5-flash">
+                    gemini-3.5-flash (Instant JARVIS Text &amp; Voice)
+                  </option>
                   <option value="gemini-4-hydrogen">
-                    gemini-4-hydrogen (Balanced Intelligence & Speed)
+                    gemini-4-hydrogen (Balanced Intelligence &amp; Speed)
                   </option>
                   <option value="gemini-3.1-flash-lite">
                     gemini-3.1-flash-lite (Ultra-Fast Low Latency)
@@ -315,6 +327,25 @@ export const SettingsPage: React.FC = () => {
                   }`}
                 >
                   {preferences.memoryEnabled ? 'Enabled' : 'Disabled'}
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-white/10">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                    Personal Gemini API Key (BYOK)
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                    Manage an optional personal Gemini key and prompt shortcuts in your User Panel.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('userpanel')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#17112A] text-[#77DDF7] border border-[#77DDF7]/40 hover:border-[#77DDF7] shrink-0"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Manage in User Panel</span>
                 </button>
               </div>
             </div>
@@ -729,10 +760,55 @@ export const SettingsPage: React.FC = () => {
               <div className="space-y-1">
                 <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">Signed in as</p>
                 <p className="text-base font-medium text-slate-900 dark:text-[#EAF0FA]">
-                  {userProfile?.displayName || 'User'}
+                  {userProfile?.displayName || firebaseUser?.displayName || 'User'}
                 </p>
-                <p className="text-xs font-mono text-[#77DDF7]">{userProfile?.email}</p>
+                <p className="text-xs font-mono text-[#77DDF7]">
+                  {userProfile?.email || firebaseUser?.email}
+                </p>
               </div>
+
+              <div className="p-4 rounded-xl border border-[#B78CFF]/35 bg-white dark:bg-[#070911] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                    Personal User Panel &amp; Productivity Hub
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                    Edit display name, view 7-day analytics, run saved routines, use the focus timer, and manage your personal API key.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('userpanel')}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-[#17112A] border border-[#B78CFF]/45 text-[#EAF0FA] hover:border-[#77DDF7] shrink-0"
+                >
+                  <User className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <span>Open User Panel</span>
+                </button>
+              </div>
+
+              {isAdminUser && (
+                <div className="p-4 rounded-xl border border-[#77DDF7]/35 bg-[#070911] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-mono text-[#B78CFF]">
+                      ROLE: {userProfile?.adminRole || 'SUPER_ADMIN'}
+                    </p>
+                    <p className="text-sm font-medium text-[#EAF0FA] mt-0.5">
+                      FAIZA Admin Control Panel
+                    </p>
+                    <p className="text-xs text-[#8E9BB2]">
+                      Manage users, lifetime plans, redeem codes, licenses, payments, and device bindings.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('admin')}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] shrink-0"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Open Admin Panel</span>
+                  </button>
+                </div>
+              )}
 
               <div className="pt-4 border-t border-slate-200 dark:border-white/10">
                 <button

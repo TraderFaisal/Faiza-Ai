@@ -1,0 +1,1103 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  Bell,
+  Check,
+  CheckCircle2,
+  Clock,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Laptop,
+  Moon,
+  Pause,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Trash2,
+  User,
+  Volume2,
+  Zap,
+} from 'lucide-react';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { apiClient } from '../../services/apiClient.ts';
+import type {
+  LanguagePreference,
+  RoutingMode,
+  UserPanelDashboardData,
+  UserShortcutItem,
+} from '../../types/faiza.ts';
+
+const PRESET_FOCUS_MINUTES = [25, 15, 5];
+
+export const UserPanelPage: React.FC = () => {
+  const {
+    firebaseUser,
+    userProfile,
+    entitlement,
+    preferences,
+    updatePreferences,
+    notifications,
+    unreadNotificationsCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+    assistantItems,
+    refreshEntitlement,
+    setActivePage,
+    setHudChatOpen,
+    sendMessage,
+    speakText,
+  } = useFaiza();
+
+  const [panelData, setPanelData] = useState<UserPanelDashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Editable Profile Name
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState('');
+  const [savingName, setSavingName] = useState(false);
+
+  // Shortcut Creator
+  const [showShortcutForm, setShowShortcutForm] = useState(false);
+  const [shortcutTitle, setShortcutTitle] = useState('');
+  const [shortcutPrompt, setShortcutPrompt] = useState('');
+  const [shortcutCategory, setShortcutCategory] = useState('Productivity');
+  const [shortcutVoice, setShortcutVoice] = useState(true);
+  const [shortcutPinned, setShortcutPinned] = useState(false);
+  const [savingShortcut, setSavingShortcut] = useState(false);
+
+  // Personal BYOK Gemini Key
+  const [byokLabel, setByokLabel] = useState('Personal Gemini Key');
+  const [byokInput, setByokInput] = useState('');
+  const [showByokInput, setShowByokInput] = useState(false);
+  const [savingByok, setSavingByok] = useState(false);
+
+  // Focus / Pomodoro Timer
+  const [focusMinutes, setFocusMinutes] = useState(25);
+  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState('');
+  const [announceFocusDone, setAnnounceFocusDone] = useState(true);
+
+  const loadPanel = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await apiClient.getUserPanelDashboard();
+      setPanelData(data);
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to load User Panel.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPanel();
+  }, [loadPanel]);
+
+  useEffect(() => {
+    setNameInput(userProfile?.displayName || firebaseUser?.displayName || '');
+  }, [userProfile?.displayName, firebaseUser?.displayName]);
+
+  // Countdown tick for Focus Timer
+  useEffect(() => {
+    if (!timerRunning) return;
+    const interval = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          const linkedTask = assistantItems.find((t) => t.id === selectedTaskId);
+          setNotice({
+            ok: true,
+            text: linkedTask
+              ? `Focus session completed for "${linkedTask.title}".`
+              : 'Focus session completed. Great work!',
+          });
+          if (announceFocusDone && !preferences.quietMode) {
+            void speakText(
+              linkedTask
+                ? `Your focus session for ${linkedTask.title} is complete. Take a short breather when ready.`
+                : 'Your focus session is complete. Great job staying on track.'
+            );
+          }
+          return focusMinutes * 60;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [
+    timerRunning,
+    focusMinutes,
+    selectedTaskId,
+    assistantItems,
+    announceFocusDone,
+    preferences.quietMode,
+    speakText,
+  ]);
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = nameInput.trim();
+    if (!trimmed) return;
+    setSavingName(true);
+    setNotice(null);
+    try {
+      await apiClient.updateUserProfile(trimmed);
+      await refreshEntitlement();
+      setEditingName(false);
+      setNotice({ ok: true, text: 'Display name updated.' });
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to update profile name.',
+      });
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handleExportArchive = async () => {
+    try {
+      const data = await apiClient.exportAllData();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `faiza-user-archive-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice({ ok: true, text: 'Personal data archive downloaded as JSON.' });
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Export failed.',
+      });
+    }
+  };
+
+  const handleCreateShortcut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shortcutTitle.trim() || !shortcutPrompt.trim()) return;
+    setSavingShortcut(true);
+    setNotice(null);
+    try {
+      await apiClient.createUserShortcut({
+        title: shortcutTitle.trim(),
+        prompt: shortcutPrompt.trim(),
+        category: shortcutCategory,
+        useVoice: shortcutVoice,
+        isPinned: shortcutPinned,
+      });
+      setShortcutTitle('');
+      setShortcutPrompt('');
+      setShortcutPinned(false);
+      setShowShortcutForm(false);
+      setNotice({ ok: true, text: 'Routine shortcut saved.' });
+      await loadPanel();
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to save shortcut.',
+      });
+    } finally {
+      setSavingShortcut(false);
+    }
+  };
+
+  const handleRunShortcut = async (shortcut: UserShortcutItem) => {
+    try {
+      await apiClient.updateUserShortcut(shortcut.id, { incrementUsage: true });
+    } catch {
+      // non-fatal
+    }
+    setActivePage('hud');
+    setHudChatOpen(true);
+    void sendMessage({
+      text: shortcut.prompt,
+      speakResponse: shortcut.useVoice && !preferences.quietMode,
+    });
+  };
+
+  const handleToggleShortcutPin = async (shortcut: UserShortcutItem) => {
+    try {
+      await apiClient.updateUserShortcut(shortcut.id, { isPinned: !shortcut.isPinned });
+      await loadPanel();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteShortcut = async (id: string) => {
+    try {
+      await apiClient.deleteUserShortcut(id);
+      await loadPanel();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveByok = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!byokInput.trim()) return;
+    setSavingByok(true);
+    setNotice(null);
+    try {
+      const updated = await apiClient.saveUserApiKey(
+        byokLabel.trim() || 'Personal Gemini Key',
+        byokInput.trim()
+      );
+      setByokInput('');
+      setShowByokInput(false);
+      setPanelData((prev) => (prev ? { ...prev, personalKey: updated } : prev));
+      setNotice({
+        ok: updated.key?.lastTestStatus === 'VALID',
+        text:
+          updated.key?.lastTestStatus === 'VALID'
+            ? 'Your personal Gemini API key is verified, encrypted, and active.'
+            : `Saved encrypted key (status: ${updated.key?.lastTestStatus || 'UNTESTED'}).`,
+      });
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to save personal API key.',
+      });
+    } finally {
+      setSavingByok(false);
+    }
+  };
+
+  const handleToggleByok = async () => {
+    if (!panelData?.personalKey.key) return;
+    setSavingByok(true);
+    try {
+      const updated = await apiClient.toggleUserApiKey(!panelData.personalKey.key.isActive);
+      setPanelData((prev) => (prev ? { ...prev, personalKey: updated } : prev));
+      setNotice({
+        ok: true,
+        text: updated.key?.isActive
+          ? 'Personal Gemini key enabled for your requests.'
+          : 'Personal Gemini key paused; using platform keys.',
+      });
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to toggle personal key.',
+      });
+    } finally {
+      setSavingByok(false);
+    }
+  };
+
+  const handleDeleteByok = async () => {
+    setSavingByok(true);
+    try {
+      const updated = await apiClient.deleteUserApiKey();
+      setPanelData((prev) => (prev ? { ...prev, personalKey: updated } : prev));
+      setNotice({ ok: true, text: 'Personal Gemini key removed.' });
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to remove personal key.',
+      });
+    } finally {
+      setSavingByok(false);
+    }
+  };
+
+  const openTasks = useMemo(
+    () => assistantItems.filter((i) => i.itemType === 'task' && !i.completed),
+    [assistantItems]
+  );
+
+  const maxWeeklyMessages = useMemo(() => {
+    if (!panelData?.weeklyActivity.length) return 1;
+    return Math.max(1, ...panelData.weeklyActivity.map((d) => d.messages));
+  }, [panelData?.weeklyActivity]);
+
+  const displayName = userProfile?.displayName || firebaseUser?.displayName || 'FAIZA User';
+  const initials = displayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
+  const dailyUsed = entitlement?.dailyMessagesUsed ?? 0;
+  const dailyLimit = entitlement?.limits.dailyMessages ?? 40;
+  const dailyPct = Math.min(100, Math.round((dailyUsed / Math.max(1, dailyLimit)) * 100));
+
+  const memUsed = entitlement?.memoryCount ?? panelData?.stats.memoriesCount ?? 0;
+  const memLimit = entitlement?.limits.maxMemories ?? 35;
+  const memPct = Math.min(100, Math.round((memUsed / Math.max(1, memLimit)) * 100));
+
+  const timerMM = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const timerSS = String(secondsLeft % 60).padStart(2, '0');
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] p-4 sm:p-8">
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* Profile Header */}
+        <section className="p-5 sm:p-6 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-4 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#77DDF7]/25 to-[#B78CFF]/30 border border-[#77DDF7]/45 flex items-center justify-center font-display text-base font-bold text-[#77DDF7] shrink-0">
+              {initials || <User className="w-5 h-5" />}
+            </div>
+
+            <div className="min-w-0 space-y-1">
+              {editingName ? (
+                <form onSubmit={handleSaveName} className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#070911] border border-[#77DDF7]/50 text-sm font-medium focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingName}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#77DDF7] text-[#070911]"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{savingName ? 'Saving...' : 'Save'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(false)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="font-display text-xl sm:text-2xl font-semibold truncate">
+                    {displayName}
+                  </h1>
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(true)}
+                    title="Edit display name"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-[#77DDF7] hover:bg-white/5"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-[#17112A] border border-[#B78CFF]/40 text-[#77DDF7]">
+                    {entitlement?.effectivePlanName || 'FREE'}{' '}
+                    {entitlement?.isLifetime ? '· LIFETIME' : ''}
+                  </span>
+                </div>
+              )}
+
+              <p className="font-mono text-xs text-slate-500 dark:text-[#8E9BB2] truncate">
+                {userProfile?.email || firebaseUser?.email}
+                {entitlement?.activeLicense
+                  ? ` · License ${entitlement.activeLicense.licenseNumber}`
+                  : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActivePage('billing')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#17112A] border border-[#B78CFF]/45 text-[#EAF0FA] hover:border-[#77DDF7] whitespace-nowrap"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#B78CFF]" />
+              <span>Plans &amp; License</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportArchive()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#77DDF7]" />
+              <span>Export Archive</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void Promise.all([loadPanel(), refreshEntitlement()])}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </section>
+
+        {notice && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+              notice.ok
+                ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button type="button" onClick={() => setNotice(null)} className="underline shrink-0">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Usage & Productivity KPI Strip */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-[#8E9BB2]">
+              <span>Daily Messages</span>
+              <span className="font-mono tabular-nums text-[#77DDF7]">
+                {dailyUsed} / {dailyLimit}
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-semibold tabular-nums">{dailyPct}%</p>
+            <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#77DDF7] to-[#B78CFF]"
+                style={{ width: `${dailyPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-[#8E9BB2]">
+              <span>Memory Slots</span>
+              <span className="font-mono tabular-nums text-[#B78CFF]">
+                {memUsed} / {memLimit}
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-semibold tabular-nums">{memPct}%</p>
+            <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#B78CFF]"
+                style={{ width: `${memPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-1.5">
+            <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">Tasks &amp; Notes</p>
+            <p className="font-mono text-2xl font-semibold tabular-nums">
+              {panelData?.stats.tasksCompleted ?? 0} / {panelData?.stats.tasksTotal ?? 0}
+            </p>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2] tabular-nums">
+              {panelData?.stats.notesCount ?? 0} notes · {panelData?.stats.remindersCount ?? 0} reminders
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-1.5">
+            <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">Conversation Archive</p>
+            <p className="font-mono text-2xl font-semibold tabular-nums">
+              {panelData?.stats.totalConversations ?? 0}
+            </p>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2] tabular-nums">
+              {panelData?.stats.totalMessages ?? 0} total messages
+            </p>
+          </div>
+        </section>
+
+        {/* Main 2-Column Workspace: Routines + Focus + BYOK | Activity Chart + Preferences + Logs */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left 7 Cols */}
+          <div className="lg:col-span-7 space-y-6">
+            {/* Saved Prompt Shortcuts & Daily Routines */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-[#77DDF7]" />
+                  <div>
+                    <h2 className="text-sm font-semibold">Saved Shortcuts &amp; Daily Routines</h2>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      Launch multi-step assistant prompts in one click or voice cue.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowShortcutForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#17112A] border border-[#77DDF7]/45 text-[#77DDF7] whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{showShortcutForm ? 'Close' : 'New Shortcut'}</span>
+                </button>
+              </div>
+
+              {showShortcutForm && (
+                <form
+                  onSubmit={handleCreateShortcut}
+                  className="p-4 rounded-xl bg-white dark:bg-[#070911] border border-[#77DDF7]/35 space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                        Title
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={shortcutTitle}
+                        onChange={(e) => setShortcutTitle(e.target.value)}
+                        placeholder="Evening Wrap-Up"
+                        className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                        Category
+                      </label>
+                      <select
+                        value={shortcutCategory}
+                        onChange={(e) => setShortcutCategory(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15"
+                      >
+                        <option value="Productivity">Productivity</option>
+                        <option value="Planning">Planning</option>
+                        <option value="Conversation">Conversation</option>
+                        <option value="Study">Study</option>
+                        <option value="Wellness">Wellness</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                      Prompt Instruction
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={shortcutPrompt}
+                      onChange={(e) => setShortcutPrompt(e.target.value)}
+                      placeholder="Summarize what I got done today and suggest 3 priorities for tomorrow..."
+                      className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-4">
+                      <label className="inline-flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={shortcutVoice}
+                          onChange={(e) => setShortcutVoice(e.target.checked)}
+                        />
+                        <span>Speak response</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={shortcutPinned}
+                          onChange={(e) => setShortcutPinned(e.target.checked)}
+                        />
+                        <span>Pin to top</span>
+                      </label>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingShortcut}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911]"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingShortcut ? 'Saving...' : 'Save Routine'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-2.5">
+                {loading && !panelData ? (
+                  <p className="text-xs font-mono text-[#8E9BB2] py-4 text-center">
+                    Loading your shortcuts...
+                  </p>
+                ) : !panelData || panelData.shortcuts.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2] py-4 text-center">
+                    No routines yet. Create a shortcut to trigger any workflow instantly.
+                  </p>
+                ) : (
+                  panelData.shortcuts.map((s) => (
+                    <div
+                      key={s.id}
+                      className="p-3.5 rounded-xl bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold truncate">{s.title}</span>
+                          <span className="font-mono text-[10px] text-[#B78CFF]">{s.category}</span>
+                          {s.useVoice && (
+                            <Volume2 className="w-3 h-3 text-[#77DDF7]" aria-label="Voice enabled" />
+                          )}
+                          <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                            · {s.usageCount} runs
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-[#8E9BB2] line-clamp-2">
+                          {s.prompt}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleShortcutPin(s)}
+                          title={s.isPinned ? 'Unpin' : 'Pin'}
+                          className={`p-1.5 rounded-lg border border-slate-200 dark:border-white/10 ${
+                            s.isPinned ? 'text-[#B78CFF] border-[#B78CFF]/40' : 'text-slate-400'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteShortcut(s.id)}
+                          title="Delete shortcut"
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-rose-400 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunShortcut(s)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Run with FAIZA</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+
+            {/* Focus & Pomodoro Timer */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#B78CFF]" />
+                  <div>
+                    <h2 className="text-sm font-semibold">Deep-Work Focus Timer</h2>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      Pair timed work sprints with your open tasks and voice finish cues.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {PRESET_FOCUS_MINUTES.map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => {
+                        setTimerRunning(false);
+                        setFocusMinutes(mins);
+                        setSecondsLeft(mins * 60);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-mono text-xs border ${
+                        focusMinutes === mins
+                          ? 'bg-[#17112A] border-[#77DDF7] text-[#77DDF7]'
+                          : 'border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <p className="font-mono text-4xl font-bold tracking-tight tabular-nums text-[#77DDF7]">
+                    {timerMM}:{timerSS}
+                  </p>
+                  <label className="mt-2 inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#8E9BB2]">
+                    <input
+                      type="checkbox"
+                      checked={announceFocusDone}
+                      onChange={(e) => setAnnounceFocusDone(e.target.checked)}
+                    />
+                    <span>FAIZA speaks gently when timer completes</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-col gap-2 min-w-[210px]">
+                  <select
+                    value={selectedTaskId}
+                    onChange={(e) => setSelectedTaskId(e.target.value)}
+                    className="px-3 py-2 rounded-lg text-xs bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15"
+                  >
+                    <option value="">No linked task (General focus)</option>
+                    {openTasks.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTimerRunning((r) => !r)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911]"
+                    >
+                      {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      <span>{timerRunning ? 'Pause' : 'Start Focus'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTimerRunning(false);
+                        setSecondsLeft(focusMinutes * 60);
+                      }}
+                      title="Reset timer"
+                      className="p-2 rounded-lg border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Personal Gemini API Key (BYOK) */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#77DDF7]" />
+                  <div>
+                    <h2 className="text-sm font-semibold">Personal Gemini API Key (BYOK)</h2>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      Optional encrypted key scoped exclusively to your own requests.
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`font-mono text-[11px] px-2.5 py-1 rounded-md border ${
+                    panelData?.personalKey.allowedByAdmin
+                      ? 'border-emerald-400/35 text-emerald-300 bg-emerald-500/10'
+                      : 'border-white/10 text-[#8E9BB2]'
+                  }`}
+                >
+                  {panelData?.personalKey.allowedByAdmin ? 'ALLOWED BY ADMIN' : 'MANAGED BY PLATFORM'}
+                </span>
+              </div>
+
+              {!panelData?.personalKey.allowedByAdmin ? (
+                <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                  Your administrator currently manages all AI API keys centrally. No personal API key is needed.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {panelData.personalKey.hasKey && panelData.personalKey.key && (
+                    <div className="p-3.5 rounded-xl bg-white dark:bg-[#070911] border border-[#77DDF7]/35 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-semibold">{panelData.personalKey.key.label}</p>
+                        <p className="font-mono text-[11px] text-[#77DDF7]">
+                          {panelData.personalKey.key.keyMasked} ·{' '}
+                          <span
+                            className={
+                              panelData.personalKey.key.lastTestStatus === 'VALID'
+                                ? 'text-emerald-400'
+                                : 'text-amber-300'
+                            }
+                          >
+                            {panelData.personalKey.key.lastTestStatus}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={savingByok}
+                          onClick={() => void handleToggleByok()}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 font-mono text-[11px]"
+                        >
+                          {panelData.personalKey.key.isActive ? 'Pause Key' : 'Enable Key'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingByok}
+                          onClick={() => void handleDeleteByok()}
+                          className="p-1.5 rounded-lg border border-rose-500/35 text-rose-400 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSaveByok} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+                    <input
+                      type="text"
+                      value={byokLabel}
+                      onChange={(e) => setByokLabel(e.target.value)}
+                      placeholder="Key label"
+                      className="sm:col-span-4 px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15"
+                    />
+                    <div className="sm:col-span-5 relative">
+                      <input
+                        type={showByokInput ? 'text' : 'password'}
+                        required
+                        value={byokInput}
+                        onChange={(e) => setByokInput(e.target.value)}
+                        placeholder={
+                          panelData.personalKey.hasKey
+                            ? 'Paste new Gemini key to replace...'
+                            : 'Paste your AIza... Gemini key'
+                        }
+                        autoComplete="off"
+                        className="w-full pl-3 pr-9 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowByokInput((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                      >
+                        {showByokInput ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingByok}
+                      className="sm:col-span-3 px-3 py-2 rounded-lg font-semibold bg-[#17112A] border border-[#77DDF7]/45 text-[#77DDF7] hover:border-[#77DDF7] whitespace-nowrap"
+                    >
+                      {savingByok ? 'Saving...' : 'Save & Test Key'}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right 5 Cols */}
+          <div className="lg:col-span-5 space-y-6">
+            {/* 7-Day Activity Histogram */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-[#77DDF7]" />
+                  <h2 className="text-sm font-semibold">7-Day Conversation Activity</h2>
+                </div>
+                <span className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                  Messages / day
+                </span>
+              </div>
+
+              <div className="h-36 flex items-end justify-between gap-2 pt-4">
+                {(panelData?.weeklyActivity || []).map((day) => {
+                  const pct = Math.max(8, Math.round((day.messages / maxWeeklyMessages) * 100));
+                  return (
+                    <div key={day.date} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+                      <span className="font-mono text-[10px] text-[#77DDF7] tabular-nums">
+                        {day.messages}
+                      </span>
+                      <div className="w-full max-w-[34px] flex-1 flex items-end bg-slate-200/70 dark:bg-white/5 rounded-t-md overflow-hidden">
+                        <div
+                          className="w-full rounded-t-md bg-gradient-to-t from-[#B78CFF] to-[#77DDF7] transition-all duration-300"
+                          style={{ height: `${day.messages === 0 ? 4 : pct}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-500 dark:text-[#8E9BB2]">
+                        {day.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Quick Assistant Controls */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-4 text-xs">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Quick Assistant Controls</h2>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('settings')}
+                  className="text-xs text-[#77DDF7] hover:underline"
+                >
+                  All Settings
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                    Language
+                  </label>
+                  <select
+                    value={preferences.language}
+                    onChange={(e) =>
+                      void updatePreferences({ language: e.target.value as LanguagePreference })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15"
+                  >
+                    <option value="Auto">Auto</option>
+                    <option value="English">English</option>
+                    <option value="Bangla">Bangla</option>
+                    <option value="Banglish">Banglish</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                    AI Routing
+                  </label>
+                  <select
+                    value={preferences.routingMode || 'auto'}
+                    onChange={(e) =>
+                      void updatePreferences({ routingMode: e.target.value as RoutingMode })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15"
+                  >
+                    <option value="auto">Auto Router</option>
+                    <option value="fast">Fast Mode</option>
+                    <option value="smart">Smart Mode</option>
+                    <option value="deep">Deep Think</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void updatePreferences({ autoSpeak: !preferences.autoSpeak })}
+                  className={`flex items-center justify-between px-3 py-2 rounded-lg border ${
+                    preferences.autoSpeak
+                      ? 'bg-[#77DDF7]/15 border-[#77DDF7]/45 text-[#77DDF7]'
+                      : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-500'
+                  }`}
+                >
+                  <span>Auto-Speak</span>
+                  <span className="font-mono font-semibold">{preferences.autoSpeak ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updatePreferences({ theme: preferences.theme === 'dark' ? 'light' : 'dark' })
+                  }
+                  className="flex items-center justify-between px-3 py-2 rounded-lg border bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    {preferences.theme === 'dark' ? (
+                      <Moon className="w-3.5 h-3.5 text-[#B78CFF]" />
+                    ) : (
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    <span>Theme</span>
+                  </span>
+                  <span className="font-mono capitalize">{preferences.theme}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Notifications & Bound Device Security */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-4 text-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#B78CFF]" />
+                  <h2 className="text-sm font-semibold">
+                    Notifications ({unreadNotificationsCount} unread)
+                  </h2>
+                </div>
+                {unreadNotificationsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void markAllNotificationsRead()}
+                    className="text-[11px] text-[#77DDF7] hover:underline"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              {notifications.length === 0 ? (
+                <p className="text-slate-500 dark:text-[#8E9BB2]">No notifications right now.</p>
+              ) : (
+                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  {notifications.slice(0, 5).map((n) => (
+                    <div
+                      key={n.id}
+                      className={`p-3 rounded-xl border ${
+                        n.isRead
+                          ? 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 opacity-75'
+                          : 'bg-[#17112A]/60 border-[#B78CFF]/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">{n.title}</span>
+                        {!n.isRead && (
+                          <button
+                            type="button"
+                            onClick={() => void markNotificationRead(n.id)}
+                            className="text-[10px] text-[#77DDF7] hover:underline"
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                        {n.message}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Laptop className="w-4 h-4 text-[#77DDF7]" />
+                  <div>
+                    <p className="font-medium">Bound Device Security</p>
+                    <p className="font-mono text-[10px] text-slate-500 dark:text-[#8E9BB2]">
+                      {entitlement?.registeredDevices.length || 0} registered · Current:{' '}
+                      {entitlement?.currentDeviceId?.slice(0, 12) || 'browser'}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 font-mono text-[11px] ${
+                    entitlement?.deviceAuthorized !== false ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {entitlement?.deviceAuthorized !== false ? 'AUTHORIZED' : 'MISMATCH'}
+                </span>
+              </div>
+            </section>
+
+            {/* Recent Account Activity */}
+            <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3 text-xs">
+              <h2 className="text-sm font-semibold">Recent Account Activity</h2>
+              {!panelData || panelData.recentActivity.length === 0 ? (
+                <p className="text-slate-500 dark:text-[#8E9BB2]">No recent security events logged.</p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-white/10 font-mono text-[11px]">
+                  {panelData.recentActivity.slice(0, 6).map((ev) => (
+                    <div key={ev.id} className="py-2 flex items-center justify-between gap-2">
+                      <span className="text-[#77DDF7] truncate">{ev.action}</span>
+                      <span className="text-slate-500 dark:text-[#8E9BB2] shrink-0">
+                        {new Date(ev.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

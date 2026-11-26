@@ -20,9 +20,11 @@ import {
   Play,
   Send,
   Settings,
+  ShieldCheck,
   Sparkles,
   Square,
   Terminal,
+  User,
   Wrench,
   X,
   Brain,
@@ -107,6 +109,7 @@ function getMoodMeta(emotion?: string | null): {
 
 export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = false }) => {
   const {
+    firebaseUser,
     userProfile,
     jarvisState,
     setJarvisState,
@@ -138,7 +141,14 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     setHudToolModal,
     setSessionDrawerOpen,
     setMemoryCategoryFilter,
+    entitlement,
+    unreadNotificationsCount,
   } = useFaiza();
+
+  const isAdminUser = Boolean(
+    userProfile?.isAdmin ||
+      firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+  );
 
   const [now, setNow] = useState(() => new Date());
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
@@ -318,12 +328,37 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
       },
     },
     {
+      id: 'plans',
+      label: 'Plan',
+      icon: ShieldCheck,
+      active: false,
+      onClick: () => setActivePage('billing'),
+    },
+    {
+      id: 'userpanel',
+      label: 'My Hub',
+      icon: User,
+      active: false,
+      onClick: () => setActivePage('userpanel'),
+    },
+    {
       id: 'settings',
       label: 'Settings',
       icon: Settings,
       active: false,
       onClick: () => setActivePage('settings'),
     },
+    ...(isAdminUser
+      ? [
+          {
+            id: 'admin',
+            label: 'Admin',
+            icon: Terminal,
+            active: false,
+            onClick: () => setActivePage('admin'),
+          },
+        ]
+      : []),
   ];
 
   const dateString = now.toLocaleDateString([], {
@@ -489,6 +524,18 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               </button>
               <button
                 type="button"
+                onClick={() => setActivePage('billing')}
+                title="Plan, License & Notifications"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60 transition-colors whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <span>{entitlement?.effectivePlanCode || 'FREE'}</span>
+                {unreadNotificationsCount > 0 && (
+                  <span className="font-mono text-[10px] text-[#B78CFF]">({unreadNotificationsCount})</span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => void updatePreferences({ quietMode: !preferences.quietMode })}
                 aria-label={preferences.quietMode ? 'Disable Quiet Mode' : 'Enable Quiet Mode'}
                 title={preferences.quietMode ? 'Quiet Mode On' : 'Quiet Mode Off'}
@@ -500,14 +547,15 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               >
                 <BellOff className="w-3.5 h-3.5" />
               </button>
-              {userProfile?.isAdmin && (
+              {isAdminUser && (
                 <button
                   type="button"
                   onClick={() => setActivePage('admin')}
-                  title="Developer Panel"
-                  className="p-1.5 rounded-lg bg-[#0C1225]/80 border border-white/15 text-[#9AA8C7] hover:text-[#77DDF7]"
+                  title="Admin Panel"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#17112A]/90 border border-[#77DDF7]/45 text-xs font-medium text-[#77DDF7] hover:border-[#77DDF7] hover:text-white transition-colors whitespace-nowrap"
                 >
                   <Terminal className="w-3.5 h-3.5" />
+                  <span>Admin</span>
                 </button>
               )}
             </div>
@@ -631,6 +679,27 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
             {/* Mobile Quick-Access Top Right Pill (when right column is hidden on small screens) */}
             {!compactPreview && (
               <div className="lg:hidden absolute top-1 right-1 z-20 flex items-center gap-1.5">
+                {isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('admin')}
+                    aria-label="Open Admin Panel"
+                    title="Admin Panel"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[#17112A]/90 border border-[#77DDF7]/50 text-[11px] font-medium text-[#77DDF7]"
+                  >
+                    <Terminal className="w-3.5 h-3.5" />
+                    <span>Admin</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActivePage('userpanel')}
+                  aria-label="Open User Panel"
+                  title="User Panel"
+                  className="p-2 rounded-xl bg-[#0B1226]/85 border border-[#B78CFF]/45 text-[#B78CFF]"
+                >
+                  <User className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setHudToolModal('tools')}

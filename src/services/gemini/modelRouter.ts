@@ -57,10 +57,12 @@ export function selectModelRoute(params: {
   const mode = (params.userRoutingMode || 'auto').toLowerCase() as RoutingMode;
   const isActionIntent = ACTION_INTENT_REGEX.test(prompt);
 
-  if (mode === 'fast' && !isActionIntent) {
+  const fastModel = 'gemini-3.5-flash';
+
+  if (mode === 'fast') {
     return {
       tier: 'FAST',
-      model: 'gemini-3.1-flash-lite',
+      model: fastModel,
       thinkingLevel: 'MINIMAL',
       autoSearch,
     };
@@ -76,39 +78,24 @@ export function selectModelRoute(params: {
   }
 
   if (mode === 'smart') {
-    const level =
-      params.userThinkingLevel === 'HIGH'
-        ? 'MEDIUM'
-        : params.userThinkingLevel === 'MEDIUM'
-          ? 'MEDIUM'
-          : 'LOW';
     return {
       tier: 'SMART',
-      model: 'gemini-4-hydrogen',
-      thinkingLevel: level,
+      model: fastModel,
+      thinkingLevel: params.userThinkingLevel === 'HIGH' ? 'LOW' : 'MINIMAL',
       autoSearch,
     };
   }
 
-  // AUTO INTELLIGENT ROUTER
-  if (!params.hasAttachments && !autoSearch && !isActionIntent && SHORT_CASUAL_REGEX.test(prompt)) {
-    return {
-      tier: 'FAST',
-      model: 'gemini-3.1-flash-lite',
-      thinkingLevel: 'MINIMAL',
-      autoSearch: false,
-    };
-  }
-
+  // AUTO INTELLIGENT JARVIS ROUTER: instant zero-thinking response for voice & casual/action turns
   if (
     DEEP_REASONING_REGEX.test(prompt) ||
-    (params.hasAttachments && prompt.length > 180) ||
-    prompt.length > 520
+    (params.hasAttachments && prompt.length > 260) ||
+    prompt.length > 650
   ) {
     return {
       tier: 'DEEP',
       model: 'gemini-4-hydrogen',
-      thinkingLevel: 'HIGH',
+      thinkingLevel: 'LOW',
       autoSearch,
     };
   }
@@ -118,20 +105,19 @@ export function selectModelRoute(params: {
     autoSearch ||
     isActionIntent ||
     SMART_TASK_REGEX.test(prompt) ||
-    prompt.length > 120
+    prompt.length > 140
   ) {
     return {
       tier: 'SMART',
-      model: 'gemini-4-hydrogen',
-      thinkingLevel: 'LOW',
+      model: fastModel,
+      thinkingLevel: 'MINIMAL',
       autoSearch,
     };
   }
 
-  // Quick conversational queries & voice back-and-forth default to ultra-low latency FAST route
   return {
     tier: 'FAST',
-    model: 'gemini-3.1-flash-lite',
+    model: fastModel,
     thinkingLevel: 'MINIMAL',
     autoSearch: false,
   };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BellOff, Menu, PanelRight, PhoneCall } from 'lucide-react';
+import { Bell, BellOff, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { AppPage } from '../../types/faiza.ts';
 
@@ -15,14 +15,22 @@ export const Header: React.FC<HeaderProps> = ({
   showInsightToggle = false,
 }) => {
   const {
+    firebaseUser,
     activePage,
     setActivePage,
     setCallModeOpen,
     userProfile,
+    entitlement,
+    unreadNotificationsCount,
     preferences,
     updatePreferences,
   } = useFaiza();
   const [now, setNow] = useState(() => new Date());
+
+  const isAdminUser = Boolean(
+    userProfile?.isAdmin ||
+      firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+  );
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -35,11 +43,13 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'tasks', label: 'Tasks' },
     { id: 'memory', label: 'Memory' },
     { id: 'personality', label: 'Personality' },
+    { id: 'billing', label: 'Plans' },
+    { id: 'userpanel', label: 'My Panel' },
     { id: 'settings', label: 'Settings' },
   ];
 
-  if (userProfile?.isAdmin) {
-    navItems.push({ id: 'admin', label: 'Developer' });
+  if (isAdminUser) {
+    navItems.push({ id: 'admin', label: 'Admin' });
   }
 
   return (
@@ -94,6 +104,65 @@ export const Header: React.FC<HeaderProps> = ({
         <span className="hidden xl:inline font-mono text-xs text-slate-500 dark:text-[#8E9BB2] whitespace-nowrap">
           {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
         </span>
+
+        {entitlement && (
+          <button
+            type="button"
+            onClick={() => setActivePage('billing')}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 text-[11px] font-mono text-[#77DDF7] hover:border-[#77DDF7]/50"
+          >
+            <span>{entitlement.effectivePlanCode}</span>
+            {unreadNotificationsCount > 0 && (
+              <span className="text-[#B78CFF]">({unreadNotificationsCount})</span>
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setActivePage('userpanel')}
+          aria-label="Open User Panel"
+          title="My User Panel"
+          className={`md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
+            activePage === 'userpanel'
+              ? 'border-[#B78CFF] bg-[#17112A] text-[#EAF0FA]'
+              : 'border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
+          }`}
+        >
+          <User className="w-4 h-4" />
+        </button>
+
+        {isAdminUser && (
+          <button
+            type="button"
+            onClick={() => setActivePage('admin')}
+            aria-label="Open Admin Panel"
+            title="Admin Panel"
+            className={`md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+              activePage === 'admin'
+                ? 'border-[#B78CFF] bg-[#17112A] text-[#EAF0FA]'
+                : 'border-[#77DDF7]/35 bg-[#0C1220] text-[#77DDF7]'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>Admin</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setActivePage('billing')}
+          aria-label="License notifications"
+          title="Notifications & License"
+          className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]"
+        >
+          <Bell className="w-4 h-4" />
+          {unreadNotificationsCount > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#B78CFF] text-[#070911] font-mono text-[10px] font-bold flex items-center justify-center">
+              {unreadNotificationsCount}
+            </span>
+          )}
+        </button>
 
         <button
           type="button"

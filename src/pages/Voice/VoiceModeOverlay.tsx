@@ -22,6 +22,10 @@ import {
   startContinuousVadCall,
   type ContinuousCallController,
 } from '../../services/voice/speechRecognition.ts';
+import {
+  connectLiveVoiceSession,
+  type LiveVoiceController,
+} from '../../services/voice/liveVoiceSession.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import type { JarvisState } from '../../types/faiza.ts';
 
@@ -88,6 +92,10 @@ export const VoiceModeOverlay: React.FC = () => {
     stopGeneration,
     isSpeaking,
     isStreaming,
+    executeClientAction,
+    applyLiveConversation,
+    applyLiveVoiceTurn,
+    refreshAssistantItems,
   } = useFaiza();
 
   const [muted, setMuted] = useState(false);
@@ -98,8 +106,10 @@ export const VoiceModeOverlay: React.FC = () => {
   const [userTranscript, setUserTranscript] = useState('');
   const [faizaCaption, setFaizaCaption] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [liveSpeaking, setLiveSpeaking] = useState(false);
 
   const controllerRef = useRef<ContinuousCallController | null>(null);
+  const liveCtrlRef = useRef<LiveVoiceController | null>(null);
   const callOpenRef = useRef(callModeOpen);
   const prefsRef = useRef(preferences);
   const activeConvRef = useRef(activeConversationId);
@@ -111,11 +121,13 @@ export const VoiceModeOverlay: React.FC = () => {
   const stopSpeakingRef = useRef(stopSpeaking);
   const stopGenerationRef = useRef(stopGeneration);
   const isStreamingRef = useRef(isStreaming);
+  const liveSpeakingRef = useRef(liveSpeaking);
 
   callOpenRef.current = callModeOpen;
   prefsRef.current = preferences;
   activeConvRef.current = activeConversationId;
   speakingRef.current = isSpeaking;
+  liveSpeakingRef.current = liveSpeaking;
   sendMessageRef.current = sendMessage;
   speakTextRef.current = speakText;
   stopSpeakingRef.current = stopSpeaking;
@@ -123,10 +135,13 @@ export const VoiceModeOverlay: React.FC = () => {
   isStreamingRef.current = isStreaming;
 
   const cleanupCall = useCallback(() => {
+    liveCtrlRef.current?.destroy();
+    liveCtrlRef.current = null;
     controllerRef.current?.destroy();
     controllerRef.current = null;
     busyRef.current = false;
     proactiveSentForPauseRef.current = false;
+    setLiveSpeaking(false);
     stopSpeaking();
     stopGeneration();
     setAudioLevel(0);
@@ -134,18 +149,23 @@ export const VoiceModeOverlay: React.FC = () => {
     setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'READY');
   }, [setAudioLevel, setJarvisState, stopGeneration, stopSpeaking]);
 
-  // Keep VAD controller synchronized with assistant busy / speaking state
+  // Keep VAD / Live controllers synchronized with assistant busy / speaking / mute state
   useEffect(() => {
     controllerRef.current?.setAssistantBusy(isStreaming || busyRef.current);
   }, [isStreaming]);
 
   useEffect(() => {
-    controllerRef.current?.setAssistantSpeaking(isSpeaking);
-  }, [isSpeaking]);
+    controllerRef.current?.setAssistantSpeaking(isSpeaking || liveSpeaking);
+  }, [isSpeaking, liveSpeaking]);
 
   useEffect(() => {
     controllerRef.current?.setMuted(muted);
+    liveCtrlRef.current?.setMuted(muted);
   }, [muted]);
+
+  useEffect(() => {
+    liveCtrlRef.current?.setOutputMuted(preferences.quietMode);
+  }, [preferences.quietMode]);
 
   // Live Call Timer
   useEffect(() => {
@@ -241,61 +261,145 @@ export const VoiceModeOverlay: React.FC = () => {
       }
     };
 
-    void startContinuousVadCall({
+    const startVadFallback = () => {
+      if (cancelled || !callOpenRef.current) return;
+      void startContinuousVadCall({
+        onLevel: setAudioLevel,
+        onVoiceActivityStart: () => {
+          proactiveSentForPauseRef.current = false;
+          setVoiceError(null);
+          setJarvisState('USER_SPEAKING');
+        },
+        onBargeIn: () => {
+          stopSpeakingRef.current();
+          if (isStreamingRef.current) stopGenerationRef.current();
+          busyRef.current = false;
+          proactiveSentForPauseRef.current = false;
+          setPaused(false);
+          setJarvisState('INTERRUPTED');
+          setTimeout(() => {
+            if (callOpenRef.current) setJarvisState('USER_SPEAKING');
+          }, 180);
+        },
+        onTranscribingStart: () => {
+          setJarvisState('TRANSCRIBING');
+        },
+        onTranscribingEnd: (didCapture) => {
+          if (!didCapture && callOpenRef.current && !busyRef.current) {
+            setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER');
+          }
+        },
+        onUtteranceCaptured: (transcript) => {
+          void handleUtterance(transcript);
+        },
+        onSilenceTick: (silentSec) => {
+          void handleSilence(silentSec);
+        },
+        onError: (errMsg) => {
+          setVoiceError(errMsg);
+          if (/permission|unable to access microphone/i.test(errMsg)) {
+            setJarvisState('ERROR');
+          } else if (callOpenRef.current && !busyRef.current) {
+            setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER');
+          }
+        },
+      }).then((ctrl) => {
+        if (cancelled) {
+          ctrl.destroy();
+        } else {
+          controllerRef.current = ctrl;
+          ctrl.setMuted(muted);
+        }
+      });
+    };
+
+    void connectLiveVoiceSession({
+      conversationId: activeConvRef.current,
+      quietMode: prefsRef.current.quietMode,
       onLevel: setAudioLevel,
-      onVoiceActivityStart: () => {
-        proactiveSentForPauseRef.current = false;
+      onInputTranscript: (text) => {
         setVoiceError(null);
+        setUserTranscript(text);
         setJarvisState('USER_SPEAKING');
       },
-      onBargeIn: () => {
-        stopSpeakingRef.current();
-        if (isStreamingRef.current) stopGenerationRef.current();
-        busyRef.current = false;
-        proactiveSentForPauseRef.current = false;
+      onOutputTranscript: (text) => {
+        setFaizaCaption(text);
+      },
+      onSpeakingChange: (speaking) => {
+        liveSpeakingRef.current = speaking;
+        setLiveSpeaking(speaking);
+        if (callOpenRef.current) {
+          setJarvisState(
+            speaking ? 'SPEAKING' : prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER'
+          );
+        }
+      },
+      onInterrupted: () => {
+        liveSpeakingRef.current = false;
+        setLiveSpeaking(false);
         setPaused(false);
         setJarvisState('INTERRUPTED');
         setTimeout(() => {
-          if (callOpenRef.current) setJarvisState('USER_SPEAKING');
-        }, 180);
+          if (callOpenRef.current) {
+            setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER');
+          }
+        }, 160);
       },
-      onTranscribingStart: () => {
-        setJarvisState('TRANSCRIBING');
-      },
-      onTranscribingEnd: (didCapture) => {
-        if (!didCapture && callOpenRef.current && !busyRef.current) {
+      onTurnComplete: () => {
+        if (callOpenRef.current && !liveSpeakingRef.current) {
           setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER');
         }
       },
-      onUtteranceCaptured: (transcript) => {
-        void handleUtterance(transcript);
+      onConversation: applyLiveConversation,
+      onSavedTurn: (payload) => {
+        applyLiveVoiceTurn(payload.conversationId, payload.userMessage, payload.assistantMessage);
       },
-      onSilenceTick: (silentSec) => {
-        void handleSilence(silentSec);
+      onTool: () => {
+        void refreshAssistantItems();
+      },
+      onAction: executeClientAction,
+      onStatus: (state) => {
+        if (state === 'TOOL_EXECUTING') setJarvisState('TOOL_EXECUTING');
+      },
+      onDisconnected: () => {
+        liveCtrlRef.current = null;
+        setLiveSpeaking(false);
+        if (!cancelled && callOpenRef.current) {
+          startVadFallback();
+        }
       },
       onError: (errMsg) => {
         setVoiceError(errMsg);
         if (/permission|unable to access microphone/i.test(errMsg)) {
           setJarvisState('ERROR');
-        } else if (callOpenRef.current && !busyRef.current) {
-          setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER');
         }
       },
-    }).then((ctrl) => {
+    }).then((res) => {
       if (cancelled) {
-        ctrl.destroy();
-      } else {
-        controllerRef.current = ctrl;
-        ctrl.setMuted(muted);
+        if (res.mode === 'live') res.controller.destroy();
+        return;
       }
+      if (res.mode === 'live') {
+        liveCtrlRef.current = res.controller;
+        res.controller.setMuted(muted);
+        return;
+      }
+      if (/permission|unable to access microphone/i.test(res.reason)) {
+        setVoiceError(res.reason);
+        setJarvisState('ERROR');
+        return;
+      }
+      startVadFallback();
     });
 
     return () => {
       cancelled = true;
+      liveCtrlRef.current?.destroy();
+      liveCtrlRef.current = null;
       controllerRef.current?.destroy();
       controllerRef.current = null;
     };
-    // Intentionally initialize VAD stream only when Call Mode opens/reconnects
+    // Intentionally initialize voice call stream only when Call Mode opens/reconnects
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callModeOpen, isDisconnected]);
 
@@ -565,7 +669,7 @@ export const VoiceModeOverlay: React.FC = () => {
           {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
         </button>
 
-        {(jarvisState === 'LISTENING' || jarvisState === 'USER_SPEAKING') && (
+        {(jarvisState === 'LISTENING' || jarvisState === 'USER_SPEAKING') && controllerRef.current && (
           <button
             type="button"
             onClick={() => {
@@ -585,7 +689,11 @@ export const VoiceModeOverlay: React.FC = () => {
               type="button"
               onClick={() => {
                 faizaVoicePlayer.unlockAudio();
-                void speakText("I'm here and listening. How can I help you?");
+                if (liveCtrlRef.current) {
+                  liveCtrlRef.current.sendText('Say a brief friendly hello to confirm our live voice connection is crystal clear.');
+                } else {
+                  void speakText("I'm here and listening. How can I help you?");
+                }
               }}
               className="px-4 h-12 rounded-full font-medium text-xs bg-[#111827] border border-white/15 text-[#EAF0FA] hover:border-[#B78CFF]/60 flex items-center gap-2 transition-colors"
             >
@@ -596,18 +704,22 @@ export const VoiceModeOverlay: React.FC = () => {
 
         {jarvisState === 'SPEAKING' && (
           <>
-            <button
-              type="button"
-              onClick={togglePauseSpeech}
-              aria-label={paused ? 'Resume FAIZA speech' : 'Pause FAIZA speech'}
-              className="w-12 h-12 rounded-full flex items-center justify-center bg-[#111827] border border-white/15 text-[#EAF0FA] hover:border-[#B78CFF]/60"
-            >
-              {paused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
-            </button>
+            {!liveSpeaking && (
+              <button
+                type="button"
+                onClick={togglePauseSpeech}
+                aria-label={paused ? 'Resume FAIZA speech' : 'Pause FAIZA speech'}
+                className="w-12 h-12 rounded-full flex items-center justify-center bg-[#111827] border border-white/15 text-[#EAF0FA] hover:border-[#B78CFF]/60"
+              >
+                {paused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => {
+                liveCtrlRef.current?.interruptOutput();
+                setLiveSpeaking(false);
                 stopSpeaking();
                 setPaused(false);
                 setJarvisState('WAITING_FOR_USER');

@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import http from 'node:http';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { and, desc, eq, ilike, lt, or, sql } from 'drizzle-orm';
-import type { Content, Part } from '@google/genai';
+import { Modality, type Content, type LiveServerMessage, type Part } from '@google/genai';
 import { db, pool } from './src/db/index.ts';
 import {
   assistantItems,
@@ -12,20 +14,41 @@ import {
   usageLogs,
   userPreferences,
 } from './src/db/schema.ts';
-import { getUserPreferencesByUserId } from './src/db/users.ts';
+import { adminAuth } from './src/lib/firebase-admin.ts';
+import { getOrCreateUser, getUserPreferencesByUserId } from './src/db/users.ts';
 import { isAdminEmail, requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { createLicensingRouter } from './src/routes/licensingRoutes.ts';
+import { createAdminApiKeyAndUserRouter } from './src/routes/adminApiKeyAndUserRoutes.ts';
+import {
+  DEVICE_LOCKED_MESSAGE,
+  ensurePlansAndAdminSeeded,
+  ensureUserProfile,
+  getUserNotifications,
+  resolveUserEntitlement,
+  verifyRequestDevice,
+} from './src/services/licensing/licenseEngine.ts';
 import {
   DEFAULT_CHAT_MODEL,
+  createGeminiBetaClientForKey,
+  createGeminiClientForKey,
   getGeminiBetaClient,
-  getGeminiClient,
+  getLiveVoiceFallbackChain,
+  getTextFallbackChain,
   isGeminiConfigured,
+  markModelUnsupported,
   resolveChatModel,
   resolveThinkingConfig,
+  runWithGeminiFailover,
   sanitizeGeminiError,
   TRANSCRIBE_MODEL,
   TTS_MODEL,
   withRetryAndTimeout,
 } from './src/services/gemini/serverClient.ts';
+import {
+  recordManagedKeyUsage,
+  refreshApiKeyCache,
+  resolveGeminiKeyCandidates,
+} from './src/services/gemini/apiKeyManager.ts';
 import { buildFaizaSystemPrompt } from './src/services/gemini/promptBuilder.ts';
 import { executeFaizaTool, faizaFunctionDeclarations } from './src/services/gemini/tools.ts';
 import { extractAndPersistMemories, selectRelevantMemories } from './src/services/gemini/memoryExtractor.ts';
@@ -59,7 +82,8 @@ function checkRateLimit(key: string, maxRequests = 40, windowMs = 60_000): boole
 
 async function maybeRefreshConversationSummary(conversationId: string, userId: number) {
   try {
-    if (!isGeminiConfigured()) return;
+    const { candidates } = await resolveGeminiKeyCandidates(userId);
+    if (candidates.length === 0) return;
     const allMsgs = await db
       .select({ role: messages.role, content: messages.content })
       .from(messages)
@@ -74,12 +98,13 @@ async function maybeRefreshConversationSummary(conversationId: string, userId: n
       .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content.slice(0, 350)}`)
       .join('\n');
 
-    const ai = getGeminiClient();
-    const resp = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents: `Summarize the key topics, decisions, user preferences, and unresolved context from these earlier messages in 3-5 concise bullet points so FAIZA keeps full continuity:\n\n${transcript}`,
-      config: { thinkingConfig: resolveThinkingConfig('gemini-3.1-flash-lite', 'MINIMAL') },
-    });
+    const resp = await runWithGeminiFailover(userId, ({ ai }) =>
+      ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: `Summarize the key topics, decisions, user preferences, and unresolved context from these earlier messages in 3-5 concise bullet points so FAIZA keeps full continuity:\n\n${transcript}`,
+        config: { thinkingConfig: resolveThinkingConfig('gemini-3.1-flash-lite', 'MINIMAL') },
+      })
+    );
     const summaryText = (resp.text || '').trim().slice(0, 1800);
     if (summaryText) {
       await db
@@ -117,6 +142,8 @@ async function logUsage(params: {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+  void ensurePlansAndAdminSeeded();
+  void refreshApiKeyCache();
 
   app.get('/api/health', async (_req: Request, res: Response) => {
     let dbConnected = false;
@@ -127,6 +154,7 @@ async function startServer() {
       dbConnected = false;
     }
 
+    await refreshApiKeyCache().catch(() => undefined);
     const geminiOk = isGeminiConfigured();
 
     res.json({
@@ -139,16 +167,34 @@ async function startServer() {
     });
   });
 
+  app.use('/api', createLicensingRouter(checkRateLimit));
+  app.use('/api', createAdminApiKeyAndUserRouter());
+
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const dbUser = req.dbUser!;
-      const prefs = await getUserPreferencesByUserId(dbUser.id);
+      const [prefs, entitlement] = await Promise.all([
+        getUserPreferencesByUserId(dbUser.id),
+        resolveUserEntitlement({
+          userId: dbUser.id,
+          verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+          ipAddress: req.clientIp,
+        }),
+      ]);
+      const notifs = await getUserNotifications(dbUser.id, entitlement.accountPlanCode);
+      const unreadNotificationsCount = notifs.filter((n) => !n.isRead).length;
+
       res.json({
         user: {
           ...dbUser,
-          isAdmin: isAdminEmail(dbUser.email),
+          isAdmin: Boolean(req.adminRole) || isAdminEmail(dbUser.email),
+          adminRole: req.adminRole ?? null,
+          accountStatus: req.accountStatus ?? 'ACTIVE',
+          suspensionReason: req.suspensionReason ?? null,
         },
         preferences: prefs,
+        entitlement,
+        unreadNotificationsCount,
       });
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load profile' });
@@ -266,6 +312,7 @@ async function startServer() {
         'tasks',
         'memory',
         'personality',
+        'billing',
         'settings',
       ]);
       if (defaultPage) updateValues.defaultPage = defaultPage;
@@ -475,6 +522,26 @@ async function startServer() {
       return res.status(400).json({ error: 'Message content or attachment is required.' });
     }
 
+    const entitlement = await resolveUserEntitlement({
+      userId,
+      verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+      ipAddress: req.clientIp,
+    });
+
+    if (!entitlement.deviceAuthorized) {
+      return res.status(403).json({
+        error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE,
+        code: 'DEVICE_LOCKED',
+      });
+    }
+
+    if (entitlement.dailyMessagesUsed >= entitlement.limits.dailyMessages) {
+      return res.status(429).json({
+        error: `Daily message limit (${entitlement.limits.dailyMessages}) reached for ${entitlement.effectivePlanName}. Upgrade or redeem a Lifetime License for higher limits.`,
+        code: 'PLAN_LIMIT_REACHED',
+      });
+    }
+
     const prefs = await getUserPreferencesByUserId(userId);
     let activeModel = resolveChatModel(prefs.model);
 
@@ -493,8 +560,15 @@ async function startServer() {
     req.on('close', () => abortController.abort());
 
     try {
-      if (!isGeminiConfigured()) {
-        sendEvent('error', { error: 'GEMINI_API_KEY is not configured in Settings > Secrets.' });
+      const keyResolution = await resolveGeminiKeyCandidates(userId);
+      if (keyResolution.maintenanceMode) {
+        sendEvent('error', { error: 'FAIZA AI engine is temporarily paused by the administrator.' });
+        return res.end();
+      }
+      if (keyResolution.candidates.length === 0) {
+        sendEvent('error', {
+          error: 'No active Gemini API key is configured. Add one in Admin Panel > API Keys or Settings > Secrets.',
+        });
         return res.end();
       }
 
@@ -644,6 +718,18 @@ async function startServer() {
         useWebSearch: Boolean(useWebSearch),
         isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
       });
+
+      // Enforce plan-allowed model tier on the backend
+      const allowedTier = entitlement.limits.allowedModelTier;
+      if (allowedTier === 'FAST' && route.tier !== 'FAST') {
+        route.tier = 'FAST';
+        route.model = 'gemini-3.5-flash';
+        route.thinkingLevel = 'MINIMAL';
+      } else if (allowedTier === 'SMART' && route.tier === 'DEEP') {
+        route.tier = 'SMART';
+        route.model = 'gemini-3.5-flash';
+        route.thinkingLevel = 'LOW';
+      }
       activeModel = route.model;
 
       sendEvent('emotion', emotionSignal);
@@ -700,18 +786,29 @@ async function startServer() {
         sendEvent('status', { state: 'THINKING' });
       }
 
-      const ai = getGeminiClient();
+      const keyCandidates = keyResolution.autoRotateOnQuota
+        ? keyResolution.candidates
+        : keyResolution.candidates.slice(0, 1);
+
+      const youtubeToolsSet = new Set(['open_youtube', 'search_youtube', 'play_youtube_music', 'control_media']);
+      const advancedToolsSet = new Set(['fetch_and_analyze_webpage', 'open_url', 'search_conversation_history', 'get_calendar_agenda']);
+      const permittedDeclarations = faizaFunctionDeclarations.filter((decl) => {
+        if (!decl.name) return true;
+        if (!entitlement.limits.youtubeCommands && youtubeToolsSet.has(decl.name)) return false;
+        if (!entitlement.limits.advancedTools && advancedToolsSet.has(decl.name)) return false;
+        return true;
+      });
       const tools: Array<Record<string, unknown>> = [
-        { functionDeclarations: faizaFunctionDeclarations },
+        { functionDeclarations: permittedDeclarations },
       ];
       if (enableSearch) tools.unshift({ googleSearch: {} });
-      if (hasUrlsInPrompt) tools.push({ urlContext: {} });
+      if (hasUrlsInPrompt && entitlement.limits.advancedTools) tools.push({ urlContext: {} });
 
       const config: Record<string, unknown> = {
         systemInstruction,
         thinkingConfig: resolveThinkingConfig(activeModel, route.thinkingLevel),
         tools,
-        ...(enableSearch || hasUrlsInPrompt
+        ...(enableSearch || (hasUrlsInPrompt && entitlement.limits.advancedTools)
           ? { toolConfig: { includeServerSideToolInvocations: true } }
           : {}),
       };
@@ -721,96 +818,135 @@ async function startServer() {
       const groundingMap = new Map<string, GroundingSource>();
 
       const runTurnStream = async (turnContents: Content[]) => {
-        let modelToUse = activeModel;
-        let stream: AsyncIterable<Awaited<ReturnType<typeof ai.models.generateContentStream>> extends AsyncIterable<infer T> ? T : never>;
-        try {
-          stream = await withRetryAndTimeout(
-            () =>
-              ai.models.generateContentStream({
-                model: modelToUse,
-                contents: turnContents,
-                config: config as never,
-              }),
-            { timeoutMs: 28000, maxRetries: 0 }
-          );
-        } catch (primaryErr) {
-          const fallbackModel =
-            modelToUse === 'gemini-3.1-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite';
-          const status = (primaryErr as { status?: number })?.status;
-          const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-          if (
-            status === 503 ||
-            status === 500 ||
-            status === 429 ||
-            msg.includes('timed out') ||
-            msg.includes('UNAVAILABLE')
-          ) {
-            modelToUse = fallbackModel;
-            activeModel = fallbackModel;
-            stream = await withRetryAndTimeout(
-              () =>
-                ai.models.generateContentStream({
-                  model: fallbackModel,
-                  contents: turnContents,
-                  config: {
-                    ...config,
-                    thinkingConfig: resolveThinkingConfig(
-                      fallbackModel,
-                      fallbackModel === 'gemini-3.1-flash-lite' ? 'MINIMAL' : 'LOW'
-                    ),
-                  } as never,
-                }),
-              { timeoutMs: 32000, maxRetries: 1 }
-            );
-          } else {
-            throw primaryErr;
+        const candidateModels = getTextFallbackChain(activeModel);
+        let lastErr: unknown = null;
+
+        for (const keyCandidate of keyCandidates) {
+          const ai = createGeminiClientForKey(keyCandidate.apiKey);
+          for (const modelToUse of candidateModels) {
+            let emittedAnyOutput = false;
+            const modelParts: Part[] = [];
+            const pendingFunctionCalls: Array<{
+              id?: string;
+              name: string;
+              args: Record<string, unknown>;
+            }> = [];
+
+            const attemptConfig: Record<string, unknown> = {
+              ...config,
+              thinkingConfig: resolveThinkingConfig(
+                modelToUse,
+                modelToUse === 'gemini-3.5-flash' || modelToUse === 'gemini-3.1-flash-lite'
+                  ? 'MINIMAL'
+                  : route.thinkingLevel
+              ),
+            };
+
+            const runWithClient = async (useConfig: Record<string, unknown>) => {
+              const stream = await withRetryAndTimeout(
+                () =>
+                  ai.models.generateContentStream({
+                    model: modelToUse,
+                    contents: turnContents,
+                    config: useConfig as never,
+                  }),
+                { timeoutMs: 22000, maxRetries: 0 }
+              );
+
+              for await (const chunk of stream) {
+                if (abortController.signal.aborted) break;
+
+                const gChunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
+                if (Array.isArray(gChunks) && gChunks.length > 0) {
+                  sendEvent('status', { state: 'ANALYZING' });
+                  for (const gc of gChunks) {
+                    if (gc?.web?.uri) {
+                      groundingMap.set(gc.web.uri, {
+                        uri: gc.web.uri,
+                        title: gc.web.title || gc.web.uri,
+                      });
+                    }
+                  }
+                }
+
+                const textChunk = chunk.text;
+                if (textChunk) {
+                  emittedAnyOutput = true;
+                  assistantText += textChunk;
+                  sendEvent('chunk', { text: textChunk });
+                }
+
+                const candParts = chunk.candidates?.[0]?.content?.parts;
+                if (candParts && candParts.length > 0) {
+                  modelParts.push(...candParts);
+                }
+
+                if (chunk.functionCalls && chunk.functionCalls.length > 0) {
+                  emittedAnyOutput = true;
+                  for (const fc of chunk.functionCalls) {
+                    if (fc.name) {
+                      pendingFunctionCalls.push({
+                        id: fc.id,
+                        name: fc.name,
+                        args: (fc.args || {}) as Record<string, unknown>,
+                      });
+                    }
+                  }
+                }
+              }
+            };
+
+            try {
+              activeModel = modelToUse;
+              await runWithClient(attemptConfig);
+              void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true);
+              return { modelParts, pendingFunctionCalls };
+            } catch (err) {
+              lastErr = err;
+              const status = (err as { status?: number })?.status;
+              const msg = err instanceof Error ? err.message : String(err);
+              void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, false, msg);
+
+              if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+                markModelUnsupported(modelToUse);
+                continue;
+              }
+              if (status === 400 && msg.toLowerCase().includes('thinking')) {
+                const withoutThinking = { ...attemptConfig };
+                delete withoutThinking.thinkingConfig;
+                try {
+                  await runWithClient(withoutThinking);
+                  void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true);
+                  return { modelParts, pendingFunctionCalls };
+                } catch (retryErr) {
+                  lastErr = retryErr;
+                  continue;
+                }
+              }
+              if (
+                !emittedAnyOutput &&
+                (status === 503 ||
+                  status === 500 ||
+                  status === 429 ||
+                  status === 403 ||
+                  status === 401 ||
+                  msg.includes('timed out') ||
+                  msg.includes('RESOURCE_EXHAUSTED') ||
+                  msg.includes('API_KEY_INVALID') ||
+                  msg.includes('UNAVAILABLE'))
+              ) {
+                if (status === 429 || status === 403 || status === 401 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('API_KEY_INVALID')) {
+                  // Try next API key candidate immediately
+                  break;
+                }
+                continue;
+              }
+              throw err;
+            }
           }
         }
 
-        let modelParts: Part[] = [];
-        const pendingFunctionCalls: Array<{ id?: string; name: string; args: Record<string, unknown> }> = [];
-
-        for await (const chunk of stream) {
-          if (abortController.signal.aborted) break;
-
-          const gChunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
-          if (Array.isArray(gChunks) && gChunks.length > 0) {
-            sendEvent('status', { state: 'ANALYZING' });
-            for (const gc of gChunks) {
-              if (gc?.web?.uri) {
-                groundingMap.set(gc.web.uri, {
-                  uri: gc.web.uri,
-                  title: gc.web.title || gc.web.uri,
-                });
-              }
-            }
-          }
-
-          const textChunk = chunk.text;
-          if (textChunk) {
-            assistantText += textChunk;
-            sendEvent('chunk', { text: textChunk });
-          }
-
-          const candParts = chunk.candidates?.[0]?.content?.parts;
-          if (candParts && candParts.length > 0) {
-            modelParts = modelParts.concat(candParts);
-          }
-
-          if (chunk.functionCalls && chunk.functionCalls.length > 0) {
-            for (const fc of chunk.functionCalls) {
-              if (fc.name) {
-                pendingFunctionCalls.push({
-                  id: fc.id,
-                  name: fc.name,
-                  args: (fc.args || {}) as Record<string, unknown>,
-                });
-              }
-            }
-          }
-        }
-
-        return { modelParts, pendingFunctionCalls };
+        throw lastErr || new Error('FAIZA AI models are temporarily busy. Please try again.');
       };
 
       let turnContents = [...contents];
@@ -924,6 +1060,19 @@ async function startServer() {
 
   app.get('/api/youtube/search', requireAuth, async (req: AuthRequest, res: Response) => {
     const userId = req.dbUser!.id;
+    const entitlement = await resolveUserEntitlement({
+      userId,
+      verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+      ipAddress: req.clientIp,
+    });
+    if (!entitlement.deviceAuthorized) {
+      return res.status(403).json({ error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+    }
+    if (!entitlement.limits.youtubeCommands) {
+      return res.status(403).json({
+        error: 'YouTube playback and search commands require FAIZA Plus or Pro Lifetime License.',
+      });
+    }
     if (!checkRateLimit(`yt:${userId}`, 30, 60_000)) {
       return res.status(429).json({ error: 'Too many YouTube search requests. Please wait briefly.' });
     }
@@ -945,7 +1094,8 @@ async function startServer() {
       if (prefs.quietMode || prefs.proactiveConversation === false || prefs.silenceBehavior === 'Silent') {
         return res.json({ shouldSpeak: false, text: '' });
       }
-      if (!isGeminiConfigured()) {
+      const keyCheck = await resolveGeminiKeyCandidates(userId);
+      if (keyCheck.maintenanceMode || keyCheck.candidates.length === 0) {
         return res.json({ shouldSpeak: false, text: '' });
       }
 
@@ -971,18 +1121,19 @@ async function startServer() {
         .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content}`)
         .join('\n');
 
-      const ai = getGeminiClient();
-      const response = await withRetryAndTimeout(() =>
-        ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite',
-          contents: `The user has been silent for ${prefs.silenceTimeoutSec} seconds on an active voice call with FAIZA.
+      const response = await runWithGeminiFailover(userId, ({ ai }) =>
+        withRetryAndTimeout(() =>
+          ai.models.generateContent({
+            model: 'gemini-3.1-flash-lite',
+            contents: `The user has been silent for ${prefs.silenceTimeoutSec} seconds on an active voice call with FAIZA.
 Decide if a short, gentle, natural check-in fits the context, OR if staying quiet is better.
 If the user was wrapping up or already answered completely and no prompt is needed, return exactly: SILENCE
 Otherwise return ONE warm, brief sentence (max 14 words) in the user's language (${prefs.language}) to gently check in or offer a helpful next thought.
 
 Recent conversation:
 ${transcriptSnippet || '(Call just started)'}`,
-        })
+          })
+        )
       );
 
       const text = (response.text || '').trim();
@@ -1005,26 +1156,22 @@ ${transcriptSnippet || '(Call just started)'}`,
     const previewPrefs = req.body?.preferences || {};
 
     try {
-      if (!isGeminiConfigured()) {
-        return res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
-        });
-      }
-      const ai = getGeminiClient();
       const systemInstruction = buildFaizaSystemPrompt({
         preferences: previewPrefs,
         userName: req.dbUser?.displayName,
       });
 
-      const response = await withRetryAndTimeout(() =>
-        ai.models.generateContent({
-          model: DEFAULT_CHAT_MODEL,
-          contents: samplePrompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: resolveThinkingConfig(DEFAULT_CHAT_MODEL, 'LOW'),
-          },
-        })
+      const response = await runWithGeminiFailover(userId, ({ ai }) =>
+        withRetryAndTimeout(() =>
+          ai.models.generateContent({
+            model: DEFAULT_CHAT_MODEL,
+            contents: samplePrompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: resolveThinkingConfig(DEFAULT_CHAT_MODEL, 'LOW'),
+            },
+          })
+        )
       );
 
       await logUsage({
@@ -1054,6 +1201,15 @@ ${transcriptSnippet || '(Call just started)'}`,
     const startTime = Date.now();
     const userId = req.dbUser!.id;
 
+    const entitlement = await resolveUserEntitlement({
+      userId,
+      verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+      ipAddress: req.clientIp,
+    });
+    if (!entitlement.deviceAuthorized) {
+      return res.status(403).json({ error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+    }
+
     if (!checkRateLimit(`tts:${userId}`, 35, 60_000)) {
       return res.status(429).json({ error: 'Voice rate limit reached. Please wait a moment.' });
     }
@@ -1075,10 +1231,6 @@ ${transcriptSnippet || '(Call just started)'}`,
       .slice(0, 1600);
 
     try {
-      if (!isGeminiConfigured()) {
-        return res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
-      }
-
       const prefs = await getUserPreferencesByUserId(userId);
       const voiceName =
         typeof req.body?.voiceId === 'string' &&
@@ -1086,10 +1238,7 @@ ${transcriptSnippet || '(Call just started)'}`,
           ? req.body.voiceId
           : prefs.voiceId || 'Kore';
 
-      const betaAi = getGeminiBetaClient();
-      const defaultAi = getGeminiClient();
-
-      const extractAudioPart = (resp: Awaited<ReturnType<typeof betaAi.models.generateContent>>) => {
+      const extractAudioPart = (resp: Awaited<ReturnType<ReturnType<typeof createGeminiBetaClientForKey>['models']['generateContent']>>) => {
         const parts = resp.candidates?.[0]?.content?.parts || [];
         return parts.find((p) => p.inlineData?.data)?.inlineData || null;
       };
@@ -1122,80 +1271,86 @@ ${transcriptSnippet || '(Call just started)'}`,
         return Buffer.concat([header, buf]).toString('base64');
       };
 
-      let inlineAudio: { data?: string; mimeType?: string } | null = null;
-      let lastTtsErr: unknown = null;
+      const inlineAudio = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
+        let foundAudio: { data?: string; mimeType?: string } | null = null;
+        let lastTtsErr: unknown = null;
 
-      const attempts = [
-        () =>
-          betaAi.models.generateContent({
-            model: TTS_MODEL,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: spokenText,
-                    speechMetadata: { style: styleHint },
-                  } as unknown as Part,
-                ],
+        const attempts = [
+          () =>
+            betaAi.models.generateContent({
+              model: TTS_MODEL,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: spokenText,
+                      speechMetadata: { style: styleHint },
+                    } as unknown as Part,
+                  ],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                },
               },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+            }),
+          () =>
+            defaultAi.models.generateContent({
+              model: TTS_MODEL,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [{ text: spokenText }],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                },
               },
-            },
-          }),
-        () =>
-          defaultAi.models.generateContent({
-            model: TTS_MODEL,
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: spokenText }],
+            }),
+          () =>
+            betaAi.models.generateContent({
+              model: TTS_MODEL,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [{ text: spokenText }],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                },
               },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-              },
-            },
-          }),
-        () =>
-          betaAi.models.generateContent({
-            model: TTS_MODEL,
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: spokenText }],
-              },
-            ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-              },
-            },
-          }),
-      ];
+            }),
+        ];
 
-      for (const runAttempt of attempts) {
-        try {
-          const response = await withRetryAndTimeout(runAttempt, { timeoutMs: 30000, maxRetries: 1 });
-          const found = extractAudioPart(response);
-          if (found?.data) {
-            inlineAudio = found;
-            break;
+        for (const runAttempt of attempts) {
+          try {
+            const response = await withRetryAndTimeout(runAttempt, { timeoutMs: 30000, maxRetries: 1 });
+            const found = extractAudioPart(response);
+            if (found?.data) {
+              foundAudio = found;
+              break;
+            }
+          } catch (err) {
+            lastTtsErr = err;
           }
-        } catch (err) {
-          lastTtsErr = err;
         }
-      }
+
+        if (!foundAudio?.data) {
+          if (lastTtsErr) throw lastTtsErr;
+        }
+        return foundAudio;
+      });
 
       if (!inlineAudio?.data) {
-        if (lastTtsErr) throw lastTtsErr;
         return res.status(502).json({ error: 'No audio returned from voice synthesis engine.' });
       }
 
@@ -1246,68 +1401,64 @@ ${transcriptSnippet || '(Call just started)'}`,
     let usedModel = TRANSCRIBE_MODEL;
 
     try {
-      if (!isGeminiConfigured()) {
-        return res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
-      }
+      const transcript = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
+        const candidates: Array<{ model: string; client: typeof defaultAi }> = [
+          { model: TRANSCRIBE_MODEL, client: betaAi },
+          { model: 'gemini-3.1-flash-lite', client: defaultAi },
+          { model: DEFAULT_CHAT_MODEL, client: defaultAi },
+        ];
 
-      const betaAi = getGeminiBetaClient();
-      const defaultAi = getGeminiClient();
+        let outText: string | null = null;
+        let lastErr: unknown = null;
 
-      const candidates: Array<{ model: string; client: typeof defaultAi }> = [
-        { model: TRANSCRIBE_MODEL, client: betaAi },
-        { model: 'gemini-3.1-flash-lite', client: defaultAi },
-        { model: DEFAULT_CHAT_MODEL, client: defaultAi },
-      ];
-
-      let transcript: string | null = null;
-      let lastErr: unknown = null;
-
-      for (const candidate of candidates) {
-        usedModel = candidate.model;
-        try {
-          const response = await withRetryAndTimeout(
-            () =>
-              candidate.client.models.generateContent({
-                model: candidate.model,
-                contents: {
-                  parts: [
-                    { inlineData: { mimeType: normalizedMime, data: audioBase64 } },
-                    { text: transcribePrompt },
-                  ],
-                },
-              }),
-            { timeoutMs: 14000, maxRetries: 0 }
-          );
-          const rawText = (response.text || '').trim();
-          const cleanedText = rawText
-            .replace(/^(\[.*?\]|\(.*?\)|\.{1,4}|no speech.*|silence|background noise\.?)$/i, '')
-            .trim();
-          transcript = cleanedText;
-          break;
-        } catch (err) {
-          lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          const status = (err as { status?: number })?.status;
-          // Fall back to multimodal Gemini Flash/Hydrogen on 404/503/500/429/timeout errors
-          if (
-            status === 404 ||
-            status === 503 ||
-            status === 500 ||
-            status === 429 ||
-            msg.includes('NOT_FOUND') ||
-            msg.includes('is not supported') ||
-            msg.includes('UNAVAILABLE') ||
-            msg.includes('timed out')
-          ) {
-            continue;
+        for (const candidate of candidates) {
+          usedModel = candidate.model;
+          try {
+            const response = await withRetryAndTimeout(
+              () =>
+                candidate.client.models.generateContent({
+                  model: candidate.model,
+                  contents: {
+                    parts: [
+                      { inlineData: { mimeType: normalizedMime, data: audioBase64 } },
+                      { text: transcribePrompt },
+                    ],
+                  },
+                }),
+              { timeoutMs: 14000, maxRetries: 0 }
+            );
+            const rawText = (response.text || '').trim();
+            const cleanedText = rawText
+              .replace(/^(\[.*?\]|\(.*?\)|\.{1,4}|no speech.*|silence|background noise\.?)$/i, '')
+              .trim();
+            outText = cleanedText;
+            break;
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            const status = (err as { status?: number })?.status;
+            // Fall back to multimodal Gemini Flash/Hydrogen on 404/503/500/429/timeout errors
+            if (
+              status === 404 ||
+              status === 503 ||
+              status === 500 ||
+              status === 429 ||
+              msg.includes('NOT_FOUND') ||
+              msg.includes('is not supported') ||
+              msg.includes('UNAVAILABLE') ||
+              msg.includes('timed out')
+            ) {
+              continue;
+            }
+            throw err;
           }
-          throw err;
         }
-      }
 
-      if (transcript === null) {
-        throw lastErr || new Error('Audio transcription failed across all available models.');
-      }
+        if (outText === null) {
+          throw lastErr || new Error('Audio transcription failed across all available models.');
+        }
+        return outText;
+      });
 
       await logUsage({
         userId,
@@ -1359,6 +1510,20 @@ ${transcriptSnippet || '(Call just started)'}`,
   app.post('/api/memories', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const userId = req.dbUser!.id;
+      const entitlement = await resolveUserEntitlement({
+        userId,
+        verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+        ipAddress: req.clientIp,
+      });
+      if (!entitlement.deviceAuthorized) {
+        return res.status(403).json({ error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+      }
+      if (entitlement.memoryCount >= entitlement.limits.maxMemories) {
+        return res.status(403).json({
+          error: `Memory capacity limit (${entitlement.limits.maxMemories}) reached for ${entitlement.effectivePlanName}. Upgrade or redeem a Lifetime License to expand memory.`,
+        });
+      }
+
       const { title, memoryType, memoryContent, importance = 3, isPinned = false } = req.body || {};
       if (!title || !memoryContent) {
         return res.status(400).json({ error: 'Memory title and content are required.' });
@@ -1594,6 +1759,7 @@ ${transcriptSnippet || '(Call just started)'}`,
           .from(usageLogs)
           .groupBy(usageLogs.model);
 
+        await refreshApiKeyCache().catch(() => undefined);
         res.json({
           appVersion: APP_VERSION,
           configStatus: {
@@ -1642,7 +1808,442 @@ ${transcriptSnippet || '(Call just started)'}`,
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  const liveWss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    try {
+      const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      if (reqUrl.pathname === '/ws/live') {
+        liveWss.handleUpgrade(request, socket, head, (ws) => {
+          liveWss.emit('connection', ws, request);
+        });
+      }
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  liveWss.on('connection', async (clientWs: WebSocket, request: http.IncomingMessage) => {
+    let liveSession: Awaited<ReturnType<ReturnType<typeof getGeminiBetaClient>['live']['connect']>> | null = null;
+    let closed = false;
+
+    const sendWs = (payload: Record<string, unknown>) => {
+      if (!closed && clientWs.readyState === clientWs.OPEN) {
+        clientWs.send(JSON.stringify(payload));
+      }
+    };
+
+    try {
+      const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      const token = reqUrl.searchParams.get('token') || '';
+      const deviceIdParam = reqUrl.searchParams.get('deviceId') || '';
+      let deviceProofParam = reqUrl.searchParams.get('deviceProof') || '';
+      if (!deviceProofParam && request.headers.cookie) {
+        const foundCookie = request.headers.cookie
+          .split(';')
+          .map((p) => p.trim())
+          .find((p) => p.startsWith('faiza_dev_proof='));
+        if (foundCookie) {
+          try {
+            deviceProofParam = decodeURIComponent(foundCookie.slice('faiza_dev_proof='.length));
+          } catch {
+            deviceProofParam = foundCookie.slice('faiza_dev_proof='.length);
+          }
+        }
+      }
+      let activeConvId = reqUrl.searchParams.get('conversationId') || '';
+
+      if (!token) {
+        sendWs({ type: 'error', error: 'Unauthorized live voice session.' });
+        clientWs.close();
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const email = decoded.email || `${decoded.uid}@faiza.local`;
+      const dbUser = await getOrCreateUser(
+        decoded.uid,
+        email,
+        typeof decoded.name === 'string' ? decoded.name : null
+      );
+      const userId = dbUser.id;
+
+      const profile = await ensureUserProfile(userId);
+      if (profile?.forceLogoutAfter && typeof decoded.auth_time === 'number') {
+        if (decoded.auth_time * 1000 < profile.forceLogoutAfter.getTime()) {
+          sendWs({ type: 'error', error: 'Session terminated by administrator. Please sign in again.' });
+          clientWs.close();
+          return;
+        }
+      }
+      if (profile?.accountStatus === 'BANNED' || profile?.accountStatus === 'SUSPENDED') {
+        sendWs({ type: 'error', error: `Account access is ${profile.accountStatus.toLowerCase()}.` });
+        clientWs.close();
+        return;
+      }
+
+      const verifiedDev = await verifyRequestDevice({
+        userId,
+        deviceId: deviceIdParam,
+        deviceProof: deviceProofParam,
+      });
+      const entitlement = await resolveUserEntitlement({
+        userId,
+        verifiedDeviceId: verifiedDev.verified ? verifiedDev.deviceId : null,
+      });
+      if (!entitlement.deviceAuthorized) {
+        sendWs({ type: 'error', error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+        clientWs.close();
+        return;
+      }
+      if (!entitlement.limits.voiceLiveAccess) {
+        sendWs({
+          type: 'fallback',
+          error: 'Real-time Gemini Live voice streaming requires FAIZA Plus or Pro. Switching to standard voice mode.',
+        });
+        clientWs.close();
+        return;
+      }
+
+      const [prefs, userMemories, userItems] = await Promise.all([
+        getUserPreferencesByUserId(userId),
+        db
+          .select()
+          .from(memories)
+          .where(eq(memories.userId, userId))
+          .orderBy(desc(memories.isPinned), desc(memories.importance))
+          .limit(15) as unknown as Promise<MemoryItem[]>,
+        db
+          .select()
+          .from(assistantItems)
+          .where(eq(assistantItems.userId, userId))
+          .orderBy(desc(assistantItems.createdAt))
+          .limit(12) as unknown as Promise<AssistantItem[]>,
+      ]);
+
+      let historySnippet = '';
+      if (activeConvId) {
+        const recentMsgs = (
+          await db
+            .select()
+            .from(messages)
+            .where(and(eq(messages.conversationId, activeConvId), eq(messages.userId, userId)))
+            .orderBy(desc(messages.createdAt))
+            .limit(8)
+        ).reverse();
+        if (recentMsgs.length > 0) {
+          historySnippet = recentMsgs
+            .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content}`)
+            .join('\n');
+        }
+      }
+
+      const systemInstruction =
+        buildFaizaSystemPrompt({
+          preferences: prefs as unknown as Partial<UserPreferences>,
+          memories: userMemories,
+          assistantItems: userItems,
+          userName: dbUser.displayName,
+          routingTier: 'FAST',
+          isVoiceOrCallMode: true,
+        }) +
+        (historySnippet ? `\n\nRECENT CONVERSATION CONTEXT:\n${historySnippet}` : '');
+
+      const validVoices = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
+      const voiceName = validVoices.includes(prefs.voiceId) ? prefs.voiceId : 'Kore';
+      const keyResolution = await resolveGeminiKeyCandidates(userId);
+      if (keyResolution.maintenanceMode || keyResolution.candidates.length === 0) {
+        sendWs({
+          type: 'fallback',
+          error: keyResolution.maintenanceMode
+            ? 'AI engine is temporarily paused by administrator.'
+            : 'No active Gemini API key is configured.',
+        });
+        clientWs.close();
+        return;
+      }
+      const primaryLiveKey = keyResolution.candidates[0].apiKey;
+      const betaAi = createGeminiBetaClientForKey(primaryLiveKey);
+      const defaultAi = createGeminiClientForKey(primaryLiveKey);
+
+      let pendingUserText = '';
+      let pendingAiText = '';
+      let connectedModel = '';
+      let flushQueue: Promise<void> = Promise.resolve();
+
+      const flushTurnToDb = () => {
+        const uText = pendingUserText.trim();
+        const aText = pendingAiText.trim();
+        pendingUserText = '';
+        pendingAiText = '';
+        if (!uText && !aText) return flushQueue;
+
+        flushQueue = flushQueue.then(async () => {
+          try {
+            if (!activeConvId) {
+              const titleSeed = (uText || aText).replace(/\s+/g, ' ').slice(0, 48);
+              const [newConv] = await db
+                .insert(conversations)
+                .values({ userId, title: titleSeed || 'Voice Conversation' })
+                .returning();
+              activeConvId = newConv.id;
+              sendWs({ type: 'conversation', conversation: newConv });
+            }
+
+            let savedUser: typeof messages.$inferSelect | null = null;
+            let savedAi: typeof messages.$inferSelect | null = null;
+
+            if (uText) {
+              const [insertedUser] = await db
+                .insert(messages)
+                .values({
+                  conversationId: activeConvId,
+                  userId,
+                  role: 'user',
+                  content: uText,
+                })
+                .returning();
+              savedUser = insertedUser;
+            }
+
+            if (aText) {
+              const [insertedAi] = await db
+                .insert(messages)
+                .values({
+                  conversationId: activeConvId,
+                  userId,
+                  role: 'assistant',
+                  content: aText,
+                  metadata: { model: connectedModel || 'gemini-live', routingTier: 'FAST' },
+                })
+                .returning();
+              savedAi = insertedAi;
+            }
+
+            await db
+              .update(conversations)
+              .set({ updatedAt: new Date() })
+              .where(eq(conversations.id, activeConvId));
+
+            sendWs({
+              type: 'saved_turn',
+              conversationId: activeConvId,
+              userMessage: savedUser,
+              assistantMessage: savedAi,
+            });
+
+            if (prefs.memoryEnabled && uText && aText) {
+              void extractAndPersistMemories({
+                userId,
+                userMessage: uText,
+                assistantMessage: aText,
+              });
+            }
+          } catch (dbErr) {
+            console.error('Failed to persist live voice turn:', dbErr);
+          }
+        });
+        return flushQueue;
+      };
+
+      const liveModels = getLiveVoiceFallbackChain();
+      let liveConnectErr: unknown = null;
+
+      for (const candidateModel of liveModels) {
+        const clientsToTry = [betaAi, defaultAi];
+        for (const client of clientsToTry) {
+          try {
+            let openedReady = false;
+            liveSession = await new Promise<
+              Awaited<ReturnType<typeof betaAi.live.connect>>
+            >((resolve, reject) => {
+              const timeout = setTimeout(() => {
+                if (!openedReady) reject(new Error('Live voice handshake timed out.'));
+              }, 7000);
+
+              client.live
+                .connect({
+                  model: candidateModel,
+                  config: {
+                    responseModalities: [Modality.AUDIO],
+                    speechConfig: {
+                      voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                    },
+                    inputAudioTranscription: {},
+                    outputAudioTranscription: {},
+                    tools: [{ functionDeclarations: faizaFunctionDeclarations }],
+                    systemInstruction,
+                  },
+                  callbacks: {
+                    onopen: () => {
+                      openedReady = true;
+                      clearTimeout(timeout);
+                    },
+                    onmessage: (message: LiveServerMessage) => {
+                      const sc = message.serverContent;
+                      if (sc?.inputTranscription?.text) {
+                        pendingUserText += sc.inputTranscription.text;
+                        sendWs({
+                          type: 'input_transcript',
+                          text: pendingUserText.trim(),
+                        });
+                      }
+                      if (sc?.outputTranscription?.text) {
+                        pendingAiText += sc.outputTranscription.text;
+                        sendWs({
+                          type: 'output_transcript',
+                          text: pendingAiText.trim(),
+                        });
+                      }
+                      if (sc?.modelTurn?.parts) {
+                        for (const part of sc.modelTurn.parts) {
+                          if (part.inlineData?.data) {
+                            sendWs({ type: 'audio', data: part.inlineData.data });
+                          }
+                        }
+                      }
+                      if (sc?.interrupted) {
+                        sendWs({ type: 'interrupted' });
+                        void flushTurnToDb();
+                      }
+                      if (sc?.turnComplete) {
+                        sendWs({ type: 'turn_complete' });
+                        void flushTurnToDb();
+                      }
+                      if (message.toolCall?.functionCalls?.length) {
+                        void (async () => {
+                          const responses = [];
+                          for (const call of message.toolCall!.functionCalls!) {
+                            if (!call.name) continue;
+                            sendWs({ type: 'status', state: 'TOOL_EXECUTING' });
+                            const { result, clientAction } = await executeFaizaTool(
+                              userId,
+                              call.name,
+                              (call.args || {}) as Record<string, unknown>
+                            );
+                            sendWs({
+                              type: 'tool',
+                              tool: {
+                                name: call.name,
+                                args: call.args || {},
+                                result,
+                                phase: 'COMPLETED',
+                              },
+                            });
+                            if (clientAction) {
+                              sendWs({ type: 'action', action: clientAction });
+                            }
+                            responses.push({
+                              id: call.id,
+                              name: call.name,
+                              response: result,
+                            });
+                          }
+                          if (responses.length > 0 && liveSession) {
+                            liveSession.sendToolResponse({ functionResponses: responses });
+                          }
+                        })();
+                      }
+                    },
+                    onerror: (ev) => {
+                      if (!openedReady) {
+                        clearTimeout(timeout);
+                        reject(new Error(ev?.message || 'Gemini Live connection error.'));
+                      } else {
+                        sendWs({ type: 'error', error: ev?.message || 'Live voice interrupted.' });
+                      }
+                    },
+                    onclose: (ev) => {
+                      if (!openedReady) {
+                        clearTimeout(timeout);
+                        reject(new Error(ev?.reason || `Live model ${candidateModel} closed.`));
+                      } else if (!closed) {
+                        sendWs({ type: 'closed', reason: ev?.reason || '' });
+                      }
+                    },
+                  },
+                })
+                .then((sess) => {
+                  clearTimeout(timeout);
+                  resolve(sess);
+                })
+                .catch((err) => {
+                  clearTimeout(timeout);
+                  reject(err);
+                });
+            });
+
+            connectedModel = candidateModel;
+            break;
+          } catch (err) {
+            liveConnectErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/not found|unsupported|not_found|404/i.test(msg)) {
+              markModelUnsupported(candidateModel);
+              break;
+            }
+          }
+        }
+        if (liveSession) break;
+      }
+
+      if (!liveSession) {
+        const msg =
+          liveConnectErr instanceof Error
+            ? liveConnectErr.message
+            : 'Unable to connect Gemini Live voice engine.';
+        sendWs({ type: 'fallback', error: msg });
+        clientWs.close();
+        return;
+      }
+
+      sendWs({ type: 'ready', model: connectedModel });
+
+      clientWs.on('message', (raw) => {
+        if (!liveSession || closed) return;
+        try {
+          const msg = JSON.parse(raw.toString()) as {
+            type?: string;
+            data?: string;
+            text?: string;
+          };
+          if (msg.type === 'audio' && msg.data) {
+            liveSession.sendRealtimeInput({
+              audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' },
+            });
+          } else if (msg.type === 'text' && msg.text?.trim()) {
+            pendingUserText = msg.text.trim();
+            liveSession.sendClientContent({
+              turns: [{ role: 'user', parts: [{ text: msg.text.trim() }] }],
+              turnComplete: true,
+            });
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      });
+
+      clientWs.on('close', () => {
+        closed = true;
+        void flushTurnToDb();
+        try {
+          liveSession?.close();
+        } catch {
+          // ignore
+        }
+        liveSession = null;
+      });
+    } catch (err) {
+      sendWs({
+        type: 'fallback',
+        error: err instanceof Error ? err.message : 'Live voice initialization error.',
+      });
+      clientWs.close();
+    }
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FAIZA server active on http://0.0.0.0:${PORT}`);
   });
 }

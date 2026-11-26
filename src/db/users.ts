@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { userPreferences, users } from './schema.ts';
+import { ensureUserProfile } from '../services/licensing/licenseEngine.ts';
 
 export async function getOrCreateUser(uid: string, email: string, displayName?: string | null) {
   try {
@@ -28,6 +29,8 @@ export async function getOrCreateUser(uid: string, email: string, displayName?: 
         userId: user.id,
       })
       .onConflictDoNothing({ target: userPreferences.userId });
+
+    await ensureUserProfile(user.id);
 
     return user;
   } catch (error) {

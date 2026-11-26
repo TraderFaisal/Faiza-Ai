@@ -8,6 +8,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -19,6 +20,336 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+export const plans = pgTable(
+  'plans',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    code: text('code').notNull().unique(), // FREE | PLUS | PRO | custom
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    priceCents: integer('price_cents').notNull().default(0),
+    currency: text('currency').notNull().default('USD'),
+    badge: text('badge').notNull().default('Standard'),
+    color: text('color').notNull().default('#77DDF7'),
+    displayOrder: integer('display_order').notNull().default(0),
+    isActive: boolean('is_active').default(true).notNull(),
+    isPublic: boolean('is_public').default(true).notNull(),
+    lifetimeAvailable: boolean('lifetime_available').default(true).notNull(),
+    limits: jsonb('limits')
+      .$type<{
+        dailyMessages: number;
+        dailyVoiceMinutes: number;
+        maxMemories: number;
+        allowedModelTier: 'FAST' | 'SMART' | 'DEEP';
+        voiceLiveAccess: boolean;
+        youtubeCommands: boolean;
+        advancedTools: boolean;
+        experimentalFeatures: boolean;
+        priorityProcessing: boolean;
+        customPersonality: boolean;
+      }>()
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('plans_order_idx').on(table.displayOrder)]
+);
+
+export const planFeatures = pgTable(
+  'plan_features',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    planId: uuid('plan_id')
+      .references(() => plans.id, { onDelete: 'cascade' })
+      .notNull(),
+    featureKey: text('feature_key').notNull(),
+    label: text('label').notNull(),
+    enabled: boolean('enabled').default(true).notNull(),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('plan_features_plan_id_idx').on(table.planId),
+    uniqueIndex('plan_features_plan_key_uidx').on(table.planId, table.featureKey),
+  ]
+);
+
+export const userProfiles = pgTable(
+  'user_profiles',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    activePlanId: uuid('active_plan_id').references(() => plans.id, { onDelete: 'set null' }),
+    accountStatus: text('account_status').notNull().default('ACTIVE'), // ACTIVE | SUSPENDED | BANNED
+    suspensionReason: text('suspension_reason'),
+    forceLogoutAfter: timestamp('force_logout_after'),
+    lastSeenAt: timestamp('last_seen_at').defaultNow(),
+    lastIp: text('last_ip'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('user_profiles_plan_idx').on(table.activePlanId),
+    index('user_profiles_status_idx').on(table.accountStatus),
+  ]
+);
+
+export const registeredDevices = pgTable(
+  'registered_devices',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    deviceId: text('device_id').notNull(),
+    deviceTokenHash: text('device_token_hash').notNull(),
+    deviceName: text('device_name').notNull().default('Web Browser'),
+    devicePlatform: text('device_platform').notNull().default('Web'),
+    userAgent: text('user_agent'),
+    status: text('status').notNull().default('ACTIVE'), // ACTIVE | RESET | BLOCKED
+    lastActivityAt: timestamp('last_activity_at').defaultNow().notNull(),
+    lastIp: text('last_ip'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('registered_devices_user_device_uidx').on(table.userId, table.deviceId),
+    index('registered_devices_user_id_idx').on(table.userId),
+  ]
+);
+
+export const redeemCodes = pgTable(
+  'redeem_codes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    codeHash: text('code_hash').notNull().unique(),
+    codeMasked: text('code_masked').notNull(),
+    prefix: text('prefix').notNull().default('FAIZA'),
+    planId: uuid('plan_id')
+      .references(() => plans.id, { onDelete: 'restrict' })
+      .notNull(),
+    isLifetime: boolean('is_lifetime').default(true).notNull(),
+    status: text('status').notNull().default('AVAILABLE'), // AVAILABLE | REDEEMED | DISABLED | EXPIRED | REVOKED
+    assignedUserId: integer('assigned_user_id').references(() => users.id, { onDelete: 'set null' }),
+    assignedEmail: text('assigned_email'),
+    expiresAt: timestamp('expires_at'),
+    activationDeadline: timestamp('activation_deadline'),
+    notes: text('notes'),
+    createdByAdminId: integer('created_by_admin_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    redeemedByUserId: integer('redeemed_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    redeemedAt: timestamp('redeemed_at'),
+    boundDeviceId: text('bound_device_id'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('redeem_codes_status_idx').on(table.status),
+    index('redeem_codes_plan_idx').on(table.planId),
+    index('redeem_codes_redeemed_by_idx').on(table.redeemedByUserId),
+  ]
+);
+
+export const payments = pgTable(
+  'payments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    planId: uuid('plan_id')
+      .references(() => plans.id, { onDelete: 'restrict' })
+      .notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    paymentMethod: text('payment_method').notNull().default('CARD'),
+    paymentProvider: text('payment_provider').notNull().default('FAIZA_CHECKOUT'),
+    paymentStatus: text('payment_status').notNull().default('PENDING'), // PENDING | PAID | FAILED | CANCELLED | REFUNDED
+    paymentReference: text('payment_reference').notNull().unique(),
+    gatewayTransactionId: text('gateway_transaction_id'),
+    refundStatus: text('refund_status').notNull().default('NONE'), // NONE | REQUESTED | REFUNDED
+    paymentDate: timestamp('payment_date').defaultNow().notNull(),
+    verifiedAt: timestamp('verified_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('payments_user_id_idx').on(table.userId),
+    index('payments_status_idx').on(table.paymentStatus),
+    index('payments_created_at_idx').on(table.createdAt),
+  ]
+);
+
+export const paymentMethods = pgTable(
+  'payment_methods',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    code: text('code').notNull().unique(),
+    label: text('label').notNull(),
+    accountValue: text('account_value').notNull(),
+    accountType: text('account_type').notNull().default('Send Money'),
+    instructions: text('instructions').notNull().default(''),
+    accentColor: text('accent_color').notNull().default('#77DDF7'),
+    isActive: boolean('is_active').default(true).notNull(),
+    displayOrder: integer('display_order').default(1).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('payment_methods_order_idx').on(table.displayOrder)]
+);
+
+export const licenses = pgTable(
+  'licenses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    licenseNumber: text('license_number').notNull().unique(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    planId: uuid('plan_id')
+      .references(() => plans.id, { onDelete: 'restrict' })
+      .notNull(),
+    licenseType: text('license_type').notNull().default('REDEEM'), // REDEEM | PAYMENT | ADMIN_GRANT
+    isLifetime: boolean('is_lifetime').default(true).notNull(),
+    status: text('status').notNull().default('ACTIVE'), // ACTIVE | REVOKED | SUPERSEDED
+    activationDate: timestamp('activation_date').defaultNow().notNull(),
+    redeemCodeId: uuid('redeem_code_id').references(() => redeemCodes.id, { onDelete: 'set null' }),
+    paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+    boundDeviceId: text('bound_device_id'),
+    deviceName: text('device_name'),
+    devicePlatform: text('device_platform'),
+    lastDeviceActivity: timestamp('last_device_activity'),
+    activatedIp: text('activated_ip'),
+    createdBy: text('created_by').notNull().default('SYSTEM'),
+    revokedDate: timestamp('revoked_date'),
+    revocationReason: text('revocation_reason'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('licenses_user_id_idx').on(table.userId),
+    index('licenses_status_idx').on(table.status),
+    index('licenses_bound_device_idx').on(table.boundDeviceId),
+  ]
+);
+
+export const redeemActivations = pgTable(
+  'redeem_activations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    redeemCodeId: uuid('redeem_code_id')
+      .references(() => redeemCodes.id, { onDelete: 'cascade' })
+      .notNull(),
+    licenseId: uuid('license_id')
+      .references(() => licenses.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    planId: uuid('plan_id')
+      .references(() => plans.id, { onDelete: 'restrict' })
+      .notNull(),
+    deviceId: text('device_id').notNull(),
+    deviceName: text('device_name'),
+    devicePlatform: text('device_platform'),
+    ipAddress: text('ip_address'),
+    status: text('status').notNull().default('SUCCESS'),
+    details: text('details'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('redeem_activations_user_id_idx').on(table.userId),
+    index('redeem_activations_created_at_idx').on(table.createdAt),
+    uniqueIndex('redeem_activations_code_uidx').on(table.redeemCodeId),
+  ]
+);
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    targetPlanCode: text('target_plan_code'),
+    title: text('title').notNull(),
+    message: text('message').notNull(),
+    category: text('category').notNull().default('SYSTEM'), // LICENSE | PLAN | SECURITY | ANNOUNCEMENT
+    isRead: boolean('is_read').default(false).notNull(),
+    createdByAdminId: integer('created_by_admin_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('notifications_user_id_idx').on(table.userId),
+    index('notifications_created_at_idx').on(table.createdAt),
+  ]
+);
+
+export const adminRoles = pgTable(
+  'admin_roles',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    role: text('role').notNull().default('ADMIN'), // SUPER_ADMIN | ADMIN | SUPPORT
+    isActive: boolean('is_active').default(true).notNull(),
+    assignedByUserId: integer('assigned_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('admin_roles_role_idx').on(table.role)]
+);
+
+export const adminActivityLogs = pgTable(
+  'admin_activity_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    adminUserId: integer('admin_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    adminEmail: text('admin_email').notNull(),
+    action: text('action').notNull(),
+    targetUserId: integer('target_user_id').references(() => users.id, { onDelete: 'set null' }),
+    targetLicenseId: uuid('target_license_id'),
+    targetCodeId: uuid('target_code_id'),
+    ipAddress: text('ip_address'),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('admin_activity_logs_created_at_idx').on(table.createdAt),
+    index('admin_activity_logs_action_idx').on(table.action),
+  ]
+);
+
+export const userActivityLogs = pgTable(
+  'user_activity_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    action: text('action').notNull(),
+    deviceId: text('device_id'),
+    ipAddress: text('ip_address'),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('user_activity_logs_user_id_idx').on(table.userId),
+    index('user_activity_logs_created_at_idx').on(table.createdAt),
+  ]
+);
 
 export const conversations = pgTable(
   'conversations',
@@ -69,7 +400,7 @@ export const memories = pgTable(
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
     title: text('title').notNull(),
-    memoryType: text('memory_type').notNull(), // PROFILE | PREFERENCES | GOALS | INTERESTS | PROJECTS | IMPORTANT_CONTEXT | COMMUNICATION_STYLE
+    memoryType: text('memory_type').notNull(),
     memoryContent: text('memory_content').notNull(),
     importance: integer('importance').default(3).notNull(),
     isPinned: boolean('is_pinned').default(false).notNull(),
@@ -101,7 +432,7 @@ export const userPreferences = pgTable('user_preferences', {
   proactivity: text('proactivity').default('Balanced').notNull(),
   proactiveConversation: boolean('proactive_conversation').default(true).notNull(),
   followUpFrequency: text('follow_up_frequency').default('Balanced').notNull(),
-  silenceBehavior: text('silence_behavior').default('GentlePrompt').notNull(), // Silent | GentlePrompt | Adaptive
+  silenceBehavior: text('silence_behavior').default('GentlePrompt').notNull(),
   silenceTimeoutSec: integer('silence_timeout_sec').default(16).notNull(),
   quietMode: boolean('quiet_mode').default(false).notNull(),
   voiceId: text('voice_id').default('Kore').notNull(),
@@ -111,13 +442,13 @@ export const userPreferences = pgTable('user_preferences', {
   autoListening: boolean('auto_listening').default(false).notNull(),
   memoryEnabled: boolean('memory_enabled').default(true).notNull(),
   theme: text('theme').default('dark').notNull(),
-  uiDesign: text('ui_design').default('cinematic').notNull(), // cinematic | minimal | neural | command
+  uiDesign: text('ui_design').default('cinematic').notNull(),
   hudIntensity: text('hud_intensity').default('Balanced').notNull(),
   accentColor: text('accent_color').default('violet').notNull(),
   animationIntensity: text('animation_intensity').default('Balanced').notNull(),
   defaultPage: text('default_page').default('hud').notNull(),
   model: text('model').default('gemini-4-hydrogen').notNull(),
-  routingMode: text('routing_mode').default('auto').notNull(), // auto | fast | smart | deep
+  routingMode: text('routing_mode').default('auto').notNull(),
   thinkingLevel: text('thinking_level').default('LOW').notNull(),
   customInstructions: text('custom_instructions').default('').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -130,10 +461,10 @@ export const assistantItems = pgTable(
     userId: integer('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    itemType: text('item_type').notNull(), // 'task' | 'note' | 'reminder'
+    itemType: text('item_type').notNull(),
     title: text('title').notNull(),
     content: text('content').notNull().default(''),
-    priority: text('priority').notNull().default('medium'), // 'low' | 'medium' | 'high'
+    priority: text('priority').notNull().default('medium'),
     category: text('category').notNull().default('General'),
     dueAt: text('due_at'),
     completed: boolean('completed').default(false).notNull(),
@@ -150,12 +481,91 @@ export const usageLogs = pgTable(
     userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
     model: text('model').notNull(),
     endpoint: text('endpoint').notNull(),
-    status: text('status').notNull(), // 'success' | 'error'
+    status: text('status').notNull(),
     latencyMs: integer('latency_ms').notNull().default(0),
     errorMessage: text('error_message'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [index('usage_logs_created_at_idx').on(table.createdAt)]
+);
+
+export const managedApiKeys = pgTable(
+  'managed_api_keys',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    label: text('label').notNull(),
+    provider: text('provider').notNull().default('GEMINI'), // GEMINI | YOUTUBE | CUSTOM
+    keyMasked: text('key_masked').notNull(),
+    keyEncrypted: text('key_encrypted').notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    priority: integer('priority').default(10).notNull(),
+    modelOverride: text('model_override'),
+    dailyQuotaLimit: integer('daily_quota_limit'),
+    requestsToday: integer('requests_today').default(0).notNull(),
+    quotaDate: text('quota_date').default('').notNull(),
+    totalRequests: integer('total_requests').default(0).notNull(),
+    errorCount: integer('error_count').default(0).notNull(),
+    lastUsedAt: timestamp('last_used_at'),
+    lastTestStatus: text('last_test_status').default('UNTESTED').notNull(), // UNTESTED | VALID | INVALID | RATE_LIMITED
+    lastTestedAt: timestamp('last_tested_at'),
+    lastError: text('last_error'),
+    notes: text('notes').default('').notNull(),
+    createdByAdminId: integer('created_by_admin_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('managed_api_keys_provider_idx').on(table.provider),
+    index('managed_api_keys_priority_idx').on(table.priority),
+  ]
+);
+
+export const userApiKeys = pgTable(
+  'user_api_keys',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    label: text('label').notNull().default('Personal Gemini Key'),
+    provider: text('provider').notNull().default('GEMINI'),
+    keyMasked: text('key_masked').notNull(),
+    keyEncrypted: text('key_encrypted').notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    lastTestStatus: text('last_test_status').default('UNTESTED').notNull(),
+    lastTestedAt: timestamp('last_tested_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('user_api_keys_user_id_idx').on(table.userId)]
+);
+
+export const systemSettings = pgTable('system_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const userShortcuts = pgTable(
+  'user_shortcuts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    prompt: text('prompt').notNull(),
+    category: text('category').notNull().default('Productivity'),
+    useVoice: boolean('use_voice').default(false).notNull(),
+    isPinned: boolean('is_pinned').default(false).notNull(),
+    usageCount: integer('usage_count').default(0).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('user_shortcuts_user_id_idx').on(table.userId)]
 );
 
 export const usersRelations = relations(users, ({ many, one }) => ({
@@ -165,7 +575,44 @@ export const usersRelations = relations(users, ({ many, one }) => ({
     fields: [users.id],
     references: [userPreferences.userId],
   }),
+  profile: one(userProfiles, {
+    fields: [users.id],
+    references: [userProfiles.userId],
+  }),
+  adminRole: one(adminRoles, {
+    fields: [users.id],
+    references: [adminRoles.userId],
+  }),
+  devices: many(registeredDevices),
+  licenses: many(licenses),
+  payments: many(payments),
+  notifications: many(notifications),
   assistantItems: many(assistantItems),
+}));
+
+export const plansRelations = relations(plans, ({ many }) => ({
+  features: many(planFeatures),
+  licenses: many(licenses),
+  redeemCodes: many(redeemCodes),
+  payments: many(payments),
+}));
+
+export const planFeaturesRelations = relations(planFeatures, ({ one }) => ({
+  plan: one(plans, {
+    fields: [planFeatures.planId],
+    references: [plans.id],
+  }),
+}));
+
+export const userProfilesRelations = relations(userProfiles, ({ one }) => ({
+  user: one(users, {
+    fields: [userProfiles.userId],
+    references: [users.id],
+  }),
+  activePlan: one(plans, {
+    fields: [userProfiles.activePlanId],
+    references: [plans.id],
+  }),
 }));
 
 export const conversationsRelations = relations(conversations, ({ one, many }) => ({
@@ -207,3 +654,4 @@ export const assistantItemsRelations = relations(assistantItems, ({ one }) => ({
     references: [users.id],
   }),
 }));
+

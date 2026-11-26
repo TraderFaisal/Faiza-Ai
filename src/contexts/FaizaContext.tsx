@@ -1,12 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase.ts';
-import { apiClient } from '../services/apiClient.ts';
+import { apiClient, ApiError } from '../services/apiClient.ts';
 import { faizaVoicePlayer } from '../services/voice/speechSynthesis.ts';
 import {
   startContinuousVadCall,
   type ContinuousCallController,
 } from '../services/voice/speechRecognition.ts';
+import {
+  connectLiveVoiceSession,
+  type LiveVoiceController,
+} from '../services/voice/liveVoiceSession.ts';
 import type {
   AppPage,
   AssistantItem,
@@ -20,9 +24,12 @@ import type {
   JarvisState,
   MediaControlCommand,
   MemoryItem,
+  NotificationItem,
   RoutingTier,
+  SubscriptionPlan,
   SystemHealthStatus,
   ToolExecutionRecord,
+  UserEntitlement,
   UserPreferences,
   UserProfile,
   YouTubeVideoResult,
@@ -57,7 +64,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   accentColor: 'violet',
   animationIntensity: 'Balanced',
   defaultPage: 'hud',
-  model: 'gemini-4-hydrogen',
+  model: 'gemini-3.5-flash',
   routingMode: 'auto',
   thinkingLevel: 'LOW',
   customInstructions: '',
@@ -85,6 +92,14 @@ interface FaizaContextValue {
   logout: () => Promise<void>;
 
   userProfile: UserProfile | null;
+  entitlement: UserEntitlement | null;
+  publicPlans: SubscriptionPlan[];
+  notifications: NotificationItem[];
+  unreadNotificationsCount: number;
+  accountBlocked: { status: 'SUSPENDED' | 'BANNED'; message: string } | null;
+  refreshEntitlement: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
   preferences: UserPreferences;
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
 
@@ -166,6 +181,13 @@ interface FaizaContextValue {
   refreshMemories: (category?: string, query?: string) => Promise<void>;
   assistantItems: AssistantItem[];
   refreshAssistantItems: () => Promise<void>;
+  executeClientAction: (action: ClientActionCommand) => void;
+  applyLiveConversation: (conv: Conversation) => void;
+  applyLiveVoiceTurn: (
+    convId: string,
+    userMsg: ChatMessage | null,
+    aiMsg: ChatMessage | null
+  ) => void;
 }
 
 const FaizaContext = createContext<FaizaContextValue | null>(null);
@@ -176,6 +198,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [entitlement, setEntitlement] = useState<UserEntitlement | null>(null);
+  const [publicPlans, setPublicPlans] = useState<SubscriptionPlan[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [accountBlocked, setAccountBlocked] = useState<{ status: 'SUSPENDED' | 'BANNED'; message: string } | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [health, setHealth] = useState<SystemHealthStatus | null>(null);
 
@@ -228,6 +255,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [continuousVoiceActive, setContinuousVoiceActive] = useState(false);
   const [liveUserTranscript, setLiveUserTranscript] = useState('');
   const continuousCtrlRef = useRef<ContinuousCallController | null>(null);
+  const continuousLiveCtrlRef = useRef<LiveVoiceController | null>(null);
   const continuousActiveRef = useRef(false);
   const continuousBusyRef = useRef(false);
   const callModeOpenRef = useRef(callModeOpen);
@@ -236,6 +264,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   prefsRef.current = preferences;
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
+  const activeConvIdRef = useRef(activeConversationId);
+  activeConvIdRef.current = activeConversationId;
 
   const [mediaState, setMediaState] = useState<MediaDockState>({
     visible: false,
@@ -358,21 +388,92 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setHasMoreMessages(data.hasMore);
   }, [activeConversationId, hasMoreMessages, messages]);
 
+  const refreshEntitlement = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const [meData, plansData, notifData] = await Promise.all([
+        apiClient.getMe(),
+        apiClient.listPublicPlans().catch(() => [] as SubscriptionPlan[]),
+        apiClient.listNotifications().catch(() => [] as NotificationItem[]),
+      ]);
+      setUserProfile(meData.user);
+      setEntitlement(meData.entitlement);
+      if (plansData.length > 0) setPublicPlans(plansData);
+      setNotifications(notifData);
+      setUnreadNotificationsCount(notifData.filter((n) => !n.isRead).length);
+      if (meData.user.accountStatus === 'SUSPENDED') {
+        setAccountBlocked({
+          status: 'SUSPENDED',
+          message: meData.user.suspensionReason
+            ? `Your FAIZA account is suspended: ${meData.user.suspensionReason}`
+            : 'Your FAIZA account is currently suspended.',
+        });
+      } else {
+        setAccountBlocked(null);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === 'ACCOUNT_BANNED' || err.code === 'FORCE_LOGOUT')) {
+        if (err.code === 'ACCOUNT_BANNED') {
+          setAccountBlocked({ status: 'BANNED', message: err.message });
+        } else {
+          setAuthError(err.message);
+        }
+      }
+    }
+  }, []);
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
+    await apiClient.markNotificationRead(id).catch(() => {});
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setUnreadNotificationsCount(0);
+    await apiClient.markAllNotificationsRead().catch(() => {});
+  }, []);
+
   const bootstrapUserSession = useCallback(async () => {
     try {
-      const [{ user, preferences: prefs }, convList] = await Promise.all([
+      setAccountBlocked(null);
+      // Register cryptographic device proof first so /api/me verifies device binding cleanly
+      await apiClient.registerDevice().catch(() => null);
+
+      const [meRes, plansRes, notifsRes] = await Promise.all([
         apiClient.getMe(),
-        apiClient.listConversations(),
+        apiClient.listPublicPlans().catch(() => [] as SubscriptionPlan[]),
+        apiClient.listNotifications().catch(() => [] as NotificationItem[]),
       ]);
+
+      const { user, preferences: prefs, entitlement: ent } = meRes;
       setUserProfile(user);
+      setEntitlement(ent);
+      setPublicPlans(plansRes);
+      setNotifications(notifsRes);
+      setUnreadNotificationsCount(notifsRes.filter((n) => !n.isRead).length);
+
       const mergedPrefs = { ...DEFAULT_PREFERENCES, ...prefs };
       setPreferences(mergedPrefs);
+
+      if (user.accountStatus === 'SUSPENDED') {
+        setAccountBlocked({
+          status: 'SUSPENDED',
+          message: user.suspensionReason
+            ? `Your FAIZA account is suspended: ${user.suspensionReason}`
+            : 'Your FAIZA account is currently suspended.',
+        });
+        setActivePage('billing');
+        return;
+      }
+
+      const convList = await apiClient.listConversations();
       setConversations(convList);
       setJarvisState(mergedPrefs.quietMode ? 'QUIET_MODE' : 'READY');
 
       if (!hasAppliedDefaultPage.current && prefs?.defaultPage) {
         hasAppliedDefaultPage.current = true;
-        if (['hud', 'designlab', 'tasks', 'memory', 'personality', 'settings'].includes(prefs.defaultPage)) {
+        if (['hud', 'designlab', 'tasks', 'memory', 'personality', 'billing', 'settings'].includes(prefs.defaultPage)) {
           setActivePage(prefs.defaultPage);
         }
       }
@@ -388,7 +489,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       void refreshAssistantItems();
       triggerAvatarGesture('greeting', 3800);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Failed to initialize session.');
+      if (err instanceof ApiError && err.code === 'ACCOUNT_BANNED') {
+        setAccountBlocked({ status: 'BANNED', message: err.message });
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Failed to initialize session.');
+      }
     }
   }, [refreshAssistantItems, refreshMemories, selectConversation, triggerAvatarGesture]);
 
@@ -399,6 +504,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         await bootstrapUserSession();
       } else {
         setUserProfile(null);
+        setEntitlement(null);
+        setPublicPlans([]);
+        setNotifications([]);
+        setUnreadNotificationsCount(0);
+        setAccountBlocked(null);
         setConversations([]);
         setMessages([]);
         setMemories([]);
@@ -682,6 +792,36 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [controlMedia, playYouTubeTrack]
   );
 
+  const applyLiveConversation = useCallback((conv: Conversation) => {
+    setActiveConversationId(conv.id);
+    setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
+  }, []);
+
+  const applyLiveVoiceTurn = useCallback(
+    (convId: string, userMsg: ChatMessage | null, aiMsg: ChatMessage | null) => {
+      if (convId) {
+        setActiveConversationId((prev) => prev || convId);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === convId ? { ...c, updatedAt: new Date().toISOString() } : c))
+        );
+      }
+      setMessages((prev) => {
+        const next = [...prev];
+        if (userMsg && !next.some((m) => m.id === userMsg.id)) {
+          next.push(userMsg);
+        }
+        if (aiMsg && !next.some((m) => m.id === aiMsg.id)) {
+          next.push(aiMsg);
+        }
+        return next;
+      });
+      if (aiMsg) {
+        setTimeout(() => void refreshMemories(), 2000);
+      }
+    },
+    [refreshMemories]
+  );
+
   const sendMessage = useCallback(
     async (params: {
       text: string;
@@ -693,6 +833,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       speakResponse?: boolean;
     }): Promise<{ text: string; emotion?: EmotionSignal | null } | null> => {
       if (isStreaming) return null;
+      // Unlock Web Audio synchronously before any async awaiting so voice replies work for both text and speech
+      if (!prefsRef.current.quietMode) {
+        faizaVoicePlayer.unlockAudio();
+      }
       setChatError(null);
       setStreamingText('');
       setActiveTools([]);
@@ -840,26 +984,26 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     continuousCtrlRef.current?.setAssistantSpeaking(isSpeaking);
   }, [isSpeaking]);
 
+  // Sync quiet mode into live continuous voice controller
+  useEffect(() => {
+    continuousLiveCtrlRef.current?.setOutputMuted(preferences.quietMode);
+  }, [preferences.quietMode]);
+
   const stopContinuousVoice = useCallback(() => {
     continuousActiveRef.current = false;
     continuousBusyRef.current = false;
     setContinuousVoiceActive(false);
     setLiveUserTranscript('');
+    setStreamingText('');
+    continuousLiveCtrlRef.current?.destroy();
+    continuousLiveCtrlRef.current = null;
     continuousCtrlRef.current?.destroy();
     continuousCtrlRef.current = null;
     setAudioLevel(0);
     setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'READY');
   }, []);
 
-  const startContinuousVoice = useCallback(async () => {
-    if (continuousActiveRef.current || callModeOpenRef.current) return;
-    faizaVoicePlayer.unlockAudio();
-    continuousActiveRef.current = true;
-    setContinuousVoiceActive(true);
-    setLiveUserTranscript('');
-    setChatError(null);
-    setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'LISTENING');
-
+  const startVadFallbackContinuousVoice = useCallback(async () => {
     const ctrl = await startContinuousVadCall({
       onLevel: setAudioLevel,
       onVoiceActivityStart: () => {
@@ -928,6 +1072,99 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [stopContinuousVoice]);
 
+  const startContinuousVoice = useCallback(async () => {
+    if (continuousActiveRef.current || callModeOpenRef.current) return;
+    faizaVoicePlayer.unlockAudio();
+    continuousActiveRef.current = true;
+    setContinuousVoiceActive(true);
+    setLiveUserTranscript('');
+    setChatError(null);
+    setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'LISTENING');
+
+    const liveRes = await connectLiveVoiceSession({
+      conversationId: activeConvIdRef.current,
+      quietMode: prefsRef.current.quietMode,
+      onLevel: setAudioLevel,
+      onInputTranscript: (text) => {
+        setLiveUserTranscript(text);
+        setJarvisState('USER_SPEAKING');
+      },
+      onOutputTranscript: (text) => {
+        setStreamingText(text);
+      },
+      onSpeakingChange: (speaking) => {
+        setIsSpeaking(speaking);
+        if (continuousActiveRef.current) {
+          setJarvisState(
+            speaking ? 'SPEAKING' : prefsRef.current.quietMode ? 'QUIET_MODE' : 'LISTENING'
+          );
+        }
+      },
+      onInterrupted: () => {
+        setIsSpeaking(false);
+        setStreamingText('');
+        setJarvisState('INTERRUPTED');
+        setTimeout(() => {
+          if (continuousActiveRef.current) {
+            setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'LISTENING');
+          }
+        }, 160);
+      },
+      onTurnComplete: () => {
+        setStreamingText('');
+      },
+      onConversation: applyLiveConversation,
+      onSavedTurn: (payload) => {
+        applyLiveVoiceTurn(payload.conversationId, payload.userMessage, payload.assistantMessage);
+      },
+      onTool: (tool) => {
+        setActiveTools((prev) => [...prev, tool]);
+        void refreshAssistantItems();
+      },
+      onAction: executeClientAction,
+      onStatus: (state) => {
+        if (state === 'TOOL_EXECUTING') setJarvisState('TOOL_EXECUTING');
+      },
+      onDisconnected: () => {
+        continuousLiveCtrlRef.current = null;
+        if (continuousActiveRef.current && !callModeOpenRef.current) {
+          void startVadFallbackContinuousVoice();
+        }
+      },
+      onError: (errMsg) => {
+        setChatError(errMsg);
+        if (/permission|unable to access microphone/i.test(errMsg)) {
+          stopContinuousVoice();
+        }
+      },
+    });
+
+    if (!continuousActiveRef.current) {
+      if (liveRes.mode === 'live') liveRes.controller.destroy();
+      return;
+    }
+
+    if (liveRes.mode === 'live') {
+      continuousLiveCtrlRef.current = liveRes.controller;
+      return;
+    }
+
+    if (/permission|unable to access microphone/i.test(liveRes.reason)) {
+      stopContinuousVoice();
+      return;
+    }
+
+    // Seamless fallback to turn-by-turn VAD + streaming chat + TTS
+    await startVadFallbackContinuousVoice();
+  }, [
+    applyLiveConversation,
+    applyLiveVoiceTurn,
+    executeClientAction,
+    refreshAssistantItems,
+    startVadFallbackContinuousVoice,
+    stopContinuousVoice,
+  ]);
+
   const toggleContinuousVoice = useCallback(async () => {
     if (continuousActiveRef.current) {
       stopContinuousVoice();
@@ -970,6 +1207,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Clean up continuous HUD voice on unmount
   useEffect(() => {
     return () => {
+      continuousLiveCtrlRef.current?.destroy();
       continuousCtrlRef.current?.destroy();
     };
   }, []);
@@ -983,6 +1221,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         signInWithGoogle,
         logout,
         userProfile,
+        entitlement,
+        publicPlans,
+        notifications,
+        unreadNotificationsCount,
+        accountBlocked,
+        refreshEntitlement,
+        markNotificationRead,
+        markAllNotificationsRead,
         preferences,
         updatePreferences,
         health,
@@ -1047,6 +1293,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshMemories,
         assistantItems,
         refreshAssistantItems,
+        executeClientAction,
+        applyLiveConversation,
+        applyLiveVoiceTurn,
       }}
     >
       {children}

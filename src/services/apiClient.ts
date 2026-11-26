@@ -1,5 +1,10 @@
 import { auth } from '../lib/firebase.ts';
+import { getDeviceHeaders, syncDeviceRegistration } from './deviceClient.ts';
 import type {
+  AccountStatus,
+  AdminRoleType,
+  ApiKeyControlsSettings,
+  ApiKeyProvider,
   AssistantItem,
   ChatAttachment,
   ChatMessage,
@@ -7,13 +12,26 @@ import type {
   Conversation,
   EmotionSignal,
   JarvisState,
+  LicenseRecord,
+  ManagedApiKeyInfo,
   MemoryItem,
+  NotificationItem,
+  PaymentMethodInfo,
+  PaymentRecord,
+  PaymentStatus,
+  PlanLimits,
+  RedeemCodeStatus,
   RoutingTier,
+  SubscriptionPlan,
   SystemHealthStatus,
   TaskPriority,
   ToolExecutionRecord,
+  UserApiKeyStatus,
+  UserEntitlement,
+  UserPanelDashboardData,
   UserPreferences,
   UserProfile,
+  UserShortcutItem,
   YouTubeVideoResult,
 } from '../types/faiza.ts';
 
@@ -26,7 +44,18 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return {
     Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json',
+    ...getDeviceHeaders(user.uid),
   };
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
 
 async function apiRequest<T>(url: string, options: RequestInit = {}, requireSession = true): Promise<T> {
@@ -44,13 +73,15 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, requireSess
 
   if (!res.ok) {
     let errMsg = `Request failed (${res.status})`;
+    let errCode: string | undefined;
     try {
       const data = await res.json();
       if (data?.error) errMsg = data.error;
+      if (data?.code) errCode = data.code;
     } catch {
       // ignore json parse error
     }
-    throw new Error(errMsg);
+    throw new ApiError(errMsg, res.status, errCode);
   }
   return res.json() as Promise<T>;
 }
@@ -58,7 +89,20 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, requireSess
 export const apiClient = {
   getHealth: () => apiRequest<SystemHealthStatus>('/api/health', {}, false),
 
-  getMe: () => apiRequest<{ user: UserProfile; preferences: UserPreferences }>('/api/me'),
+  registerDevice: async () => {
+    const user = auth.currentUser;
+    if (!user) return null;
+    const token = await user.getIdToken();
+    return syncDeviceRegistration(token, user.uid);
+  },
+
+  getMe: () =>
+    apiRequest<{
+      user: UserProfile;
+      preferences: UserPreferences;
+      entitlement: UserEntitlement;
+      unreadNotificationsCount: number;
+    }>('/api/me'),
 
   updatePreferences: (patch: Partial<UserPreferences>) =>
     apiRequest<UserPreferences>('/api/preferences', {
@@ -234,6 +278,553 @@ export const apiClient = {
         createdAt: string;
       }>;
     }>('/api/admin/overview'),
+
+  // ---------------- PLANS, LICENSING, CHECKOUT, NOTIFICATIONS ----------------
+  listPublicPlans: () => apiRequest<SubscriptionPlan[]>('/api/plans'),
+
+  getLicenseDashboard: () =>
+    apiRequest<{
+      entitlement: UserEntitlement;
+      licenses: LicenseRecord[];
+      payments: PaymentRecord[];
+      activations: Array<{
+        id: string;
+        planCode: string | null;
+        planName: string | null;
+        codeMasked: string | null;
+        deviceId: string | null;
+        deviceName: string | null;
+        status: string;
+        details: string | null;
+        createdAt: string;
+      }>;
+      notifications: NotificationItem[];
+    }>('/api/license/dashboard'),
+
+  redeemCode: (code: string) =>
+    apiRequest<{
+      message: string;
+      licenseNumber: string;
+      planCode: string;
+      planName: string;
+      isLifetime: boolean;
+      entitlement: UserEntitlement;
+    }>('/api/license/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  listPublicPaymentMethods: () => apiRequest<PaymentMethodInfo[]>('/api/payment-methods'),
+
+  createCheckout: (payload: {
+    planId: string;
+    paymentMethod: string;
+    gatewayTransactionId?: string;
+  }) =>
+    apiRequest<{
+      payment: PaymentRecord;
+      checkoutUrl?: string;
+      message: string;
+    }>('/api/payments/checkout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  verifyPayment: (paymentId: string) =>
+    apiRequest<{ verified: boolean; payment: PaymentRecord; paymentStatus?: PaymentStatus }>(
+      `/api/payments/${paymentId}/verify`,
+      { method: 'POST' }
+    ),
+
+  listNotifications: () => apiRequest<NotificationItem[]>('/api/notifications'),
+  markNotificationRead: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllNotificationsRead: () =>
+    apiRequest<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST' }),
+
+  // ---------------- ADMIN SAAS CONTROL SYSTEM ----------------
+  getAdminDashboard: () =>
+    apiRequest<{
+      users: {
+        total_users: number;
+        active_users: number;
+        suspended_users: number;
+        banned_users: number;
+      };
+      planDistribution: Array<{
+        plan_code: string;
+        plan_name: string;
+        color: string | null;
+        count: number;
+      }>;
+      licenses: {
+        total_licenses: number;
+        lifetime_licenses: number;
+        active_licenses: number;
+        revoked_licenses: number;
+      };
+      codes: {
+        total_codes: number;
+        available_codes: number;
+        redeemed_codes: number;
+        disabled_codes: number;
+        expired_codes: number;
+        revoked_codes: number;
+      };
+      revenue: {
+        total_revenue_cents: number;
+        paid_count: number;
+        pending_count: number;
+      };
+      devicesByPlatform: Array<{ platform: string; count: number; active_count: number }>;
+      recentActivations: Array<{
+        id: string;
+        userEmail: string | null;
+        userName: string | null;
+        planCode: string | null;
+        codeMasked: string | null;
+        deviceId: string | null;
+        devicePlatform: string | null;
+        createdAt: string;
+      }>;
+      recentTransactions: Array<{
+        id: string;
+        userEmail: string | null;
+        planCode: string | null;
+        amountCents: number;
+        currency: string;
+        paymentMethod: string;
+        paymentStatus: PaymentStatus;
+        paymentReference: string;
+        paymentDate: string;
+      }>;
+      recentRegistrations: Array<{
+        id: number;
+        email: string;
+        displayName: string | null;
+        createdAt: string;
+      }>;
+      recentLogs: Array<{
+        id: string;
+        adminEmail: string;
+        action: string;
+        targetUserId: number | null;
+        ipAddress: string | null;
+        details: Record<string, unknown>;
+        createdAt: string;
+      }>;
+    }>('/api/admin/dashboard'),
+
+  listAdminUsers: (params?: { q?: string; plan?: string; status?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.plan) qs.set('plan', params.plan);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return apiRequest<{
+      users: Array<{
+        id: number;
+        uid: string;
+        email: string;
+        display_name: string | null;
+        created_at: string;
+        account_status: AccountStatus;
+        suspension_reason: string | null;
+        last_seen_at: string | null;
+        last_ip: string | null;
+        plan_id: string | null;
+        plan_code: string;
+        plan_name: string;
+        admin_role: AdminRoleType | null;
+        active_license_number: string | null;
+        is_lifetime: boolean | null;
+        bound_device_id: string | null;
+        device_count: number;
+      }>;
+      total: number;
+      page: number;
+      limit: number;
+    }>(`/api/admin/users${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+
+  getAdminUserDetail: (id: number) =>
+    apiRequest<{
+      user: { id: number; uid: string; email: string; displayName: string | null; createdAt: string };
+      profile: {
+        accountStatus: AccountStatus;
+        suspensionReason: string | null;
+        lastSeenAt: string | null;
+        lastIp: string | null;
+      };
+      adminRole: { role: AdminRoleType; isActive: boolean } | null;
+      licenses: LicenseRecord[];
+      devices: Array<{
+        id: string;
+        deviceId: string;
+        deviceName: string;
+        devicePlatform: string;
+        status: string;
+        lastActivityAt: string;
+        lastIp: string | null;
+      }>;
+      payments: PaymentRecord[];
+      activations: Array<{
+        id: string;
+        codeMasked: string | null;
+        planCode: string | null;
+        deviceId: string | null;
+        deviceName: string | null;
+        ipAddress: string | null;
+        createdAt: string;
+      }>;
+      activityLogs: Array<{
+        id: string;
+        action: string;
+        deviceId: string | null;
+        ipAddress: string | null;
+        createdAt: string;
+      }>;
+    }>(`/api/admin/users/${id}`),
+
+  updateAdminUserPlan: (
+    userId: number,
+    payload: { planId?: string; isLifetime?: boolean; action?: 'GRANT' | 'REMOVE'; reason?: string }
+  ) =>
+    apiRequest<{ ok: boolean; license?: LicenseRecord }>(`/api/admin/users/${userId}/plan`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminUserStatus: (userId: number, payload: { accountStatus: AccountStatus; reason?: string }) =>
+    apiRequest<Record<string, unknown>>(`/api/admin/users/${userId}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  forceLogoutAdminUser: (userId: number) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/users/${userId}/force-logout`, { method: 'POST' }),
+
+  resetAdminUserDevice: (userId: number, licenseId?: string) =>
+    apiRequest<{ resetCount: number }>(`/api/admin/users/${userId}/reset-device`, {
+      method: 'POST',
+      body: JSON.stringify({ licenseId }),
+    }),
+
+  updateAdminUserRole: (userId: number, role: AdminRoleType | 'NONE') =>
+    apiRequest<{ ok: boolean }>(`/api/admin/users/${userId}/role`, {
+      method: 'POST',
+      body: JSON.stringify({ role }),
+    }),
+
+  listAdminPlans: () => apiRequest<SubscriptionPlan[]>('/api/admin/plans'),
+
+  createAdminPlan: (payload: {
+    code: string;
+    name: string;
+    description: string;
+    priceCents: number;
+    currency?: string;
+    badge?: string;
+    color?: string;
+    displayOrder?: number;
+    isActive?: boolean;
+    isPublic?: boolean;
+    lifetimeAvailable?: boolean;
+    limits: PlanLimits;
+    features: Array<{ featureKey?: string; label: string; enabled: boolean }>;
+  }) =>
+    apiRequest<SubscriptionPlan>('/api/admin/plans', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminPlan: (
+    id: string,
+    payload: Partial<SubscriptionPlan> & {
+      features?: Array<{ featureKey?: string; label: string; enabled: boolean }>;
+    }
+  ) =>
+    apiRequest<SubscriptionPlan>(`/api/admin/plans/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAdminPlan: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/admin/plans/${id}`, { method: 'DELETE' }),
+
+  listAdminRedeemCodes: (params?: {
+    status?: string;
+    planId?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.planId) qs.set('planId', params.planId);
+    if (params?.q) qs.set('q', params.q);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return apiRequest<{
+      codes: Array<{
+        id: string;
+        code_masked: string;
+        plan_id: string;
+        plan_code: string;
+        plan_name: string;
+        is_lifetime: boolean;
+        status: RedeemCodeStatus;
+        expires_at: string | null;
+        activation_deadline: string | null;
+        assigned_email: string | null;
+        notes: string | null;
+        created_by_email: string | null;
+        redeemed_by_email: string | null;
+        redeemed_by_name: string | null;
+        redeemed_at: string | null;
+        created_at: string;
+      }>;
+      total: number;
+      page: number;
+      limit: number;
+      activationHistory: Array<{
+        id: string;
+        codeMasked: string | null;
+        planCode: string | null;
+        userEmail: string | null;
+        licenseNumber: string | null;
+        deviceId: string | null;
+        deviceName: string | null;
+        devicePlatform: string | null;
+        ipAddress: string | null;
+        status: string;
+        createdAt: string;
+      }>;
+    }>(`/api/admin/redeem-codes${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+
+  generateRedeemCodes: (payload: {
+    planId: string;
+    quantity: number;
+    prefix?: string;
+    isLifetime?: boolean;
+    expiresAt?: string | null;
+    activationDeadline?: string | null;
+    assignedUserId?: number | null;
+    assignedEmail?: string | null;
+    customCodes?: string[];
+    notes?: string;
+  }) =>
+    apiRequest<{
+      codes: Array<{ id: string; code: string; codeMasked: string; planCode: string }>;
+      count: number;
+    }>('/api/admin/redeem-codes/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateRedeemCodeStatus: (id: string, status: 'AVAILABLE' | 'DISABLED' | 'REVOKED', reason?: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/redeem-codes/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, reason }),
+    }),
+
+  deleteRedeemCode: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/admin/redeem-codes/${id}`, { method: 'DELETE' }),
+
+  listAdminLicenses: () => apiRequest<Array<LicenseRecord & { userEmail?: string; userName?: string }>>('/api/admin/licenses'),
+
+  revokeAdminLicense: (id: string, reason?: string) =>
+    apiRequest<LicenseRecord>(`/api/admin/licenses/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  restoreAdminLicense: (id: string) =>
+    apiRequest<LicenseRecord>(`/api/admin/licenses/${id}/restore`, { method: 'POST' }),
+
+  resetAdminLicenseDevice: (id: string) =>
+    apiRequest<{ resetCount: number }>(`/api/admin/licenses/${id}/reset-device`, { method: 'POST' }),
+
+  listAdminPayments: () => apiRequest<PaymentRecord[]>('/api/admin/payments'),
+
+  updateAdminPaymentStatus: (id: string, paymentStatus: PaymentStatus, gatewayTransactionId?: string) =>
+    apiRequest<PaymentRecord>(`/api/admin/payments/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ paymentStatus, gatewayTransactionId }),
+    }),
+
+  listAdminPaymentMethods: () => apiRequest<PaymentMethodInfo[]>('/api/admin/payment-methods'),
+
+  createAdminPaymentMethod: (payload: {
+    code: string;
+    label: string;
+    accountValue: string;
+    accountType: string;
+    instructions: string;
+    accentColor: string;
+    isActive?: boolean;
+    displayOrder?: number;
+  }) =>
+    apiRequest<PaymentMethodInfo>('/api/admin/payment-methods', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminPaymentMethod: (id: string, payload: Partial<PaymentMethodInfo>) =>
+    apiRequest<PaymentMethodInfo>(`/api/admin/payment-methods/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAdminPaymentMethod: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/admin/payment-methods/${id}`, { method: 'DELETE' }),
+
+  sendAdminNotification: (payload: {
+    scope: 'ALL' | 'PLAN' | 'USER';
+    userId?: number;
+    targetPlanCode?: string;
+    title: string;
+    message: string;
+    category?: 'LICENSE' | 'PLAN' | 'SECURITY' | 'ANNOUNCEMENT' | 'SYSTEM';
+  }) =>
+    apiRequest<NotificationItem>('/api/admin/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listAdminLogs: (action = 'ALL') =>
+    apiRequest<
+      Array<{
+        id: string;
+        adminUserId: number;
+        adminEmail: string;
+        action: string;
+        targetUserId: number | null;
+        targetLicenseId: string | null;
+        targetCodeId: string | null;
+        ipAddress: string | null;
+        details: Record<string, unknown>;
+        createdAt: string;
+      }>
+    >(`/api/admin/logs${action && action !== 'ALL' ? `?action=${encodeURIComponent(action)}` : ''}`),
+
+  // ---------------- ADMIN API KEY VAULT & CONTROLS ----------------
+  listAdminApiKeys: () =>
+    apiRequest<{
+      keys: ManagedApiKeyInfo[];
+      controls: ApiKeyControlsSettings;
+      envStatus: { configured: boolean; masked: string | null };
+    }>('/api/admin/api-keys'),
+
+  createAdminApiKey: (payload: {
+    label: string;
+    provider: ApiKeyProvider;
+    apiKey: string;
+    priority?: number;
+    isActive?: boolean;
+    modelOverride?: string | null;
+    dailyQuotaLimit?: number | null;
+    notes?: string;
+  }) =>
+    apiRequest<ManagedApiKeyInfo>('/api/admin/api-keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminApiKey: (
+    id: string,
+    payload: {
+      label?: string;
+      provider?: ApiKeyProvider;
+      apiKey?: string;
+      isActive?: boolean;
+      priority?: number;
+      modelOverride?: string | null;
+      dailyQuotaLimit?: number | null;
+      notes?: string;
+    }
+  ) =>
+    apiRequest<ManagedApiKeyInfo>(`/api/admin/api-keys/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  testAdminApiKey: (id: string) =>
+    apiRequest<{
+      key: ManagedApiKeyInfo;
+      testResult: { status: string; latencyMs: number; message: string };
+    }>(`/api/admin/api-keys/${id}/test`, { method: 'POST' }),
+
+  resetAdminApiKeyUsage: (id: string) =>
+    apiRequest<ManagedApiKeyInfo>(`/api/admin/api-keys/${id}/reset-usage`, { method: 'POST' }),
+
+  deleteAdminApiKey: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/admin/api-keys/${id}`, { method: 'DELETE' }),
+
+  updateAdminApiKeyControls: (patch: Partial<ApiKeyControlsSettings>) =>
+    apiRequest<ApiKeyControlsSettings>('/api/admin/api-keys/controls', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  // ---------------- USER PANEL, SHORTCUTS & PERSONAL API KEY ----------------
+  getUserPanelDashboard: () => apiRequest<UserPanelDashboardData>('/api/user/panel'),
+
+  updateUserProfile: (displayName: string) =>
+    apiRequest<UserProfile>('/api/user/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ displayName }),
+    }),
+
+  createUserShortcut: (payload: {
+    title: string;
+    prompt: string;
+    category?: string;
+    useVoice?: boolean;
+    isPinned?: boolean;
+  }) =>
+    apiRequest<UserShortcutItem>('/api/user/shortcuts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateUserShortcut: (
+    id: string,
+    patch: {
+      title?: string;
+      prompt?: string;
+      category?: string;
+      useVoice?: boolean;
+      isPinned?: boolean;
+      incrementUsage?: boolean;
+    }
+  ) =>
+    apiRequest<UserShortcutItem>(`/api/user/shortcuts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteUserShortcut: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/user/shortcuts/${id}`, { method: 'DELETE' }),
+
+  getUserApiKeyStatus: () => apiRequest<UserApiKeyStatus>('/api/user/api-key'),
+
+  saveUserApiKey: (label: string, apiKey: string) =>
+    apiRequest<UserApiKeyStatus>('/api/user/api-key', {
+      method: 'POST',
+      body: JSON.stringify({ label, apiKey }),
+    }),
+
+  toggleUserApiKey: (isActive: boolean) =>
+    apiRequest<UserApiKeyStatus>('/api/user/api-key', {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    }),
+
+  deleteUserApiKey: () =>
+    apiRequest<UserApiKeyStatus>('/api/user/api-key', { method: 'DELETE' }),
 
   async streamChat(params: {
     conversationId?: string;

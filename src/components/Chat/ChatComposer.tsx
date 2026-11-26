@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { startVoiceCapture, type RecognitionSession } from '../../services/voice/speechRecognition.ts';
+import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import type { ChatAttachment, ChatMessage } from '../../types/faiza.ts';
 
 interface ChatComposerProps {
@@ -51,6 +52,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const handleSend = async () => {
     const trimmed = draftText.trim();
     if ((!trimmed && attachments.length === 0) || isStreaming) return;
+    if (!preferences.quietMode) {
+      faizaVoicePlayer.unlockAudio();
+    }
 
     const currentAttachments = [...attachments];
     const editId = editingMessage?.id;
