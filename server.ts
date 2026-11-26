@@ -958,8 +958,11 @@ async function startServer() {
 
         sendEvent('status', { state: 'TOOL_EXECUTING' });
         const responseParts: Part[] = [];
+        const gmailAccessToken = req.header('x-gmail-access-token') || null;
         for (const fc of pendingFunctionCalls) {
-          const { result, clientAction } = await executeFaizaTool(userId, fc.name, fc.args);
+          const { result, clientAction } = await executeFaizaTool(userId, fc.name, fc.args, {
+            gmailAccessToken,
+          });
           const record: ToolExecutionRecord = {
             name: fc.name,
             args: fc.args,
@@ -1082,6 +1085,64 @@ async function startServer() {
     }
     const result = await searchYouTubeVideos(q, 8);
     res.json(result);
+  });
+
+  app.post('/api/gmail/ai-draft', requireAuth, async (req: AuthRequest, res: Response) => {
+    const userId = req.dbUser!.id;
+    const { instruction, recipient, tone, replyToSubject, replyToFrom, replyToBody } = req.body || {};
+    const promptText = typeof instruction === 'string' ? instruction.trim().slice(0, 1500) : '';
+    if (!promptText && !replyToSubject) {
+      return res.status(400).json({ error: 'Please describe what the email should say.' });
+    }
+
+    try {
+      const prefs = await getUserPreferencesByUserId(userId);
+      const userPrompt = [
+        `Draft a clean, natural email on behalf of ${req.dbUser!.displayName || req.dbUser!.email}.`,
+        recipient ? `Recipient: ${String(recipient).slice(0, 200)}` : '',
+        tone ? `Requested tone: ${String(tone).slice(0, 60)}` : '',
+        `Preferred language mode: ${prefs.language || 'Auto'} (match the user's instruction language: English, Bengali, or Banglish).`,
+        replyToSubject
+          ? `Replying to email:\nFrom: ${String(replyToFrom || '').slice(0, 200)}\nSubject: ${String(
+              replyToSubject
+            ).slice(0, 240)}\nSnippet/Body: ${String(replyToBody || '').slice(0, 1200)}`
+          : '',
+        `User instruction: ${promptText || 'Write a helpful, polite reply.'}`,
+        `Respond ONLY with valid JSON: {"subject":"...","body":"..."}. Do not include markdown fences.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await runWithGeminiFailover(userId, ({ ai }) =>
+        withRetryAndTimeout(() =>
+          ai.models.generateContent({
+            model: DEFAULT_CHAT_MODEL,
+            contents: userPrompt,
+            config: {
+              responseMimeType: 'application/json',
+              temperature: 0.55,
+              maxOutputTokens: 900,
+            },
+          })
+        )
+      );
+
+      const raw = (response.text || '').trim();
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const parsed = JSON.parse(cleaned) as { subject?: string; body?: string };
+      res.json({
+        subject:
+          typeof parsed.subject === 'string' && parsed.subject.trim()
+            ? parsed.subject.trim().slice(0, 240)
+            : replyToSubject
+              ? `Re: ${String(replyToSubject).replace(/^Re:\s*/i, '')}`
+              : 'Quick note',
+        body: typeof parsed.body === 'string' ? parsed.body.trim() : '',
+      });
+    } catch (err) {
+      const sanitized = sanitizeGeminiError(err);
+      res.status(sanitized.status).json({ error: sanitized.message });
+    }
   });
 
   // Proactive silence check-in during active Call Mode (only when user opted into proactive conversation & not Quiet Mode)

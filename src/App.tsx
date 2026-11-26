@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FaizaProvider, useFaiza } from './contexts/FaizaContext.tsx';
 import { Header } from './components/HUD/Header.tsx';
 import { QuickToolModals } from './components/HUD/QuickToolModals.tsx';
+import { GmailModal } from './components/Gmail/GmailModal.tsx';
 import { SessionHistoryDrawer } from './components/HUD/SessionHistoryDrawer.tsx';
 import { MediaPlayerDock } from './components/Media/MediaPlayerDock.tsx';
 import { Sidebar } from './components/Sidebar/Sidebar.tsx';
@@ -207,6 +208,7 @@ const FaizaShell: React.FC = () => {
 
       <MediaPlayerDock />
       <QuickToolModals />
+      <GmailModal />
       <SessionHistoryDrawer />
       <VoiceModeOverlay />
     </div>

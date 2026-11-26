@@ -277,6 +277,73 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
       required: ['url'],
     },
   },
+  {
+    name: 'compose_and_prepare_email',
+    description:
+      'Composes an email draft (To, optional Cc/Bcc, Subject, Body) for any recipient email address the user gives and opens FAIZA’s Gmail confirmation dialog so the user can review and confirm sending.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        to: {
+          type: Type.STRING,
+          description: 'Recipient email address (or comma-separated email addresses) provided by the user.',
+        },
+        subject: {
+          type: Type.STRING,
+          description: 'Clear, natural email subject line.',
+        },
+        body: {
+          type: Type.STRING,
+          description: 'Complete, well-formatted email body written in the requested tone and language.',
+        },
+        cc: {
+          type: Type.STRING,
+          description: 'Optional CC email address(es).',
+        },
+        bcc: {
+          type: Type.STRING,
+          description: 'Optional BCC email address(es).',
+        },
+      },
+      required: ['to', 'subject', 'body'],
+    },
+  },
+  {
+    name: 'open_gmail',
+    description:
+      'Opens the user’s Gmail Workspace hub inside FAIZA (Compose, Inbox, Drafts, or Sent) optionally with a search query.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        tab: {
+          type: Type.STRING,
+          description: 'Tab to open: "compose", "inbox", "drafts", or "sent".',
+        },
+        query: {
+          type: Type.STRING,
+          description: 'Optional Gmail search query (e.g. "from:boss" or "invoice").',
+        },
+      },
+    },
+  },
+  {
+    name: 'list_gmail_messages',
+    description:
+      'Lists recent emails or searches the user’s connected Gmail inbox when Gmail permissions are connected.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Optional Gmail search query.',
+        },
+        maxResults: {
+          type: Type.NUMBER,
+          description: 'Maximum number of recent emails to retrieve (default 5, max 10).',
+        },
+      },
+    },
+  },
 ];
 
 function safeEvaluateMath(expr: string): number {
@@ -416,12 +483,17 @@ export interface ExecutedToolOutput {
   clientAction?: ClientActionCommand;
 }
 
+export interface ToolExecutionContext {
+  gmailAccessToken?: string | null;
+}
+
 export async function executeFaizaTool(
   userId: number,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  context?: ToolExecutionContext
 ): Promise<ExecutedToolOutput> {
-  const res = await runFaizaToolInternal(userId, name, args);
+  const res = await runFaizaToolInternal(userId, name, args, context);
   const { clientAction, ...cleanResult } = res as Record<string, unknown> & {
     clientAction?: ClientActionCommand;
   };
@@ -431,7 +503,8 @@ export async function executeFaizaTool(
 async function runFaizaToolInternal(
   userId: number,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  context?: ToolExecutionContext
 ): Promise<Record<string, unknown>> {
   switch (name) {
     case 'get_current_datetime': {
@@ -931,6 +1004,167 @@ async function runFaizaToolInternal(
         title,
         clientAction,
       };
+    }
+
+    case 'compose_and_prepare_email': {
+      const to = typeof args.to === 'string' ? args.to.replace(/[\r\n]+/g, ' ').trim() : '';
+      const cc = typeof args.cc === 'string' ? args.cc.replace(/[\r\n]+/g, ' ').trim() : '';
+      const bcc = typeof args.bcc === 'string' ? args.bcc.replace(/[\r\n]+/g, ' ').trim() : '';
+      const subject =
+        typeof args.subject === 'string' ? args.subject.replace(/[\r\n]+/g, ' ').trim() : '';
+      const body = typeof args.body === 'string' ? args.body.trim() : '';
+
+      const emailRegex = /^(?:[^<>]+<\s*)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+(?:\s*>)?$/;
+      const toList = to
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (toList.length === 0 || !toList.every((addr) => emailRegex.test(addr))) {
+        return {
+          success: false,
+          error: 'Please provide a valid recipient email address (e.g. name@example.com).',
+        };
+      }
+      if (!subject || !body) {
+        return { success: false, error: 'Email subject and body are required.' };
+      }
+
+      const clientAction: ClientActionCommand = {
+        type: 'compose_email',
+        to,
+        ...(cc ? { cc } : {}),
+        ...(bcc ? { bcc } : {}),
+        subject: subject.slice(0, 240),
+        body: body.slice(0, 12000),
+      };
+
+      return {
+        success: true,
+        awaitingUserConfirmation: true,
+        to,
+        subject: subject.slice(0, 240),
+        note: 'Opened FAIZA Gmail composer with this draft pre-filled. The user must click Confirm & Send before it is transmitted.',
+        clientAction,
+      };
+    }
+
+    case 'open_gmail': {
+      const rawTab = typeof args.tab === 'string' ? args.tab.toLowerCase() : 'inbox';
+      const tab: 'compose' | 'inbox' | 'drafts' | 'sent' =
+        rawTab === 'compose' || rawTab === 'drafts' || rawTab === 'sent' ? rawTab : 'inbox';
+      const query = typeof args.query === 'string' ? args.query.trim() : undefined;
+      const clientAction: ClientActionCommand = {
+        type: 'open_gmail',
+        tab,
+        query,
+      };
+      return {
+        success: true,
+        tab,
+        query: query || null,
+        clientAction,
+      };
+    }
+
+    case 'list_gmail_messages': {
+      const token = context?.gmailAccessToken?.trim();
+      if (!token) {
+        return {
+          success: false,
+          needsGmailAuth: true,
+          error:
+            'Gmail is not connected in this browser session yet. Opened Gmail hub so the user can connect with Google.',
+          clientAction: {
+            type: 'open_gmail',
+            tab: 'inbox',
+            query: typeof args.query === 'string' ? args.query.trim() : undefined,
+          } satisfies ClientActionCommand,
+        };
+      }
+
+      const q = typeof args.query === 'string' ? args.query.trim() : '';
+      const maxResults =
+        typeof args.maxResults === 'number' && Number.isFinite(args.maxResults)
+          ? Math.min(10, Math.max(1, Math.round(args.maxResults)))
+          : 5;
+
+      try {
+        const params = new URLSearchParams({ maxResults: String(maxResults) });
+        params.append('labelIds', 'INBOX');
+        if (q) params.set('q', q);
+
+        const listRes = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+
+        if (listRes.status === 401 || listRes.status === 403) {
+          return {
+            success: false,
+            needsGmailAuth: true,
+            error: 'Gmail permission expired or needs reconnection. Opened Gmail hub to reconnect.',
+            clientAction: { type: 'open_gmail', tab: 'inbox', query: q || undefined },
+          };
+        }
+
+        if (!listRes.ok) {
+          return { success: false, error: `Gmail returned HTTP ${listRes.status}.` };
+        }
+
+        const listJson = (await listRes.json()) as {
+          messages?: Array<{ id: string; threadId: string }>;
+        };
+        const ids = (listJson.messages || []).slice(0, maxResults);
+        if (ids.length === 0) {
+          return { success: true, count: 0, messages: [] };
+        }
+
+        const items = await Promise.all(
+          ids.map(async (item) => {
+            const msgRes = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+                item.id
+              )}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
+              {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(6000),
+              }
+            );
+            if (!msgRes.ok) return null;
+            const msg = (await msgRes.json()) as {
+              id: string;
+              snippet?: string;
+              labelIds?: string[];
+              payload?: { headers?: Array<{ name: string; value: string }> };
+            };
+            const hdrs = msg.payload?.headers || [];
+            const findHdr = (n: string) =>
+              hdrs.find((h) => h.name.toLowerCase() === n.toLowerCase())?.value || '';
+            return {
+              id: msg.id,
+              from: findHdr('From'),
+              subject: findHdr('Subject') || '(No Subject)',
+              date: findHdr('Date'),
+              snippet: (msg.snippet || '').slice(0, 180),
+              unread: (msg.labelIds || []).includes('UNREAD'),
+            };
+          })
+        );
+
+        return {
+          success: true,
+          count: items.filter(Boolean).length,
+          messages: items.filter(Boolean),
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Unable to read Gmail messages.',
+        };
+      }
     }
 
     default:

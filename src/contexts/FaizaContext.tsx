@@ -1,6 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  auth,
+  clearGmailAccessToken,
+  connectGmailAccount,
+  signInWithGooglePopup,
+  subscribeGmailTokenState,
+} from '../lib/firebase.ts';
 import { apiClient, ApiError } from '../services/apiClient.ts';
 import { faizaVoicePlayer } from '../services/voice/speechSynthesis.ts';
 import {
@@ -20,6 +26,8 @@ import type {
   ClientActionCommand,
   Conversation,
   EmotionSignal,
+  GmailComposeDraft,
+  GmailFolderTab,
   HudToolModal,
   JarvisState,
   MediaControlCommand,
@@ -145,6 +153,17 @@ interface FaizaContextValue {
   youtubePickerData: { query?: string; searchUrl: string; videos: YouTubeVideoResult[] } | null;
   dismissYoutubePicker: () => void;
 
+  gmailModalOpen: boolean;
+  setGmailModalOpen: (open: boolean) => void;
+  gmailTab: GmailFolderTab;
+  setGmailTab: (tab: GmailFolderTab) => void;
+  gmailDraftSeed: GmailComposeDraft | null;
+  setGmailDraftSeed: React.Dispatch<React.SetStateAction<GmailComposeDraft | null>>;
+  gmailSearchSeed: string;
+  gmailConnected: boolean;
+  connectGmail: () => Promise<boolean>;
+  openGmailHub: (tab?: GmailFolderTab, seed?: GmailComposeDraft | null) => void;
+
   conversations: Conversation[];
   activeConversationId: string | null;
   selectConversation: (id: string | null) => Promise<void>;
@@ -219,6 +238,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
   const [memoryCategoryFilter, setMemoryCategoryFilter] = useState('ALL');
   const [callModeOpen, setCallModeOpenState] = useState(false);
+
+  const [gmailModalOpen, setGmailModalOpen] = useState(false);
+  const [gmailTab, setGmailTab] = useState<GmailFolderTab>('compose');
+  const [gmailDraftSeed, setGmailDraftSeed] = useState<GmailComposeDraft | null>(null);
+  const [gmailSearchSeed, setGmailSearchSeed] = useState('');
+  const [gmailConnected, setGmailConnected] = useState(false);
 
   const gestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerAvatarGesture = useCallback(
@@ -521,18 +546,45 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => unsubscribe();
   }, [bootstrapUserSession]);
 
+  useEffect(() => {
+    return subscribeGmailTokenState((connected) => {
+      setGmailConnected(connected);
+    });
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      await signInWithGooglePopup();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
     }
   }, []);
 
+  const connectGmail = useCallback(async () => {
+    setAuthError(null);
+    try {
+      await connectGmailAccount();
+      return true;
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to connect Gmail permissions.');
+      return false;
+    }
+  }, []);
+
+  const openGmailHub = useCallback(
+    (tab: GmailFolderTab = 'compose', seed: GmailComposeDraft | null = null) => {
+      if (seed) setGmailDraftSeed(seed);
+      setGmailTab(tab);
+      setGmailModalOpen(true);
+    },
+    []
+  );
+
   const logout = useCallback(async () => {
     faizaVoicePlayer.stop(setAudioLevel);
     setCallModeOpen(false);
+    clearGmailAccessToken();
     await signOut(auth);
   }, []);
 
@@ -786,6 +838,24 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           break;
         case 'open_tool':
           setHudToolModal(action.tool);
+          break;
+        case 'compose_email':
+          setGmailDraftSeed({
+            to: action.to,
+            cc: action.cc,
+            bcc: action.bcc,
+            subject: action.subject,
+            body: action.body,
+            threadId: action.threadId,
+            replyToMessageId: action.replyToMessageId,
+          });
+          setGmailTab('compose');
+          setGmailModalOpen(true);
+          break;
+        case 'open_gmail':
+          setGmailSearchSeed(action.query || '');
+          setGmailTab(action.tab || 'inbox');
+          setGmailModalOpen(true);
           break;
       }
     },
@@ -1268,6 +1338,16 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         dismissPendingUrl,
         youtubePickerData,
         dismissYoutubePicker,
+        gmailModalOpen,
+        setGmailModalOpen,
+        gmailTab,
+        setGmailTab,
+        gmailDraftSeed,
+        setGmailDraftSeed,
+        gmailSearchSeed,
+        gmailConnected,
+        connectGmail,
+        openGmailHub,
         conversations,
         activeConversationId,
         selectConversation,

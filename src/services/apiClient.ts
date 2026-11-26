@@ -1,4 +1,4 @@
-import { auth } from '../lib/firebase.ts';
+import { auth, getGmailAccessToken } from '../lib/firebase.ts';
 import { getDeviceHeaders, syncDeviceRegistration } from './deviceClient.ts';
 import type {
   AccountStatus,
@@ -826,6 +826,19 @@ export const apiClient = {
   deleteUserApiKey: () =>
     apiRequest<UserApiKeyStatus>('/api/user/api-key', { method: 'DELETE' }),
 
+  generateAiEmailDraft: (payload: {
+    instruction: string;
+    recipient?: string;
+    tone?: string;
+    replyToSubject?: string;
+    replyToFrom?: string;
+    replyToBody?: string;
+  }) =>
+    apiRequest<{ subject: string; body: string }>('/api/gmail/ai-draft', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   async streamChat(params: {
     conversationId?: string;
     message: string;
@@ -852,6 +865,10 @@ export const apiClient = {
     onError: (message: string) => void;
   }) {
     const headers = await getAuthHeaders();
+    const gmailToken = getGmailAccessToken();
+    if (gmailToken) {
+      headers['X-Gmail-Access-Token'] = gmailToken;
+    }
     const response = await fetch('/api/chat/stream', {
       method: 'POST',
       headers,

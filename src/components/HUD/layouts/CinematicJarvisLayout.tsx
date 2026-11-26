@@ -12,6 +12,7 @@ import {
   Home,
   LayoutTemplate,
   ListTodo,
+  Mail,
   MessageSquare,
   Mic,
   MicOff,
@@ -143,6 +144,8 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     setMemoryCategoryFilter,
     entitlement,
     unreadNotificationsCount,
+    openGmailHub,
+    gmailConnected,
   } = useFaiza();
 
   const isAdminUser = Boolean(
@@ -512,6 +515,19 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               >
                 <History className="w-3.5 h-3.5 text-[#77DDF7]" />
                 <span>History</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openGmailHub('compose')}
+                title={gmailConnected ? 'Gmail Connected — Compose or Read Mail' : 'Open Gmail Assistant'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border transition-colors whitespace-nowrap ${
+                  gmailConnected
+                    ? 'border-emerald-400/50 text-emerald-300 hover:border-emerald-400'
+                    : 'border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <span>Gmail</span>
               </button>
               <button
                 type="button"

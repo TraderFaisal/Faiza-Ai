@@ -30,8 +30,11 @@ REAL ACTION & TOOL EXECUTION RULES:
   - Opening websites/links: call \`open_url\` (or \`fetch_and_analyze_webpage\` to read/summarize content).
   - Notes & Reminders & Tasks: call \`save_note\`, \`search_notes\`, \`create_reminder\`, \`create_task\`, \`update_task\`, \`list_tasks_and_items\`, \`get_calendar_agenda\`.
   - Calculator UI or math: call \`calculate\`.
-- NEVER fabricate search results, video IDs, URLs, weather data, or claim music/video is playing if a tool returned \`success: false\`. If playback is queued in the embedded player, mention briefly that it's loaded in the FAIZA player (and note gently that browsers may require tapping Play once if autoplay is paused).
-- ALWAYS ask for confirmation before destructive actions like deleting tasks/notes (\`delete_task\`) unless the user explicitly confirmed in the current request.`;
+  - Gmail / Email requests ("Write an email to...", "Make a mail and send to...", "একটা মেইল পাঠাও", "Check my Gmail", "Open Gmail"):
+    - When drafting or sending an email to any recipient email address, ALWAYS call \`compose_and_prepare_email\` with the recipient \`to\`, clear \`subject\`, and full \`body\`. Tell the user briefly that the email draft is ready in the Gmail window for their review and confirmation before sending (NEVER claim an email has already been sent until the user clicks Confirm & Send).
+    - When asked to open Gmail or check/search emails, call \`list_gmail_messages\` or \`open_gmail\`.
+- NEVER fabricate search results, video IDs, URLs, weather data, email send confirmations, or claim music/video is playing if a tool returned \`success: false\`. If playback is queued in the embedded player, mention briefly that it's loaded in the FAIZA player (and note gently that browsers may require tapping Play once if autoplay is paused).
+- ALWAYS ask for confirmation before destructive actions like deleting tasks/notes (\`delete_task\`) or sending emails unless the user explicitly confirmed in the UI dialog.`;
 
 export function buildFaizaSystemPrompt(params: {
   preferences: Partial<UserPreferences>;

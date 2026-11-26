@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Globe,
   LayoutTemplate,
+  Mail,
   Play,
   Plus,
   Search,
@@ -115,6 +116,7 @@ export const QuickToolModals: React.FC = () => {
     refreshAssistantItems,
     triggerAvatarGesture,
     playYouTubeTrack,
+    openGmailHub,
   } = useFaiza();
 
   // YouTube Finder state
@@ -572,6 +574,19 @@ export const QuickToolModals: React.FC = () => {
                 <CloudSun className="w-5 h-5 text-amber-300" />
                 <p className="text-xs font-medium">Live Weather</p>
                 <p className="text-[11px] text-[#8E9BB2]">Real-time forecast</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  openGmailHub('compose');
+                }}
+                className="p-3 rounded-xl bg-[#070911] border border-white/10 hover:border-[#77DDF7]/60 text-left space-y-1.5 transition-colors"
+              >
+                <Mail className="w-5 h-5 text-[#77DDF7]" />
+                <p className="text-xs font-medium">Gmail &amp; AI Mail</p>
+                <p className="text-[11px] text-[#8E9BB2]">Compose, read &amp; send</p>
               </button>
 
               <button

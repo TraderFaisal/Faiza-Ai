@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
+import { Bell, BellOff, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { AppPage } from '../../types/faiza.ts';
 
@@ -24,6 +24,8 @@ export const Header: React.FC<HeaderProps> = ({
     unreadNotificationsCount,
     preferences,
     updatePreferences,
+    openGmailHub,
+    gmailConnected,
   } = useFaiza();
   const [now, setNow] = useState(() => new Date());
 
@@ -148,6 +150,23 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Admin</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => openGmailHub('compose')}
+          aria-label="Open Gmail Assistant"
+          title={gmailConnected ? 'Gmail Connected — Compose or Read Mail' : 'Open Gmail Assistant'}
+          className={`relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
+            gmailConnected
+              ? 'border-emerald-400/45 bg-emerald-500/10 text-emerald-400 hover:border-emerald-400'
+              : 'border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'
+          }`}
+        >
+          <Mail className="w-4 h-4" />
+          {gmailConnected && (
+            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400" />
+          )}
+        </button>
 
         <button
           type="button"

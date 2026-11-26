@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Download,
   LayoutTemplate,
+  Mail,
   MessageSquare,
   Pencil,
   Pin,
@@ -42,6 +43,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
     setActivePage,
     userProfile,
     entitlement,
+    openGmailHub,
+    gmailConnected,
   } = useFaiza();
 
   const isAdminUser = Boolean(
@@ -252,6 +255,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
       </div>
 
       <div className="p-3 border-t border-slate-200 dark:border-white/10 space-y-1">
+        <button
+          type="button"
+          onClick={() => {
+            openGmailHub('compose');
+            onCloseMobile();
+          }}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+        >
+          <span className="flex items-center gap-2.5">
+            <Mail className="w-4 h-4 text-[#77DDF7]" />
+            <span>Gmail &amp; AI Mail</span>
+          </span>
+          {gmailConnected && (
+            <span className="w-2 h-2 rounded-full bg-emerald-400" title="Connected" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => navigate('tasks')}

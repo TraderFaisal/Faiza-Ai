@@ -92,6 +92,21 @@ export type ClientActionCommand =
       type: 'open_tool';
       tool: Exclude<HudToolModal, null>;
       expression?: string;
+    }
+  | {
+      type: 'compose_email';
+      to: string;
+      cc?: string;
+      bcc?: string;
+      subject: string;
+      body: string;
+      threadId?: string;
+      replyToMessageId?: string;
+    }
+  | {
+      type: 'open_gmail';
+      tab?: 'compose' | 'inbox' | 'drafts' | 'sent';
+      query?: string;
     };
 
 export type MemoryCategory =
@@ -467,6 +482,36 @@ export interface UserPanelDashboardData {
   }>;
   shortcuts: UserShortcutItem[];
   personalKey: UserApiKeyStatus;
+}
+
+export type GmailFolderTab = 'compose' | 'inbox' | 'drafts' | 'sent';
+
+export interface GmailComposeDraft {
+  to: string;
+  cc?: string;
+  bcc?: string;
+  subject: string;
+  body: string;
+  threadId?: string;
+  replyToMessageId?: string;
+}
+
+export interface GmailMessageSummary {
+  id: string;
+  draftId?: string;
+  threadId: string;
+  subject: string;
+  from: string;
+  to: string;
+  date: string;
+  snippet: string;
+  unread: boolean;
+  labelIds: string[];
+}
+
+export interface GmailMessageDetail extends GmailMessageSummary {
+  bodyText: string;
+  messageIdHeader?: string;
 }
 
 

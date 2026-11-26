@@ -10,6 +10,7 @@ import {
   EyeOff,
   KeyRound,
   Laptop,
+  Mail,
   Moon,
   Pause,
   Pencil,
@@ -55,6 +56,7 @@ export const UserPanelPage: React.FC = () => {
     setHudChatOpen,
     sendMessage,
     speakText,
+    openGmailHub,
   } = useFaiza();
 
   const [panelData, setPanelData] = useState<UserPanelDashboardData | null>(null);
@@ -412,6 +414,14 @@ export const UserPanelPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openGmailHub('compose')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0E162E] border border-[#77DDF7]/45 text-[#77DDF7] hover:border-[#77DDF7] whitespace-nowrap"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>Gmail AI</span>
+            </button>
             <button
               type="button"
               onClick={() => setActivePage('billing')}

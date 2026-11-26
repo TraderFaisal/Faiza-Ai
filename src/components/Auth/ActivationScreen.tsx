@@ -1,7 +1,7 @@
 import React from 'react';
-import { ShieldCheck } from 'lucide-react';
 import { FaizaCore } from '../AIOrb/FaizaCore.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { GoogleSignInButton } from './GoogleSignInButton.tsx';
 
 export const ActivationScreen: React.FC = () => {
   const { signInWithGoogle, authError, health } = useFaiza();
@@ -25,7 +25,7 @@ export const ActivationScreen: React.FC = () => {
             FAIZA
           </h1>
           <p className="text-sm text-[#8E9BB2] leading-relaxed">
-            Your personal futuristic AI companion with persistent memory, feminine voice, and natural English, Bangla & Banglish intelligence.
+            Your personal futuristic AI companion with persistent memory, feminine voice, Gmail assistant, and natural English, Bangla &amp; Banglish intelligence.
           </p>
         </div>
 
@@ -41,17 +41,14 @@ export const ActivationScreen: React.FC = () => {
           </div>
         )}
 
-        <button
-          type="button"
+        <GoogleSignInButton
           onClick={() => void signInWithGoogle()}
-          className="w-full py-3 px-5 rounded-xl bg-[#B78CFF] hover:bg-[#c8a8ff] text-[#070911] font-medium text-sm transition-colors flex items-center justify-center gap-2.5"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>Sign in with Google to Activate FAIZA</span>
-        </button>
+          label="Sign in with Google"
+          className="w-full py-3"
+        />
 
         <p className="text-[11px] text-[#8E9BB2]">
-          Your conversations, memories, and personality settings are privately stored and tied to your account.
+          Your conversations, memories, and Gmail permissions are tied securely to your Google account.
         </p>
       </div>
     </div>
