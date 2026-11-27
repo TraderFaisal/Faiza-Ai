@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Laptop,
   Mail,
@@ -57,6 +58,7 @@ export const UserPanelPage: React.FC = () => {
     sendMessage,
     speakText,
     openGmailHub,
+    openPublicApisHub,
   } = useFaiza();
 
   const [panelData, setPanelData] = useState<UserPanelDashboardData | null>(null);
@@ -421,6 +423,14 @@ export const UserPanelPage: React.FC = () => {
             >
               <Mail className="w-3.5 h-3.5" />
               <span>Gmail AI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openPublicApisHub()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0E162E] border border-[#77DDF7]/45 text-[#77DDF7] hover:border-[#77DDF7] whitespace-nowrap"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Public APIs</span>
             </button>
             <button
               type="button"

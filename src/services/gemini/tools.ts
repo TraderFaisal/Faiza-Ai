@@ -3,6 +3,17 @@ import { and, desc, eq, ilike, isNotNull, or } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { assistantItems, conversations, messages } from '../../db/schema.ts';
 import type { ClientActionCommand, MediaControlCommand } from '../../types/faiza.ts';
+import {
+  comparePublicApis,
+  fetchApiDocumentation,
+  findApiForTask,
+  generateApiIntegrationGuide,
+  getApiByIdOrName,
+  inspectApiRequirements,
+  searchPublicApis,
+  syncPublicApisCatalog,
+  testPublicApiEndpoint,
+} from '../publicApisEngine.ts';
 import { searchYouTubeVideos } from '../youtubeSearch.ts';
 
 // 5-minute TTL cache for geocoding & weather lookups
@@ -342,6 +353,148 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
           description: 'Maximum number of recent emails to retrieve (default 5, max 10).',
         },
       },
+    },
+  },
+  {
+    name: 'search_public_apis',
+    description:
+      'Searches the live synced Public APIs catalog in PostgreSQL using query, category, auth, HTTPS, and CORS filters.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: { type: Type.STRING, description: 'Search keyword or topic (e.g. weather, bitcoin, anime).' },
+        category: { type: Type.STRING, description: 'Optional category filter (e.g. Weather, Cryptocurrency).' },
+        auth: { type: Type.STRING, description: 'Optional auth filter: "ALL", "No", "apiKey", "OAuth", or "Required".' },
+        https: { type: Type.BOOLEAN, description: 'Set true to filter HTTPS-only APIs.' },
+        cors: { type: Type.STRING, description: 'Optional CORS filter: "ALL", "Yes", "No", "Unknown".' },
+        limit: { type: Type.NUMBER, description: 'Max APIs to return (default 8, max 20).' },
+      },
+    },
+  },
+  {
+    name: 'search_apis_by_category',
+    description: 'Finds public APIs in a specific category from the catalog (e.g., Weather, Finance, Games & Comics).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: { type: Type.STRING, description: 'Category name to browse.' },
+        auth: { type: Type.STRING, description: 'Optional auth filter ("No", "apiKey", "OAuth", "ALL").' },
+        limit: { type: Type.NUMBER, description: 'Max APIs to return (default 10).' },
+      },
+      required: ['category'],
+    },
+  },
+  {
+    name: 'search_apis_by_keyword',
+    description: 'Searches public APIs matching a specific topic, provider, or technical keyword.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        keyword: { type: Type.STRING, description: 'Keyword or provider domain to search.' },
+        limit: { type: Type.NUMBER, description: 'Max APIs to return (default 8).' },
+      },
+      required: ['keyword'],
+    },
+  },
+  {
+    name: 'find_api_for_task',
+    description:
+      'Recommends the best matching real public APIs for a user task or app feature (preferring no-auth, HTTPS, and CORS when helpful).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        task: { type: Type.STRING, description: 'What the user wants to build or fetch.' },
+        preferNoAuth: { type: Type.BOOLEAN, description: 'Prefer APIs that require no API key or auth.' },
+        requireHttps: { type: Type.BOOLEAN, description: 'Require HTTPS support.' },
+        requireCors: { type: Type.BOOLEAN, description: 'Require browser CORS support.' },
+      },
+      required: ['task'],
+    },
+  },
+  {
+    name: 'get_api_details',
+    description: 'Retrieves full metadata, provider, docs URL, auth type, HTTPS/CORS support, and verification status for an API.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        apiIdOrName: { type: Type.STRING, description: 'Catalog UUID or exact/partial API name.' },
+      },
+      required: ['apiIdOrName'],
+    },
+  },
+  {
+    name: 'get_api_documentation',
+    description: 'Safely fetches and summarizes official API documentation pages, endpoint URLs, and rate-limit hints.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        apiIdOrName: { type: Type.STRING, description: 'Catalog UUID or API name.' },
+        forceRefresh: { type: Type.BOOLEAN, description: 'Bypass cached doc summary if true.' },
+      },
+      required: ['apiIdOrName'],
+    },
+  },
+  {
+    name: 'inspect_api_requirements',
+    description: 'Inspects authentication, HTTPS, CORS, browser direct compatibility, and proxy guidance for an API.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        apiIdOrName: { type: Type.STRING, description: 'Catalog UUID or API name.' },
+      },
+      required: ['apiIdOrName'],
+    },
+  },
+  {
+    name: 'test_public_api',
+    description:
+      'Runs an SSRF-safe live HTTP request against a public API endpoint. GET/HEAD run directly; POST/PUT/PATCH/DELETE require confirmed=true.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        apiIdOrName: { type: Type.STRING, description: 'Catalog UUID or API name.' },
+        url: { type: Type.STRING, description: 'Optional specific endpoint URL to test (overrides docsUrl).' },
+        method: { type: Type.STRING, description: 'HTTP method: GET, HEAD, POST, PUT, PATCH, DELETE.' },
+        body: { type: Type.STRING, description: 'Optional request body for confirmed mutating tests.' },
+        confirmed: { type: Type.BOOLEAN, description: 'Must be true for POST/PUT/PATCH/DELETE after user confirms.' },
+      },
+    },
+  },
+  {
+    name: 'compare_apis',
+    description: 'Compares 2 to 5 public APIs side by side across authentication, HTTPS, CORS, and readiness.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        apis: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'List of 2-5 API names or IDs to compare.',
+        },
+      },
+      required: ['apis'],
+    },
+  },
+  {
+    name: 'refresh_api_catalog',
+    description: 'Triggers a fresh sync of the public-apis GitHub catalog into PostgreSQL.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        force: { type: Type.BOOLEAN, description: 'Force refresh even if synced within 24 hours.' },
+      },
+    },
+  },
+  {
+    name: 'integrate_api_into_project',
+    description:
+      'Generates ready-to-use TypeScript fetch code and server-side Express /api/* proxy integration instructions for a public API.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        apiIdOrName: { type: Type.STRING, description: 'Catalog UUID or API name.' },
+      },
+      required: ['apiIdOrName'],
     },
   },
 ];
@@ -1165,6 +1318,181 @@ async function runFaizaToolInternal(
           error: err instanceof Error ? err.message : 'Unable to read Gmail messages.',
         };
       }
+    }
+
+    case 'search_public_apis': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const category = typeof args.category === 'string' ? args.category.trim() : 'ALL';
+      const auth = typeof args.auth === 'string' ? args.auth.trim() : 'ALL';
+      const cors = typeof args.cors === 'string' ? args.cors.trim() : 'ALL';
+      const https = typeof args.https === 'boolean' ? args.https : null;
+      const limit =
+        typeof args.limit === 'number' && Number.isFinite(args.limit)
+          ? Math.min(20, Math.max(1, Math.round(args.limit)))
+          : 8;
+      const res = await searchPublicApis({ query, category, auth, https, cors, limit });
+      const clientAction: ClientActionCommand = {
+        type: 'public_api_results',
+        query: query || category || 'Public APIs',
+        apis: res.items.slice(0, 6),
+      };
+      return {
+        success: true,
+        totalMatched: res.total,
+        count: res.items.length,
+        apis: res.items,
+        clientAction,
+      };
+    }
+
+    case 'search_apis_by_category': {
+      const category = typeof args.category === 'string' ? args.category.trim() : '';
+      if (!category) return { success: false, error: 'Category name is required.' };
+      const auth = typeof args.auth === 'string' ? args.auth.trim() : 'ALL';
+      const limit =
+        typeof args.limit === 'number' && Number.isFinite(args.limit)
+          ? Math.min(20, Math.max(1, Math.round(args.limit)))
+          : 10;
+      const res = await searchPublicApis({ category, auth, limit });
+      return {
+        success: true,
+        category,
+        totalMatched: res.total,
+        apis: res.items,
+        clientAction: {
+          type: 'public_api_results',
+          query: category,
+          apis: res.items.slice(0, 6),
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'search_apis_by_keyword': {
+      const keyword = typeof args.keyword === 'string' ? args.keyword.trim() : '';
+      if (!keyword) return { success: false, error: 'Keyword is required.' };
+      const limit =
+        typeof args.limit === 'number' && Number.isFinite(args.limit)
+          ? Math.min(20, Math.max(1, Math.round(args.limit)))
+          : 8;
+      const res = await searchPublicApis({ query: keyword, limit });
+      return {
+        success: true,
+        keyword,
+        totalMatched: res.total,
+        apis: res.items,
+        clientAction: {
+          type: 'public_api_results',
+          query: keyword,
+          apis: res.items.slice(0, 6),
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'find_api_for_task': {
+      const task = typeof args.task === 'string' ? args.task.trim() : '';
+      if (!task) return { success: false, error: 'Task description is required.' };
+      const res = await findApiForTask({
+        task,
+        preferNoAuth: typeof args.preferNoAuth === 'boolean' ? args.preferNoAuth : true,
+        requireHttps: typeof args.requireHttps === 'boolean' ? args.requireHttps : true,
+        requireCors: typeof args.requireCors === 'boolean' ? args.requireCors : false,
+        limit: 6,
+      });
+      return {
+        success: true,
+        task: res.task,
+        totalMatched: res.totalMatched,
+        recommendations: res.recommendations,
+        clientAction: {
+          type: 'public_api_results',
+          query: task,
+          apis: res.recommendations.slice(0, 6),
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'get_api_details': {
+      const idOrName = typeof args.apiIdOrName === 'string' ? args.apiIdOrName.trim() : '';
+      if (!idOrName) return { success: false, error: 'API ID or name is required.' };
+      const api = await getApiByIdOrName(idOrName);
+      if (!api) return { success: false, error: `Could not find "${idOrName}" in catalog.` };
+      return {
+        success: true,
+        api,
+        clientAction: {
+          type: 'public_api_results',
+          query: api.name,
+          apis: [api],
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'get_api_documentation': {
+      const idOrName = typeof args.apiIdOrName === 'string' ? args.apiIdOrName.trim() : '';
+      if (!idOrName) return { success: false, error: 'API ID or name is required.' };
+      const docs = await fetchApiDocumentation(idOrName, Boolean(args.forceRefresh));
+      return docs;
+    }
+
+    case 'inspect_api_requirements': {
+      const idOrName = typeof args.apiIdOrName === 'string' ? args.apiIdOrName.trim() : '';
+      if (!idOrName) return { success: false, error: 'API ID or name is required.' };
+      return inspectApiRequirements(idOrName);
+    }
+
+    case 'test_public_api': {
+      const res = await testPublicApiEndpoint({
+        apiIdOrName: typeof args.apiIdOrName === 'string' ? args.apiIdOrName : undefined,
+        url: typeof args.url === 'string' ? args.url : undefined,
+        method: typeof args.method === 'string' ? args.method : 'GET',
+        body: typeof args.body === 'string' ? args.body : undefined,
+        confirmed: Boolean(args.confirmed),
+      });
+      return res as unknown as Record<string, unknown>;
+    }
+
+    case 'compare_apis': {
+      const list = Array.isArray(args.apis)
+        ? args.apis.filter((v): v is string => typeof v === 'string')
+        : [];
+      if (list.length < 2) {
+        return { success: false, error: 'Provide at least 2 API names or IDs to compare.' };
+      }
+      const compared = await comparePublicApis(list);
+      return {
+        success: true,
+        ...compared,
+        clientAction: {
+          type: 'public_api_results',
+          query: `Compare: ${compared.apis.map((a) => a.name).join(' vs ')}`,
+          apis: compared.apis,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'refresh_api_catalog': {
+      const sync = await syncPublicApisCatalog({ force: Boolean(args.force) });
+      return {
+        success: sync.status === 'READY' || sync.fromCache,
+        ...sync,
+      };
+    }
+
+    case 'integrate_api_into_project': {
+      const idOrName = typeof args.apiIdOrName === 'string' ? args.apiIdOrName.trim() : '';
+      if (!idOrName) return { success: false, error: 'API ID or name is required.' };
+      const guideRes = await generateApiIntegrationGuide(idOrName);
+      if (guideRes.success && guideRes.guide) {
+        return {
+          ...guideRes,
+          clientAction: {
+            type: 'open_public_apis',
+            apiId: guideRes.guide.api.id,
+            query: guideRes.guide.api.name,
+          } satisfies ClientActionCommand,
+        };
+      }
+      return guideRes;
     }
 
     default:

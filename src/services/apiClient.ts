@@ -20,6 +20,10 @@ import type {
   PaymentRecord,
   PaymentStatus,
   PlanLimits,
+  PublicApiIntegrationGuide,
+  PublicApiRecord,
+  PublicApiSyncState,
+  PublicApiTestResult,
   RedeemCodeStatus,
   RoutingTier,
   SubscriptionPlan,
@@ -237,10 +241,10 @@ export const apiClient = {
       error?: string;
     }>(`/api/youtube/search?q=${encodeURIComponent(query)}`),
 
-  speakText: (text: string, voiceId?: string, style?: string) =>
+  speakText: (text: string, voiceId?: string, style?: string, emotion?: string, intensity?: number) =>
     apiRequest<{ audioBase64: string; mimeType: string; voiceName: string }>('/api/voice/speak', {
       method: 'POST',
-      body: JSON.stringify({ text, voiceId, style }),
+      body: JSON.stringify({ text, voiceId, style, emotion, intensity }),
     }),
 
   transcribeAudio: (audioBase64: string, mimeType: string) =>
@@ -579,6 +583,10 @@ export const apiClient = {
         activation_deadline: string | null;
         assigned_email: string | null;
         notes: string | null;
+        bound_device_id?: string | null;
+        device_name?: string | null;
+        device_platform?: string | null;
+        license_number?: string | null;
         created_by_email: string | null;
         redeemed_by_email: string | null;
         redeemed_by_name: string | null;
@@ -613,11 +621,12 @@ export const apiClient = {
     activationDeadline?: string | null;
     assignedUserId?: number | null;
     assignedEmail?: string | null;
+    useCustomCodes?: boolean;
     customCodes?: string[];
     notes?: string;
   }) =>
     apiRequest<{
-      codes: Array<{ id: string; code: string; codeMasked: string; planCode: string }>;
+      codes: Array<{ id: string; code: string; codeMasked: string; masked?: string; planCode: string }>;
       count: number;
     }>('/api/admin/redeem-codes/generate', {
       method: 'POST',
@@ -934,4 +943,93 @@ export const apiClient = {
       }
     }
   },
+
+  // ---------------- PUBLIC APIS INTELLIGENCE ----------------
+  listPublicApis: (params: {
+    q?: string;
+    category?: string;
+    auth?: string;
+    https?: 'all' | 'true' | 'false';
+    cors?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.category && params.category !== 'ALL') qs.set('category', params.category);
+    if (params.auth && params.auth !== 'ALL') qs.set('auth', params.auth);
+    if (params.https && params.https !== 'all') qs.set('https', params.https);
+    if (params.cors && params.cors !== 'ALL') qs.set('cors', params.cors);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    return apiRequest<{
+      apis: PublicApiRecord[];
+      total: number;
+      syncState: PublicApiSyncState | null;
+    }>(`/api/public-apis/catalog${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+
+  listPublicApiCategories: () =>
+    apiRequest<{
+      categories: Array<{ category: string; count: number }>;
+      syncState: PublicApiSyncState | null;
+    }>('/api/public-apis/categories'),
+
+  syncPublicApisCatalog: (force = true) =>
+    apiRequest<{
+      synced: boolean;
+      fromCache: boolean;
+      totalApis: number;
+      totalCategories: number;
+      syncState: PublicApiSyncState | null;
+      warning?: string;
+    }>('/api/public-apis/sync', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+
+  getPublicApiDetails: (id: string) =>
+    apiRequest<{ api: PublicApiRecord }>(`/api/public-apis/${encodeURIComponent(id)}`),
+
+  fetchPublicApiDocs: (id: string) =>
+    apiRequest<{
+      success: boolean;
+      api?: PublicApiRecord;
+      docTitle?: string;
+      discoveredEndpoints?: string[];
+      rateLimitHint?: string | null;
+      authNotes?: string | null;
+      summaryText?: string;
+      error?: string;
+    }>(`/api/public-apis/${encodeURIComponent(id)}/docs`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  testPublicApi: (
+    id: string,
+    payload?: {
+      url?: string;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      confirmed?: boolean;
+    }
+  ) =>
+    apiRequest<PublicApiTestResult>(`/api/public-apis/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  getPublicApiIntegrationGuide: (id: string, stack = 'typescript') =>
+    apiRequest<PublicApiIntegrationGuide>(`/api/public-apis/${encodeURIComponent(id)}/integrate`, {
+      method: 'POST',
+      body: JSON.stringify({ stack }),
+    }),
+
+  comparePublicApis: (ids: string[]) =>
+    apiRequest<{ apis: PublicApiRecord[] }>('/api/public-apis/compare', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
 };

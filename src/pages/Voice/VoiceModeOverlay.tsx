@@ -468,7 +468,7 @@ export const VoiceModeOverlay: React.FC = () => {
           <p className="font-mono text-[11px] text-[#8E9BB2] mt-0.5">
             {preferences.voiceId.toUpperCase()} · {preferences.voiceSpeed}x ·{' '}
             {preferences.routingMode.toUpperCase()} · {preferences.silenceBehavior.toUpperCase()}
-            {currentEmotion && currentEmotion.emotion !== 'Neutral'
+            {currentEmotion && currentEmotion.emotion.toUpperCase() !== 'NEUTRAL'
               ? ` · ${currentEmotion.emotion.toUpperCase()}`
               : ''}
           </p>

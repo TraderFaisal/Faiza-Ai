@@ -5,6 +5,7 @@ import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
+import { normalizeEmotionContext } from '../../../services/gemini/emotionAnalyzer.ts';
 import type { ChatMessage } from '../../../types/faiza.ts';
 import { getJarvisStatusText, STARTER_PROMPTS } from '../hudHelpers.ts';
 
@@ -61,8 +62,8 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {currentEmotion && currentEmotion.emotion !== 'Neutral'
-                ? `${currentEmotion.emotion} · ${currentEmotion.expression}`
+              {currentEmotion && normalizeEmotionContext(currentEmotion.emotion) !== 'NEUTRAL'
+                ? `${normalizeEmotionContext(currentEmotion.emotion)} (${currentEmotion.intensityLabel || 'Moderate'}) · ${currentEmotion.expression}`
                 : 'Minimal Precision Interface · Bangla, Banglish & English'}
             </p>
           </div>

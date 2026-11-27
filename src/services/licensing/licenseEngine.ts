@@ -1021,93 +1021,170 @@ export async function generateBulkRedeemCodes(params: {
   activationDeadline?: Date | null;
   assignedUserId?: number | null;
   assignedEmail?: string | null;
+  useCustomCodes?: boolean;
   customCodes?: string[];
   notes?: string | null;
   adminUserId: number;
   adminEmail: string;
   ipAddress?: string | null;
 }) {
+  if (!params.planId) throw new Error('Target plan is required.');
   const [plan] = await db.select().from(plans).where(eq(plans.id, params.planId)).limit(1);
   if (!plan) throw new Error('Target plan not found.');
 
+  if (params.expiresAt && Number.isNaN(params.expiresAt.getTime())) {
+    throw new Error('Invalid expiration date.');
+  }
+  if (params.activationDeadline && Number.isNaN(params.activationDeadline.getTime())) {
+    throw new Error('Invalid activation deadline.');
+  }
+
+  const assignedEmailClean = params.assignedEmail?.trim().toLowerCase() || null;
+  if (assignedEmailClean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(assignedEmailClean)) {
+    throw new Error('Assigned user email address is invalid.');
+  }
+
   const qty = Math.min(500, Math.max(1, Math.floor(params.quantity || 1)));
-  const cleanPrefix = (params.prefix || 'FAIZA')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 10) || 'FAIZA';
+  const cleanPrefix =
+    (params.prefix || 'FAIZA')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 10) || 'FAIZA';
 
-  const generatedPlaintext: Array<{ id: string; code: string; masked: string; planCode: string }> = [];
+  const isCustomMode =
+    Boolean(params.useCustomCodes) || (Array.isArray(params.customCodes) && params.customCodes.length > 0);
 
-  if (params.customCodes && params.customCodes.length > 0) {
-    for (const rawCustom of params.customCodes.slice(0, 100)) {
-      const norm = normalizeRedeemCode(rawCustom);
-      if (norm.length < 8) {
-        throw new Error(`Custom code "${rawCustom}" must be at least 8 characters.`);
+  const generatedPlaintext: Array<{
+    id: string;
+    code: string;
+    masked: string;
+    codeMasked: string;
+    planCode: string;
+  }> = [];
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    if (isCustomMode) {
+      const rawList = (params.customCodes || []).map((c) => c.trim()).filter(Boolean);
+      if (rawList.length === 0) {
+        throw new Error('Please enter at least one custom redeem code.');
       }
-      const codeHash = hashRedeemCode(norm);
-      const masked = maskRedeemCode(norm);
-      const [inserted] = await db
-        .insert(redeemCodes)
-        .values({
-          codeHash,
-          codeMasked: masked,
-          prefix: cleanPrefix,
-          planId: plan.id,
-          isLifetime: params.isLifetime ?? true,
-          status: 'AVAILABLE',
-          assignedUserId: params.assignedUserId ?? null,
-          assignedEmail: params.assignedEmail?.trim() || null,
-          expiresAt: params.expiresAt ?? null,
-          activationDeadline: params.activationDeadline ?? null,
-          notes: params.notes?.slice(0, 400) || null,
-          createdByAdminId: params.adminUserId,
-        })
-        .returning();
-      generatedPlaintext.push({
-        id: inserted.id,
-        code: norm,
-        masked,
-        planCode: plan.code,
-      });
-    }
-  } else {
-    let attempts = 0;
-    while (generatedPlaintext.length < qty && attempts < qty * 4) {
-      attempts++;
-      const rawCode = generateSecureRedeemCode(cleanPrefix, plan.code);
-      const codeHash = hashRedeemCode(rawCode);
-      const masked = maskRedeemCode(rawCode);
-      try {
-        const [inserted] = await db
-          .insert(redeemCodes)
-          .values({
+      if (rawList.length > 100) {
+        throw new Error('Up to 100 custom codes can be created in a single batch.');
+      }
+
+      const prepared: Array<{ norm: string; codeHash: string; masked: string }> = [];
+      const seenHashes = new Set<string>();
+      for (const rawCustom of rawList) {
+        const norm = normalizeRedeemCode(rawCustom);
+        if (norm.length < 8) {
+          throw new Error(`Custom code "${rawCustom}" must be at least 8 characters.`);
+        }
+        const codeHash = hashRedeemCode(norm);
+        if (seenHashes.has(codeHash)) {
+          throw new Error(`Duplicate custom code "${norm}" found in your input list.`);
+        }
+        seenHashes.add(codeHash);
+        prepared.push({ norm, codeHash, masked: maskRedeemCode(norm) });
+      }
+
+      const existingRes = await client.query<{ code_masked: string; code_hash: string }>(
+        `SELECT code_hash, code_masked FROM redeem_codes WHERE code_hash = ANY($1::text[])`,
+        [prepared.map((p) => p.codeHash)]
+      );
+      if (existingRes.rows.length > 0) {
+        const dup = prepared.find((p) => p.codeHash === existingRes.rows[0].code_hash);
+        throw new Error(`Custom code "${dup?.norm || existingRes.rows[0].code_masked}" already exists.`);
+      }
+
+      for (const item of prepared) {
+        const ins = await client.query<{ id: string }>(
+          `INSERT INTO redeem_codes (
+            code_hash, code_masked, prefix, plan_id, is_lifetime, status,
+            assigned_user_id, assigned_email, expires_at, activation_deadline,
+            notes, created_by_admin_id
+          ) VALUES ($1,$2,$3,$4,$5,'AVAILABLE',$6,$7,$8,$9,$10,$11)
+          RETURNING id`,
+          [
+            item.codeHash,
+            item.masked,
+            cleanPrefix,
+            plan.id,
+            params.isLifetime ?? true,
+            params.assignedUserId ?? null,
+            assignedEmailClean,
+            params.expiresAt ?? null,
+            params.activationDeadline ?? null,
+            params.notes?.trim().slice(0, 400) || null,
+            params.adminUserId,
+          ]
+        );
+        generatedPlaintext.push({
+          id: ins.rows[0].id,
+          code: item.norm,
+          masked: item.masked,
+          codeMasked: item.masked,
+          planCode: plan.code,
+        });
+      }
+    } else {
+      const seenBatchHashes = new Set<string>();
+      let attempts = 0;
+      while (generatedPlaintext.length < qty && attempts < qty * 5) {
+        attempts++;
+        const rawCode = generateSecureRedeemCode(cleanPrefix, plan.code);
+        const codeHash = hashRedeemCode(rawCode);
+        if (seenBatchHashes.has(codeHash)) continue;
+        seenBatchHashes.add(codeHash);
+        const masked = maskRedeemCode(rawCode);
+
+        const ins = await client.query<{ id: string }>(
+          `INSERT INTO redeem_codes (
+            code_hash, code_masked, prefix, plan_id, is_lifetime, status,
+            assigned_user_id, assigned_email, expires_at, activation_deadline,
+            notes, created_by_admin_id
+          ) VALUES ($1,$2,$3,$4,$5,'AVAILABLE',$6,$7,$8,$9,$10,$11)
+          ON CONFLICT (code_hash) DO NOTHING
+          RETURNING id`,
+          [
             codeHash,
-            codeMasked: masked,
-            prefix: cleanPrefix,
-            planId: plan.id,
-            isLifetime: params.isLifetime ?? true,
-            status: 'AVAILABLE',
-            assignedUserId: params.assignedUserId ?? null,
-            assignedEmail: params.assignedEmail?.trim() || null,
-            expiresAt: params.expiresAt ?? null,
-            activationDeadline: params.activationDeadline ?? null,
-            notes: params.notes?.slice(0, 400) || null,
-            createdByAdminId: params.adminUserId,
-          })
-          .onConflictDoNothing({ target: redeemCodes.codeHash })
-          .returning();
-        if (inserted) {
+            masked,
+            cleanPrefix,
+            plan.id,
+            params.isLifetime ?? true,
+            params.assignedUserId ?? null,
+            assignedEmailClean,
+            params.expiresAt ?? null,
+            params.activationDeadline ?? null,
+            params.notes?.trim().slice(0, 400) || null,
+            params.adminUserId,
+          ]
+        );
+
+        if (ins.rows[0]) {
           generatedPlaintext.push({
-            id: inserted.id,
+            id: ins.rows[0].id,
             code: rawCode,
             masked,
+            codeMasked: masked,
             planCode: plan.code,
           });
         }
-      } catch {
-        // retry collision
+      }
+
+      if (generatedPlaintext.length === 0) {
+        throw new Error('Could not generate unique redeem codes. Please try again.');
       }
     }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
 
   await recordAdminAction({
@@ -1121,6 +1198,7 @@ export async function generateBulkRedeemCodes(params: {
       quantity: generatedPlaintext.length,
       prefix: cleanPrefix,
       isLifetime: params.isLifetime ?? true,
+      customMode: isCustomMode,
     },
   });
 

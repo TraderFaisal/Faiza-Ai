@@ -164,6 +164,11 @@ interface FaizaContextValue {
   connectGmail: () => Promise<boolean>;
   openGmailHub: (tab?: GmailFolderTab, seed?: GmailComposeDraft | null) => void;
 
+  publicApisModalOpen: boolean;
+  setPublicApisModalOpen: (open: boolean) => void;
+  publicApisSeed: { query?: string; category?: string; apiId?: string } | null;
+  openPublicApisHub: (seed?: { query?: string; category?: string; apiId?: string } | null) => void;
+
   conversations: Conversation[];
   activeConversationId: string | null;
   selectConversation: (id: string | null) => Promise<void>;
@@ -244,6 +249,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [gmailDraftSeed, setGmailDraftSeed] = useState<GmailComposeDraft | null>(null);
   const [gmailSearchSeed, setGmailSearchSeed] = useState('');
   const [gmailConnected, setGmailConnected] = useState(false);
+  const [publicApisModalOpen, setPublicApisModalOpen] = useState(false);
+  const [publicApisSeed, setPublicApisSeed] = useState<{
+    query?: string;
+    category?: string;
+    apiId?: string;
+  } | null>(null);
 
   const gestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerAvatarGesture = useCallback(
@@ -321,23 +332,6 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     else root.classList.add('dark');
   }, [preferences.theme]);
 
-  // Real browser offline/online state detection
-  useEffect(() => {
-    const onOffline = () => setJarvisState('OFFLINE');
-    const onOnline = () => {
-      setJarvisState((prev) =>
-        prev === 'OFFLINE' ? (preferences.quietMode ? 'QUIET_MODE' : 'READY') : prev
-      );
-      void refreshHealth();
-    };
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
-    return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
-    };
-  });
-
   const refreshHealth = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setJarvisState('OFFLINE');
@@ -361,6 +355,23 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setJarvisState('ERROR');
     }
   }, [preferences.quietMode]);
+
+  // Real browser offline/online state detection
+  useEffect(() => {
+    const onOffline = () => setJarvisState('OFFLINE');
+    const onOnline = () => {
+      setJarvisState((prev) =>
+        prev === 'OFFLINE' ? (preferences.quietMode ? 'QUIET_MODE' : 'READY') : prev
+      );
+      void refreshHealth();
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [preferences.quietMode, refreshHealth]);
 
   useEffect(() => {
     void refreshHealth();
@@ -498,7 +509,19 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (!hasAppliedDefaultPage.current && prefs?.defaultPage) {
         hasAppliedDefaultPage.current = true;
-        if (['hud', 'designlab', 'tasks', 'memory', 'personality', 'billing', 'settings'].includes(prefs.defaultPage)) {
+        if (
+          [
+            'hud',
+            'userpanel',
+            'designlab',
+            'tasks',
+            'memory',
+            'personality',
+            'billing',
+            'settings',
+            'admin',
+          ].includes(prefs.defaultPage)
+        ) {
           setActivePage(prefs.defaultPage);
         }
       }
@@ -577,6 +600,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (seed) setGmailDraftSeed(seed);
       setGmailTab(tab);
       setGmailModalOpen(true);
+    },
+    []
+  );
+
+  const openPublicApisHub = useCallback(
+    (seed: { query?: string; category?: string; apiId?: string } | null = null) => {
+      setPublicApisSeed(seed);
+      setPublicApisModalOpen(true);
     },
     []
   );
@@ -676,7 +707,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         onError: (errMsg) => {
           setIsSpeaking(false);
           setChatError(errMsg);
-          setJarvisState('ERROR');
+          if (prefsRef.current.quietMode) {
+            setJarvisState('QUIET_MODE');
+          } else if (continuousActiveRef.current) {
+            setJarvisState('LISTENING');
+          } else if (callModeOpenRef.current) {
+            setJarvisState('WAITING_FOR_USER');
+          } else {
+            setJarvisState('READY');
+          }
         },
       });
     },
@@ -857,9 +896,23 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setGmailTab(action.tab || 'inbox');
           setGmailModalOpen(true);
           break;
+        case 'open_public_apis':
+          openPublicApisHub({
+            apiId: action.apiId,
+            query: action.query,
+          });
+          break;
+        case 'public_api_results':
+          if (action.apis.length > 0 && !hudChatOpen) {
+            setPublicApisSeed({
+              query: action.query,
+              apiId: action.apis[0]?.id,
+            });
+          }
+          break;
       }
     },
-    [controlMedia, playYouTubeTrack]
+    [controlMedia, hudChatOpen, openPublicApisHub, playYouTubeTrack]
   );
 
   const applyLiveConversation = useCallback((conv: Conversation) => {
@@ -1348,6 +1401,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         gmailConnected,
         connectGmail,
         openGmailHub,
+        publicApisModalOpen,
+        setPublicApisModalOpen,
+        publicApisSeed,
+        openPublicApisHub,
         conversations,
         activeConversationId,
         selectConversation,

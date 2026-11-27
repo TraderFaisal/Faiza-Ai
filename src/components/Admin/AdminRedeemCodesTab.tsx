@@ -13,9 +13,22 @@ import { apiClient } from '../../services/apiClient.ts';
 import type { SubscriptionPlan } from '../../types/faiza.ts';
 
 type RedeemCodesResponse = Awaited<ReturnType<typeof apiClient.listAdminRedeemCodes>>;
-type SubTab = 'overview' | 'generate' | 'ALL' | 'AVAILABLE' | 'REDEEMED' | 'DISABLED' | 'EXPIRED' | 'history';
+type SubTab =
+  | 'overview'
+  | 'generate'
+  | 'ALL'
+  | 'AVAILABLE'
+  | 'REDEEMED'
+  | 'DISABLED'
+  | 'EXPIRED'
+  | 'REVOKED'
+  | 'history';
 
-function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number | null | undefined>>) {
+function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number | null | undefined>>
+) {
   const esc = (v: string | number | null | undefined) => {
     const s = String(v ?? '').replace(/"/g, '""');
     return `"${s}"`;
@@ -49,9 +62,8 @@ export const AdminRedeemCodesTab: React.FC<{
   const [planFilter, setPlanFilter] = useState('ALL');
   const [page, setPage] = useState(1);
 
-  // Generator state
-  const paidPlans = plans.filter((p) => p.code !== 'FREE');
-  const [genPlanId, setGenPlanId] = useState(() => paidPlans[0]?.id || plans[0]?.id || '');
+  const defaultPlan = plans.find((p) => p.code === 'PLUS') || plans[0];
+  const [genPlanId, setGenPlanId] = useState(() => defaultPlan?.id || '');
   const [genQuantity, setGenQuantity] = useState(10);
   const [genPrefix, setGenPrefix] = useState('FAIZA');
   const [genLifetime, setGenLifetime] = useState(true);
@@ -69,16 +81,22 @@ export const AdminRedeemCodesTab: React.FC<{
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    if (!genPlanId && paidPlans.length > 0) {
-      setGenPlanId(paidPlans[0].id);
+    if ((!genPlanId || !plans.some((p) => p.id === genPlanId)) && plans.length > 0) {
+      const preferred = plans.find((p) => p.code === 'PLUS') || plans[0];
+      setGenPlanId(preferred.id);
     }
-  }, [genPlanId, paidPlans]);
+  }, [genPlanId, plans]);
 
   const loadCodes = useCallback(async () => {
     setLoading(true);
     try {
       const statusParam =
-        subTab === 'ALL' || subTab === 'AVAILABLE' || subTab === 'REDEEMED' || subTab === 'DISABLED' || subTab === 'EXPIRED'
+        subTab === 'ALL' ||
+        subTab === 'AVAILABLE' ||
+        subTab === 'REDEEMED' ||
+        subTab === 'DISABLED' ||
+        subTab === 'EXPIRED' ||
+        subTab === 'REVOKED'
           ? subTab
           : 'ALL';
       const res = await apiClient.listAdminRedeemCodes({
@@ -90,7 +108,10 @@ export const AdminRedeemCodesTab: React.FC<{
       });
       setData(res);
     } catch (err) {
-      setFeedback({ ok: false, text: err instanceof Error ? err.message : 'Failed to load redeem codes.' });
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to load redeem codes.',
+      });
     } finally {
       setLoading(false);
     }
@@ -102,35 +123,55 @@ export const AdminRedeemCodesTab: React.FC<{
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!genPlanId) return;
+    if (!genPlanId) {
+      setFeedback({ ok: false, text: 'Please select a target plan first.' });
+      return;
+    }
+
+    const parsedCustomCodes = useCustomCodes
+      ? customCodesText
+          .split(/[\n,;]+/)
+          .map((c) => c.trim())
+          .filter(Boolean)
+      : undefined;
+
+    if (useCustomCodes && (!parsedCustomCodes || parsedCustomCodes.length === 0)) {
+      setFeedback({
+        ok: false,
+        text: 'Enter at least one custom redeem code (minimum 8 characters each), or uncheck custom codes.',
+      });
+      return;
+    }
+
     setGenerating(true);
     setFeedback(null);
     try {
-      const customCodes = useCustomCodes
-        ? customCodesText
-            .split(/[\n,;]+/)
-            .map((c) => c.trim())
-            .filter(Boolean)
-        : undefined;
-
       const res = await apiClient.generateRedeemCodes({
         planId: genPlanId,
-        quantity: customCodes ? customCodes.length : genQuantity,
-        prefix: genPrefix,
+        quantity: parsedCustomCodes ? parsedCustomCodes.length : genQuantity,
+        prefix: genPrefix.trim() || 'FAIZA',
         isLifetime: genLifetime,
-        expiresAt: genExpiresAt || null,
-        activationDeadline: genDeadline || null,
+        expiresAt: genExpiresAt ? new Date(genExpiresAt).toISOString() : null,
+        activationDeadline: genDeadline ? new Date(genDeadline).toISOString() : null,
         assignedEmail: genAssignedEmail.trim() || null,
-        customCodes,
+        useCustomCodes,
+        customCodes: parsedCustomCodes,
         notes: genNotes.trim() || undefined,
       });
 
-      setGeneratedReveal(res.codes);
+      setGeneratedReveal(
+        res.codes.map((c) => ({
+          id: c.id,
+          code: c.code,
+          codeMasked: c.codeMasked || c.masked || c.code,
+          planCode: c.planCode,
+        }))
+      );
       setFeedback({
         ok: true,
-        text: `Generated ${res.count} secure single-use code(s). Copy or export CSV now — plaintext codes are never stored in the database.`,
+        text: `Generated ${res.count} secure single-use code(s). Copy or export CSV now — plaintext codes are never stored on the server.`,
       });
-      setCustomCodesText('');
+      if (useCustomCodes) setCustomCodesText('');
       await loadCodes();
       onChanged?.();
     } catch (err) {
@@ -187,6 +228,7 @@ export const AdminRedeemCodesTab: React.FC<{
             ['REDEEMED', 'Redeemed'],
             ['DISABLED', 'Disabled'],
             ['EXPIRED', 'Expired'],
+            ['REVOKED', 'Revoked'],
             ['history', 'Activation History'],
           ] as Array<[SubTab, string]>
         ).map(([id, label]) => (
@@ -197,10 +239,10 @@ export const AdminRedeemCodesTab: React.FC<{
               setSubTab(id);
               setPage(1);
             }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
               subTab === id
-                ? 'bg-[#17112A] border border-[#77DDF7]/50 text-[#77DDF7]'
-                : 'text-slate-500 dark:text-[#8E9BB2] hover:text-white border border-transparent'
+                ? 'bg-slate-900 dark:bg-[#17112A] border border-[#77DDF7]/60 text-[#77DDF7]'
+                : 'text-slate-600 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-white border border-transparent'
             }`}
           >
             {label}
@@ -212,8 +254,8 @@ export const AdminRedeemCodesTab: React.FC<{
         <div
           className={`p-3 rounded-lg border text-xs ${
             feedback.ok
-              ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200'
+              : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200'
           }`}
         >
           {feedback.text}
@@ -224,12 +266,12 @@ export const AdminRedeemCodesTab: React.FC<{
       {subTab === 'overview' && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
           {[
-            ['Total', codeStats?.total_codes ?? data?.total ?? 0, 'text-white'],
-            ['Available', codeStats?.available_codes ?? 0, 'text-[#77DDF7]'],
-            ['Redeemed', codeStats?.redeemed_codes ?? 0, 'text-emerald-400'],
-            ['Disabled', codeStats?.disabled_codes ?? 0, 'text-amber-300'],
-            ['Expired', codeStats?.expired_codes ?? 0, 'text-slate-400'],
-            ['Revoked', codeStats?.revoked_codes ?? 0, 'text-rose-400'],
+            ['Total', codeStats?.total_codes ?? data?.total ?? 0, 'text-slate-900 dark:text-white'],
+            ['Available', codeStats?.available_codes ?? 0, 'text-sky-600 dark:text-[#77DDF7]'],
+            ['Redeemed', codeStats?.redeemed_codes ?? 0, 'text-emerald-600 dark:text-emerald-400'],
+            ['Disabled', codeStats?.disabled_codes ?? 0, 'text-amber-600 dark:text-amber-300'],
+            ['Expired', codeStats?.expired_codes ?? 0, 'text-slate-500 dark:text-slate-400'],
+            ['Revoked', codeStats?.revoked_codes ?? 0, 'text-rose-600 dark:text-rose-400'],
           ].map(([label, val, cls]) => (
             <div
               key={String(label)}
@@ -251,19 +293,21 @@ export const AdminRedeemCodesTab: React.FC<{
           >
             <div className="flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-[#B78CFF]" />
-              <h3 className="text-sm font-semibold">Generate Single or Bulk Redeem Codes</h3>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                Generate Single or Bulk Redeem Codes
+              </h3>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[#8E9BB2] mb-1">Target Plan</label>
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">Target Plan</label>
                 <select
                   value={genPlanId}
                   onChange={(e) => setGenPlanId(e.target.value)}
                   required
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA]"
                 >
-                  {paidPlans.map((p) => (
+                  {plans.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.code})
                     </option>
@@ -272,30 +316,32 @@ export const AdminRedeemCodesTab: React.FC<{
               </div>
 
               <div>
-                <label className="block text-[#8E9BB2] mb-1">Prefix</label>
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">Prefix</label>
                 <input
                   type="text"
                   value={genPrefix}
                   onChange={(e) => setGenPrefix(e.target.value.toUpperCase())}
                   maxLength={10}
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15 font-mono"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA] font-mono"
                 />
               </div>
 
               <div>
-                <label className="block text-[#8E9BB2] mb-1">Assign to Email (optional)</label>
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">
+                  Assign to Email (optional)
+                </label>
                 <input
                   type="email"
                   value={genAssignedEmail}
                   onChange={(e) => setGenAssignedEmail(e.target.value)}
                   placeholder="Restrict code to specific user email"
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA]"
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-4 text-slate-700 dark:text-[#CBD5EA]">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={useCustomCodes}
@@ -303,7 +349,7 @@ export const AdminRedeemCodesTab: React.FC<{
                 />
                 Use custom codes instead of CSPRNG bulk generation
               </label>
-              <label className="inline-flex items-center gap-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={genLifetime}
@@ -315,21 +361,23 @@ export const AdminRedeemCodesTab: React.FC<{
 
             {useCustomCodes ? (
               <div>
-                <label className="block text-[#8E9BB2] mb-1">
-                  Custom Codes (one per line or comma-separated)
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">
+                  Custom Codes (one per line or comma-separated, min 8 characters each)
                 </label>
                 <textarea
                   rows={3}
                   value={customCodesText}
                   onChange={(e) => setCustomCodesText(e.target.value)}
                   placeholder="FAIZA-VIP-2026-ALPHA"
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15 font-mono"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA] font-mono"
                 />
               </div>
             ) : (
               <div className="flex flex-wrap items-end gap-3">
                 <div>
-                  <label className="block text-[#8E9BB2] mb-1">Quantity Preset</label>
+                  <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">
+                    Quantity Preset
+                  </label>
                   <div className="flex flex-wrap gap-1.5">
                     {[1, 10, 50, 100, 500].map((q) => (
                       <button
@@ -338,8 +386,8 @@ export const AdminRedeemCodesTab: React.FC<{
                         onClick={() => setGenQuantity(q)}
                         className={`px-3 py-1.5 rounded-lg font-mono border ${
                           genQuantity === q
-                            ? 'border-[#77DDF7] bg-[#17112A] text-[#77DDF7]'
-                            : 'border-white/15 text-[#8E9BB2]'
+                            ? 'border-[#77DDF7] bg-slate-900 dark:bg-[#17112A] text-[#77DDF7]'
+                            : 'border-slate-300 dark:border-white/15 text-slate-600 dark:text-[#8E9BB2]'
                         }`}
                       >
                         {q}
@@ -348,14 +396,16 @@ export const AdminRedeemCodesTab: React.FC<{
                   </div>
                 </div>
                 <div className="w-28">
-                  <label className="block text-[#8E9BB2] mb-1">Custom Qty</label>
+                  <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">Custom Qty</label>
                   <input
                     type="number"
                     min={1}
                     max={500}
                     value={genQuantity}
-                    onChange={(e) => setGenQuantity(Math.min(500, Math.max(1, Number(e.target.value) || 1)))}
-                    className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#070911] border border-white/15 font-mono"
+                    onChange={(e) =>
+                      setGenQuantity(Math.min(500, Math.max(1, Number(e.target.value) || 1)))
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA] font-mono"
                   />
                 </div>
               </div>
@@ -363,31 +413,37 @@ export const AdminRedeemCodesTab: React.FC<{
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[#8E9BB2] mb-1">Code Expiration Date (optional)</label>
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">
+                  Code Expiration Date (optional)
+                </label>
                 <input
                   type="datetime-local"
                   value={genExpiresAt}
                   onChange={(e) => setGenExpiresAt(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15 font-mono"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA] font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[#8E9BB2] mb-1">Activation Deadline (optional)</label>
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">
+                  Activation Deadline (optional)
+                </label>
                 <input
                   type="datetime-local"
                   value={genDeadline}
                   onChange={(e) => setGenDeadline(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15 font-mono"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA] font-mono"
                 />
               </div>
               <div>
-                <label className="block text-[#8E9BB2] mb-1">Notes / Campaign Batch</label>
+                <label className="block text-slate-600 dark:text-[#8E9BB2] mb-1">
+                  Notes / Campaign Batch
+                </label>
                 <input
                   type="text"
                   value={genNotes}
                   onChange={(e) => setGenNotes(e.target.value)}
                   placeholder="Launch partner batch #1"
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-white/15"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-[#EAF0FA]"
                 />
               </div>
             </div>
@@ -395,7 +451,7 @@ export const AdminRedeemCodesTab: React.FC<{
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={generating}
+                disabled={generating || plans.length === 0}
                 className="px-5 py-2.5 rounded-lg font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] disabled:opacity-50"
               >
                 {generating ? 'Generating...' : 'Generate Secure Codes'}
@@ -405,7 +461,7 @@ export const AdminRedeemCodesTab: React.FC<{
 
           {/* One-Time Plaintext Code Export Box */}
           {generatedReveal.length > 0 && (
-            <div className="p-5 rounded-xl bg-[#0C1220] border border-[#77DDF7]/40 space-y-3">
+            <div className="p-5 rounded-xl bg-slate-900 dark:bg-[#0C1220] text-[#EAF0FA] border border-[#77DDF7]/40 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-sm font-semibold text-[#77DDF7]">
@@ -424,9 +480,13 @@ export const AdminRedeemCodesTab: React.FC<{
                         'ALL_GENERATED'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 text-xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 text-xs hover:border-[#77DDF7]"
                   >
-                    {copiedId === 'ALL_GENERATED' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedId === 'ALL_GENERATED' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
                     Copy All
                   </button>
                   <button
@@ -448,7 +508,10 @@ export const AdminRedeemCodesTab: React.FC<{
 
               <div className="max-h-64 overflow-y-auto divide-y divide-white/10 rounded-lg bg-[#070911] border border-white/10 px-3">
                 {generatedReveal.map((c) => (
-                  <div key={c.id} className="py-2 flex items-center justify-between gap-3 font-mono text-xs">
+                  <div
+                    key={c.id}
+                    className="py-2 flex items-center justify-between gap-3 font-mono text-xs"
+                  >
                     <span>
                       {c.code}{' '}
                       <span className="text-[10px] text-[#8E9BB2] ml-2">[{c.planCode}]</span>
@@ -458,7 +521,11 @@ export const AdminRedeemCodesTab: React.FC<{
                       onClick={() => void handleCopyText(c.code, c.id)}
                       className="text-[#77DDF7] hover:underline inline-flex items-center gap-1"
                     >
-                      {copiedId === c.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedId === c.id ? (
+                        <Check className="w-3 h-3" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
                       {copiedId === c.id ? 'Copied' : 'Copy'}
                     </button>
                   </div>
@@ -474,7 +541,8 @@ export const AdminRedeemCodesTab: React.FC<{
         subTab === 'AVAILABLE' ||
         subTab === 'REDEEMED' ||
         subTab === 'DISABLED' ||
-        subTab === 'EXPIRED') && (
+        subTab === 'EXPIRED' ||
+        subTab === 'REVOKED') && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[220px]">
@@ -486,8 +554,8 @@ export const AdminRedeemCodesTab: React.FC<{
                   setQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Search full code, masked code, email, or notes..."
-                className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-white/10 text-xs"
+                placeholder="Search full code, masked code, license ID, email, or notes..."
+                className="w-full pl-9 pr-3 py-2 rounded-lg bg-white dark:bg-[#0C1220] border border-slate-300 dark:border-white/10 text-xs text-slate-900 dark:text-[#EAF0FA]"
               />
             </div>
 
@@ -497,12 +565,12 @@ export const AdminRedeemCodesTab: React.FC<{
                 setPlanFilter(e.target.value);
                 setPage(1);
               }}
-              className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-white/10 text-xs"
+              className="px-3 py-2 rounded-lg bg-white dark:bg-[#0C1220] border border-slate-300 dark:border-white/10 text-xs text-slate-900 dark:text-[#EAF0FA]"
             >
               <option value="ALL">All Plans</option>
-              {paidPlans.map((p) => (
+              {plans.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {p.name} ({p.code})
                 </option>
               ))}
             </select>
@@ -512,75 +580,127 @@ export const AdminRedeemCodesTab: React.FC<{
               onClick={() =>
                 downloadCsv(
                   `faiza-codes-inventory-${subTab.toLowerCase()}.csv`,
-                  ['Masked Code', 'Plan', 'Status', 'Assigned Email', 'Redeemed By', 'Notes', 'Created'],
+                  [
+                    'Masked Code',
+                    'Plan',
+                    'Lifetime',
+                    'Status',
+                    'Assigned Email',
+                    'Redeemed By',
+                    'Redeemed At',
+                    'Bound Device',
+                    'License ID',
+                    'Expires At',
+                    'Created By',
+                    'Created At',
+                    'Notes',
+                  ],
                   (data?.codes || []).map((c) => [
                     c.code_masked,
                     c.plan_code,
+                    c.is_lifetime === false ? 'Timed' : 'Lifetime',
                     c.status,
                     c.assigned_email,
                     c.redeemed_by_email,
-                    c.notes,
+                    c.redeemed_at,
+                    c.device_name || c.bound_device_id,
+                    c.license_number,
+                    c.expires_at || c.activation_deadline,
+                    c.created_by_email,
                     c.created_at,
+                    c.notes,
                   ])
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 text-xs"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-white/15 text-xs text-slate-700 dark:text-[#EAF0FA]"
             >
               <Download className="w-3.5 h-3.5" />
               CSV
             </button>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-[#0C1220] overflow-x-auto">
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-white/10 text-[#8E9BB2] font-mono text-[11px]">
-                  <th className="py-3 px-4">Masked Code</th>
+                <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2] font-mono text-[11px]">
+                  <th className="py-3 px-4">Code</th>
                   <th className="py-3 px-3">Plan</th>
                   <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-3">Redeemed / Assigned</th>
-                  <th className="py-3 px-3">Notes</th>
+                  <th className="py-3 px-3">Device / License</th>
+                  <th className="py-3 px-3">Dates &amp; Admin</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/10 font-mono">
+              <tbody className="divide-y divide-slate-200 dark:divide-white/10 font-mono">
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-[#8E9BB2]">
+                    <td colSpan={7} className="py-6 text-center text-slate-500 dark:text-[#8E9BB2]">
                       Loading codes...
                     </td>
                   </tr>
                 ) : (data?.codes || []).length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-[#8E9BB2]">
+                    <td colSpan={7} className="py-6 text-center text-slate-500 dark:text-[#8E9BB2]">
                       No codes in this view.
                     </td>
                   </tr>
                 ) : (
                   (data?.codes || []).map((c) => (
-                    <tr key={c.id} className="hover:bg-white/[0.03]">
-                      <td className="py-2.5 px-4">{c.code_masked}</td>
-                      <td className="py-2.5 px-3 text-[#77DDF7]">{c.plan_code}</td>
+                    <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-white/[0.03]">
+                      <td className="py-2.5 px-4">
+                        <div className="text-slate-900 dark:text-[#EAF0FA]">{c.code_masked}</div>
+                        <div className="text-[10px] font-sans text-slate-500 dark:text-[#8E9BB2]">
+                          {c.is_lifetime === false ? 'Timed' : 'Lifetime'}
+                          {c.notes ? ` · ${c.notes}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-sky-600 dark:text-[#77DDF7]">{c.plan_code}</td>
                       <td className="py-2.5 px-3">
                         <span
                           className={
                             c.status === 'AVAILABLE'
-                              ? 'text-[#77DDF7]'
+                              ? 'text-sky-600 dark:text-[#77DDF7]'
                               : c.status === 'REDEEMED'
-                                ? 'text-emerald-400'
+                                ? 'text-emerald-600 dark:text-emerald-400'
                                 : c.status === 'DISABLED'
-                                  ? 'text-amber-300'
-                                  : 'text-rose-400'
+                                  ? 'text-amber-600 dark:text-amber-300'
+                                  : 'text-rose-600 dark:text-rose-400'
                           }
                         >
                           {c.status}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-[11px]">
-                        {c.redeemed_by_email || c.assigned_email || 'Any user'}
+                      <td className="py-2.5 px-3 text-[11px] font-sans">
+                        <div className="text-slate-800 dark:text-[#EAF0FA]">
+                          {c.redeemed_by_email || c.assigned_email || 'Any user'}
+                        </div>
+                        {c.redeemed_at && (
+                          <div className="text-[10px] font-mono text-slate-500 dark:text-[#8E9BB2]">
+                            Redeemed {new Date(c.redeemed_at).toLocaleDateString()}
+                          </div>
+                        )}
                       </td>
-                      <td className="py-2.5 px-3 text-[11px] font-sans text-[#8E9BB2]">
-                        {c.notes || '—'}
+                      <td className="py-2.5 px-3 text-[11px]">
+                        <div className="text-slate-700 dark:text-[#CBD5EA]">
+                          {c.device_name || c.bound_device_id || 'Unbound'}
+                        </div>
+                        {c.license_number && (
+                          <div className="text-[10px] text-[#77DDF7]">{c.license_number}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-[10px] text-slate-500 dark:text-[#8E9BB2]">
+                        <div>Created {new Date(c.created_at).toLocaleDateString()}</div>
+                        {(c.expires_at || c.activation_deadline) && (
+                          <div>
+                            Exp {new Date(c.expires_at || c.activation_deadline!).toLocaleDateString()}
+                          </div>
+                        )}
+                        {c.created_by_email && (
+                          <div className="font-sans truncate max-w-[140px]">
+                            By {c.created_by_email}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -589,7 +709,7 @@ export const AdminRedeemCodesTab: React.FC<{
                               type="button"
                               onClick={() => void handleCodeStatus(c.id, 'DISABLED')}
                               title="Disable unused code"
-                              className="p-1.5 rounded border border-white/15 text-amber-300 hover:bg-amber-500/10"
+                              className="p-1.5 rounded border border-slate-300 dark:border-white/15 text-amber-500 dark:text-amber-300 hover:bg-amber-500/10"
                             >
                               <Ban className="w-3 h-3" />
                             </button>
@@ -599,7 +719,7 @@ export const AdminRedeemCodesTab: React.FC<{
                               type="button"
                               onClick={() => void handleCodeStatus(c.id, 'AVAILABLE')}
                               title="Re-enable code"
-                              className="p-1.5 rounded border border-white/15 text-[#77DDF7] hover:bg-sky-500/10"
+                              className="p-1.5 rounded border border-slate-300 dark:border-white/15 text-sky-600 dark:text-[#77DDF7] hover:bg-sky-500/10"
                             >
                               <RotateCcw className="w-3 h-3" />
                             </button>
@@ -608,7 +728,7 @@ export const AdminRedeemCodesTab: React.FC<{
                             <button
                               type="button"
                               onClick={() => void handleCodeStatus(c.id, 'REVOKED')}
-                              className="px-2 py-1 rounded border border-rose-500/40 text-[10px] text-rose-300"
+                              className="px-2 py-1 rounded border border-rose-500/40 text-[10px] text-rose-500 dark:text-rose-300"
                             >
                               Revoke
                             </button>
@@ -618,7 +738,7 @@ export const AdminRedeemCodesTab: React.FC<{
                               type="button"
                               onClick={() => void handleDeleteCode(c.id)}
                               title="Delete unused code"
-                              className="p-1.5 rounded border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                              className="p-1.5 rounded border border-rose-500/30 text-rose-500 dark:text-rose-400 hover:bg-rose-500/10"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -632,7 +752,7 @@ export const AdminRedeemCodesTab: React.FC<{
             </table>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-[#8E9BB2] font-mono">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-[#8E9BB2] font-mono">
             <span>
               Total: {data?.total || 0} · Page {page} of {totalPages}
             </span>
@@ -641,7 +761,7 @@ export const AdminRedeemCodesTab: React.FC<{
                 type="button"
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1 rounded border border-white/15 disabled:opacity-40"
+                className="px-3 py-1 rounded border border-slate-300 dark:border-white/15 disabled:opacity-40"
               >
                 Prev
               </button>
@@ -649,7 +769,7 @@ export const AdminRedeemCodesTab: React.FC<{
                 type="button"
                 disabled={page >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="px-3 py-1 rounded border border-white/15 disabled:opacity-40"
+                className="px-3 py-1 rounded border border-slate-300 dark:border-white/15 disabled:opacity-40"
               >
                 Next
               </button>
@@ -680,16 +800,16 @@ export const AdminRedeemCodesTab: React.FC<{
                   ])
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 text-xs"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-white/15 text-xs"
             >
               <Download className="w-3.5 h-3.5" />
               Export History CSV
             </button>
           </div>
-          <div className="rounded-xl border border-white/10 bg-[#0C1220] overflow-x-auto">
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] overflow-x-auto">
             <table className="w-full text-left text-xs font-mono">
               <thead>
-                <tr className="border-b border-white/10 text-[#8E9BB2] text-[11px]">
+                <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2] text-[11px]">
                   <th className="py-3 px-4">Code</th>
                   <th className="py-3 px-3">User</th>
                   <th className="py-3 px-3">License ID</th>
@@ -698,12 +818,14 @@ export const AdminRedeemCodesTab: React.FC<{
                   <th className="py-3 px-4">Activated</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/10">
+              <tbody className="divide-y divide-slate-200 dark:divide-white/10">
                 {(data?.activationHistory || []).map((h) => (
                   <tr key={h.id}>
                     <td className="py-2.5 px-4">{h.codeMasked}</td>
                     <td className="py-2.5 px-3 font-sans">{h.userEmail}</td>
-                    <td className="py-2.5 px-3 text-[#77DDF7]">{h.licenseNumber || '—'}</td>
+                    <td className="py-2.5 px-3 text-sky-600 dark:text-[#77DDF7]">
+                      {h.licenseNumber || '—'}
+                    </td>
                     <td className="py-2.5 px-3 text-[11px]">
                       {h.deviceName || h.deviceId || '—'} ({h.devicePlatform || 'Web'})
                     </td>

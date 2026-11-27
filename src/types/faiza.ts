@@ -17,25 +17,89 @@ export type JarvisState =
   | 'OFFLINE';
 
 export type EmotionalContext =
-  | 'Happiness'
-  | 'Excitement'
-  | 'Surprise'
-  | 'Calmness'
-  | 'Humor'
-  | 'Frustration'
-  | 'Sadness'
-  | 'Confusion'
-  | 'Stress'
-  | 'Curiosity'
-  | 'Disappointment'
-  | 'Confidence'
-  | 'Neutral';
+  | 'NEUTRAL'
+  | 'HAPPY'
+  | 'EXCITED'
+  | 'SAD'
+  | 'EMPATHETIC'
+  | 'ANGRY'
+  | 'FRUSTRATED'
+  | 'CURIOUS'
+  | 'PLAYFUL'
+  | 'SURPRISED'
+  | 'CALM'
+  | 'AFFECTIONATE'
+  | 'CONFIDENT'
+  | 'WHISPERING';
+
+export type EmotionIntensityLabel = 'Subtle' | 'Moderate' | 'Strong' | 'Expressive';
 
 export interface EmotionSignal {
   emotion: EmotionalContext;
+  intensity: number; // 0.0 to 1.0
+  intensityLabel: EmotionIntensityLabel;
   expression: string;
   speedFactor: number;
+  pitchFactor: number;
+  voiceStyleHint: string;
   orbTone: 'cyan' | 'violet' | 'rose' | 'amber' | 'emerald';
+  reason?: string;
+}
+
+export interface PublicApiRecord {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  docsUrl: string;
+  endpointUrl: string | null;
+  auth: string;
+  https: boolean;
+  cors: string;
+  provider: string;
+  keywords: string;
+  verificationStatus: 'UNVERIFIED' | 'REACHABLE' | 'AUTH_REQUIRED' | 'UNREACHABLE';
+  lastCheckedAt: string | null;
+  lastHttpStatus: number | null;
+  cachedDocSummary: string | null;
+  lastSyncedAt: string;
+}
+
+export interface PublicApiSyncState {
+  id: string;
+  sourceUrl: string;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  status: 'IDLE' | 'SYNCING' | 'READY' | 'FALLBACK' | 'ERROR';
+  totalApis: number;
+  totalCategories: number;
+  lastError: string | null;
+}
+
+export interface PublicApiTestResult {
+  success: boolean;
+  requiresConfirmation?: boolean;
+  warning?: string;
+  method: string;
+  testedUrl: string;
+  statusCode?: number;
+  statusText?: string;
+  latencyMs?: number;
+  contentType?: string;
+  headers?: Record<string, string>;
+  bodyPreview?: string;
+  verificationStatus?: PublicApiRecord['verificationStatus'];
+  error?: string;
+}
+
+export interface PublicApiIntegrationGuide {
+  api: PublicApiRecord;
+  authRequired: boolean;
+  envVarName: string;
+  setupSteps: string[];
+  fetchExample: string;
+  expressProxyExample: string;
+  securityNotes: string[];
 }
 
 export interface YouTubeVideoResult {
@@ -107,6 +171,18 @@ export type ClientActionCommand =
       type: 'open_gmail';
       tab?: 'compose' | 'inbox' | 'drafts' | 'sent';
       query?: string;
+    }
+  | {
+      type: 'open_public_apis';
+      query?: string;
+      category?: string;
+      apiId?: string;
+    }
+  | {
+      type: 'public_api_results';
+      query?: string;
+      category?: string;
+      apis: PublicApiRecord[];
     };
 
 export type MemoryCategory =

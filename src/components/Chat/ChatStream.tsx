@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Globe,
   Pencil,
   RotateCcw,
   Trash2,
@@ -13,7 +14,33 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
-import type { ChatMessage } from '../../types/faiza.ts';
+import { normalizeEmotionContext } from '../../services/gemini/emotionAnalyzer.ts';
+import type { ChatMessage, PublicApiRecord } from '../../types/faiza.ts';
+
+function extractPublicApisFromMessage(msg: ChatMessage): PublicApiRecord[] {
+  const calls = msg.metadata?.toolCalls;
+  if (!calls || calls.length === 0) return [];
+  const seen = new Set<string>();
+  const collected: PublicApiRecord[] = [];
+  for (const tc of calls) {
+    const res = tc.result;
+    if (!res || typeof res !== 'object') continue;
+    const candidates: unknown[] = [];
+    if (Array.isArray(res.apis)) candidates.push(...res.apis);
+    if (Array.isArray(res.recommendations)) candidates.push(...res.recommendations);
+    if (res.api && typeof res.api === 'object') candidates.push(res.api);
+    for (const item of candidates) {
+      if (item && typeof item === 'object' && 'id' in item && 'name' in item && 'docsUrl' in item) {
+        const rec = item as PublicApiRecord;
+        if (!seen.has(rec.id)) {
+          seen.add(rec.id);
+          collected.push(rec);
+        }
+      }
+    }
+  }
+  return collected;
+}
 
 interface ChatStreamProps {
   onStartEdit: (msg: ChatMessage) => void;
@@ -33,11 +60,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
     speakText,
     stopSpeaking,
     isSpeaking,
+    openPublicApisHub,
   } = useFaiza();
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [expandedApiMsgs, setExpandedApiMsgs] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -146,6 +175,68 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
                 </div>
               )}
 
+              {/* Compact Public APIs cards returned by toolCalls */}
+              {!isUser && (() => {
+                const apiCards = extractPublicApisFromMessage(msg);
+                if (apiCards.length === 0) return null;
+                const isExpanded = Boolean(expandedApiMsgs[msg.id]);
+                const visibleCards = isExpanded ? apiCards : apiCards.slice(0, 3);
+                return (
+                  <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-white/10 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
+                      <span className="inline-flex items-center gap-1.5 text-[#77DDF7]">
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>MATCHING PUBLIC APIS ({apiCards.length})</span>
+                      </span>
+                      {apiCards.length > 3 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedApiMsgs((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                          }
+                          className="text-[#77DDF7] hover:underline"
+                        >
+                          {isExpanded ? 'Show fewer' : `Show all ${apiCards.length}`}
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {visibleCards.map((api) => (
+                        <div
+                          key={api.id}
+                          className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#070A14] border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate">{api.name}</p>
+                            <p className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2] tabular-nums truncate">
+                              {api.category} · Auth: {api.auth} · {api.https ? 'HTTPS' : 'HTTP'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openPublicApisHub({ apiId: api.id })}
+                              className="px-2.5 py-1 rounded border border-[#77DDF7]/45 text-[#77DDF7] hover:border-[#77DDF7] font-medium text-[11px] whitespace-nowrap"
+                            >
+                              Inspect &amp; Test
+                            </button>
+                            <a
+                              href={api.docsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#8E9BB2] hover:text-[#77DDF7] whitespace-nowrap"
+                            >
+                              <span>Docs</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Grounding sources */}
               {msg.metadata?.groundingSources && msg.metadata.groundingSources.length > 0 && (
                 <div className="mt-3 pt-2 border-t border-slate-200 dark:border-white/10 flex flex-wrap gap-3 text-xs">
@@ -171,11 +262,16 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
             {/* Metadata + Message Actions */}
             <div className="mt-1.5 px-1 flex items-center gap-3 text-[11px] text-slate-400 dark:text-[#8E9BB2]">
               <span className="font-mono">{timeStr}</span>
-              {!isUser && msg.metadata?.emotion && msg.metadata.emotion.emotion !== 'Neutral' && (
-                <span className="font-mono text-[#F0A8D5]/90">
-                  · {msg.metadata.emotion.emotion}
-                </span>
-              )}
+              {!isUser &&
+                msg.metadata?.emotion &&
+                normalizeEmotionContext(msg.metadata.emotion.emotion) !== 'NEUTRAL' && (
+                  <span className="font-mono text-[#F0A8D5]/90">
+                    · {normalizeEmotionContext(msg.metadata.emotion.emotion)}
+                    {msg.metadata.emotion.intensityLabel
+                      ? ` (${msg.metadata.emotion.intensityLabel})`
+                      : ''}
+                  </span>
+                )}
 
               <div className="flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                 <button

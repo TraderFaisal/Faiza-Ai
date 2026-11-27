@@ -3,7 +3,7 @@ import { desc, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { memories } from '../../db/schema.ts';
 import type { MemoryItem } from '../../types/faiza.ts';
-import { runWithGeminiFailover } from './serverClient.ts';
+import { getTextFallbackChain, markModelUnsupported, runWithGeminiFailover } from './serverClient.ts';
 
 const VALID_CATEGORIES = new Set([
   'PROFILE',
@@ -70,10 +70,14 @@ export async function extractAndPersistMemories(params: {
       .map((m) => `[${m.id}] (${m.memoryType}) ${m.title}: ${m.memoryContent}`)
       .join('\n');
 
-    const response = await runWithGeminiFailover(userId, ({ ai }) =>
-      ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents: `Analyze this latest conversation turn and decide if there are any STABLE, USEFUL, NON-SENSITIVE facts worth remembering long-term about the user.
+    const response = await runWithGeminiFailover(userId, async ({ ai }) => {
+      const chain = getTextFallbackChain('gemini-3.1-flash-lite');
+      let lastErr: unknown = null;
+      for (const candidateModel of chain) {
+        try {
+          return await ai.models.generateContent({
+            model: candidateModel,
+            contents: `Analyze this latest conversation turn and decide if there are any STABLE, USEFUL, NON-SENSITIVE facts worth remembering long-term about the user.
 
 STRICT PRIVACY & QUALITY RULES:
 - NEVER store passwords, API keys, tokens, OTPs, credit cards, financial account numbers, government IDs, or private secrets.
@@ -88,47 +92,73 @@ ${existingSummary || '(none)'}
 LATEST TURN:
 User: ${userMessage}
 FAIZA: ${assistantMessage}`,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              action: {
-                type: Type.STRING,
-                description: '"create" or "update"',
-              },
-              existingId: {
-                type: Type.STRING,
-                description: 'UUID of existing memory if action is "update", otherwise empty string',
-              },
-              title: {
-                type: Type.STRING,
-                description: 'Concise 2-5 word title',
-              },
-              memoryType: {
-                type: Type.STRING,
-                description:
-                  'One of: PROFILE, PREFERENCES, GOALS, INTERESTS, PROJECTS, LEARNING_PROGRESS, IMPORTANT_CONTEXT, COMMUNICATION_STYLE',
-              },
-              memoryContent: {
-                type: Type.STRING,
-                description: 'Clear 1-2 sentence factual memory summary',
-              },
-              importance: {
-                type: Type.INTEGER,
-                description: 'Importance from 1 (low) to 5 (high)',
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    action: {
+                      type: Type.STRING,
+                      description: '"create" or "update"',
+                    },
+                    existingId: {
+                      type: Type.STRING,
+                      description: 'UUID of existing memory if action is "update", otherwise empty string',
+                    },
+                    title: {
+                      type: Type.STRING,
+                      description: 'Concise 2-5 word title',
+                    },
+                    memoryType: {
+                      type: Type.STRING,
+                      description:
+                        'One of: PROFILE, PREFERENCES, GOALS, INTERESTS, PROJECTS, LEARNING_PROGRESS, IMPORTANT_CONTEXT, COMMUNICATION_STYLE',
+                    },
+                    memoryContent: {
+                      type: Type.STRING,
+                      description: 'Clear 1-2 sentence factual memory summary',
+                    },
+                    importance: {
+                      type: Type.INTEGER,
+                      description: 'Importance from 1 (low) to 5 (high)',
+                    },
+                  },
+                  required: ['action', 'title', 'memoryType', 'memoryContent', 'importance'],
+                },
               },
             },
-            required: ['action', 'title', 'memoryType', 'memoryContent', 'importance'],
-          },
-        },
-      },
-    }));
+          });
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          const status = (err as { status?: number })?.status;
+          if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+            markModelUnsupported(candidateModel);
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw lastErr || new Error('No Gemini text model available for memory extraction.');
+    });
 
     const raw = (response.text ?? '[]').trim();
-    const parsed = JSON.parse(raw);
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    let parsed: unknown = [];
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      const match = cleaned.match(/\[[\s\S]*\]/);
+      if (match) {
+        try {
+          parsed = JSON.parse(match[0]);
+        } catch {
+          parsed = [];
+        }
+      }
+    }
     if (!Array.isArray(parsed) || parsed.length === 0) return;
 
     for (const item of parsed.slice(0, 3)) {

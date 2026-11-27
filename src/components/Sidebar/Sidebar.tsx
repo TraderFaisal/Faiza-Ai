@@ -4,6 +4,7 @@ import {
   Check,
   CheckSquare,
   Download,
+  Globe,
   LayoutTemplate,
   Mail,
   MessageSquare,
@@ -45,6 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
     entitlement,
     openGmailHub,
     gmailConnected,
+    openPublicApisHub,
   } = useFaiza();
 
   const isAdminUser = Boolean(
@@ -270,6 +272,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           {gmailConnected && (
             <span className="w-2 h-2 rounded-full bg-emerald-400" title="Connected" />
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            openPublicApisHub();
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+        >
+          <Globe className="w-4 h-4 text-[#77DDF7]" />
+          <span>Public APIs Explorer</span>
         </button>
 
         <button

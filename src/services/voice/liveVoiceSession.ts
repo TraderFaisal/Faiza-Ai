@@ -132,8 +132,16 @@ export async function connectLiveVoiceSession(options: {
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
 
-  const inputAudioCtx = new AudioContextCtor({ sampleRate: 16000 });
-  const outputAudioCtx = new AudioContextCtor({ sampleRate: 24000 });
+  const createAudioContext = (preferredRate: number): AudioContext => {
+    try {
+      return new AudioContextCtor({ sampleRate: preferredRate });
+    } catch {
+      return new AudioContextCtor();
+    }
+  };
+
+  const inputAudioCtx = createAudioContext(16000);
+  const outputAudioCtx = createAudioContext(24000);
   if (inputAudioCtx.state === 'suspended') void inputAudioCtx.resume().catch(() => {});
   if (outputAudioCtx.state === 'suspended') void outputAudioCtx.resume().catch(() => {});
 
@@ -142,6 +150,7 @@ export async function connectLiveVoiceSession(options: {
   let outputMuted = Boolean(options.quietMode);
   let ws: WebSocket | null = null;
   let processor: ScriptProcessorNode | null = null;
+  let silentGain: GainNode | null = null;
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let nextStartTime = 0;
   const activeSources = new Set<AudioBufferSourceNode>();
@@ -177,6 +186,14 @@ export async function connectLiveVoiceSession(options: {
       }
       processor.onaudioprocess = null;
       processor = null;
+    }
+    if (silentGain) {
+      try {
+        silentGain.disconnect();
+      } catch {
+        // ignore
+      }
+      silentGain = null;
     }
     if (sourceNode) {
       try {
@@ -234,8 +251,11 @@ export async function connectLiveVoiceSession(options: {
 
           sourceNode = inputAudioCtx.createMediaStreamSource(stream);
           processor = inputAudioCtx.createScriptProcessor(2048, 1, 1);
+          silentGain = inputAudioCtx.createGain();
+          silentGain.gain.value = 0;
           sourceNode.connect(processor);
-          processor.connect(inputAudioCtx.destination);
+          processor.connect(silentGain);
+          silentGain.connect(inputAudioCtx.destination);
 
           processor.onaudioprocess = (e) => {
             if (destroyed || micMuted || !ws || ws.readyState !== WebSocket.OPEN) {

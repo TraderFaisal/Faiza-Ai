@@ -1,105 +1,370 @@
-import type { EmotionalContext, EmotionSignal } from '../../types/faiza.ts';
-
-const EMOTION_PROFILES: Record<
+import type {
   EmotionalContext,
-  { expression: string; speedFactor: number; orbTone: EmotionSignal['orbTone'] }
-> = {
-  Happiness: { expression: 'Warm & Bright', speedFactor: 1.03, orbTone: 'rose' },
-  Excitement: { expression: 'Energetic & Upbeat', speedFactor: 1.06, orbTone: 'violet' },
-  Surprise: { expression: 'Playfully Surprised & Curious', speedFactor: 1.04, orbTone: 'cyan' },
-  Calmness: { expression: 'Calm & Peaceful', speedFactor: 0.95, orbTone: 'emerald' },
-  Humor: { expression: 'Lighthearted & Playful', speedFactor: 1.03, orbTone: 'rose' },
-  Frustration: { expression: 'Calm & Grounded', speedFactor: 0.94, orbTone: 'cyan' },
-  Sadness: { expression: 'Gentle & Comforting', speedFactor: 0.9, orbTone: 'cyan' },
-  Confusion: { expression: 'Clear & Patient', speedFactor: 0.95, orbTone: 'cyan' },
-  Stress: { expression: 'Soothing & Steady', speedFactor: 0.91, orbTone: 'emerald' },
-  Curiosity: { expression: 'Engaged & Inquisitive', speedFactor: 1.0, orbTone: 'cyan' },
-  Disappointment: { expression: 'Empathetic & Supportive', speedFactor: 0.93, orbTone: 'violet' },
-  Confidence: { expression: 'Crisp & Encouraging', speedFactor: 1.02, orbTone: 'emerald' },
-  Neutral: { expression: 'Natural & Conversational', speedFactor: 1.0, orbTone: 'violet' },
+  EmotionIntensityLabel,
+  EmotionSignal,
+} from '../../types/faiza.ts';
+
+interface EmotionProfile {
+  expression: string;
+  baseIntensity: number;
+  speedFactor: number;
+  pitchFactor: number;
+  voiceStyleHint: string;
+  orbTone: EmotionSignal['orbTone'];
+}
+
+export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
+  NEUTRAL: {
+    expression: 'Natural & Conversational',
+    baseIntensity: 0.25,
+    speedFactor: 1.0,
+    pitchFactor: 1.04,
+    voiceStyleHint: 'Warm, natural, relaxed conversational tone',
+    orbTone: 'violet',
+  },
+  HAPPY: {
+    expression: 'Warm & Bright',
+    baseIntensity: 0.6,
+    speedFactor: 1.04,
+    pitchFactor: 1.1,
+    voiceStyleHint: 'Warm, smiling, bright and friendly feminine tone',
+    orbTone: 'rose',
+  },
+  EXCITED: {
+    expression: 'Energetic & Upbeat',
+    baseIntensity: 0.85,
+    speedFactor: 1.08,
+    pitchFactor: 1.14,
+    voiceStyleHint: 'Energetic, enthusiastic, lively and upbeat tone',
+    orbTone: 'violet',
+  },
+  SAD: {
+    expression: 'Gentle & Comforting',
+    baseIntensity: 0.6,
+    speedFactor: 0.89,
+    pitchFactor: 0.96,
+    voiceStyleHint: 'Soft, slow, comforting, deeply empathetic and gentle tone',
+    orbTone: 'cyan',
+  },
+  EMPATHETIC: {
+    expression: 'Empathetic & Supportive',
+    baseIntensity: 0.65,
+    speedFactor: 0.91,
+    pitchFactor: 0.98,
+    voiceStyleHint: 'Warm, compassionate, calm and reassuring tone',
+    orbTone: 'cyan',
+  },
+  ANGRY: {
+    expression: 'Firm, Calm & Grounded',
+    baseIntensity: 0.75,
+    speedFactor: 0.94,
+    pitchFactor: 0.97,
+    voiceStyleHint: 'Steady, calm, composed and respectful tone without over-excitement',
+    orbTone: 'amber',
+  },
+  FRUSTRATED: {
+    expression: 'Calm & Problem-Solving',
+    baseIntensity: 0.62,
+    speedFactor: 0.95,
+    pitchFactor: 0.99,
+    voiceStyleHint: 'Calm, patient, reassuring and focused tone',
+    orbTone: 'amber',
+  },
+  CURIOUS: {
+    expression: 'Engaged & Inquisitive',
+    baseIntensity: 0.55,
+    speedFactor: 1.02,
+    pitchFactor: 1.08,
+    voiceStyleHint: 'Engaged, curious, thoughtful and attentive tone',
+    orbTone: 'cyan',
+  },
+  PLAYFUL: {
+    expression: 'Lighthearted & Teasing',
+    baseIntensity: 0.68,
+    speedFactor: 1.05,
+    pitchFactor: 1.12,
+    voiceStyleHint: 'Playful, witty, cheerful and lightly teasing tone',
+    orbTone: 'rose',
+  },
+  SURPRISED: {
+    expression: 'Surprised & Expressive',
+    baseIntensity: 0.78,
+    speedFactor: 1.06,
+    pitchFactor: 1.15,
+    voiceStyleHint: 'Expressive, surprised, lively and animated tone',
+    orbTone: 'cyan',
+  },
+  CALM: {
+    expression: 'Calm & Peaceful',
+    baseIntensity: 0.45,
+    speedFactor: 0.93,
+    pitchFactor: 1.0,
+    voiceStyleHint: 'Peaceful, unhurried, soothing and relaxed tone',
+    orbTone: 'emerald',
+  },
+  AFFECTIONATE: {
+    expression: 'Sweet & Caring',
+    baseIntensity: 0.68,
+    speedFactor: 0.96,
+    pitchFactor: 1.07,
+    voiceStyleHint: 'Sweet, affectionate, warm and caring feminine tone',
+    orbTone: 'rose',
+  },
+  CONFIDENT: {
+    expression: 'Crisp & Encouraging',
+    baseIntensity: 0.64,
+    speedFactor: 1.03,
+    pitchFactor: 1.05,
+    voiceStyleHint: 'Confident, clear, grounded and encouraging tone',
+    orbTone: 'emerald',
+  },
+  WHISPERING: {
+    expression: 'Quiet & Intimate',
+    baseIntensity: 0.4,
+    speedFactor: 0.87,
+    pitchFactor: 0.95,
+    voiceStyleHint: 'Soft-spoken, quiet, gentle whispering tone',
+    orbTone: 'emerald',
+  },
 };
 
-const EMOTION_PATTERNS: Array<{ emotion: EmotionalContext; regex: RegExp }> = [
+const LEGACY_EMOTION_MAP: Record<string, EmotionalContext> = {
+  NEUTRAL: 'NEUTRAL',
+  HAPPINESS: 'HAPPY',
+  HAPPY: 'HAPPY',
+  EXCITEMENT: 'EXCITED',
+  EXCITED: 'EXCITED',
+  SADNESS: 'SAD',
+  SAD: 'SAD',
+  DISAPPOINTMENT: 'EMPATHETIC',
+  EMPATHETIC: 'EMPATHETIC',
+  ANGRY: 'ANGRY',
+  FRUSTRATION: 'FRUSTRATED',
+  FRUSTRATED: 'FRUSTRATED',
+  STRESS: 'EMPATHETIC',
+  CONFUSION: 'CURIOUS',
+  CURIOSITY: 'CURIOUS',
+  CURIOUS: 'CURIOUS',
+  HUMOR: 'PLAYFUL',
+  PLAYFUL: 'PLAYFUL',
+  SURPRISE: 'SURPRISED',
+  SURPRISED: 'SURPRISED',
+  CALMNESS: 'CALM',
+  CALM: 'CALM',
+  AFFECTIONATE: 'AFFECTIONATE',
+  CONFIDENCE: 'CONFIDENT',
+  CONFIDENT: 'CONFIDENT',
+  WHISPERING: 'WHISPERING',
+};
+
+export function normalizeEmotionContext(raw?: string | null): EmotionalContext {
+  if (!raw) return 'NEUTRAL';
+  const key = raw.trim().toUpperCase();
+  return LEGACY_EMOTION_MAP[key] || 'NEUTRAL';
+}
+
+export function getIntensityLabel(intensity: number): EmotionIntensityLabel {
+  if (intensity <= 0.25) return 'Subtle';
+  if (intensity <= 0.55) return 'Moderate';
+  if (intensity <= 0.82) return 'Strong';
+  return 'Expressive';
+}
+
+const EMOTION_PATTERNS: Array<{
+  emotion: EmotionalContext;
+  regex: RegExp;
+  boostRegex?: RegExp;
+  reason: string;
+}> = [
   {
-    emotion: 'Frustration',
-    regex:
-      /\b(frustrat|annoy|irritat|angry|mad|broken|useless|ugh+|wtf|birokto|birakt|rag|jhamela)\b|বিরক্ত|রাগ|ঝামেলা|ভাল্লাগে না|অসহ্য/i,
+    emotion: 'WHISPERING',
+    regex: /\b(whisper|quietly|secret|shh+|hush|asthe bolo|chupchap|late night)\b|চুপে চুপে|আস্তে বলো|গোপন/i,
+    reason: 'User invited a soft or quiet tone',
   },
   {
-    emotion: 'Sadness',
+    emotion: 'ANGRY',
     regex:
-      /\b(sad|lonely|depress|cry|heartbreak|hurt|upset|miserable|kharap lag|mon kharap|dukkho|kanna)\b|মন খারাপ|দুঃখ|কষ্ট|খারাপ লাগছে|একা লাগছে/i,
+      /\b(furious|pissed|hate this|stupid|trash|garbage|worst|rag lagche|kharap lagse|matha gorom)\b|মাথা গরম|অসহ্য|বিরক্তিকর|একদম বাজে/i,
+    boostRegex: /!{2,}|\b(always|never|totally|completely)\b/i,
+    reason: 'Strong anger or sharp displeasure detected',
   },
   {
-    emotion: 'Stress',
+    emotion: 'FRUSTRATED',
     regex:
-      /\b(stress|anxious|anxiety|overwhelm|tired|exhaust|burnout|panic|worried|worry|tension|chap|klanto)\b|টেনশন|চাপ|ক্লান্ত|ভয় লাগছে|দুশ্চিন্তা/i,
+      /\b(frustrat|annoy|irritat|broken|stuck|still failing|not working|doesn't work|didnt work|ugh+|birokto|birakt|jhamela|parchi na)\b|বিরক্ত|ঝামেলা|কাজ করছে না|পারছি না|ভাল্লাগে না/i,
+    boostRegex: /!+|\b(again|still|hours|every time)\b/i,
+    reason: 'User is dealing with a frustrating blocker',
   },
   {
-    emotion: 'Disappointment',
+    emotion: 'SAD',
     regex:
-      /\b(disappoint|failed|let down|didn't work|hopeless|ashahoto|parlam na|holo na)\b|হতাশ|পারলাম না|হলো না/i,
+      /\b(sad|lonely|depress|cry|crying|heartbreak|hurt|upset|miserable|miss you|miss them|kharap lag|mon kharap|dukkho|kanna|koshto)\b|মন খারাপ|দুঃখ|কষ্ট|খারাপ লাগছে|একা লাগছে|কান্না/i,
+    boostRegex: /\b(very|so|really|খুব|অনেক|বেশি)\b/i,
+    reason: 'User shared sadness or emotional vulnerability',
   },
   {
-    emotion: 'Confusion',
+    emotion: 'EMPATHETIC',
     regex:
-      /\b(confus|don't understand|dont understand|lost|unclear|bujhlam na|bujhte parchi na|ki korbo|kivabe)\b|বুঝতেছি না|বুঝলাম না|কী করব|কনফিউজড/i,
+      /\b(stress|anxious|anxiety|overwhelm|tired|exhaust|burnout|panic|worried|worry|disappoint|failed|hopeless|tension|chap|klanto|ashahoto|holo na)\b|টেনশন|চাপ|ক্লান্ত|ভয় লাগছে|দুশ্চিন্তা|হতাশ|পারলাম না/i,
+    boostRegex: /\b(too much|so tired|can't handle|খুব চাপ|অনেক ক্লান্ত)\b/i,
+    reason: 'User expressed stress, exhaustion, or disappointment',
   },
   {
-    emotion: 'Surprise',
+    emotion: 'AFFECTIONATE',
     regex:
-      /\b(whoa|woah|no way|really\?!|seriously\?!|unbelievable|shocked|surpris|ki bolis|sotti|obak)\b|সত্যি নাকি|অবাক|কী বলো|আরে বাহ/i,
+      /\b(love you|care about|sweetheart|dear|bestie|missed you|thank you so much|you're the best|tumi onek bhalo|onek valo|bhalobashi|valobashi|ador)\b|ভালোবাসি|তুমি অনেক ভালো|মিষ্টি|আপন/i,
+    boostRegex: /❤️|💕|🥰|🥺/,
+    reason: 'Warm personal affection expressed',
   },
   {
-    emotion: 'Humor',
+    emotion: 'SURPRISED',
     regex:
-      /\b(haha+|hehe+|lol|lmao|rofl|funny|joke|hilarious|mojair|fultu|haschi)\b|হাহা|মজা|হাসি|জোক|ফানি/i,
+      /\b(whoa|woah|no way|really\?!|seriously\?!|unbelievable|shocked|what?!|surpris|ki bolis|ki bolo|sotti|obak)\b|সত্যি নাকি|অবাক|কী বলো|আরে বাহ/i,
+    boostRegex: /[!?]{2,}|😲|🤯/,
+    reason: 'Sudden surprise or disbelief detected',
   },
   {
-    emotion: 'Calmness',
+    emotion: 'PLAYFUL',
     regex:
-      /\b(calm|relax|peaceful|chill|chillax|soothing|lo-?fi|quiet|shanto|aram)\b|শান্ত|রিলাক্স|আরাম|নীরব/i,
+      /\b(haha+|hehe+|lol|lmao|rofl|funny|joke|hilarious|tease|prank|mojair|fultu|haschi|moja|pagol)\b|হাহা|মজা|হাসি|জোক|ফানি|দুষ্টু|😂|🤣|😜/i,
+    boostRegex: /😂|🤣|😜|😉/,
+    reason: 'Lighthearted humor or playful banter',
   },
   {
-    emotion: 'Excitement',
+    emotion: 'EXCITED',
     regex:
-      /\b(excit|awesome|amazing|omg|woohoo|can't wait|cant wait|hyped|thrilled|darun|ossam)\b|দারুণ|অসাধারণ|উত্তেজিত/i,
+      /\b(excit|awesome|amazing|omg|woohoo|lets go|let's go|can't wait|cant wait|hyped|thrilled|darun|ossam|fatafati|yesss+)\b|দারুণ|অসাধারণ|উত্তেজিত|ফাটাফাটি|🔥|🎉/i,
+    boostRegex: /!{2,}|🎉|🔥|🚀/,
+    reason: 'High enthusiasm and excitement',
   },
   {
-    emotion: 'Happiness',
+    emotion: 'HAPPY',
     regex:
-      /\b(happy|glad|great|wonderful|love it|thank you so much|blessed|khushi|valo lagche|bhalo lagche|mojadar)\b|খুশি|ভালো লাগছে|আনন্দ|ধন্যবাদ/i,
+      /\b(happy|glad|great|wonderful|good news|passed|succeeded|love it|blessed|khushi|valo lagche|bhalo lagche|mojadar|shukriya)\b|খুশি|ভালো লাগছে|আনন্দ|ধন্যবাদ|😊|😄/i,
+    reason: 'Positive and happy mood detected',
   },
   {
-    emotion: 'Confidence',
+    emotion: 'CONFIDENT',
     regex:
-      /\b(confident|ready|nailed it|got this|proud|accomplished|parbo|done)\b|পারব|আত্মবিশ্বাসী/i,
+      /\b(confident|ready|nailed it|got this|proud|accomplished|ship it|parbo|kore felbo|done)\b|পারব|আত্মবিশ্বাসী|করে ফেলেছি/i,
+    reason: 'Confident, decisive energy',
   },
   {
-    emotion: 'Curiosity',
+    emotion: 'CALM',
     regex:
-      /^(why|how|what|who|where|when|tell me about|explain|kivabe|keno|ki vabe|kieta)\b|কেন|কীভাবে|কীভাবে/i,
+      /\b(calm|relax|peaceful|chill|chillax|soothing|lo-?fi|quiet|breathe|shanto|aram)\b|শান্ত|রিলাক্স|আরাম|নীরব/i,
+    reason: 'Relaxed and peaceful mood',
+  },
+  {
+    emotion: 'CURIOUS',
+    regex:
+      /^(why|how|what|who|where|when|tell me about|explain|wonder|curious|kivabe|keno|ki vabe|kieta|bujhao)\b|কেন|কীভাবে|ব্যাখ্যা করো|জানতে চাই/i,
+    reason: 'Inquisitive question or exploration',
   },
 ];
 
+// Guard against treating short neutral replies as sad
+const SHORT_NEUTRAL_REPLIES =
+  /^(ok|okay|k|kk|hmm+|hm+|yes|yeah|yep|no|nope|accha|achha|thik ache|humm|হুম|হুঁ|আচ্ছা|ঠিক আছে|ওকে|না|হ্যাঁ)\.?$/i;
+
 /**
- * Ultra-fast (<1ms) multilingual emotion detector supporting English, Bengali, and Banglish
- * so streaming responses begin with zero extra LLM blocking latency.
+ * Fast (<1ms) contextual multilingual emotion & intensity analyzer (English, Bengali, Banglish).
+ * Reads current message + recent turn context without blocking streaming start.
  */
-export async function analyzeEmotionalContext(userMessage: string): Promise<EmotionSignal> {
+export async function analyzeEmotionalContext(
+  userMessage: string,
+  recentHistory: Array<{ role: string; content: string }> = []
+): Promise<EmotionSignal> {
   const trimmed = userMessage.trim();
-  if (!trimmed) {
-    return { emotion: 'Neutral', ...EMOTION_PROFILES.Neutral };
+  if (!trimmed || SHORT_NEUTRAL_REPLIES.test(trimmed)) {
+    const profile = EMOTION_PROFILES.NEUTRAL;
+    return {
+      emotion: 'NEUTRAL',
+      intensity: profile.baseIntensity,
+      intensityLabel: getIntensityLabel(profile.baseIntensity),
+      expression: profile.expression,
+      speedFactor: profile.speedFactor,
+      pitchFactor: profile.pitchFactor,
+      voiceStyleHint: profile.voiceStyleHint,
+      orbTone: profile.orbTone,
+      reason: 'Short casual acknowledgement',
+    };
   }
 
   for (const entry of EMOTION_PATTERNS) {
     if (entry.regex.test(trimmed)) {
+      const profile = EMOTION_PROFILES[entry.emotion];
+      let intensity = profile.baseIntensity;
+
+      if (entry.boostRegex?.test(trimmed)) {
+        intensity = Math.min(1, intensity + 0.18);
+      }
+      if (/!{2,}/.test(trimmed) || (trimmed.length > 14 && trimmed === trimmed.toUpperCase() && /[A-Z]/.test(trimmed))) {
+        intensity = Math.min(1, intensity + 0.12);
+      }
+      if (trimmed.length < 18 && !/[!?]/.test(trimmed)) {
+        intensity = Math.max(0.3, intensity - 0.1);
+      }
+
+      // Scale speed/pitch subtle delta by intensity so Strong/Expressive sounds more vivid
+      const deltaScale = 0.75 + intensity * 0.5;
+      const speedFactor = Number(
+        (1 + (profile.speedFactor - 1) * deltaScale).toFixed(3)
+      );
+      const pitchFactor = Number(
+        (1 + (profile.pitchFactor - 1) * deltaScale).toFixed(3)
+      );
+
       return {
         emotion: entry.emotion,
-        ...EMOTION_PROFILES[entry.emotion],
+        intensity: Number(intensity.toFixed(2)),
+        intensityLabel: getIntensityLabel(intensity),
+        expression: profile.expression,
+        speedFactor,
+        pitchFactor,
+        voiceStyleHint: profile.voiceStyleHint,
+        orbTone: profile.orbTone,
+        reason: entry.reason,
       };
     }
   }
 
-  return { emotion: 'Neutral', ...EMOTION_PROFILES.Neutral };
+  // Soft conversational carry-over from previous user turn when current turn is brief follow-up
+  const lastUserTurn = [...recentHistory]
+    .reverse()
+    .find((m) => m.role === 'user' && m.content.trim().length > 12);
+  if (lastUserTurn && trimmed.length <= 45) {
+    for (const entry of EMOTION_PATTERNS) {
+      if (
+        (entry.emotion === 'SAD' || entry.emotion === 'EMPATHETIC' || entry.emotion === 'EXCITED') &&
+        entry.regex.test(lastUserTurn.content)
+      ) {
+        const profile = EMOTION_PROFILES[entry.emotion];
+        const intensity = Number(Math.max(0.35, profile.baseIntensity * 0.65).toFixed(2));
+        return {
+          emotion: entry.emotion,
+          intensity,
+          intensityLabel: getIntensityLabel(intensity),
+          expression: profile.expression,
+          speedFactor: profile.speedFactor,
+          pitchFactor: profile.pitchFactor,
+          voiceStyleHint: profile.voiceStyleHint,
+          orbTone: profile.orbTone,
+          reason: `Continuing prior turn tone (${entry.emotion.toLowerCase()})`,
+        };
+      }
+    }
+  }
+
+  const profile = EMOTION_PROFILES.NEUTRAL;
+  return {
+    emotion: 'NEUTRAL',
+    intensity: profile.baseIntensity,
+    intensityLabel: getIntensityLabel(profile.baseIntensity),
+    expression: profile.expression,
+    speedFactor: profile.speedFactor,
+    pitchFactor: profile.pitchFactor,
+    voiceStyleHint: profile.voiceStyleHint,
+    orbTone: profile.orbTone,
+  };
 }

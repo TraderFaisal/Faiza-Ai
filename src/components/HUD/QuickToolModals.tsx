@@ -117,6 +117,7 @@ export const QuickToolModals: React.FC = () => {
     triggerAvatarGesture,
     playYouTubeTrack,
     openGmailHub,
+    openPublicApisHub,
   } = useFaiza();
 
   // YouTube Finder state
@@ -587,6 +588,19 @@ export const QuickToolModals: React.FC = () => {
                 <Mail className="w-5 h-5 text-[#77DDF7]" />
                 <p className="text-xs font-medium">Gmail &amp; AI Mail</p>
                 <p className="text-[11px] text-[#8E9BB2]">Compose, read &amp; send</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  openPublicApisHub();
+                }}
+                className="p-3 rounded-xl bg-[#070911] border border-white/10 hover:border-[#77DDF7]/60 text-left space-y-1.5 transition-colors"
+              >
+                <Globe className="w-5 h-5 text-[#77DDF7]" />
+                <p className="text-xs font-medium">Public APIs</p>
+                <p className="text-[11px] text-[#8E9BB2]">Discover, test &amp; integrate</p>
               </button>
 
               <button

@@ -19,6 +19,8 @@ import { getOrCreateUser, getUserPreferencesByUserId } from './src/db/users.ts';
 import { isAdminEmail, requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { createLicensingRouter } from './src/routes/licensingRoutes.ts';
 import { createAdminApiKeyAndUserRouter } from './src/routes/adminApiKeyAndUserRoutes.ts';
+import { createPublicApisRouter } from './src/routes/publicApisRoutes.ts';
+import { ensureCatalogSeeded } from './src/services/publicApisEngine.ts';
 import {
   DEVICE_LOCKED_MESSAGE,
   ensurePlansAndAdminSeeded,
@@ -80,6 +82,32 @@ function checkRateLimit(key: string, maxRequests = 40, windowMs = 60_000): boole
   return true;
 }
 
+async function runTextModelChain(
+  userId: number,
+  preferredModel: string,
+  exec: (ai: ReturnType<typeof createGeminiClientForKey>, model: string) => Promise<{ text?: string | null }>
+) {
+  const chain = getTextFallbackChain(preferredModel);
+  return runWithGeminiFailover(userId, async ({ ai }) => {
+    let lastErr: unknown = null;
+    for (const candidate of chain) {
+      try {
+        return await withRetryAndTimeout(() => exec(ai, candidate), { timeoutMs: 25000, maxRetries: 1 });
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = (err as { status?: number })?.status;
+        if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+          markModelUnsupported(candidate);
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error('No Gemini text model available.');
+  });
+}
+
 async function maybeRefreshConversationSummary(conversationId: string, userId: number) {
   try {
     const { candidates } = await resolveGeminiKeyCandidates(userId);
@@ -98,11 +126,11 @@ async function maybeRefreshConversationSummary(conversationId: string, userId: n
       .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content.slice(0, 350)}`)
       .join('\n');
 
-    const resp = await runWithGeminiFailover(userId, ({ ai }) =>
+    const resp = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
       ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model,
         contents: `Summarize the key topics, decisions, user preferences, and unresolved context from these earlier messages in 3-5 concise bullet points so FAIZA keeps full continuity:\n\n${transcript}`,
-        config: { thinkingConfig: resolveThinkingConfig('gemini-3.1-flash-lite', 'MINIMAL') },
+        config: { thinkingConfig: resolveThinkingConfig(model, 'MINIMAL') },
       })
     );
     const summaryText = (resp.text || '').trim().slice(0, 1800);
@@ -144,6 +172,7 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
   void ensurePlansAndAdminSeeded();
   void refreshApiKeyCache();
+  void ensureCatalogSeeded();
 
   app.get('/api/health', async (_req: Request, res: Response) => {
     let dbConnected = false;
@@ -169,6 +198,7 @@ async function startServer() {
 
   app.use('/api', createLicensingRouter(checkRateLimit));
   app.use('/api', createAdminApiKeyAndUserRouter());
+  app.use('/api', createPublicApisRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -308,12 +338,14 @@ async function startServer() {
 
       const defaultPage = pickString(b.defaultPage, [
         'hud',
+        'userpanel',
         'designlab',
         'tasks',
         'memory',
         'personality',
         'billing',
         'settings',
+        'admin',
       ]);
       if (defaultPage) updateValues.defaultPage = defaultPage;
 
@@ -705,7 +737,10 @@ async function startServer() {
           .where(eq(assistantItems.userId, userId))
           .orderBy(desc(assistantItems.createdAt))
           .limit(15) as unknown as Promise<AssistantItem[]>,
-        analyzeEmotionalContext(effectiveUserPrompt),
+        analyzeEmotionalContext(
+          effectiveUserPrompt,
+          historyRows.slice(-6).map((m) => ({ role: m.role, content: m.content }))
+        ),
       ]);
 
       const relevantMemories = selectRelevantMemories(allUserMemories, effectiveUserPrompt, 12);
@@ -1113,23 +1148,35 @@ async function startServer() {
         .filter(Boolean)
         .join('\n');
 
-      const response = await runWithGeminiFailover(userId, ({ ai }) =>
-        withRetryAndTimeout(() =>
-          ai.models.generateContent({
-            model: DEFAULT_CHAT_MODEL,
-            contents: userPrompt,
-            config: {
-              responseMimeType: 'application/json',
-              temperature: 0.55,
-              maxOutputTokens: 900,
-            },
-          })
-        )
+      const response = await runTextModelChain(userId, DEFAULT_CHAT_MODEL, (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: userPrompt,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0.55,
+            maxOutputTokens: 900,
+          },
+        })
       );
 
       const raw = (response.text || '').trim();
       const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      const parsed = JSON.parse(cleaned) as { subject?: string; body?: string };
+      let parsed: { subject?: string; body?: string } = {};
+      try {
+        parsed = JSON.parse(cleaned) as { subject?: string; body?: string };
+      } catch {
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            parsed = JSON.parse(jsonMatch[0]) as { subject?: string; body?: string };
+          } catch {
+            parsed = { body: cleaned };
+          }
+        } else {
+          parsed = { body: cleaned };
+        }
+      }
       res.json({
         subject:
           typeof parsed.subject === 'string' && parsed.subject.trim()
@@ -1182,19 +1229,17 @@ async function startServer() {
         .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content}`)
         .join('\n');
 
-      const response = await runWithGeminiFailover(userId, ({ ai }) =>
-        withRetryAndTimeout(() =>
-          ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
-            contents: `The user has been silent for ${prefs.silenceTimeoutSec} seconds on an active voice call with FAIZA.
+      const response = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: `The user has been silent for ${prefs.silenceTimeoutSec} seconds on an active voice call with FAIZA.
 Decide if a short, gentle, natural check-in fits the context, OR if staying quiet is better.
 If the user was wrapping up or already answered completely and no prompt is needed, return exactly: SILENCE
 Otherwise return ONE warm, brief sentence (max 14 words) in the user's language (${prefs.language}) to gently check in or offer a helpful next thought.
 
 Recent conversation:
 ${transcriptSnippet || '(Call just started)'}`,
-          })
-        )
+        })
       );
 
       const text = (response.text || '').trim();
@@ -1222,17 +1267,15 @@ ${transcriptSnippet || '(Call just started)'}`,
         userName: req.dbUser?.displayName,
       });
 
-      const response = await runWithGeminiFailover(userId, ({ ai }) =>
-        withRetryAndTimeout(() =>
-          ai.models.generateContent({
-            model: DEFAULT_CHAT_MODEL,
-            contents: samplePrompt,
-            config: {
-              systemInstruction,
-              thinkingConfig: resolveThinkingConfig(DEFAULT_CHAT_MODEL, 'LOW'),
-            },
-          })
-        )
+      const response = await runTextModelChain(userId, DEFAULT_CHAT_MODEL, (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: samplePrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: resolveThinkingConfig(model, 'LOW'),
+          },
+        })
       );
 
       await logUsage({
@@ -1276,10 +1319,19 @@ ${transcriptSnippet || '(Call just started)'}`,
     }
 
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    const styleHint =
+    const emotionName = typeof req.body?.emotion === 'string' ? req.body.emotion.trim() : '';
+    const intensityNum =
+      typeof req.body?.intensity === 'number' && Number.isFinite(req.body.intensity)
+        ? Math.min(1, Math.max(0, req.body.intensity))
+        : null;
+    const baseStyle =
       typeof req.body?.style === 'string' && req.body.style.trim()
         ? req.body.style.trim()
         : 'Sweet, soft, warm, calm, gentle, natural and expressive feminine voice';
+    const styleHint =
+      emotionName && emotionName !== 'NEUTRAL'
+        ? `${baseStyle} (${emotionName.toLowerCase()} emotional nuance${intensityNum !== null ? `, intensity ${Math.round(intensityNum * 100)}%` : ''})`
+        : baseStyle;
 
     if (!text) return res.status(400).json({ error: 'Text is required for speech generation.' });
 
@@ -2174,35 +2226,53 @@ ${transcriptSnippet || '(Call just started)'}`,
                       }
                       if (message.toolCall?.functionCalls?.length) {
                         void (async () => {
-                          const responses = [];
-                          for (const call of message.toolCall!.functionCalls!) {
-                            if (!call.name) continue;
-                            sendWs({ type: 'status', state: 'TOOL_EXECUTING' });
-                            const { result, clientAction } = await executeFaizaTool(
-                              userId,
-                              call.name,
-                              (call.args || {}) as Record<string, unknown>
-                            );
-                            sendWs({
-                              type: 'tool',
-                              tool: {
+                          try {
+                            const responses = [];
+                            for (const call of message.toolCall!.functionCalls!) {
+                              if (!call.name) continue;
+                              sendWs({ type: 'status', state: 'TOOL_EXECUTING' });
+                              let result: Record<string, unknown>;
+                              let clientAction: Awaited<ReturnType<typeof executeFaizaTool>>['clientAction'];
+                              try {
+                                const executed = await executeFaizaTool(
+                                  userId,
+                                  call.name,
+                                  (call.args || {}) as Record<string, unknown>
+                                );
+                                result = executed.result;
+                                clientAction = executed.clientAction;
+                              } catch (toolErr) {
+                                result = {
+                                  success: false,
+                                  error:
+                                    toolErr instanceof Error
+                                      ? toolErr.message
+                                      : 'Tool execution encountered an issue.',
+                                };
+                              }
+                              sendWs({
+                                type: 'tool',
+                                tool: {
+                                  name: call.name,
+                                  args: call.args || {},
+                                  result,
+                                  phase: 'COMPLETED',
+                                },
+                              });
+                              if (clientAction) {
+                                sendWs({ type: 'action', action: clientAction });
+                              }
+                              responses.push({
+                                id: call.id,
                                 name: call.name,
-                                args: call.args || {},
-                                result,
-                                phase: 'COMPLETED',
-                              },
-                            });
-                            if (clientAction) {
-                              sendWs({ type: 'action', action: clientAction });
+                                response: result,
+                              });
                             }
-                            responses.push({
-                              id: call.id,
-                              name: call.name,
-                              response: result,
-                            });
-                          }
-                          if (responses.length > 0 && liveSession) {
-                            liveSession.sendToolResponse({ functionResponses: responses });
+                            if (responses.length > 0 && liveSession) {
+                              liveSession.sendToolResponse({ functionResponses: responses });
+                            }
+                          } catch (wsToolLoopErr) {
+                            console.error('Live WS tool execution error:', wsToolLoopErr);
                           }
                         })();
                       }

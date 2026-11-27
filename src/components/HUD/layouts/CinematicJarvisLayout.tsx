@@ -31,9 +31,10 @@ import {
   Brain,
 } from 'lucide-react';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
+import { normalizeEmotionContext } from '../../../services/gemini/emotionAnalyzer.ts';
 import { startVoiceCapture, type RecognitionSession } from '../../../services/voice/speechRecognition.ts';
 import { faizaVoicePlayer } from '../../../services/voice/speechSynthesis.ts';
-import type { ChatMessage } from '../../../types/faiza.ts';
+import type { ChatMessage, EmotionSignal } from '../../../types/faiza.ts';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { FaizaPortraitBadge } from '../../Avatar/FaizaPortraitBadge.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
@@ -76,35 +77,118 @@ function getFriendlyStatusText(state: string, continuousActive = false): string 
   }
 }
 
-function getMoodMeta(emotion?: string | null): {
+function getMoodMeta(emotionSignal?: EmotionSignal | null): {
   label: string;
   emoji: string;
   pct: number;
+  intensityLabel?: string;
   badge: 'happy' | 'calm' | 'thinking' | 'speaking';
 } {
+  const emotion = normalizeEmotionContext(emotionSignal?.emotion);
+  const intensityPct =
+    typeof emotionSignal?.intensity === 'number'
+      ? Math.max(35, Math.min(100, Math.round(emotionSignal.intensity * 100)))
+      : null;
+
   switch (emotion) {
-    case 'Happiness':
-    case 'Excitement':
-      return { label: emotion === 'Excitement' ? 'Excited' : 'Happy', emoji: '😊', pct: 88, badge: 'happy' };
-    case 'Humor':
-      return { label: 'Playful', emoji: '😄', pct: 90, badge: 'happy' };
-    case 'Surprise':
-      return { label: 'Surprised', emoji: '😲', pct: 80, badge: 'thinking' };
-    case 'Calmness':
-      return { label: 'Calm', emoji: '🌿', pct: 84, badge: 'calm' };
-    case 'Curiosity':
-      return { label: 'Curious', emoji: '✨', pct: 76, badge: 'thinking' };
-    case 'Confidence':
-      return { label: 'Confident', emoji: '💜', pct: 85, badge: 'happy' };
-    case 'Sadness':
-    case 'Disappointment':
-    case 'Stress':
-    case 'Frustration':
-      return { label: 'Caring', emoji: '🤍', pct: 70, badge: 'calm' };
-    case 'Confusion':
-      return { label: 'Thoughtful', emoji: '🤔', pct: 64, badge: 'thinking' };
+    case 'EXCITED':
+      return {
+        label: 'Excited',
+        emoji: '✨',
+        pct: intensityPct ?? 92,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'happy',
+      };
+    case 'HAPPY':
+      return {
+        label: 'Happy',
+        emoji: '😊',
+        pct: intensityPct ?? 86,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'happy',
+      };
+    case 'PLAYFUL':
+      return {
+        label: 'Playful',
+        emoji: '😄',
+        pct: intensityPct ?? 88,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'happy',
+      };
+    case 'AFFECTIONATE':
+      return {
+        label: 'Warm & Sweet',
+        emoji: '💜',
+        pct: intensityPct ?? 86,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'happy',
+      };
+    case 'SURPRISED':
+      return {
+        label: 'Surprised',
+        emoji: '😲',
+        pct: intensityPct ?? 80,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'thinking',
+      };
+    case 'CALM':
+      return {
+        label: 'Calm',
+        emoji: '🌿',
+        pct: intensityPct ?? 78,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'calm',
+      };
+    case 'WHISPERING':
+      return {
+        label: 'Soft & Quiet',
+        emoji: '🌙',
+        pct: intensityPct ?? 55,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'calm',
+      };
+    case 'CURIOUS':
+      return {
+        label: 'Curious',
+        emoji: '🔎',
+        pct: intensityPct ?? 76,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'thinking',
+      };
+    case 'CONFIDENT':
+      return {
+        label: 'Confident',
+        emoji: '⚡',
+        pct: intensityPct ?? 85,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'happy',
+      };
+    case 'SAD':
+    case 'EMPATHETIC':
+      return {
+        label: 'Caring',
+        emoji: '🤍',
+        pct: intensityPct ?? 72,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'calm',
+      };
+    case 'ANGRY':
+    case 'FRUSTRATED':
+      return {
+        label: 'Focused',
+        emoji: '🛡️',
+        pct: intensityPct ?? 74,
+        intensityLabel: emotionSignal?.intensityLabel,
+        badge: 'calm',
+      };
+    case 'NEUTRAL':
     default:
-      return { label: 'Happy', emoji: '😊', pct: 80, badge: 'happy' };
+      return {
+        label: 'Warm & Ready',
+        emoji: '😊',
+        pct: 76,
+        badge: 'happy',
+      };
   }
 }
 
@@ -146,6 +230,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     unreadNotificationsCount,
     openGmailHub,
     gmailConnected,
+    openPublicApisHub,
   } = useFaiza();
 
   const isAdminUser = Boolean(
@@ -189,7 +274,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     return { lastUser, lastAi };
   }, [messages]);
 
-  const moodMeta = getMoodMeta(currentEmotion?.emotion);
+  const moodMeta = getMoodMeta(currentEmotion);
   const isOnline = health?.geminiApi !== 'DISCONNECTED' && jarvisState !== 'OFFLINE';
 
   const handleTapToTalk = async () => {
@@ -531,6 +616,15 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               </button>
               <button
                 type="button"
+                onClick={() => openPublicApisHub()}
+                title="Public APIs Intelligence & Integration Explorer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60 transition-colors whitespace-nowrap"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <span>APIs</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActivePage('designlab')}
                 title="UI Design Lab"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#B78CFF]/60 transition-colors whitespace-nowrap"
@@ -786,13 +880,18 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 className="hidden sm:flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#0B1022]/85 backdrop-blur-md border border-[#B78CFF]/45 shadow-[0_0_20px_rgba(183,140,255,0.2)] hover:border-[#F0A8D5] transition-colors text-left"
               >
                 <FaizaPortraitBadge size="sm" mood={moodMeta.badge} />
-                <div className="min-w-[105px]">
+                <div className="min-w-[118px]">
                   <p className="text-[11px] font-medium text-[#9EB0D1]">FAIZA&apos;s Mood</p>
-                  <p className="text-xs font-semibold text-white flex items-center gap-1">
-                    <Heart className="w-3 h-3 text-[#77DDF7] fill-[#77DDF7]" />
+                  <p className="text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap">
+                    <Heart className="w-3 h-3 text-[#77DDF7] fill-[#77DDF7] shrink-0" />
                     <span>
                       {moodMeta.label} {moodMeta.emoji}
                     </span>
+                    {moodMeta.intensityLabel && (
+                      <span className="font-mono text-[10px] font-normal text-[#9EB0D1]">
+                        · {moodMeta.intensityLabel}
+                      </span>
+                    )}
                   </p>
                   <div className="mt-1 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                     <div

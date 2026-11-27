@@ -1169,6 +1169,15 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
   // ---------------- ADMIN REDEEM CODE MANAGEMENT ----------------
   router.get('/admin/redeem-codes', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
+      // Automatically mark overdue unused codes as EXPIRED so inventory & counts remain accurate
+      await pool.query(
+        `UPDATE redeem_codes
+         SET status = 'EXPIRED', updated_at = NOW()
+         WHERE status = 'AVAILABLE'
+           AND ((expires_at IS NOT NULL AND expires_at < NOW())
+             OR (activation_deadline IS NOT NULL AND activation_deadline < NOW()))`
+      );
+
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'ALL';
       const planId = typeof req.query.planId === 'string' ? req.query.planId.trim() : '';
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -1194,7 +1203,7 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         params.push(`%${q}%`);
         const likeIdx = params.length;
         conditions.push(
-          `(rc.code_hash = $${hashIdx} OR rc.code_masked ILIKE $${likeIdx} OR COALESCE(rc.notes,'') ILIKE $${likeIdx} OR COALESCE(ru.email,'') ILIKE $${likeIdx} OR COALESCE(rc.assigned_email,'') ILIKE $${likeIdx})`
+          `(rc.code_hash = $${hashIdx} OR rc.code_masked ILIKE $${likeIdx} OR COALESCE(rc.notes,'') ILIKE $${likeIdx} OR COALESCE(ru.email,'') ILIKE $${likeIdx} OR COALESCE(rc.assigned_email,'') ILIKE $${likeIdx} OR COALESCE(l.license_number,'') ILIKE $${likeIdx})`
         );
       }
 
@@ -1204,6 +1213,7 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         `SELECT COUNT(*)::int AS total
          FROM redeem_codes rc
          LEFT JOIN users ru ON ru.id = rc.redeemed_by_user_id
+         LEFT JOIN licenses l ON l.redeem_code_id = rc.id
          WHERE ${whereClause}`,
         params
       );
@@ -1214,11 +1224,21 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
            rc.*,
            p.code AS plan_code, p.name AS plan_name,
            ca.email AS created_by_email,
-           ru.email AS redeemed_by_email, ru.display_name AS redeemed_by_name
+           ru.email AS redeemed_by_email, ru.display_name AS redeemed_by_name,
+           l.license_number AS license_number,
+           l.device_name AS device_name,
+           l.device_platform AS device_platform
          FROM redeem_codes rc
          LEFT JOIN plans p ON p.id = rc.plan_id
          LEFT JOIN users ca ON ca.id = rc.created_by_admin_id
          LEFT JOIN users ru ON ru.id = rc.redeemed_by_user_id
+         LEFT JOIN LATERAL (
+           SELECT license_number, device_name, device_platform
+           FROM licenses
+           WHERE redeem_code_id = rc.id
+           ORDER BY created_at DESC
+           LIMIT 1
+         ) l ON TRUE
          WHERE ${whereClause}
          ORDER BY rc.created_at DESC
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -1262,15 +1282,28 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
   router.post('/admin/redeem-codes/generate', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const b = req.body || {};
+      const parseOptionalDate = (raw: unknown, label: string): Date | null => {
+        if (!raw) return null;
+        const d = new Date(String(raw));
+        if (Number.isNaN(d.getTime())) {
+          throw new Error(`Invalid ${label} date.`);
+        }
+        return d;
+      };
+
+      const expiresAt = parseOptionalDate(b.expiresAt, 'expiration');
+      const activationDeadline = parseOptionalDate(b.activationDeadline, 'activation deadline');
+
       const generated = await generateBulkRedeemCodes({
         planId: String(b.planId || ''),
         quantity: Number(b.quantity) || 1,
         prefix: typeof b.prefix === 'string' ? b.prefix : 'FAIZA',
         isLifetime: b.isLifetime !== false,
-        expiresAt: b.expiresAt ? new Date(b.expiresAt) : null,
-        activationDeadline: b.activationDeadline ? new Date(b.activationDeadline) : null,
+        expiresAt,
+        activationDeadline,
         assignedUserId: b.assignedUserId ? Number(b.assignedUserId) : null,
         assignedEmail: typeof b.assignedEmail === 'string' ? b.assignedEmail : null,
+        useCustomCodes: Boolean(b.useCustomCodes),
         customCodes: Array.isArray(b.customCodes) ? b.customCodes : undefined,
         notes: typeof b.notes === 'string' ? b.notes : null,
         adminUserId: req.dbUser!.id,

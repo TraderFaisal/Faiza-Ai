@@ -153,12 +153,22 @@ class FaizaVoicePlayer {
       1.45,
       Math.max(0.65, speed * (emotion?.speedFactor || 1.0))
     );
+    const effectivePitch = Math.min(
+      1.4,
+      Math.max(0.75, emotion?.pitchFactor ?? 1.08)
+    );
     const styleHint = emotion
-      ? `Sweet, soft, feminine, ${emotion.expression.toLowerCase()} tone`
+      ? `Sweet, soft, feminine, ${emotion.voiceStyleHint || emotion.expression.toLowerCase()} (${emotion.intensityLabel.toLowerCase()} intensity)`
       : 'Sweet, soft, warm, calm, gentle, natural and expressive feminine voice';
 
     try {
-      const { audioBase64, mimeType } = await apiClient.speakText(text, voiceId, styleHint);
+      const { audioBase64, mimeType } = await apiClient.speakText(
+        text,
+        voiceId,
+        styleHint,
+        emotion?.emotion,
+        emotion?.intensity
+      );
       if (playToken !== this.activePlayToken) return;
 
       const binaryStr = atob(audioBase64);
@@ -280,7 +290,7 @@ class FaizaVoicePlayer {
           const utterance = new SpeechSynthesisUtterance(cleanText);
           utterance.rate = effectiveSpeed;
           utterance.volume = Math.min(1, Math.max(0, volume));
-          utterance.pitch = 1.08;
+          utterance.pitch = effectivePitch;
 
           const voices = window.speechSynthesis.getVoices();
           const hasBengali = /[\u0980-\u09FF]/.test(cleanText);
@@ -310,6 +320,10 @@ class FaizaVoicePlayer {
               if (this.rafId) cancelAnimationFrame(this.rafId);
               this.fallbackUtterance = null;
               onLevel?.(0);
+              if (playToken !== this.activePlayToken) {
+                resolve();
+                return;
+              }
               if (errored) onError?.('Voice synthesis could not play audio.');
               onEnd?.();
               resolve();
@@ -321,16 +335,30 @@ class FaizaVoicePlayer {
             );
 
             utterance.onstart = () => {
+              if (playToken !== this.activePlayToken) return;
               onStart?.();
               pulseLoop();
             };
             utterance.onend = () => finish(false);
-            utterance.onerror = () => finish(true);
+            utterance.onerror = (event) => {
+              const code = (event as SpeechSynthesisErrorEvent)?.error;
+              if (
+                playToken !== this.activePlayToken ||
+                code === 'interrupted' ||
+                code === 'canceled'
+              ) {
+                finish(false);
+              } else {
+                finish(true);
+              }
+            };
             window.speechSynthesis.speak(utterance);
           });
         } catch {
-          onError?.('Voice playback is unavailable in this browser.');
-          onEnd?.();
+          if (playToken === this.activePlayToken) {
+            onError?.('Voice playback is unavailable in this browser.');
+            onEnd?.();
+          }
         }
       } else {
         onError?.('Voice playback is unavailable.');

@@ -568,6 +568,53 @@ export const userShortcuts = pgTable(
   (table) => [index('user_shortcuts_user_id_idx').on(table.userId)]
 );
 
+export const publicApis = pgTable(
+  'public_apis',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    category: text('category').notNull(),
+    description: text('description').notNull(),
+    docsUrl: text('docs_url').notNull(),
+    endpointUrl: text('endpoint_url'),
+    auth: text('auth').notNull().default('No'),
+    https: boolean('https').notNull().default(true),
+    cors: text('cors').notNull().default('Unknown'),
+    provider: text('provider').notNull().default(''),
+    keywords: text('keywords').notNull().default(''),
+    searchTokens: text('search_tokens').notNull().default(''),
+    verificationStatus: text('verification_status').notNull().default('UNVERIFIED'), // UNVERIFIED | REACHABLE | AUTH_REQUIRED | UNREACHABLE
+    lastCheckedAt: timestamp('last_checked_at'),
+    lastHttpStatus: integer('last_http_status'),
+    cachedDocSummary: text('cached_doc_summary'),
+    sourceRowHash: text('source_row_hash').notNull(),
+    lastSyncedAt: timestamp('last_synced_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('public_apis_name_docs_uidx').on(table.name, table.docsUrl),
+    index('public_apis_category_idx').on(table.category),
+    index('public_apis_auth_idx').on(table.auth),
+    index('public_apis_https_idx').on(table.https),
+    index('public_apis_cors_idx').on(table.cors),
+    index('public_apis_name_idx').on(table.name),
+  ]
+);
+
+export const publicApiSyncState = pgTable('public_api_sync_state', {
+  id: text('id').primaryKey(), // 'public-apis'
+  sourceUrl: text('source_url').notNull(),
+  lastAttemptAt: timestamp('last_attempt_at'),
+  lastSuccessAt: timestamp('last_success_at'),
+  status: text('status').notNull().default('IDLE'), // IDLE | SYNCING | READY | FALLBACK | ERROR
+  totalApis: integer('total_apis').notNull().default(0),
+  totalCategories: integer('total_categories').notNull().default(0),
+  lastError: text('last_error'),
+  etag: text('etag'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many, one }) => ({
   conversations: many(conversations),
   memories: many(memories),

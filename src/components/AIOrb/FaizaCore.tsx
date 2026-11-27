@@ -151,8 +151,16 @@ export const FaizaCore: React.FC<FaizaCoreProps> = ({
             ? 1.35
             : 1;
 
+      const emotionIntensity = emotionRef.current?.intensity ?? 0.4;
+      const emotionTempoBoost =
+        emotionRef.current?.emotion === 'WHISPERING' ||
+        emotionRef.current?.emotion === 'CALM' ||
+        emotionRef.current?.emotion === 'SAD'
+          ? 0.82
+          : 0.9 + emotionIntensity * 0.35;
+
       smoothedLevel += (audioRef.current - smoothedLevel) * 0.24;
-      time += 0.016 * palette.speed * motionScale;
+      time += 0.016 * palette.speed * motionScale * emotionTempoBoost;
 
       ctx.clearRect(0, 0, px, px);
       const cx = px / 2;
@@ -171,7 +179,7 @@ export const FaizaCore: React.FC<FaizaCoreProps> = ({
         ? smoothedLevel * (px * 0.08)
         : isBusy
           ? Math.sin(time * 3.4) * 4.2
-          : Math.sin(time * 1.4) * 1.8;
+          : Math.sin(time * 1.4) * (1.5 + emotionIntensity * 1.4);
 
       // 1. Atmospheric outer radial bloom
       const bloomGrad = ctx.createRadialGradient(cx, cy, baseR * 0.18, cx, cy, px * 0.49);
