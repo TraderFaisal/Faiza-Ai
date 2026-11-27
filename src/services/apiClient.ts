@@ -2,14 +2,22 @@ import { auth, getGmailAccessToken } from '../lib/firebase.ts';
 import { getDeviceHeaders, syncDeviceRegistration } from './deviceClient.ts';
 import type {
   AccountStatus,
+  ActionLogEntry,
   AdminRoleType,
   ApiKeyControlsSettings,
   ApiKeyProvider,
   AssistantItem,
+  AutomationTaskRecord,
+  BrowserBookmark,
+  BrowserHistoryEntry,
+  BrowserPageContent,
+  BrowserSearchResponse,
+  BrowserSettingsData,
   ChatAttachment,
   ChatMessage,
   ClientActionCommand,
   Conversation,
+  DeviceConnectionRecord,
   EmotionSignal,
   JarvisState,
   LicenseRecord,
@@ -19,6 +27,8 @@ import type {
   PaymentMethodInfo,
   PaymentRecord,
   PaymentStatus,
+  PermissionKey,
+  PermissionRecordItem,
   PlanLimits,
   PublicApiIntegrationGuide,
   PublicApiRecord,
@@ -26,6 +36,9 @@ import type {
   PublicApiTestResult,
   RedeemCodeStatus,
   RoutingTier,
+  ScreenCaptureMode,
+  ScreenShareSessionRecord,
+  ScreenVisionAnalysis,
   SubscriptionPlan,
   SystemHealthStatus,
   TaskPriority,
@@ -856,6 +869,7 @@ export const apiClient = {
     isVoiceOrCallMode?: boolean;
     regenerateFromMessageId?: string;
     editMessageId?: string;
+    activeBrowserContext?: { url: string; title: string; excerpt: string };
     signal?: AbortSignal;
     onConversation?: (conv: Conversation) => void;
     onUserMessage?: (msg: ChatMessage) => void;
@@ -890,6 +904,7 @@ export const apiClient = {
         isVoiceOrCallMode: params.isVoiceOrCallMode,
         regenerateFromMessageId: params.regenerateFromMessageId,
         editMessageId: params.editMessageId,
+        activeBrowserContext: params.activeBrowserContext,
       }),
     });
 
@@ -1032,4 +1047,173 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
+
+  // ---------------- MODULE 1: INBUILT BROWSER ----------------
+  browserSearch: (query: string) =>
+    apiRequest<BrowserSearchResponse>(`/api/browser/search?q=${encodeURIComponent(query)}`),
+
+  browserFetchPage: (url: string, recordHistory = true) =>
+    apiRequest<{ page: BrowserPageContent }>('/api/browser/fetch', {
+      method: 'POST',
+      body: JSON.stringify({ url, recordHistory }),
+    }),
+
+  browserAskAi: (payload: {
+    mode: 'summarize' | 'translate' | 'explain' | 'extract' | 'qa' | 'compare';
+    url?: string;
+    title?: string;
+    textContent?: string;
+    question?: string;
+    targetLanguage?: string;
+    comparePages?: Array<{ title: string; url: string; textContent: string }>;
+  }) =>
+    apiRequest<{ success: boolean; answer: string; error?: string }>('/api/browser/ai', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listBrowserBookmarks: () =>
+    apiRequest<{ bookmarks: BrowserBookmark[] }>('/api/browser/bookmarks'),
+
+  addBrowserBookmark: (payload: { url: string; title: string; folder?: string }) =>
+    apiRequest<{ bookmark: BrowserBookmark }>('/api/browser/bookmarks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteBrowserBookmark: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/browser/bookmarks/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  listBrowserHistory: (limit = 60) =>
+    apiRequest<{ history: BrowserHistoryEntry[] }>(`/api/browser/history?limit=${limit}`),
+
+  clearBrowserHistory: () =>
+    apiRequest<{ cleared: boolean }>('/api/browser/history', { method: 'DELETE' }),
+
+  getBrowserSettings: () =>
+    apiRequest<{ settings: BrowserSettingsData }>('/api/browser/settings'),
+
+  updateBrowserSettings: (patch: Partial<BrowserSettingsData>) =>
+    apiRequest<{ settings: BrowserSettingsData }>('/api/browser/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  // ---------------- MODULE 2: SCREEN VISION ----------------
+  listScreenSessions: () =>
+    apiRequest<{ sessions: ScreenShareSessionRecord[] }>('/api/vision/sessions'),
+
+  startScreenSession: (payload: {
+    captureSource?: string;
+    captureMode?: ScreenCaptureMode;
+    intervalSec?: number;
+  }) =>
+    apiRequest<{ session: ScreenShareSessionRecord }>('/api/vision/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateScreenSession: (
+    id: string,
+    patch: {
+      status?: 'ACTIVE' | 'PAUSED' | 'STOPPED';
+      captureMode?: ScreenCaptureMode;
+      intervalSec?: number;
+    }
+  ) =>
+    apiRequest<{ session: ScreenShareSessionRecord }>(
+      `/api/vision/sessions/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  analyzeScreenFrame: (payload: {
+    imageBase64: string;
+    mimeType?: string;
+    prompt?: string;
+    sessionId?: string;
+  }) =>
+    apiRequest<{ analysis: ScreenVisionAnalysis }>('/api/vision/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // ---------------- MODULE 3-5: DEVICE CONTROL, PERMISSIONS & AUTOMATION ----------------
+  listDevicePermissions: () =>
+    apiRequest<{ permissions: PermissionRecordItem[] }>('/api/device-control/permissions'),
+
+  updateDevicePermission: (
+    key: PermissionKey,
+    patch: { granted?: boolean; requiresConfirmation?: boolean }
+  ) =>
+    apiRequest<{ permission: PermissionRecordItem }>(
+      `/api/device-control/permissions/${encodeURIComponent(key)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  listDeviceConnections: () =>
+    apiRequest<{ devices: DeviceConnectionRecord[] }>('/api/device-control/devices'),
+
+  pairNativeAgent: (payload: {
+    name: string;
+    platform: 'WINDOWS' | 'ANDROID' | 'MACOS' | 'LINUX';
+  }) =>
+    apiRequest<{ device: DeviceConnectionRecord; pairingToken: string }>(
+      '/api/device-control/devices/pair',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  revokeDeviceConnection: (id: string) =>
+    apiRequest<{ revoked: boolean }>(`/api/device-control/devices/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  listAutomationTasks: () =>
+    apiRequest<{ tasks: AutomationTaskRecord[] }>('/api/device-control/tasks'),
+
+  createAutomationTask: (payload: {
+    title: string;
+    goal: string;
+    steps: Array<{ actionType: string; target?: string; payload?: Record<string, unknown> }>;
+  }) =>
+    apiRequest<{ task: AutomationTaskRecord }>('/api/device-control/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  executeAutomationTask: (id: string, confirmed = false) =>
+    apiRequest<{
+      task: AutomationTaskRecord;
+      clientActions: ClientActionCommand[];
+      blockedReason?: string;
+      requiresConfirmation?: boolean;
+    }>(`/api/device-control/tasks/${encodeURIComponent(id)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmed }),
+    }),
+
+  emergencyStopAll: (reason = 'User triggered Emergency Stop') =>
+    apiRequest<{
+      stopped: boolean;
+      cancelledTasksCount: number;
+      stoppedScreenSessionsCount: number;
+      reason: string;
+    }>('/api/device-control/emergency-stop', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  listActionLogs: (limit = 60) =>
+    apiRequest<{ logs: ActionLogEntry[] }>(`/api/device-control/logs?limit=${limit}`),
 };
+

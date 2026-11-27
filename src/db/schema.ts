@@ -615,6 +615,204 @@ export const publicApiSyncState = pgTable('public_api_sync_state', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// ---------------- Module 1: FAIZA Inbuilt Browser ----------------
+
+export const browserSettings = pgTable(
+  'browser_settings',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    searchEngine: text('search_engine').notNull().default('gemini_web'), // gemini_web | duckduckgo
+    homeUrl: text('home_url').notNull().default('https://en.wikipedia.org/wiki/Artificial_intelligence'),
+    readerModeDefault: boolean('reader_mode_default').notNull().default(true),
+    safeSearch: boolean('safe_search').notNull().default(true),
+    blockTrackers: boolean('block_trackers').notNull().default(true),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('browser_settings_user_id_idx').on(table.userId)]
+);
+
+export const browserBookmarks = pgTable(
+  'browser_bookmarks',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    url: text('url').notNull(),
+    folder: text('folder').notNull().default('General'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('browser_bookmarks_user_id_idx').on(table.userId),
+    uniqueIndex('browser_bookmarks_user_url_uidx').on(table.userId, table.url),
+  ]
+);
+
+export const browserHistory = pgTable(
+  'browser_history',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    url: text('url').notNull(),
+    title: text('title').notNull(),
+    entryType: text('entry_type').notNull().default('PAGE'), // PAGE | SEARCH
+    query: text('query'),
+    visitedAt: timestamp('visited_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('browser_history_user_id_idx').on(table.userId),
+    index('browser_history_visited_at_idx').on(table.visitedAt),
+  ]
+);
+
+// ---------------- Module 2: Screen Vision Sessions (metadata only, NO screenshots stored) ----------------
+
+export const screenShareSessions = pgTable(
+  'screen_share_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    status: text('status').notNull().default('ACTIVE'), // ACTIVE | PAUSED | STOPPED
+    captureSource: text('capture_source').notNull().default('screen'),
+    captureMode: text('capture_mode').notNull().default('ON_DEMAND'), // ON_DEMAND | CHANGE_TRIGGERED | INTERVAL
+    intervalSec: integer('interval_sec').notNull().default(10),
+    lastAnalyzedAt: timestamp('last_analyzed_at'),
+    lastSummary: text('last_summary'),
+    startedAt: timestamp('started_at').defaultNow().notNull(),
+    endedAt: timestamp('ended_at'),
+  },
+  (table) => [
+    index('screen_share_sessions_user_id_idx').on(table.userId),
+    index('screen_share_sessions_status_idx').on(table.status),
+  ]
+);
+
+// ---------------- Module 3–5: Permissions, Device Connections, Automation & Audit Logs ----------------
+
+export const permissionRecords = pgTable(
+  'permission_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    permissionKey: text('permission_key').notNull(), // screen_viewing | screen_analysis | browser_access | mouse_control | keyboard_control | text_input | app_launching | file_access | device_automation
+    granted: boolean('granted').notNull().default(false),
+    requiresConfirmation: boolean('requires_confirmation').notNull().default(true),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('permission_records_user_key_uidx').on(table.userId, table.permissionKey),
+    index('permission_records_user_id_idx').on(table.userId),
+  ]
+);
+
+export const deviceConnections = pgTable(
+  'device_connections',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: text('name').notNull(),
+    platform: text('platform').notNull().default('WEB'), // WEB | WINDOWS | ANDROID | MACOS | LINUX
+    agentType: text('agent_type').notNull().default('WEB_SANDBOX'), // WEB_SANDBOX | WINDOWS_NATIVE | ANDROID_ACCESSIBILITY
+    tokenHash: text('token_hash').notNull(),
+    capabilities: jsonb('capabilities')
+      .$type<{
+        supportsMouse: boolean;
+        supportsKeyboard: boolean;
+        supportsAppLaunch: boolean;
+        supportsScreenCapture: boolean;
+        supportsBrowserDom: boolean;
+      }>()
+      .notNull(),
+    status: text('status').notNull().default('OFFLINE'), // ONLINE | OFFLINE | REVOKED
+    lastHeartbeatAt: timestamp('last_heartbeat_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('device_connections_user_id_idx').on(table.userId),
+    index('device_connections_status_idx').on(table.status),
+  ]
+);
+
+export const automationTasks = pgTable(
+  'automation_tasks',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    goal: text('goal').notNull(),
+    status: text('status').notNull().default('PLANNED'), // PLANNED | AWAITING_CONFIRMATION | RUNNING | COMPLETED | CANCELLED | FAILED
+    requiresConfirmation: boolean('requires_confirmation').notNull().default(false),
+    confirmedAt: timestamp('confirmed_at'),
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    completedAt: timestamp('completed_at'),
+  },
+  (table) => [
+    index('automation_tasks_user_id_idx').on(table.userId),
+    index('automation_tasks_status_idx').on(table.status),
+  ]
+);
+
+export const automationSteps = pgTable(
+  'automation_steps',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .references(() => automationTasks.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    stepIndex: integer('step_index').notNull(),
+    actionType: text('action_type').notNull(),
+    target: text('target').notNull().default(''),
+    payload: jsonb('payload').$type<Record<string, unknown>>(),
+    requiresConfirmation: boolean('requires_confirmation').notNull().default(false),
+    status: text('status').notNull().default('PENDING'), // PENDING | AWAITING_CONFIRMATION | RUNNING | VERIFIED | FAILED | CANCELLED
+    verificationSummary: text('verification_summary'),
+    executedAt: timestamp('executed_at'),
+  },
+  (table) => [
+    index('automation_steps_task_id_idx').on(table.taskId),
+    index('automation_steps_user_id_idx').on(table.userId),
+  ]
+);
+
+export const actionLogs = pgTable(
+  'action_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    module: text('module').notNull(), // BROWSER | VISION | DEVICE | AUTOMATION
+    action: text('action').notNull(),
+    target: text('target').notNull().default(''),
+    status: text('status').notNull(), // ALLOWED | BLOCKED | PENDING_CONFIRM | EXECUTED | FAILED | STOPPED
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('action_logs_user_id_idx').on(table.userId),
+    index('action_logs_created_at_idx').on(table.createdAt),
+  ]
+);
+
 export const usersRelations = relations(users, ({ many, one }) => ({
   conversations: many(conversations),
   memories: many(memories),
@@ -635,6 +833,13 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   payments: many(payments),
   notifications: many(notifications),
   assistantItems: many(assistantItems),
+  browserBookmarks: many(browserBookmarks),
+  browserHistory: many(browserHistory),
+  screenShareSessions: many(screenShareSessions),
+  permissionRecords: many(permissionRecords),
+  deviceConnections: many(deviceConnections),
+  automationTasks: many(automationTasks),
+  actionLogs: many(actionLogs),
 }));
 
 export const plansRelations = relations(plans, ({ many }) => ({
@@ -701,4 +906,20 @@ export const assistantItemsRelations = relations(assistantItems, ({ one }) => ({
     references: [users.id],
   }),
 }));
+
+export const automationTasksRelations = relations(automationTasks, ({ one, many }) => ({
+  user: one(users, {
+    fields: [automationTasks.userId],
+    references: [users.id],
+  }),
+  steps: many(automationSteps),
+}));
+
+export const automationStepsRelations = relations(automationSteps, ({ one }) => ({
+  task: one(automationTasks, {
+    fields: [automationSteps.taskId],
+    references: [automationTasks.id],
+  }),
+}));
+
 

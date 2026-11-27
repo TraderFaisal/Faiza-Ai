@@ -5,6 +5,7 @@ import {
   BellOff,
   Calculator,
   Clock,
+  Compass,
   FolderKanban,
   Globe,
   Heart,
@@ -16,11 +17,13 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Monitor,
   PanelLeftOpen,
   PhoneCall,
   Play,
   Send,
   Settings,
+  Shield,
   ShieldCheck,
   Sparkles,
   Square,
@@ -380,6 +383,27 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
       icon: Mic,
       active: false,
       onClick: () => setCallModeOpen(true),
+    },
+    {
+      id: 'browser',
+      label: 'Browser',
+      icon: Compass,
+      active: false,
+      onClick: () => setActivePage('browser'),
+    },
+    {
+      id: 'vision',
+      label: 'Vision',
+      icon: Monitor,
+      active: false,
+      onClick: () => setActivePage('vision'),
+    },
+    {
+      id: 'device',
+      label: 'Control',
+      icon: Shield,
+      active: false,
+      onClick: () => setActivePage('device'),
     },
     {
       id: 'memory',
@@ -801,6 +825,24 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     <span>Admin</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setActivePage('browser')}
+                  aria-label="Open Inbuilt Browser"
+                  title="Inbuilt Browser"
+                  className="p-2 rounded-xl bg-[#0B1226]/85 border border-[#77DDF7]/45 text-[#77DDF7]"
+                >
+                  <Compass className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('vision')}
+                  aria-label="Open Screen Vision"
+                  title="Screen Vision"
+                  className="p-2 rounded-xl bg-[#0B1226]/85 border border-[#77DDF7]/45 text-[#77DDF7]"
+                >
+                  <Monitor className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setActivePage('userpanel')}

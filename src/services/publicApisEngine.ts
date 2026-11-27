@@ -139,7 +139,7 @@ async function readLimitedText(resp: Response, maxBytes = MAX_FETCH_BYTES): Prom
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function safeExternalFetch(
+export async function safeExternalFetch(
   rawUrl: string,
   init: {
     method?: string;

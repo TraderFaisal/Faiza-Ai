@@ -183,6 +183,42 @@ export type ClientActionCommand =
       query?: string;
       category?: string;
       apis: PublicApiRecord[];
+    }
+  | {
+      type: 'browser_navigate';
+      url: string;
+      title?: string;
+      openInNewTab?: boolean;
+    }
+  | {
+      type: 'browser_search';
+      query: string;
+      summary?: string;
+      results?: BrowserSearchResult[];
+    }
+  | {
+      type: 'browser_ai_action';
+      action: 'summarize' | 'compare' | 'extract';
+      summary: string;
+      url?: string;
+    }
+  | {
+      type: 'open_screen_vision';
+      analyzeNow?: boolean;
+      prompt?: string;
+    }
+  | {
+      type: 'open_device_control';
+      taskId?: string;
+    }
+  | {
+      type: 'execute_browser_dom_action';
+      action: 'scroll_down' | 'scroll_up' | 'scroll_top' | 'focus_search' | 'open_new_tab' | 'close_tab' | 'reload_tab' | 'go_back' | 'go_forward';
+      value?: string;
+    }
+  | {
+      type: 'emergency_stop_automation';
+      reason?: string;
     };
 
 export type MemoryCategory =
@@ -203,7 +239,19 @@ export type SilenceBehavior = 'Silent' | 'GentlePrompt' | 'Adaptive';
 export type UiDesignId = 'cinematic' | 'minimal' | 'neural' | 'command';
 export type RoutingMode = 'auto' | 'fast' | 'smart' | 'deep';
 export type RoutingTier = 'FAST' | 'SMART' | 'DEEP';
-export type AppPage = 'hud' | 'designlab' | 'tasks' | 'memory' | 'personality' | 'billing' | 'userpanel' | 'settings' | 'admin';
+export type AppPage =
+  | 'hud'
+  | 'browser'
+  | 'vision'
+  | 'device'
+  | 'designlab'
+  | 'tasks'
+  | 'memory'
+  | 'personality'
+  | 'billing'
+  | 'userpanel'
+  | 'settings'
+  | 'admin';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type AvatarGesture = 'greeting' | 'farewell' | null;
 export type HudToolModal = 'tools' | 'youtube' | 'calculator' | 'reminder' | null;
@@ -589,5 +637,189 @@ export interface GmailMessageDetail extends GmailMessageSummary {
   bodyText: string;
   messageIdHeader?: string;
 }
+
+// ---------------- Module 1: FAIZA Inbuilt Browser ----------------
+
+export interface BrowserExtractedLink {
+  text: string;
+  href: string;
+}
+
+export interface BrowserPageContent {
+  url: string;
+  finalUrl: string;
+  domain: string;
+  title: string;
+  description: string;
+  textContent: string;
+  headings: string[];
+  links: BrowserExtractedLink[];
+  iframeAllowed: boolean;
+  statusCode: number;
+  contentType: string;
+  fetchedAt: string;
+}
+
+export interface BrowserSearchResult {
+  title: string;
+  url: string;
+  snippet: string;
+  sourceDomain: string;
+}
+
+export interface BrowserSearchResponse {
+  query: string;
+  answerSummary: string;
+  results: BrowserSearchResult[];
+  provider: string;
+  error?: string;
+}
+
+export interface BrowserTabState {
+  id: string;
+  title: string;
+  url: string;
+  searchQuery?: string;
+  history: string[];
+  historyIndex: number;
+  loading: boolean;
+  error: string | null;
+  viewMode: 'reader' | 'live' | 'search';
+  pageData: BrowserPageContent | null;
+  searchData: BrowserSearchResponse | null;
+  lastUpdatedAt: string;
+}
+
+export interface BrowserBookmark {
+  id: string;
+  title: string;
+  url: string;
+  folder: string;
+  createdAt: string;
+}
+
+export interface BrowserHistoryEntry {
+  id: string;
+  url: string;
+  title: string;
+  entryType: 'PAGE' | 'SEARCH';
+  query: string | null;
+  visitedAt: string;
+}
+
+export interface BrowserSettingsData {
+  searchEngine: 'gemini_web' | 'duckduckgo';
+  homeUrl: string;
+  readerModeDefault: boolean;
+  safeSearch: boolean;
+  blockTrackers: boolean;
+}
+
+// ---------------- Module 2: Screen Vision ----------------
+
+export type ScreenCaptureMode = 'ON_DEMAND' | 'CHANGE_TRIGGERED' | 'INTERVAL';
+export type ScreenShareStatus = 'OFF' | 'ACTIVE' | 'PAUSED';
+
+export interface ScreenShareSessionRecord {
+  id: string;
+  status: 'ACTIVE' | 'PAUSED' | 'STOPPED';
+  captureSource: string;
+  captureMode: ScreenCaptureMode;
+  intervalSec: number;
+  lastAnalyzedAt: string | null;
+  lastSummary: string | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface ScreenVisionAnalysis {
+  summary: string;
+  ocrText: string;
+  visibleApps: string[];
+  uiElements: Array<{ label: string; elementType: string; locationHint: string }>;
+  detectedErrors: string[];
+  suggestedNextStep: string;
+  analyzedAt: string;
+}
+
+// ---------------- Module 3–5: Device Control, Permissions & Automation ----------------
+
+export type PermissionKey =
+  | 'screen_viewing'
+  | 'screen_analysis'
+  | 'browser_access'
+  | 'mouse_control'
+  | 'keyboard_control'
+  | 'text_input'
+  | 'app_launching'
+  | 'file_access'
+  | 'device_automation';
+
+export interface PermissionRecordItem {
+  id?: string;
+  permissionKey: PermissionKey;
+  label: string;
+  description: string;
+  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+  granted: boolean;
+  requiresConfirmation: boolean;
+  updatedAt?: string;
+}
+
+export interface DeviceCapabilitiesManifest {
+  supportsMouse: boolean;
+  supportsKeyboard: boolean;
+  supportsAppLaunch: boolean;
+  supportsScreenCapture: boolean;
+  supportsBrowserDom: boolean;
+}
+
+export interface DeviceConnectionRecord {
+  id: string;
+  name: string;
+  platform: 'WEB' | 'WINDOWS' | 'ANDROID' | 'MACOS' | 'LINUX';
+  agentType: 'WEB_SANDBOX' | 'WINDOWS_NATIVE' | 'ANDROID_ACCESSIBILITY';
+  capabilities: DeviceCapabilitiesManifest;
+  status: 'ONLINE' | 'OFFLINE' | 'REVOKED';
+  lastHeartbeatAt: string | null;
+  createdAt: string;
+}
+
+export interface AutomationStepRecord {
+  id: string;
+  taskId: string;
+  stepIndex: number;
+  actionType: string;
+  target: string;
+  payload: Record<string, unknown> | null;
+  requiresConfirmation: boolean;
+  status: 'PENDING' | 'AWAITING_CONFIRMATION' | 'RUNNING' | 'VERIFIED' | 'FAILED' | 'CANCELLED';
+  verificationSummary: string | null;
+  executedAt: string | null;
+}
+
+export interface AutomationTaskRecord {
+  id: string;
+  title: string;
+  goal: string;
+  status: 'PLANNED' | 'AWAITING_CONFIRMATION' | 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
+  requiresConfirmation: boolean;
+  confirmedAt: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  steps: AutomationStepRecord[];
+}
+
+export interface ActionLogEntry {
+  id: string;
+  module: 'BROWSER' | 'VISION' | 'DEVICE' | 'AUTOMATION';
+  action: string;
+  target: string;
+  status: 'ALLOWED' | 'BLOCKED' | 'PENDING_CONFIRM' | 'EXECUTED' | 'FAILED' | 'STOPPED';
+  details: Record<string, unknown> | null;
+  createdAt: string;
+}
+
 
 

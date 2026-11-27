@@ -18,13 +18,21 @@ import {
   type LiveVoiceController,
 } from '../services/voice/liveVoiceSession.ts';
 import type {
+  ActionLogEntry,
   AppPage,
   AssistantItem,
+  AutomationTaskRecord,
   AvatarGesture,
+  BrowserBookmark,
+  BrowserHistoryEntry,
+  BrowserSearchResult,
+  BrowserSettingsData,
+  BrowserTabState,
   ChatAttachment,
   ChatMessage,
   ClientActionCommand,
   Conversation,
+  DeviceConnectionRecord,
   EmotionSignal,
   GmailComposeDraft,
   GmailFolderTab,
@@ -33,7 +41,12 @@ import type {
   MediaControlCommand,
   MemoryItem,
   NotificationItem,
+  PermissionRecordItem,
   RoutingTier,
+  ScreenCaptureMode,
+  ScreenShareSessionRecord,
+  ScreenShareStatus,
+  ScreenVisionAnalysis,
   SubscriptionPlan,
   SystemHealthStatus,
   ToolExecutionRecord,
@@ -212,6 +225,55 @@ interface FaizaContextValue {
     userMsg: ChatMessage | null,
     aiMsg: ChatMessage | null
   ) => void;
+
+  // Module 1: Inbuilt Browser State
+  browserTabs: BrowserTabState[];
+  activeBrowserTabId: string;
+  browserBookmarks: BrowserBookmark[];
+  browserHistory: BrowserHistoryEntry[];
+  browserSettings: BrowserSettingsData;
+  browserAiFeed: { action: string; summary: string; url?: string; timestamp: string } | null;
+  browserDomSignal: {
+    action: 'scroll_down' | 'scroll_up' | 'scroll_top' | 'focus_search';
+    nonce: number;
+  } | null;
+  openBrowserUrl: (url: string, options?: { openInNewTab?: boolean; title?: string }) => Promise<void>;
+  searchInBrowser: (query: string, preloaded?: { summary?: string; results?: BrowserSearchResult[] }) => Promise<void>;
+  createBrowserTab: (initialUrl?: string) => void;
+  closeBrowserTab: (tabId: string) => void;
+  switchBrowserTab: (tabId: string) => void;
+  goBackBrowserTab: () => Promise<void>;
+  goForwardBrowserTab: () => Promise<void>;
+  reloadBrowserTab: () => Promise<void>;
+  setBrowserTabViewMode: (tabId: string, mode: 'reader' | 'live' | 'search') => void;
+  refreshBrowserLibrary: () => Promise<void>;
+  updateBrowserSettings: (patch: Partial<BrowserSettingsData>) => Promise<void>;
+
+  // Module 2: Screen Vision State
+  screenStream: MediaStream | null;
+  screenShareStatus: ScreenShareStatus;
+  screenSession: ScreenShareSessionRecord | null;
+  screenCaptureMode: ScreenCaptureMode;
+  setScreenCaptureMode: (mode: ScreenCaptureMode) => void;
+  screenIntervalSec: number;
+  setScreenIntervalSec: (sec: number) => void;
+  isAnalyzingScreen: boolean;
+  lastScreenAnalysis: ScreenVisionAnalysis | null;
+  screenError: string | null;
+  setScreenError: (err: string | null) => void;
+  startScreenShare: () => Promise<boolean>;
+  pauseScreenShare: () => Promise<void>;
+  resumeScreenShare: () => Promise<void>;
+  stopScreenShare: () => Promise<void>;
+  captureAndAnalyzeScreen: (prompt?: string) => Promise<ScreenVisionAnalysis | null>;
+
+  // Module 3-5: Device Control & Safety State
+  devicePermissions: PermissionRecordItem[];
+  deviceConnections: DeviceConnectionRecord[];
+  automationTasks: AutomationTaskRecord[];
+  actionLogs: ActionLogEntry[];
+  refreshDeviceControlState: () => Promise<void>;
+  emergencyStopAll: (reason?: string) => Promise<void>;
 }
 
 const FaizaContext = createContext<FaizaContextValue | null>(null);
@@ -324,6 +386,71 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const abortRef = useRef<AbortController | null>(null);
   const hasAppliedDefaultPage = useRef(false);
   const commandNonceRef = useRef(0);
+
+  // ---------------- Module 1: Browser State ----------------
+  const makeInitialTab = (): BrowserTabState => ({
+    id: 'tab-home',
+    title: 'New Tab · FAIZA Browser',
+    url: '',
+    history: [],
+    historyIndex: -1,
+    loading: false,
+    error: null,
+    viewMode: 'search',
+    pageData: null,
+    searchData: null,
+    lastUpdatedAt: new Date().toISOString(),
+  });
+
+  const [browserTabs, setBrowserTabs] = useState<BrowserTabState[]>(() => [makeInitialTab()]);
+  const [activeBrowserTabId, setActiveBrowserTabId] = useState<string>('tab-home');
+  const [browserBookmarks, setBrowserBookmarks] = useState<BrowserBookmark[]>([]);
+  const [browserHistory, setBrowserHistory] = useState<BrowserHistoryEntry[]>([]);
+  const [browserSettings, setBrowserSettings] = useState<BrowserSettingsData>({
+    searchEngine: 'gemini_web',
+    homeUrl: 'https://en.wikipedia.org/wiki/Artificial_intelligence',
+    readerModeDefault: true,
+    safeSearch: true,
+    blockTrackers: true,
+  });
+  const [browserAiFeed, setBrowserAiFeed] = useState<{
+    action: string;
+    summary: string;
+    url?: string;
+    timestamp: string;
+  } | null>(null);
+  const [browserDomSignal, setBrowserDomSignal] = useState<{
+    action: 'scroll_down' | 'scroll_up' | 'scroll_top' | 'focus_search';
+    nonce: number;
+  } | null>(null);
+
+  const browserTabsRef = useRef(browserTabs);
+  browserTabsRef.current = browserTabs;
+  const activeBrowserTabIdRef = useRef(activeBrowserTabId);
+  activeBrowserTabIdRef.current = activeBrowserTabId;
+
+  // ---------------- Module 2: Screen Vision State ----------------
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenShareStatus, setScreenShareStatus] = useState<ScreenShareStatus>('OFF');
+  const [screenSession, setScreenSession] = useState<ScreenShareSessionRecord | null>(null);
+  const [screenCaptureMode, setScreenCaptureModeState] = useState<ScreenCaptureMode>('ON_DEMAND');
+  const [screenIntervalSec, setScreenIntervalSecState] = useState<number>(10);
+  const [isAnalyzingScreen, setIsAnalyzingScreen] = useState(false);
+  const [lastScreenAnalysis, setLastScreenAnalysis] = useState<ScreenVisionAnalysis | null>(null);
+  const [screenError, setScreenError] = useState<string | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenSessionRef = useRef<ScreenShareSessionRecord | null>(null);
+  screenSessionRef.current = screenSession;
+  const screenStatusRef = useRef<ScreenShareStatus>('OFF');
+  screenStatusRef.current = screenShareStatus;
+  const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const lastFrameSignatureRef = useRef<string>('');
+
+  // ---------------- Module 3-5: Device Control State ----------------
+  const [devicePermissions, setDevicePermissions] = useState<PermissionRecordItem[]>([]);
+  const [deviceConnections, setDeviceConnections] = useState<DeviceConnectionRecord[]>([]);
+  const [automationTasks, setAutomationTasks] = useState<AutomationTaskRecord[]>([]);
+  const [actionLogs, setActionLogs] = useState<ActionLogEntry[]>([]);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -512,6 +639,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (
           [
             'hud',
+            'browser',
+            'vision',
+            'device',
             'userpanel',
             'designlab',
             'tasks',
@@ -836,6 +966,570 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const dismissPendingUrl = useCallback(() => setPendingOpenUrl(null), []);
   const dismissYoutubePicker = useCallback(() => setYoutubePickerData(null), []);
 
+  const refreshBrowserLibrary = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const [bmRes, histRes, setRes] = await Promise.all([
+        apiClient.listBrowserBookmarks(),
+        apiClient.listBrowserHistory(60),
+        apiClient.getBrowserSettings(),
+      ]);
+      setBrowserBookmarks(bmRes.bookmarks);
+      setBrowserHistory(histRes.history);
+      setBrowserSettings(setRes.settings);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  const updateBrowserSettings = useCallback(async (patch: Partial<BrowserSettingsData>) => {
+    const res = await apiClient.updateBrowserSettings(patch);
+    setBrowserSettings(res.settings);
+  }, []);
+
+  const loadUrlIntoTab = useCallback(
+    async (tabId: string, rawUrl: string, pushHistory = true) => {
+      const trimmed = rawUrl.trim();
+      if (!trimmed) return;
+      const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+      setBrowserTabs((prev) =>
+        prev.map((t) =>
+          t.id === tabId ? { ...t, url: normalized, loading: true, error: null } : t
+        )
+      );
+
+      try {
+        const { page } = await apiClient.browserFetchPage(normalized, true);
+        setBrowserTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== tabId) return t;
+            const nextHistory = pushHistory
+              ? [...t.history.slice(0, t.historyIndex + 1), page.finalUrl]
+              : t.history;
+            const nextIndex = pushHistory ? nextHistory.length - 1 : t.historyIndex;
+            return {
+              ...t,
+              title: page.title || page.domain,
+              url: page.finalUrl,
+              history: nextHistory,
+              historyIndex: nextIndex,
+              loading: false,
+              error: null,
+              viewMode:
+                !browserSettings.readerModeDefault && page.iframeAllowed ? 'live' : 'reader',
+              pageData: page,
+              lastUpdatedAt: new Date().toISOString(),
+            };
+          })
+        );
+        void refreshBrowserLibrary();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to load webpage.';
+        setBrowserTabs((prev) =>
+          prev.map((t) =>
+            t.id === tabId
+              ? { ...t, loading: false, error: msg, viewMode: 'reader' }
+              : t
+          )
+        );
+      }
+    },
+    [browserSettings.readerModeDefault, refreshBrowserLibrary]
+  );
+
+  const openBrowserUrl = useCallback(
+    async (url: string, options?: { openInNewTab?: boolean; title?: string }) => {
+      let targetTabId = activeBrowserTabIdRef.current;
+      if (options?.openInNewTab) {
+        targetTabId = `tab-${Date.now()}`;
+        const newTab: BrowserTabState = {
+          id: targetTabId,
+          title: options.title || url,
+          url,
+          history: [],
+          historyIndex: -1,
+          loading: true,
+          error: null,
+          viewMode: 'reader',
+          pageData: null,
+          searchData: null,
+          lastUpdatedAt: new Date().toISOString(),
+        };
+        setBrowserTabs((prev) => [...prev, newTab]);
+        setActiveBrowserTabId(targetTabId);
+      }
+      await loadUrlIntoTab(targetTabId, url, true);
+    },
+    [loadUrlIntoTab]
+  );
+
+  const searchInBrowser = useCallback(
+    async (
+      query: string,
+      preloaded?: { summary?: string; results?: BrowserSearchResult[] }
+    ) => {
+      const cleanQ = query.trim();
+      if (!cleanQ) return;
+      const targetTabId = activeBrowserTabIdRef.current;
+
+      if (preloaded?.results && preloaded.results.length > 0) {
+        setBrowserTabs((prev) =>
+          prev.map((t) =>
+            t.id === targetTabId
+              ? {
+                  ...t,
+                  title: `Search: ${cleanQ}`,
+                  url: `faiza://search?q=${encodeURIComponent(cleanQ)}`,
+                  searchQuery: cleanQ,
+                  loading: false,
+                  error: null,
+                  viewMode: 'search',
+                  searchData: {
+                    query: cleanQ,
+                    answerSummary: preloaded.summary || '',
+                    results: preloaded.results || [],
+                    provider: 'Google Search Grounding (Gemini)',
+                  },
+                  lastUpdatedAt: new Date().toISOString(),
+                }
+              : t
+          )
+        );
+        void refreshBrowserLibrary();
+        return;
+      }
+
+      setBrowserTabs((prev) =>
+        prev.map((t) =>
+          t.id === targetTabId
+            ? {
+                ...t,
+                title: `Searching: ${cleanQ}`,
+                searchQuery: cleanQ,
+                loading: true,
+                error: null,
+                viewMode: 'search',
+              }
+            : t
+        )
+      );
+
+      try {
+        const res = await apiClient.browserSearch(cleanQ);
+        setBrowserTabs((prev) =>
+          prev.map((t) =>
+            t.id === targetTabId
+              ? {
+                  ...t,
+                  title: `Search: ${cleanQ}`,
+                  url: `faiza://search?q=${encodeURIComponent(cleanQ)}`,
+                  searchQuery: cleanQ,
+                  loading: false,
+                  error: res.error || null,
+                  viewMode: 'search',
+                  searchData: res,
+                  lastUpdatedAt: new Date().toISOString(),
+                }
+              : t
+          )
+        );
+        void refreshBrowserLibrary();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Web search failed.';
+        setBrowserTabs((prev) =>
+          prev.map((t) =>
+            t.id === targetTabId ? { ...t, loading: false, error: msg, viewMode: 'search' } : t
+          )
+        );
+      }
+    },
+    [refreshBrowserLibrary]
+  );
+
+  const createBrowserTab = useCallback(
+    (initialUrl?: string) => {
+      const id = `tab-${Date.now()}`;
+      const tab: BrowserTabState = {
+        id,
+        title: initialUrl ? initialUrl : 'New Tab · FAIZA Browser',
+        url: initialUrl || '',
+        history: [],
+        historyIndex: -1,
+        loading: false,
+        error: null,
+        viewMode: 'search',
+        pageData: null,
+        searchData: null,
+        lastUpdatedAt: new Date().toISOString(),
+      };
+      setBrowserTabs((prev) => [...prev, tab]);
+      setActiveBrowserTabId(id);
+      if (initialUrl) {
+        void loadUrlIntoTab(id, initialUrl, true);
+      }
+    },
+    [loadUrlIntoTab]
+  );
+
+  const closeBrowserTab = useCallback((tabId: string) => {
+    setBrowserTabs((prev) => {
+      if (prev.length <= 1) {
+        const resetTab: BrowserTabState = {
+          id: tabId,
+          title: 'New Tab · FAIZA Browser',
+          url: '',
+          history: [],
+          historyIndex: -1,
+          loading: false,
+          error: null,
+          viewMode: 'search',
+          pageData: null,
+          searchData: null,
+          lastUpdatedAt: new Date().toISOString(),
+        };
+        return [resetTab];
+      }
+      const idx = prev.findIndex((t) => t.id === tabId);
+      const next = prev.filter((t) => t.id !== tabId);
+      if (activeBrowserTabIdRef.current === tabId) {
+        const fallback = next[Math.max(0, idx - 1)] || next[0];
+        if (fallback) setActiveBrowserTabId(fallback.id);
+      }
+      return next;
+    });
+  }, []);
+
+  const switchBrowserTab = useCallback((tabId: string) => {
+    setActiveBrowserTabId(tabId);
+  }, []);
+
+  const goBackBrowserTab = useCallback(async () => {
+    const tab = browserTabsRef.current.find((t) => t.id === activeBrowserTabIdRef.current);
+    if (!tab || tab.historyIndex <= 0) return;
+    const prevUrl = tab.history[tab.historyIndex - 1];
+    setBrowserTabs((prev) =>
+      prev.map((t) => (t.id === tab.id ? { ...t, historyIndex: t.historyIndex - 1 } : t))
+    );
+    await loadUrlIntoTab(tab.id, prevUrl, false);
+  }, [loadUrlIntoTab]);
+
+  const goForwardBrowserTab = useCallback(async () => {
+    const tab = browserTabsRef.current.find((t) => t.id === activeBrowserTabIdRef.current);
+    if (!tab || tab.historyIndex >= tab.history.length - 1) return;
+    const nextUrl = tab.history[tab.historyIndex + 1];
+    setBrowserTabs((prev) =>
+      prev.map((t) => (t.id === tab.id ? { ...t, historyIndex: t.historyIndex + 1 } : t))
+    );
+    await loadUrlIntoTab(tab.id, nextUrl, false);
+  }, [loadUrlIntoTab]);
+
+  const reloadBrowserTab = useCallback(async () => {
+    const tab = browserTabsRef.current.find((t) => t.id === activeBrowserTabIdRef.current);
+    if (!tab) return;
+    if (tab.viewMode === 'search' && tab.searchQuery) {
+      await searchInBrowser(tab.searchQuery);
+    } else if (tab.url && /^https?:\/\//i.test(tab.url)) {
+      await loadUrlIntoTab(tab.id, tab.url, false);
+    }
+  }, [loadUrlIntoTab, searchInBrowser]);
+
+  const setBrowserTabViewMode = useCallback(
+    (tabId: string, mode: 'reader' | 'live' | 'search') => {
+      setBrowserTabs((prev) =>
+        prev.map((t) => (t.id === tabId ? { ...t, viewMode: mode } : t))
+      );
+    },
+    []
+  );
+
+  // ---------------- Module 2 & 3-5 Helpers ----------------
+
+  const refreshDeviceControlState = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const [permRes, devRes, taskRes, logRes] = await Promise.all([
+        apiClient.listDevicePermissions(),
+        apiClient.listDeviceConnections(),
+        apiClient.listAutomationTasks(),
+        apiClient.listActionLogs(60),
+      ]);
+      setDevicePermissions(permRes.permissions);
+      setDeviceConnections(devRes.devices);
+      setAutomationTasks(taskRes.tasks);
+      setActionLogs(logRes.logs);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  const stopScreenShare = useCallback(async () => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((tr) => {
+        try {
+          tr.stop();
+        } catch {
+          // ignore
+        }
+      });
+      screenStreamRef.current = null;
+    }
+    if (hiddenVideoRef.current) {
+      hiddenVideoRef.current.srcObject = null;
+      hiddenVideoRef.current = null;
+    }
+    setScreenStream(null);
+    setScreenShareStatus('OFF');
+    if (screenSessionRef.current) {
+      try {
+        const res = await apiClient.updateScreenSession(screenSessionRef.current.id, {
+          status: 'STOPPED',
+        });
+        setScreenSession(res.session);
+      } catch {
+        // ignore
+      }
+    }
+    void refreshDeviceControlState();
+  }, [refreshDeviceControlState]);
+
+  const startScreenShare = useCallback(async (): Promise<boolean> => {
+    setScreenError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      setScreenError(
+        'Screen Sharing (getDisplayMedia) is not supported on this browser or device.'
+      );
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 10, max: 15 } },
+        audio: false,
+      });
+
+      // Clean up previous stream if active
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+
+      screenStreamRef.current = stream;
+      setScreenStream(stream);
+      setScreenShareStatus('ACTIVE');
+
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          void stopScreenShare();
+        };
+      }
+
+      const hiddenVid = document.createElement('video');
+      hiddenVid.muted = true;
+      hiddenVid.playsInline = true;
+      hiddenVid.srcObject = stream;
+      await hiddenVid.play().catch(() => {});
+      hiddenVideoRef.current = hiddenVid;
+
+      const label = videoTrack?.label || 'screen';
+      const res = await apiClient.startScreenSession({
+        captureSource: label.slice(0, 60),
+        captureMode: screenCaptureMode,
+        intervalSec: screenIntervalSec,
+      });
+      setScreenSession(res.session);
+      void refreshDeviceControlState();
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Screen Share permission was cancelled or denied.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to start Screen Share.';
+      setScreenError(msg);
+      return false;
+    }
+  }, [refreshDeviceControlState, screenCaptureMode, screenIntervalSec, stopScreenShare]);
+
+  const pauseScreenShare = useCallback(async () => {
+    setScreenShareStatus('PAUSED');
+    if (screenSessionRef.current) {
+      try {
+        const res = await apiClient.updateScreenSession(screenSessionRef.current.id, {
+          status: 'PAUSED',
+        });
+        setScreenSession(res.session);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const resumeScreenShare = useCallback(async () => {
+    if (!screenStreamRef.current) return;
+    setScreenShareStatus('ACTIVE');
+    if (screenSessionRef.current) {
+      try {
+        const res = await apiClient.updateScreenSession(screenSessionRef.current.id, {
+          status: 'ACTIVE',
+        });
+        setScreenSession(res.session);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const setScreenCaptureMode = useCallback((mode: ScreenCaptureMode) => {
+    setScreenCaptureModeState(mode);
+    if (screenSessionRef.current) {
+      void apiClient
+        .updateScreenSession(screenSessionRef.current.id, { captureMode: mode })
+        .then((r) => setScreenSession(r.session))
+        .catch(() => {});
+    }
+  }, []);
+
+  const setScreenIntervalSec = useCallback((sec: number) => {
+    const clamped = Math.min(120, Math.max(4, Math.round(sec)));
+    setScreenIntervalSecState(clamped);
+    if (screenSessionRef.current) {
+      void apiClient
+        .updateScreenSession(screenSessionRef.current.id, { intervalSec: clamped })
+        .then((r) => setScreenSession(r.session))
+        .catch(() => {});
+    }
+  }, []);
+
+  const captureFrameBase64 = useCallback((): {
+    base64: string;
+    signature: string;
+  } | null => {
+    const vid = hiddenVideoRef.current;
+    if (!vid || vid.readyState < 2 || vid.videoWidth === 0 || vid.videoHeight === 0) {
+      return null;
+    }
+    const maxW = 1280;
+    const scale = vid.videoWidth > maxW ? maxW / vid.videoWidth : 1;
+    const width = Math.max(1, Math.round(vid.videoWidth * scale));
+    const height = Math.max(1, Math.round(vid.videoHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(vid, 0, 0, width, height);
+
+    // Lightweight 16x16 thumbnail signature for change detection
+    const sigCanvas = document.createElement('canvas');
+    sigCanvas.width = 16;
+    sigCanvas.height = 16;
+    const sctx = sigCanvas.getContext('2d');
+    let signature = '';
+    if (sctx) {
+      sctx.drawImage(canvas, 0, 0, 16, 16);
+      const data = sctx.getImageData(0, 0, 16, 16).data;
+      const buckets: number[] = [];
+      for (let i = 0; i < data.length; i += 16) {
+        buckets.push(Math.round((data[i] + data[i + 1] + data[i + 2]) / 48));
+      }
+      signature = buckets.join(',');
+    }
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    return { base64: dataUrl, signature };
+  }, []);
+
+  const captureAndAnalyzeScreen = useCallback(
+    async (prompt?: string): Promise<ScreenVisionAnalysis | null> => {
+      if (screenStatusRef.current !== 'ACTIVE' || !screenStreamRef.current) {
+        setScreenError('Start Screen Share first so FAIZA can view and analyze the frame.');
+        return null;
+      }
+      const captured = captureFrameBase64();
+      if (!captured) {
+        setScreenError('Screen video stream is warming up. Please try again in a moment.');
+        return null;
+      }
+      setIsAnalyzingScreen(true);
+      setScreenError(null);
+      try {
+        lastFrameSignatureRef.current = captured.signature;
+        const res = await apiClient.analyzeScreenFrame({
+          imageBase64: captured.base64,
+          mimeType: 'image/jpeg',
+          prompt,
+          sessionId: screenSessionRef.current?.id,
+        });
+        setLastScreenAnalysis(res.analysis);
+        void refreshDeviceControlState();
+        return res.analysis;
+      } catch (err) {
+        setScreenError(err instanceof Error ? err.message : 'Screen analysis failed.');
+        return null;
+      } finally {
+        setIsAnalyzingScreen(false);
+      }
+    },
+    [captureFrameBase64, refreshDeviceControlState]
+  );
+
+  // Event-driven / interval screen capture ONLY when user explicitly opted in and stream is ACTIVE
+  useEffect(() => {
+    if (
+      screenShareStatus !== 'ACTIVE' ||
+      (screenCaptureMode !== 'INTERVAL' && screenCaptureMode !== 'CHANGE_TRIGGERED')
+    ) {
+      return;
+    }
+    const periodMs =
+      screenCaptureMode === 'CHANGE_TRIGGERED' ? 5000 : Math.max(4000, screenIntervalSec * 1000);
+    const timer = setInterval(() => {
+      if (isAnalyzingScreen || screenStatusRef.current !== 'ACTIVE') return;
+      if (screenCaptureMode === 'CHANGE_TRIGGERED') {
+        const snap = captureFrameBase64();
+        if (!snap) return;
+        if (snap.signature && snap.signature === lastFrameSignatureRef.current) {
+          return; // No meaningful screen change — skip analysis!
+        }
+      }
+      void captureAndAnalyzeScreen(
+        screenCaptureMode === 'CHANGE_TRIGGERED'
+          ? 'Screen changed significantly. Summarize what changed, any new errors, and the next helpful step.'
+          : undefined
+      );
+    }, periodMs);
+
+    return () => clearInterval(timer);
+  }, [
+    captureAndAnalyzeScreen,
+    captureFrameBase64,
+    isAnalyzingScreen,
+    screenCaptureMode,
+    screenIntervalSec,
+    screenShareStatus,
+  ]);
+
+  const emergencyStopAll = useCallback(
+    async (reason = 'User triggered Emergency Stop') => {
+      stopSpeaking();
+      if (isStreamingRef.current) {
+        abortRef.current?.abort();
+        setIsStreaming(false);
+      }
+      await stopScreenShare();
+      try {
+        await apiClient.emergencyStopAll(reason);
+      } catch {
+        // ignore network error
+      }
+      void refreshDeviceControlState();
+      setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'READY');
+    },
+    [refreshDeviceControlState, stopScreenShare, stopSpeaking]
+  );
+
   const executeClientAction = useCallback(
     (action: ClientActionCommand) => {
       switch (action.type) {
@@ -910,9 +1604,78 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             });
           }
           break;
+        case 'browser_navigate':
+          setActivePage('browser');
+          void openBrowserUrl(action.url, {
+            openInNewTab: action.openInNewTab,
+            title: action.title,
+          });
+          break;
+        case 'browser_search':
+          setActivePage('browser');
+          void searchInBrowser(action.query, {
+            summary: action.summary,
+            results: action.results,
+          });
+          break;
+        case 'browser_ai_action':
+          setBrowserAiFeed({
+            action: action.action,
+            summary: action.summary,
+            url: action.url,
+            timestamp: new Date().toISOString(),
+          });
+          break;
+        case 'open_screen_vision':
+          setActivePage('vision');
+          if (action.analyzeNow && screenStatusRef.current === 'ACTIVE') {
+            void captureAndAnalyzeScreen(action.prompt);
+          }
+          break;
+        case 'open_device_control':
+          void refreshDeviceControlState();
+          setActivePage('device');
+          break;
+        case 'execute_browser_dom_action':
+          setActivePage('browser');
+          if (action.action === 'open_new_tab') {
+            createBrowserTab();
+          } else if (action.action === 'close_tab') {
+            closeBrowserTab(activeBrowserTabIdRef.current);
+          } else if (action.action === 'reload_tab') {
+            void reloadBrowserTab();
+          } else if (action.action === 'go_back') {
+            void goBackBrowserTab();
+          } else if (action.action === 'go_forward') {
+            void goForwardBrowserTab();
+          } else {
+            setBrowserDomSignal({
+              action: action.action,
+              nonce: ++commandNonceRef.current,
+            });
+          }
+          break;
+        case 'emergency_stop_automation':
+          void emergencyStopAll(action.reason || 'Voice command stop');
+          break;
       }
     },
-    [controlMedia, hudChatOpen, openPublicApisHub, playYouTubeTrack]
+    [
+      captureAndAnalyzeScreen,
+      closeBrowserTab,
+      controlMedia,
+      createBrowserTab,
+      emergencyStopAll,
+      goBackBrowserTab,
+      goForwardBrowserTab,
+      hudChatOpen,
+      openBrowserUrl,
+      openPublicApisHub,
+      playYouTubeTrack,
+      refreshDeviceControlState,
+      reloadBrowserTab,
+      searchInBrowser,
+    ]
   );
 
   const applyLiveConversation = useCallback((conv: Conversation) => {
@@ -989,6 +1752,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (idx !== -1) setMessages((prev) => prev.slice(0, idx));
       }
 
+      const activeTabForContext = browserTabsRef.current.find(
+        (t) => t.id === activeBrowserTabIdRef.current
+      );
+      const activeBrowserContext =
+        activeTabForContext?.pageData && activeTabForContext.url
+          ? {
+              url: activeTabForContext.pageData.finalUrl,
+              title: activeTabForContext.pageData.title,
+              excerpt: activeTabForContext.pageData.textContent.slice(0, 2200),
+            }
+          : undefined;
+
       try {
         await apiClient.streamChat({
           conversationId: activeConversationId || undefined,
@@ -998,6 +1773,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           isVoiceOrCallMode: params.isVoiceOrCallMode,
           editMessageId: params.editMessageId,
           regenerateFromMessageId: params.regenerateFromMessageId,
+          activeBrowserContext,
           signal: controller.signal,
           onConversation: (conv) => {
             resolvedConvId = conv.id;
@@ -1211,6 +1987,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       onInputTranscript: (text) => {
         setLiveUserTranscript(text);
         setJarvisState('USER_SPEAKING');
+        if (/\b(faiza\s*,?\s*stop|stop\s+automation|emergency\s+stop|stop\s+sharing)\b/i.test(text)) {
+          void emergencyStopAll('Voice command: Faiza stop');
+        }
       },
       onOutputTranscript: (text) => {
         setStreamingText(text);
@@ -1433,6 +2212,46 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         executeClientAction,
         applyLiveConversation,
         applyLiveVoiceTurn,
+        browserTabs,
+        activeBrowserTabId,
+        browserBookmarks,
+        browserHistory,
+        browserSettings,
+        browserAiFeed,
+        browserDomSignal,
+        openBrowserUrl,
+        searchInBrowser,
+        createBrowserTab,
+        closeBrowserTab,
+        switchBrowserTab,
+        goBackBrowserTab,
+        goForwardBrowserTab,
+        reloadBrowserTab,
+        setBrowserTabViewMode,
+        refreshBrowserLibrary,
+        updateBrowserSettings,
+        screenStream,
+        screenShareStatus,
+        screenSession,
+        screenCaptureMode,
+        setScreenCaptureMode,
+        screenIntervalSec,
+        setScreenIntervalSec,
+        isAnalyzingScreen,
+        lastScreenAnalysis,
+        screenError,
+        setScreenError,
+        startScreenShare,
+        pauseScreenShare,
+        resumeScreenShare,
+        stopScreenShare,
+        captureAndAnalyzeScreen,
+        devicePermissions,
+        deviceConnections,
+        automationTasks,
+        actionLogs,
+        refreshDeviceControlState,
+        emergencyStopAll,
       }}
     >
       {children}

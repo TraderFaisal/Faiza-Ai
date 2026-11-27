@@ -41,12 +41,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navItems: Array<{ id: AppPage; label: string }> = [
     { id: 'hud', label: 'HUD' },
-    { id: 'designlab', label: 'Design Lab' },
+    { id: 'browser', label: 'Browser' },
+    { id: 'vision', label: 'Vision' },
+    { id: 'device', label: 'Control' },
+    { id: 'designlab', label: 'Design' },
     { id: 'tasks', label: 'Tasks' },
     { id: 'memory', label: 'Memory' },
-    { id: 'personality', label: 'Personality' },
+    { id: 'personality', label: 'Persona' },
     { id: 'billing', label: 'Plans' },
-    { id: 'userpanel', label: 'My Panel' },
+    { id: 'userpanel', label: 'Panel' },
     { id: 'settings', label: 'Settings' },
   ];
 
@@ -55,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
   }
 
   return (
-    <header className="h-14 shrink-0 border-b border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#070911]/90 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-4 sm:gap-8 z-30">
+    <header className="h-14 shrink-0 border-b border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#070911]/90 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-3 sm:gap-5 z-30">
       {/* Zone 1: Brand + Drawer Trigger */}
       <div className="flex items-center gap-3 shrink-0">
         <button
@@ -78,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Zone 2: Clean Single-Line Navigation Links */}
-      <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-5 lg:gap-6">
+      <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-3 lg:gap-4 overflow-x-auto no-scrollbar">
         {navItems.map((item) => {
           const active = activePage === item.id;
           return (
@@ -86,7 +89,7 @@ export const Header: React.FC<HeaderProps> = ({
               key={item.id}
               type="button"
               onClick={() => setActivePage(item.id)}
-              className={`relative py-1 text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B78CFF] rounded ${
+              className={`relative py-1 text-xs lg:text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B78CFF] rounded ${
                 active
                   ? 'text-slate-900 dark:text-[#EAF0FA]'
                   : 'text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'

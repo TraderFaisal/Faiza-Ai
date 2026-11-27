@@ -9,6 +9,7 @@ import { db, pool } from './src/db/index.ts';
 import {
   assistantItems,
   conversations,
+  deviceConnections,
   memories,
   messages,
   usageLogs,
@@ -20,6 +21,13 @@ import { isAdminEmail, requireAdmin, requireAuth, type AuthRequest } from './src
 import { createLicensingRouter } from './src/routes/licensingRoutes.ts';
 import { createAdminApiKeyAndUserRouter } from './src/routes/adminApiKeyAndUserRoutes.ts';
 import { createPublicApisRouter } from './src/routes/publicApisRoutes.ts';
+import { createBrowserRouter } from './src/routes/browserRoutes.ts';
+import { createVisionDeviceRouter } from './src/routes/visionDeviceRoutes.ts';
+import {
+  authenticateAgentToken,
+  registerAgentSocket,
+  unregisterAgentSocket,
+} from './src/services/deviceControlService.ts';
 import { ensureCatalogSeeded } from './src/services/publicApisEngine.ts';
 import {
   DEVICE_LOCKED_MESSAGE,
@@ -199,6 +207,8 @@ async function startServer() {
   app.use('/api', createLicensingRouter(checkRateLimit));
   app.use('/api', createAdminApiKeyAndUserRouter());
   app.use('/api', createPublicApisRouter(checkRateLimit));
+  app.use('/api', createBrowserRouter(checkRateLimit));
+  app.use('/api', createVisionDeviceRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -338,6 +348,9 @@ async function startServer() {
 
       const defaultPage = pickString(b.defaultPage, [
         'hud',
+        'browser',
+        'vision',
+        'device',
         'userpanel',
         'designlab',
         'tasks',
@@ -534,6 +547,7 @@ async function startServer() {
       isVoiceOrCallMode = false,
       regenerateFromMessageId,
       editMessageId,
+      activeBrowserContext,
     } = req.body || {};
 
     const userText = typeof message === 'string' ? message.trim() : '';
@@ -769,16 +783,24 @@ async function startServer() {
 
       sendEvent('emotion', emotionSignal);
 
-      const systemInstruction = buildFaizaSystemPrompt({
-        preferences: prefs as unknown as Partial<UserPreferences>,
-        memories: relevantMemories,
-        assistantItems: userItems,
-        conversationSummary,
-        userName: req.dbUser?.displayName,
-        emotionSignal,
-        routingTier: route.tier,
-        isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
-      });
+      const browserContextBlock =
+        activeBrowserContext &&
+        typeof activeBrowserContext === 'object' &&
+        typeof (activeBrowserContext as { url?: unknown }).url === 'string'
+          ? `\n\nCURRENT OPEN INBUILT BROWSER TAB:\n- Title: ${String((activeBrowserContext as { title?: unknown }).title || '')}\n- URL: ${String((activeBrowserContext as { url?: unknown }).url || '')}\n- Excerpt: ${String((activeBrowserContext as { excerpt?: unknown }).excerpt || '').slice(0, 2000)}`
+          : '';
+
+      const systemInstruction =
+        buildFaizaSystemPrompt({
+          preferences: prefs as unknown as Partial<UserPreferences>,
+          memories: relevantMemories,
+          assistantItems: userItems,
+          conversationSummary,
+          userName: req.dbUser?.displayName,
+          emotionSignal,
+          routingTier: route.tier,
+          isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
+        }) + browserContextBlock;
 
       const contents: Content[] = [];
       for (const msg of historyRows) {
@@ -1923,6 +1945,7 @@ ${transcriptSnippet || '(Call just started)'}`,
 
   const httpServer = http.createServer(app);
   const liveWss = new WebSocketServer({ noServer: true });
+  const agentWss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (request, socket, head) => {
     try {
@@ -1930,6 +1953,10 @@ ${transcriptSnippet || '(Call just started)'}`,
       if (reqUrl.pathname === '/ws/live') {
         liveWss.handleUpgrade(request, socket, head, (ws) => {
           liveWss.emit('connection', ws, request);
+        });
+      } else if (reqUrl.pathname === '/ws/agent') {
+        agentWss.handleUpgrade(request, socket, head, (ws) => {
+          agentWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -2371,6 +2398,72 @@ ${transcriptSnippet || '(Call just started)'}`,
         error: err instanceof Error ? err.message : 'Live voice initialization error.',
       });
       clientWs.close();
+    }
+  });
+
+  // Authenticated Native Companion Agent Bridge (/ws/agent)
+  agentWss.on('connection', async (agentWs: WebSocket, request: http.IncomingMessage) => {
+    try {
+      const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      const deviceId = reqUrl.searchParams.get('deviceId') || '';
+      const token =
+        reqUrl.searchParams.get('token') ||
+        (typeof request.headers.authorization === 'string'
+          ? request.headers.authorization.replace(/^Bearer\s+/i, '').trim()
+          : '');
+
+      const device = await authenticateAgentToken(deviceId, token);
+      if (!device) {
+        agentWs.send(JSON.stringify({ type: 'error', error: 'Invalid or revoked agent credentials.' }));
+        agentWs.close(1008, 'Unauthorized');
+        return;
+      }
+
+      await db
+        .update(deviceConnections)
+        .set({ status: 'ONLINE', lastHeartbeatAt: new Date() })
+        .where(eq(deviceConnections.id, device.id));
+
+      registerAgentSocket({
+        deviceId: device.id,
+        userId: device.userId,
+        ws: agentWs,
+        capabilities: device.capabilities,
+      });
+
+      agentWs.send(
+        JSON.stringify({
+          type: 'connected',
+          deviceId: device.id,
+          name: device.name,
+          platform: device.platform,
+        })
+      );
+
+      agentWs.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString()) as { type?: string };
+          if (msg.type === 'heartbeat') {
+            void db
+              .update(deviceConnections)
+              .set({ status: 'ONLINE', lastHeartbeatAt: new Date() })
+              .where(eq(deviceConnections.id, device.id));
+            agentWs.send(JSON.stringify({ type: 'heartbeat_ack', timestamp: new Date().toISOString() }));
+          }
+        } catch {
+          // ignore malformed agent frames
+        }
+      });
+
+      agentWs.on('close', () => {
+        unregisterAgentSocket(device.id, agentWs);
+        void db
+          .update(deviceConnections)
+          .set({ status: 'OFFLINE', lastHeartbeatAt: new Date() })
+          .where(and(eq(deviceConnections.id, device.id), eq(deviceConnections.status, 'ONLINE')));
+      });
+    } catch {
+      agentWs.close();
     }
   });
 

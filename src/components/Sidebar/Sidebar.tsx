@@ -3,16 +3,19 @@ import {
   Brain,
   Check,
   CheckSquare,
+  Compass,
   Download,
   Globe,
   LayoutTemplate,
   Mail,
   MessageSquare,
+  Monitor,
   Pencil,
   Pin,
   Plus,
   Search,
   Settings,
+  Shield,
   ShieldCheck,
   Sliders,
   Terminal,
@@ -284,6 +287,45 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
         >
           <Globe className="w-4 h-4 text-[#77DDF7]" />
           <span>Public APIs Explorer</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('browser')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'browser'
+              ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
+              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <Compass className="w-4 h-4 text-[#77DDF7]" />
+          <span>Inbuilt AI Browser</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('vision')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'vision'
+              ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
+              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <Monitor className="w-4 h-4 text-[#77DDF7]" />
+          <span>Screen Vision</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('device')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'device'
+              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
+              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <Shield className="w-4 h-4 text-[#B78CFF]" />
+          <span>Device Control</span>
         </button>
 
         <button

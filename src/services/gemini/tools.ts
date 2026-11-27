@@ -14,6 +14,17 @@ import {
   syncPublicApisCatalog,
   testPublicApiEndpoint,
 } from '../publicApisEngine.ts';
+import {
+  askAiAboutWebpage,
+  fetchReadableWebpage,
+  searchWebWithGemini,
+} from '../browserService.ts';
+import {
+  createAutomationTask,
+  emergencyStopAll,
+  executeAutomationTask,
+  listUserPermissions,
+} from '../deviceControlService.ts';
 import { searchYouTubeVideos } from '../youtubeSearch.ts';
 
 // 5-minute TTL cache for geocoding & weather lookups
@@ -495,6 +506,164 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
         apiIdOrName: { type: Type.STRING, description: 'Catalog UUID or API name.' },
       },
       required: ['apiIdOrName'],
+    },
+  },
+  {
+    name: 'browser_search_web',
+    description:
+      'Searches the live internet via FAIZA Inbuilt Browser using Google Search grounding, returns verified web results, and opens the search view in FAIZA Browser.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Natural language web search query (e.g. "latest AI news today", "best free image generation API").',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'browser_open_url',
+    description:
+      'Opens a safe public http/https webpage inside FAIZA Inbuilt Browser, extracts readable text/title/links, and navigates the browser tab there.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        url: {
+          type: Type.STRING,
+          description: 'Public http:// or https:// URL to open inside FAIZA Browser.',
+        },
+        openInNewTab: {
+          type: Type.BOOLEAN,
+          description: 'Set true to open in a new tab instead of replacing the active tab.',
+        },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'browser_read_and_summarize',
+    description:
+      'Reads a public webpage URL via FAIZA Browser and summarizes, translates, explains, or extracts key facts from its real content.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        url: { type: Type.STRING, description: 'Public webpage URL to read.' },
+        mode: {
+          type: Type.STRING,
+          description: '"summarize", "extract", "explain", or "translate".',
+        },
+        targetLanguage: {
+          type: Type.STRING,
+          description: 'Optional target language when mode is "translate" (e.g. Bangla, English).',
+        },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'browser_compare_pages',
+    description: 'Fetches 2 to 3 public webpage URLs and compares their real content side by side.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        urls: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'List of 2-3 public http/https URLs to compare.',
+        },
+      },
+      required: ['urls'],
+    },
+  },
+  {
+    name: 'request_screen_analysis',
+    description:
+      'Opens FAIZA Screen Vision or triggers analysis of the user’s currently shared screen when the user asks FAIZA to look at their screen, read screen text, or diagnose an on-screen error.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        prompt: {
+          type: Type.STRING,
+          description: 'What to look for or diagnose on the user screen.',
+        },
+      },
+    },
+  },
+  {
+    name: 'check_device_permissions',
+    description:
+      'Checks which Screen Vision, Browser, Mouse/Keyboard, App Launching, and Device Automation permissions the user currently has enabled, and whether a Native Companion Agent is online.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'plan_device_task',
+    description:
+      'Creates and optionally runs a structured multi-step Browser/Device Automation task plan with strict permission checking and confirmation gates for sensitive steps.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Short task title.' },
+        goal: { type: Type.STRING, description: 'Overall goal requested by the user.' },
+        executeImmediately: {
+          type: Type.BOOLEAN,
+          description: 'If true, runs safe non-sensitive permitted steps immediately; sensitive steps will pause for confirmation.',
+        },
+        steps: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              actionType: {
+                type: Type.STRING,
+                description:
+                  'One of: "browser_search", "browser_open_url", "browser_scroll_down", "browser_scroll_up", "browser_scroll_top", "browser_reload", "open_screen_vision", "native_mouse_click", "native_type_text", "native_launch_app".',
+              },
+              target: {
+                type: Type.STRING,
+                description: 'Search query, URL, UI label, text, or app name.',
+              },
+            },
+            required: ['actionType'],
+          },
+          description: 'Ordered step-by-step execution plan.',
+        },
+      },
+      required: ['title', 'steps'],
+    },
+  },
+  {
+    name: 'execute_safe_browser_action',
+    description:
+      'Executes a safe in-app browser navigation or scroll action inside FAIZA Inbuilt Browser (scroll_down, scroll_up, scroll_top, open_new_tab, close_tab, reload_tab, go_back, go_forward).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: "scroll_down", "scroll_up", "scroll_top", "open_new_tab", "close_tab", "reload_tab", "go_back", "go_forward".',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'emergency_stop_all',
+    description:
+      'Immediately halts all running automation tasks, stops active screen sharing sessions, and broadcasts an emergency stop signal when the user says "stop", "Faiza stop", "cancel automation", or "stop sharing".',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        reason: {
+          type: Type.STRING,
+          description: 'Short reason for halting active tasks or screen share.',
+        },
+      },
     },
   },
 ];
@@ -1493,6 +1662,233 @@ async function runFaizaToolInternal(
         };
       }
       return guideRes;
+    }
+
+    case 'browser_search_web': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return { success: false, error: 'Search query is required.' };
+      const res = await searchWebWithGemini(userId, query);
+      if (res.error && res.results.length === 0) {
+        return { success: false, error: res.error, query };
+      }
+      return {
+        success: true,
+        query: res.query,
+        answerSummary: res.answerSummary,
+        resultCount: res.results.length,
+        results: res.results.slice(0, 6),
+        clientAction: {
+          type: 'browser_search',
+          query: res.query,
+          summary: res.answerSummary,
+          results: res.results,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'browser_open_url': {
+      const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      if (!rawUrl) return { success: false, error: 'URL is required.' };
+      try {
+        const page = await fetchReadableWebpage(userId, rawUrl, true);
+        return {
+          success: true,
+          url: page.finalUrl,
+          title: page.title,
+          description: page.description,
+          headings: page.headings.slice(0, 8),
+          excerpt: page.textContent.slice(0, 2400),
+          clientAction: {
+            type: 'browser_navigate',
+            url: page.finalUrl,
+            title: page.title,
+            openInNewTab: Boolean(args.openInNewTab),
+          } satisfies ClientActionCommand,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          url: rawUrl,
+          error: err instanceof Error ? err.message : 'Could not open webpage.',
+        };
+      }
+    }
+
+    case 'browser_read_and_summarize': {
+      const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      if (!rawUrl) return { success: false, error: 'URL is required.' };
+      const rawMode = typeof args.mode === 'string' ? args.mode : 'summarize';
+      const mode: 'summarize' | 'extract' | 'explain' | 'translate' =
+        rawMode === 'extract' || rawMode === 'explain' || rawMode === 'translate'
+          ? rawMode
+          : 'summarize';
+      const aiRes = await askAiAboutWebpage(userId, {
+        mode,
+        url: rawUrl,
+        targetLanguage: typeof args.targetLanguage === 'string' ? args.targetLanguage : undefined,
+      });
+      if (!aiRes.success) return { success: false, error: aiRes.error };
+      return {
+        success: true,
+        url: rawUrl,
+        mode,
+        summary: aiRes.answer,
+        clientAction: {
+          type: 'browser_ai_action',
+          action: mode === 'extract' ? 'extract' : 'summarize',
+          summary: aiRes.answer,
+          url: rawUrl,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'browser_compare_pages': {
+      const urls = Array.isArray(args.urls)
+        ? args.urls.filter((u): u is string => typeof u === 'string' && Boolean(u.trim())).slice(0, 3)
+        : [];
+      if (urls.length < 2) {
+        return { success: false, error: 'Provide at least 2 public URLs to compare.' };
+      }
+      try {
+        const pages = await Promise.all(urls.map((u) => fetchReadableWebpage(userId, u, false)));
+        const aiRes = await askAiAboutWebpage(userId, {
+          mode: 'compare',
+          comparePages: pages.map((p) => ({
+            title: p.title,
+            url: p.finalUrl,
+            textContent: p.textContent,
+          })),
+        });
+        if (!aiRes.success) return { success: false, error: aiRes.error };
+        return {
+          success: true,
+          comparedUrls: pages.map((p) => ({ title: p.title, url: p.finalUrl })),
+          comparison: aiRes.answer,
+          clientAction: {
+            type: 'browser_ai_action',
+            action: 'compare',
+            summary: aiRes.answer,
+          } satisfies ClientActionCommand,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Failed to compare webpages.',
+        };
+      }
+    }
+
+    case 'request_screen_analysis': {
+      const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : undefined;
+      return {
+        success: true,
+        openedScreenVision: true,
+        note: 'Opened Screen Vision inspector. If Screen Share is active, FAIZA analyzes the current frame immediately; otherwise the user can click Start Screen Share.',
+        clientAction: {
+          type: 'open_screen_vision',
+          analyzeNow: true,
+          prompt,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'check_device_permissions': {
+      const perms = await listUserPermissions(userId);
+      return {
+        success: true,
+        permissions: perms.map((p) => ({
+          key: p.permissionKey,
+          label: p.label,
+          granted: p.granted,
+          requiresConfirmation: p.requiresConfirmation,
+          riskLevel: p.riskLevel,
+        })),
+      };
+    }
+
+    case 'plan_device_task': {
+      const title = typeof args.title === 'string' ? args.title.trim() : 'Automation Plan';
+      const goal = typeof args.goal === 'string' ? args.goal.trim() : title;
+      const steps = Array.isArray(args.steps)
+        ? args.steps.map((s) => {
+            const obj = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+            return {
+              actionType: String(obj.actionType || 'browser_navigate'),
+              target: typeof obj.target === 'string' ? obj.target : '',
+            };
+          })
+        : [];
+      if (steps.length === 0) {
+        return { success: false, error: 'At least one automation step is required.' };
+      }
+
+      const task = await createAutomationTask(userId, { title, goal, steps });
+      if (args.executeImmediately) {
+        const exec = await executeAutomationTask(userId, task.id, { confirmed: false });
+        return {
+          success: !exec.blockedReason,
+          task: exec.task,
+          requiresConfirmation: exec.requiresConfirmation,
+          blockedReason: exec.blockedReason,
+          clientAction:
+            exec.clientActions[0] ||
+            ({
+              type: 'open_device_control',
+              taskId: task.id,
+            } satisfies ClientActionCommand),
+        };
+      }
+      return {
+        success: true,
+        task,
+        clientAction: {
+          type: 'open_device_control',
+          taskId: task.id,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'execute_safe_browser_action': {
+      const allowed = [
+        'scroll_down',
+        'scroll_up',
+        'scroll_top',
+        'open_new_tab',
+        'close_tab',
+        'reload_tab',
+        'go_back',
+        'go_forward',
+      ];
+      const action = typeof args.action === 'string' ? args.action : '';
+      if (!allowed.includes(action)) {
+        return { success: false, error: 'Unsupported browser action.' };
+      }
+      return {
+        success: true,
+        action,
+        clientAction: {
+          type: 'execute_browser_dom_action',
+          action: action as Extract<
+            ClientActionCommand,
+            { type: 'execute_browser_dom_action' }
+          >['action'],
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'emergency_stop_all': {
+      const reason =
+        typeof args.reason === 'string' && args.reason.trim()
+          ? args.reason.trim()
+          : 'User commanded FAIZA to stop';
+      const res = await emergencyStopAll(userId, reason);
+      return {
+        ...res,
+        clientAction: {
+          type: 'emergency_stop_automation',
+          reason,
+        } satisfies ClientActionCommand,
+      };
     }
 
     default:
