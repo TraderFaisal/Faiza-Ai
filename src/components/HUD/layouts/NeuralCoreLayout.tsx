@@ -92,7 +92,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
               audioLevel={audioLevel}
               size="sm"
               variant="neural"
-              accentColor="violet"
+              accentColor={preferences.accentColor}
               animationIntensity={preferences.animationIntensity}
               onClick={() => setCallModeOpen(true)}
             />

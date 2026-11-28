@@ -5,16 +5,18 @@ import {
   Maximize2,
   Minimize2,
   Monitor,
+  Palette,
   Sliders,
   Smartphone,
 } from 'lucide-react';
+import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts';
 import { CinematicJarvisLayout } from '../../components/HUD/layouts/CinematicJarvisLayout.tsx';
 import { CommandCenterLayout } from '../../components/HUD/layouts/CommandCenterLayout.tsx';
 import { MinimalFuturisticLayout } from '../../components/HUD/layouts/MinimalFuturisticLayout.tsx';
 import { NeuralCoreLayout } from '../../components/HUD/layouts/NeuralCoreLayout.tsx';
 import { UI_DESIGN_OPTIONS, type UiDesignMeta } from '../../components/HUD/hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
-import type { UiDesignId } from '../../types/faiza.ts';
+import type { AccentColorId, UiDesignId } from '../../types/faiza.ts';
 
 const renderDesignPreview = (id: UiDesignId, compact = true) => {
   switch (id) {
@@ -36,18 +38,26 @@ export const DesignLabPage: React.FC = () => {
   const [fullscreenDesign, setFullscreenDesign] = useState<UiDesignMeta | null>(null);
   const [savingId, setSavingId] = useState<UiDesignId | null>(null);
 
+  const [savingThemeId, setSavingThemeId] = useState<AccentColorId | null>(null);
+  const activeThemeMeta = getThemeColorMeta(preferences.accentColor);
+
   const handleSelectDesign = async (design: UiDesignMeta) => {
     setSavingId(design.id);
     try {
-      const accent =
-        design.id === 'minimal' || design.id === 'command'
-          ? 'cyan'
-          : 'violet';
-      await updatePreferences({ uiDesign: design.id, accentColor: accent });
+      await updatePreferences({ uiDesign: design.id });
       setFullscreenDesign(null);
       setActivePage('hud');
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleSelectThemeColor = async (colorId: AccentColorId) => {
+    setSavingThemeId(colorId);
+    try {
+      await updatePreferences({ accentColor: colorId });
+    } finally {
+      setSavingThemeId(null);
     }
   };
 
@@ -106,6 +116,90 @@ export const DesignLabPage: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* 10 UI Theme Colors Studio */}
+        <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0C1220] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Palette className="w-4 h-4" style={{ color: activeThemeMeta.primaryHex }} />
+                <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                  10 UI Theme Colors
+                </h2>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                Select any color atmosphere to restyle FAIZA’s Core Orb, HUD highlights, navigation accents, and voice dock live.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {(['dark', 'light'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => void updatePreferences({ theme: mode })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize border transition-colors whitespace-nowrap shrink-0 ${
+                    preferences.theme === mode
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-[#070911] border-transparent'
+                      : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
+                  }`}
+                >
+                  {mode} Canvas
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {FAIZA_THEME_COLORS.map((themeItem) => {
+              const isSelected = preferences.accentColor === themeItem.id;
+              return (
+                <button
+                  key={themeItem.id}
+                  type="button"
+                  disabled={savingThemeId === themeItem.id}
+                  onClick={() => void handleSelectThemeColor(themeItem.id)}
+                  style={
+                    isSelected
+                      ? {
+                          borderColor: themeItem.primaryHex,
+                          boxShadow: `0 0 20px ${themeItem.glowRgba}`,
+                        }
+                      : undefined
+                  }
+                  className={`group p-3 rounded-xl border text-left transition-all flex flex-col gap-2 ${
+                    isSelected
+                      ? 'bg-slate-900 text-white dark:bg-[#131A2F]'
+                      : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="w-7 h-7 rounded-lg border border-white/20 shrink-0"
+                      style={{
+                        background: `linear-gradient(135deg, ${themeItem.primaryHex} 0%, ${themeItem.secondaryHex} 100%)`,
+                      }}
+                    />
+                    {isSelected && (
+                      <span
+                        className="inline-flex items-center justify-center w-5 h-5 rounded-full"
+                        style={{
+                          backgroundColor: themeItem.primaryHex,
+                          color: themeItem.contrastText,
+                        }}
+                      >
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold truncate">{themeItem.name}</p>
+                    <p className="text-[11px] opacity-70 truncate">{themeItem.tagline}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         {/* 4 Live Interactive Design Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

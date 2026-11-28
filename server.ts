@@ -177,6 +177,28 @@ async function logUsage(params: {
 
 async function startServer() {
   const app = express();
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      origin &&
+      (origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'capacitor://localhost' ||
+        origin.startsWith('http://localhost:'))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Authorization,Content-Type,X-Device-Id,X-Device-Proof,X-Gmail-Access-Token'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
   app.use(express.json({ limit: '15mb' }));
   void ensurePlansAndAdminSeeded();
   void refreshApiKeyCache();
@@ -340,7 +362,18 @@ async function startServer() {
       const hudIntensity = pickString(b.hudIntensity, ['Low', 'Balanced', 'High']);
       if (hudIntensity) updateValues.hudIntensity = hudIntensity;
 
-      const accentColor = pickString(b.accentColor, ['violet', 'cyan', 'rose']);
+      const accentColor = pickString(b.accentColor, [
+        'violet',
+        'cyan',
+        'rose',
+        'emerald',
+        'amber',
+        'crimson',
+        'indigo',
+        'teal',
+        'sunset',
+        'platinum',
+      ]);
       if (accentColor) updateValues.accentColor = accentColor;
 
       const animationIntensity = pickString(b.animationIntensity, ['Low', 'Balanced', 'High']);

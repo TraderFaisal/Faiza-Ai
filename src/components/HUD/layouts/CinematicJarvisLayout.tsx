@@ -34,6 +34,7 @@ import {
   Brain,
 } from 'lucide-react';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
+import { getThemeColorMeta } from '../../../constants/themes.ts';
 import { normalizeEmotionContext } from '../../../services/gemini/emotionAnalyzer.ts';
 import { startVoiceCapture, type RecognitionSession } from '../../../services/voice/speechRecognition.ts';
 import { faizaVoicePlayer } from '../../../services/voice/speechSynthesis.ts';
@@ -234,7 +235,9 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     openGmailHub,
     gmailConnected,
     openPublicApisHub,
+    setCommandPaletteOpen,
   } = useFaiza();
+  const activeTheme = getThemeColorMeta(preferences.accentColor);
 
   const isAdminUser = Boolean(
     userProfile?.isAdmin ||
@@ -491,8 +494,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
-          background:
-            'radial-gradient(circle at 50% 44%, rgba(56, 130, 246, 0.22) 0%, rgba(120, 74, 215, 0.16) 36%, rgba(8, 12, 28, 0.96) 76%, #050711 100%)',
+          background: `radial-gradient(circle at 50% 44%, ${activeTheme.softRgba} 0%, ${activeTheme.glowRgba.replace('0.36', '0.16')} 36%, rgba(8, 12, 28, 0.96) 76%, #050711 100%)`,
         }}
       />
 
@@ -649,11 +651,26 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               </button>
               <button
                 type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                title={`Theme: ${activeTheme.name} · Open Command & 10-Theme Switcher (Ctrl+K)`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white transition-colors whitespace-nowrap"
+                style={{ borderColor: `${activeTheme.primaryHex}55` }}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{
+                    background: `linear-gradient(135deg, ${activeTheme.primaryHex}, ${activeTheme.secondaryHex})`,
+                  }}
+                />
+                <span>{activeTheme.name.split(' ')[1] || activeTheme.name}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActivePage('designlab')}
                 title="UI Design Lab"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#B78CFF]/60 transition-colors whitespace-nowrap"
               >
-                <LayoutTemplate className="w-3.5 h-3.5 text-[#B78CFF]" />
+                <LayoutTemplate className="w-3.5 h-3.5" style={{ color: activeTheme.primaryHex }} />
                 <span>Designs</span>
               </button>
               <button
@@ -729,9 +746,18 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     key={item.id}
                     type="button"
                     onClick={item.onClick}
+                    style={
+                      item.active
+                        ? {
+                            background: `linear-gradient(180deg, ${activeTheme.primaryHex}99 0%, ${activeTheme.secondaryHex}66 100%)`,
+                            borderColor: `${activeTheme.primaryHex}AA`,
+                            boxShadow: `0 0 16px ${activeTheme.glowRgba}`,
+                          }
+                        : undefined
+                    }
                     className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-medium transition-all whitespace-nowrap ${
                       item.active
-                        ? 'bg-gradient-to-b from-[#A855F7]/70 to-[#6366F1]/55 text-white border border-[#D8B4FE]/60 shadow-[0_0_16px_rgba(168,85,247,0.45)]'
+                        ? 'text-white border'
                         : 'text-[#A2B0CD] hover:text-white hover:bg-white/5 border border-transparent'
                     }`}
                   >

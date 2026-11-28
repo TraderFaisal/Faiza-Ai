@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
-import type { EmotionSignal, JarvisState, ScaleLevel, UiDesignId } from '../../types/faiza.ts';
+import { getThemeColorMeta } from '../../constants/themes.ts';
+import type { AccentColorId, EmotionSignal, JarvisState, ScaleLevel, UiDesignId } from '../../types/faiza.ts';
 
 interface FaizaCoreProps {
   state: JarvisState;
   emotion?: EmotionSignal | null;
   audioLevel?: number;
   size?: 'sm' | 'md' | 'lg' | 'xl';
-  accentColor?: 'violet' | 'cyan' | 'rose';
+  accentColor?: AccentColorId;
   animationIntensity?: ScaleLevel;
   variant?: UiDesignId;
   onClick?: () => void;
@@ -22,50 +23,53 @@ const SIZE_MAP = {
 
 function getStatePalette(
   state: JarvisState,
-  accentColor: 'violet' | 'cyan' | 'rose',
+  accentColor: AccentColorId,
   emotion?: EmotionSignal | null,
   variant: UiDesignId = 'cinematic'
 ) {
+  const themeMeta = getThemeColorMeta(accentColor);
   let primaryHex =
-    variant === 'minimal'
-      ? '#38BDF8'
-      : variant === 'neural'
-        ? '#B78CFF'
-        : variant === 'command'
-          ? '#77DDF7'
-          : accentColor === 'cyan'
+    accentColor && accentColor !== 'violet'
+      ? themeMeta.primaryHex
+      : variant === 'minimal'
+        ? '#38BDF8'
+        : variant === 'neural'
+          ? '#B78CFF'
+          : variant === 'command'
             ? '#77DDF7'
-            : accentColor === 'rose'
-              ? '#F0A8D5'
-              : '#B78CFF';
+            : themeMeta.primaryHex;
 
   let secondaryHex =
-    variant === 'minimal' ? '#94A3B8' : variant === 'neural' ? '#77DDF7' : '#77DDF7';
+    accentColor && accentColor !== 'violet'
+      ? themeMeta.secondaryHex
+      : variant === 'minimal'
+        ? '#94A3B8'
+        : themeMeta.secondaryHex;
 
   if (emotion && (state === 'READY' || state === 'SPEAKING' || state === 'WAITING_FOR_USER')) {
     if (emotion.orbTone === 'cyan') primaryHex = '#77DDF7';
     else if (emotion.orbTone === 'rose') primaryHex = '#F0A8D5';
     else if (emotion.orbTone === 'emerald') primaryHex = '#34D399';
     else if (emotion.orbTone === 'amber') primaryHex = '#FBBF24';
-    else primaryHex = '#B78CFF';
+    else primaryHex = themeMeta.primaryHex;
   }
 
   switch (state) {
     case 'LISTENING':
       return { primary: '#77DDF7', secondary: '#38BDF8', glow: 'rgba(119, 221, 247, 0.42)', speed: 1.55 };
     case 'TRANSCRIBING':
-      return { primary: '#38BDF8', secondary: '#B78CFF', glow: 'rgba(56, 189, 248, 0.38)', speed: 2.1 };
+      return { primary: '#38BDF8', secondary: themeMeta.primaryHex, glow: 'rgba(56, 189, 248, 0.38)', speed: 2.1 };
     case 'SEARCHING':
-      return { primary: '#77DDF7', secondary: '#F0A8D5', glow: 'rgba(119, 221, 247, 0.44)', speed: 2.6 };
+      return { primary: themeMeta.secondaryHex, secondary: '#F0A8D5', glow: themeMeta.glowRgba, speed: 2.6 };
     case 'ANALYZING':
     case 'THINKING':
-      return { primary: '#B78CFF', secondary: '#77DDF7', glow: 'rgba(183, 140, 255, 0.46)', speed: 2.35 };
+      return { primary: themeMeta.primaryHex, secondary: themeMeta.secondaryHex, glow: themeMeta.glowRgba, speed: 2.35 };
     case 'EXECUTING':
-      return { primary: '#34D399', secondary: '#77DDF7', glow: 'rgba(52, 211, 153, 0.38)', speed: 2.4 };
+      return { primary: '#34D399', secondary: themeMeta.secondaryHex, glow: 'rgba(52, 211, 153, 0.38)', speed: 2.4 };
     case 'SPEAKING':
       return { primary: '#F0A8D5', secondary: primaryHex, glow: 'rgba(240, 168, 213, 0.45)', speed: 1.75 };
     case 'WAITING_FOR_USER':
-      return { primary: '#77DDF7', secondary: '#B78CFF', glow: 'rgba(119, 221, 247, 0.25)', speed: 0.75 };
+      return { primary: themeMeta.secondaryHex, secondary: themeMeta.primaryHex, glow: themeMeta.glowRgba, speed: 0.75 };
     case 'QUIET_MODE':
       return { primary: '#6D5CAE', secondary: '#475569', glow: 'rgba(109, 92, 174, 0.16)', speed: 0.32 };
     case 'ERROR':
@@ -73,10 +77,10 @@ function getStatePalette(
     case 'OFFLINE':
       return { primary: '#64748B', secondary: '#334155', glow: 'rgba(100, 116, 139, 0.18)', speed: 0.22 };
     case 'READY':
-      return { primary: primaryHex, secondary: secondaryHex, glow: 'rgba(183, 140, 255, 0.3)', speed: 0.9 };
+      return { primary: primaryHex, secondary: secondaryHex, glow: themeMeta.glowRgba, speed: 0.9 };
     case 'IDLE':
     default:
-      return { primary: primaryHex, secondary: secondaryHex, glow: 'rgba(183, 140, 255, 0.2)', speed: 0.55 };
+      return { primary: primaryHex, secondary: secondaryHex, glow: themeMeta.glowRgba, speed: 0.55 };
   }
 }
 

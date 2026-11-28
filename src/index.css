@@ -7,6 +7,11 @@
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --font-script: 'Caveat', cursive;
+    --faiza-accent: #B78CFF;
+    --faiza-accent-2: #77DDF7;
+    --faiza-accent-glow: rgba(183, 140, 255, 0.36);
+    --faiza-accent-soft: rgba(183, 140, 255, 0.14);
+    --faiza-accent-contrast: #070911;
   }
 
   html {
@@ -28,6 +33,11 @@
   }
 }
 
+::selection {
+  background: var(--faiza-accent-soft);
+  color: inherit;
+}
+
 /* Subtle futuristic scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
@@ -44,7 +54,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(183, 140, 255, 0.4);
+  background: var(--faiza-accent-glow);
 }
 
 @keyframes faiza-spin-slow {

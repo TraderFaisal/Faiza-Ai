@@ -1,5 +1,6 @@
 import { auth } from '../../lib/firebase.ts';
 import { getStoredDeviceCredentials } from '../deviceClient.ts';
+import { resolveWsUrl } from '../../utils/nativeRuntime.ts';
 import type {
   ChatMessage,
   ClientActionCommand,
@@ -120,13 +121,12 @@ export async function connectLiveVoiceSession(options: {
     return { mode: 'fallback', reason: msg };
   }
 
-  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams({ token });
   const devCreds = getStoredDeviceCredentials(user.uid);
   if (devCreds.deviceId) params.set('deviceId', devCreds.deviceId);
   if (devCreds.deviceProof) params.set('deviceProof', devCreds.deviceProof);
   if (options.conversationId) params.set('conversationId', options.conversationId);
-  const wsUrl = `${wsProto}//${window.location.host}/ws/live?${params.toString()}`;
+  const wsUrl = resolveWsUrl(`/ws/live?${params.toString()}`);
 
   const AudioContextCtor =
     window.AudioContext ||

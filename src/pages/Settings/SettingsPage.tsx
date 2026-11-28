@@ -12,6 +12,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { FAIZA_THEME_COLORS } from '../../constants/themes.ts';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import type {
@@ -601,25 +602,58 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
-                  Core Accent Palette
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['violet', 'cyan', 'rose'] as const).map((acc) => (
-                    <button
-                      key={acc}
-                      type="button"
-                      onClick={() => void updatePreferences({ accentColor: acc })}
-                      className={`py-2 rounded-lg text-xs font-medium capitalize border transition-colors ${
-                        preferences.accentColor === acc
-                          ? 'bg-[#17112A] text-[#EAF0FA] border-[#77DDF7]'
-                          : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
-                      }`}
-                    >
-                      {acc}
-                    </button>
-                  ))}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                    10 UI Theme Colors
+                  </label>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                    {FAIZA_THEME_COLORS.find((t) => t.id === preferences.accentColor)?.name || 'Nebula Violet'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {FAIZA_THEME_COLORS.map((themeItem) => {
+                    const isSelected = preferences.accentColor === themeItem.id;
+                    return (
+                      <button
+                        key={themeItem.id}
+                        type="button"
+                        onClick={() => void updatePreferences({ accentColor: themeItem.id })}
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: themeItem.primaryHex,
+                                boxShadow: `0 0 18px ${themeItem.glowRgba}`,
+                              }
+                            : undefined
+                        }
+                        className={`p-2.5 rounded-xl border text-left transition-all flex flex-col gap-1.5 ${
+                          isSelected
+                            ? 'bg-slate-900 text-white dark:bg-[#141A2E]'
+                            : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="w-5 h-5 rounded-full border border-white/25 shrink-0"
+                            style={{
+                              background: `linear-gradient(135deg, ${themeItem.primaryHex}, ${themeItem.secondaryHex})`,
+                            }}
+                          />
+                          {isSelected && (
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: themeItem.primaryHex }}
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold truncate">{themeItem.name}</p>
+                          <p className="text-[10px] opacity-70 truncate">{themeItem.tagline}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

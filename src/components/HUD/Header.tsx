@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
+import { Bell, BellOff, Command, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
+import { getThemeColorMeta } from '../../constants/themes.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { AppPage } from '../../types/faiza.ts';
 
@@ -26,7 +27,9 @@ export const Header: React.FC<HeaderProps> = ({
     updatePreferences,
     openGmailHub,
     gmailConnected,
+    setCommandPaletteOpen,
   } = useFaiza();
+  const activeTheme = getThemeColorMeta(preferences.accentColor);
   const [now, setNow] = useState(() => new Date());
 
   const isAdminUser = Boolean(
@@ -97,7 +100,12 @@ export const Header: React.FC<HeaderProps> = ({
             >
               {item.label}
               {active && (
-                <span className="absolute left-0 right-0 -bottom-[17px] h-[2px] bg-gradient-to-r from-[#77DDF7] via-[#B78CFF] to-[#F0A8D5]" />
+                <span
+                  className="absolute left-0 right-0 -bottom-[17px] h-[2px]"
+                  style={{
+                    background: `linear-gradient(90deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
+                  }}
+                />
               )}
             </button>
           );
@@ -213,10 +221,28 @@ export const Header: React.FC<HeaderProps> = ({
 
         <button
           type="button"
-          onClick={() => setCallModeOpen(true)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#17112A] text-[#EAF0FA] border border-[#77DDF7]/45 hover:border-[#77DDF7] hover:bg-[#1E1736] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77DDF7]"
+          onClick={() => setCommandPaletteOpen(true)}
+          aria-label="Open Command & Theme Launcher"
+          title="Command & 10-Theme Switcher (Ctrl+K)"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
         >
-          <PhoneCall className="w-3.5 h-3.5 text-[#77DDF7]" />
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0"
+            style={{
+              background: `linear-gradient(135deg, ${activeTheme.primaryHex}, ${activeTheme.secondaryHex})`,
+            }}
+          />
+          <Command className="w-3.5 h-3.5 hidden sm:inline" />
+          <span className="hidden xl:inline font-mono text-[11px]">Ctrl+K</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCallModeOpen(true)}
+          style={{ borderColor: `${activeTheme.primaryHex}66` }}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#17112A] text-[#EAF0FA] border hover:bg-[#1E1736] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2"
+        >
+          <PhoneCall className="w-3.5 h-3.5" style={{ color: activeTheme.primaryHex }} />
           <span>Call Mode</span>
         </button>
       </div>

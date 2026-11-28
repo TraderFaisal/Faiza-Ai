@@ -1,5 +1,6 @@
 import { auth, getGmailAccessToken } from '../lib/firebase.ts';
 import { getDeviceHeaders, syncDeviceRegistration } from './deviceClient.ts';
+import { resolveApiUrl } from '../utils/nativeRuntime.ts';
 import type {
   AccountStatus,
   ActionLogEntry,
@@ -80,7 +81,7 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, requireSess
     ? await getAuthHeaders()
     : { 'Content-Type': 'application/json' };
 
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...options,
     headers: {
       ...headers,
@@ -892,7 +893,7 @@ export const apiClient = {
     if (gmailToken) {
       headers['X-Gmail-Access-Token'] = gmailToken;
     }
-    const response = await fetch('/api/chat/stream', {
+    const response = await fetch(resolveApiUrl('/api/chat/stream'), {
       method: 'POST',
       headers,
       signal: params.signal,

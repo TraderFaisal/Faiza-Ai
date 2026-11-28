@@ -45,7 +45,7 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
               audioLevel={audioLevel}
               size="sm"
               variant="minimal"
-              accentColor="cyan"
+              accentColor={preferences.accentColor}
               animationIntensity={preferences.animationIntensity}
               onClick={() => setCallModeOpen(true)}
             />

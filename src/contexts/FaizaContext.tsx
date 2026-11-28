@@ -13,6 +13,7 @@ import {
   startContinuousVadCall,
   type ContinuousCallController,
 } from '../services/voice/speechRecognition.ts';
+import { getThemeColorMeta } from '../constants/themes.ts';
 import {
   connectLiveVoiceSession,
   type LiveVoiceController,
@@ -150,6 +151,8 @@ interface FaizaContextValue {
   setMemoryCategoryFilter: (cat: string) => void;
   callModeOpen: boolean;
   setCallModeOpen: (open: boolean) => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
 
   continuousVoiceActive: boolean;
   liveUserTranscript: string;
@@ -305,6 +308,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
   const [memoryCategoryFilter, setMemoryCategoryFilter] = useState('ALL');
   const [callModeOpen, setCallModeOpenState] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const [gmailModalOpen, setGmailModalOpen] = useState(false);
   const [gmailTab, setGmailTab] = useState<GmailFolderTab>('compose');
@@ -452,12 +456,35 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [automationTasks, setAutomationTasks] = useState<AutomationTaskRecord[]>([]);
   const [actionLogs, setActionLogs] = useState<ActionLogEntry[]>([]);
 
-  // Sync theme class on <html>
+  // Sync theme class & 10 UI Theme Color CSS variables on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (preferences.theme === 'light') root.classList.remove('dark');
     else root.classList.add('dark');
   }, [preferences.theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const meta = getThemeColorMeta(preferences.accentColor);
+    root.setAttribute('data-faiza-theme', meta.id);
+    root.style.setProperty('--faiza-accent', meta.primaryHex);
+    root.style.setProperty('--faiza-accent-2', meta.secondaryHex);
+    root.style.setProperty('--faiza-accent-glow', meta.glowRgba);
+    root.style.setProperty('--faiza-accent-soft', meta.softRgba);
+    root.style.setProperty('--faiza-accent-contrast', meta.contrastText);
+  }, [preferences.accentColor]);
+
+  // Global Ctrl+K / Cmd+K Command Palette shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const refreshHealth = useCallback(async () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -2157,6 +2184,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setMemoryCategoryFilter,
         callModeOpen,
         setCallModeOpen,
+        commandPaletteOpen,
+        setCommandPaletteOpen,
         continuousVoiceActive,
         liveUserTranscript,
         toggleContinuousVoice,

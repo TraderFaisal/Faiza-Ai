@@ -1,10 +1,26 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FaizaCore } from '../AIOrb/FaizaCore.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { GoogleSignInButton } from './GoogleSignInButton.tsx';
+import {
+  getNativeServerUrl,
+  isCapacitorNative,
+  setNativeServerUrl,
+} from '../../utils/nativeRuntime.ts';
 
 export const ActivationScreen: React.FC = () => {
-  const { signInWithGoogle, authError, health } = useFaiza();
+  const { signInWithGoogle, authError, health, refreshHealth } = useFaiza();
+  const isNative = isCapacitorNative();
+  const [serverUrl, setServerUrl] = useState(() => getNativeServerUrl());
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const handleSaveServer = () => {
+    const next = setNativeServerUrl(serverUrl);
+    setServerUrl(next);
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2000);
+    void refreshHealth();
+  };
 
   return (
     <div className="min-h-screen bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center p-6 relative overflow-hidden">
@@ -46,6 +62,30 @@ export const ActivationScreen: React.FC = () => {
           label="Sign in with Google"
           className="w-full py-3"
         />
+
+        {isNative && (
+          <div className="w-full p-3 rounded-xl bg-[#0C1220]/90 border border-white/10 text-left space-y-2">
+            <label className="block text-[11px] font-mono text-[#8E9BB2]">
+              SERVER ENDPOINT
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+                placeholder="https://your-faiza-server.run.app"
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#070911] border border-white/15 text-xs text-[#EAF0FA] focus:outline-none focus:border-[#77DDF7]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveServer}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#17112A] border border-[#77DDF7]/50 text-[#77DDF7] shrink-0"
+              >
+                {savedNotice ? 'Saved' : 'Connect'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <p className="text-[11px] text-[#8E9BB2]">
           Your conversations, memories, and Gmail permissions are tied securely to your Google account.

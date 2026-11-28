@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { FaizaProvider, useFaiza } from './contexts/FaizaContext.tsx';
 import { Header } from './components/HUD/Header.tsx';
+import { CommandPaletteModal } from './components/HUD/CommandPaletteModal.tsx';
 import { QuickToolModals } from './components/HUD/QuickToolModals.tsx';
 import { GmailModal } from './components/Gmail/GmailModal.tsx';
 import { PublicApisModal } from './components/PublicApis/PublicApisModal.tsx';
@@ -320,6 +321,7 @@ const FaizaShell: React.FC = () => {
       </nav>
 
       <MediaPlayerDock />
+      <CommandPaletteModal />
       <QuickToolModals />
       <GmailModal />
       <PublicApisModal />

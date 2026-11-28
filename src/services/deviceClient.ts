@@ -1,3 +1,5 @@
+import { resolveApiUrl } from '../utils/nativeRuntime.ts';
+
 const DEVICE_ID_PREFIX = 'faiza_dev_id:';
 const DEVICE_PROOF_PREFIX = 'faiza_dev_proof:';
 
@@ -66,7 +68,7 @@ export async function syncDeviceRegistration(authToken: string, uid: string): Pr
   if (existing.deviceId) headers['X-Device-Id'] = existing.deviceId;
   if (existing.deviceProof) headers['X-Device-Proof'] = existing.deviceProof;
 
-  const res = await fetch('/api/devices/register', {
+  const res = await fetch(resolveApiUrl('/api/devices/register'), {
     method: 'POST',
     headers,
     body: JSON.stringify({

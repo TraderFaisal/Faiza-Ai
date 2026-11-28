@@ -29,6 +29,7 @@ import {
   Volume2,
   Zap,
 } from 'lucide-react';
+import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 import type {
@@ -1019,6 +1020,40 @@ export const UserPanelPage: React.FC = () => {
                   </span>
                   <span className="font-mono capitalize">{preferences.theme}</span>
                 </button>
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-[#8E9BB2]">
+                    10 UI Theme Colors
+                  </span>
+                  <span className="font-mono text-[11px]" style={{ color: getThemeColorMeta(preferences.accentColor).primaryHex }}>
+                    {getThemeColorMeta(preferences.accentColor).name}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {FAIZA_THEME_COLORS.map((t) => {
+                    const active = preferences.accentColor === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        title={`${t.name} — ${t.tagline}`}
+                        aria-label={`Select ${t.name} theme`}
+                        onClick={() => void updatePreferences({ accentColor: t.id })}
+                        className={`w-6 h-6 rounded-full border transition-transform ${
+                          active
+                            ? 'scale-110 border-white ring-2 ring-white/40'
+                            : 'border-white/20 hover:scale-105'
+                        }`}
+                        style={{
+                          background: `linear-gradient(135deg, ${t.primaryHex}, ${t.secondaryHex})`,
+                          boxShadow: active ? `0 0 12px ${t.glowRgba}` : undefined,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             </section>
 

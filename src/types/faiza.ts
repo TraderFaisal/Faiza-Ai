@@ -237,6 +237,17 @@ export type FormalityLevel = 'Casual' | 'Balanced' | 'Formal';
 export type LanguagePreference = 'Auto' | 'Bangla' | 'Banglish' | 'English';
 export type SilenceBehavior = 'Silent' | 'GentlePrompt' | 'Adaptive';
 export type UiDesignId = 'cinematic' | 'minimal' | 'neural' | 'command';
+export type AccentColorId =
+  | 'violet'
+  | 'cyan'
+  | 'rose'
+  | 'emerald'
+  | 'amber'
+  | 'crimson'
+  | 'indigo'
+  | 'teal'
+  | 'sunset'
+  | 'platinum';
 export type RoutingMode = 'auto' | 'fast' | 'smart' | 'deep';
 export type RoutingTier = 'FAST' | 'SMART' | 'DEEP';
 export type AppPage =
@@ -434,7 +445,7 @@ export interface UserPreferences {
   theme: 'dark' | 'light';
   uiDesign: UiDesignId;
   hudIntensity: ScaleLevel;
-  accentColor: 'violet' | 'cyan' | 'rose';
+  accentColor: AccentColorId;
   animationIntensity: ScaleLevel;
   defaultPage: AppPage;
   model: string;
