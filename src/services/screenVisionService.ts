@@ -9,6 +9,8 @@ import type {
 } from '../types/faiza.ts';
 import {
   getTextFallbackChain,
+  isModelNotFoundError,
+  isTransientModelFallbackError,
   markModelUnsupported,
   runWithGeminiFailover,
   sanitizeGeminiError,
@@ -283,10 +285,11 @@ export async function analyzeScreenFrame(
           );
         } catch (err) {
           lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          const status = (err as { status?: number })?.status;
-          if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+          if (isModelNotFoundError(err)) {
             markModelUnsupported(model);
+            continue;
+          }
+          if (isTransientModelFallbackError(err)) {
             continue;
           }
           throw err;

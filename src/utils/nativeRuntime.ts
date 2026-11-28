@@ -1,7 +1,8 @@
 const SERVER_URL_STORAGE_KEY = 'faiza_server_url';
-const DEFAULT_NATIVE_SERVER_URL =
-  import.meta.env.VITE_APP_SERVER_URL ||
+const LEGACY_BROKEN_SERVER_URL =
   'https://ais-pre-awivgdrxrjmml2pjrepqrt-5602768968.asia-southeast1.run.app';
+const DEFAULT_NATIVE_SERVER_URL =
+  import.meta.env.VITE_APP_SERVER_URL || 'https://faizaai.ai.studio';
 
 export function isCapacitorNative(): boolean {
   if (typeof window === 'undefined') return false;
@@ -22,7 +23,12 @@ export function getNativeServerUrl(): string {
   try {
     const saved = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
     if (saved && saved.trim()) {
-      return normalizeServerOrigin(saved);
+      const normalized = normalizeServerOrigin(saved);
+      if (normalized === LEGACY_BROKEN_SERVER_URL) {
+        window.localStorage.setItem(SERVER_URL_STORAGE_KEY, DEFAULT_NATIVE_SERVER_URL);
+        return DEFAULT_NATIVE_SERVER_URL;
+      }
+      return normalized;
     }
   } catch {
     // ignore storage errors

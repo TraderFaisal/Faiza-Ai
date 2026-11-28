@@ -81,7 +81,7 @@ export function createBrowserRouter(
         comparePages: Array.isArray(req.body?.comparePages) ? req.body.comparePages : undefined,
       });
       if (!result.success) {
-        return res.status(400).json(result);
+        return res.status(result.status || 400).json(result);
       }
       return res.json(result);
     } catch (err) {

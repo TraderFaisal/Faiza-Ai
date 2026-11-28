@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import fs from 'node:fs';
 import http from 'node:http';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
@@ -44,7 +45,11 @@ import {
   getGeminiBetaClient,
   getLiveVoiceFallbackChain,
   getTextFallbackChain,
+  getTtsFallbackChain,
   isGeminiConfigured,
+  isModelKnownUnsupported,
+  isModelNotFoundError,
+  isTransientModelFallbackError,
   markModelUnsupported,
   resolveChatModel,
   resolveThinkingConfig,
@@ -94,19 +99,24 @@ async function runTextModelChain(
   userId: number,
   preferredModel: string,
   exec: (ai: ReturnType<typeof createGeminiClientForKey>, model: string) => Promise<{ text?: string | null }>
-) {
+): Promise<{ result: { text?: string | null }; model: string }> {
   const chain = getTextFallbackChain(preferredModel);
   return runWithGeminiFailover(userId, async ({ ai }) => {
     let lastErr: unknown = null;
     for (const candidate of chain) {
       try {
-        return await withRetryAndTimeout(() => exec(ai, candidate), { timeoutMs: 25000, maxRetries: 1 });
+        const result = await withRetryAndTimeout(() => exec(ai, candidate), {
+          timeoutMs: 25000,
+          maxRetries: 1,
+        });
+        return { result, model: candidate };
       } catch (err) {
         lastErr = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        const status = (err as { status?: number })?.status;
-        if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+        if (isModelNotFoundError(err)) {
           markModelUnsupported(candidate);
+          continue;
+        }
+        if (isTransientModelFallbackError(err)) {
           continue;
         }
         throw err;
@@ -134,7 +144,7 @@ async function maybeRefreshConversationSummary(conversationId: string, userId: n
       .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content.slice(0, 350)}`)
       .join('\n');
 
-    const resp = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
+    const { result: resp } = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
       ai.models.generateContent({
         model,
         contents: `Summarize the key topics, decisions, user preferences, and unresolved context from these earlier messages in 3-5 concise bullet points so FAIZA keeps full continuity:\n\n${transcript}`,
@@ -1203,7 +1213,7 @@ async function startServer() {
         .filter(Boolean)
         .join('\n');
 
-      const response = await runTextModelChain(userId, DEFAULT_CHAT_MODEL, (ai, model) =>
+      const { result: response } = await runTextModelChain(userId, DEFAULT_CHAT_MODEL, (ai, model) =>
         ai.models.generateContent({
           model,
           contents: userPrompt,
@@ -1284,7 +1294,7 @@ async function startServer() {
         .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content}`)
         .join('\n');
 
-      const response = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
+      const { result: response } = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
         ai.models.generateContent({
           model,
           contents: `The user has been silent for ${prefs.silenceTimeoutSec} seconds on an active voice call with FAIZA.
@@ -1316,26 +1326,31 @@ ${transcriptSnippet || '(Call just started)'}`,
         : 'Hey Faiza, I had a long day working on my project. How are you?';
     const previewPrefs = req.body?.preferences || {};
 
+    let usedModel = DEFAULT_CHAT_MODEL;
     try {
       const systemInstruction = buildFaizaSystemPrompt({
         preferences: previewPrefs,
         userName: req.dbUser?.displayName,
       });
 
-      const response = await runTextModelChain(userId, DEFAULT_CHAT_MODEL, (ai, model) =>
-        ai.models.generateContent({
-          model,
-          contents: samplePrompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: resolveThinkingConfig(model, 'LOW'),
-          },
-        })
+      const { result: response, model } = await runTextModelChain(
+        userId,
+        DEFAULT_CHAT_MODEL,
+        (ai, candidateModel) =>
+          ai.models.generateContent({
+            model: candidateModel,
+            contents: samplePrompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: resolveThinkingConfig(candidateModel, 'LOW'),
+            },
+          })
       );
+      usedModel = model;
 
       await logUsage({
         userId,
-        model: DEFAULT_CHAT_MODEL,
+        model: usedModel,
         endpoint: '/api/personality/preview',
         status: 'success',
         latencyMs: Date.now() - startTime,
@@ -1346,7 +1361,7 @@ ${transcriptSnippet || '(Call just started)'}`,
       const sanitized = sanitizeGeminiError(err);
       await logUsage({
         userId,
-        model: DEFAULT_CHAT_MODEL,
+        model: usedModel,
         endpoint: '/api/personality/preview',
         status: 'error',
         latencyMs: Date.now() - startTime,
@@ -1439,77 +1454,89 @@ ${transcriptSnippet || '(Call just started)'}`,
         return Buffer.concat([header, buf]).toString('base64');
       };
 
+      let usedTtsModel = TTS_MODEL;
+      const ttsModels = getTtsFallbackChain();
+
       const inlineAudio = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
         let foundAudio: { data?: string; mimeType?: string } | null = null;
         let lastTtsErr: unknown = null;
 
-        const attempts = [
-          () =>
-            betaAi.models.generateContent({
-              model: TTS_MODEL,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: spokenText,
-                      speechMetadata: { style: styleHint },
-                    } as unknown as Part,
-                  ],
+        for (const ttsModel of ttsModels) {
+          usedTtsModel = ttsModel;
+          const attempts = [
+            () =>
+              betaAi.models.generateContent({
+                model: ttsModel,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: spokenText,
+                        speechMetadata: { style: styleHint },
+                      } as unknown as Part,
+                    ],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                  },
                 },
-              ],
-              config: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+              }),
+            () =>
+              defaultAi.models.generateContent({
+                model: ttsModel,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [{ text: spokenText }],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                  },
                 },
-              },
-            }),
-          () =>
-            defaultAi.models.generateContent({
-              model: TTS_MODEL,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: spokenText }],
+              }),
+            () =>
+              betaAi.models.generateContent({
+                model: ttsModel,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [{ text: spokenText }],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                  },
                 },
-              ],
-              config: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-                },
-              },
-            }),
-          () =>
-            betaAi.models.generateContent({
-              model: TTS_MODEL,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: spokenText }],
-                },
-              ],
-              config: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-                },
-              },
-            }),
-        ];
+              }),
+          ];
 
-        for (const runAttempt of attempts) {
-          try {
-            const response = await withRetryAndTimeout(runAttempt, { timeoutMs: 30000, maxRetries: 1 });
-            const found = extractAudioPart(response);
-            if (found?.data) {
-              foundAudio = found;
-              break;
+          for (const runAttempt of attempts) {
+            try {
+              const response = await withRetryAndTimeout(runAttempt, { timeoutMs: 25000, maxRetries: 1 });
+              const found = extractAudioPart(response);
+              if (found?.data) {
+                foundAudio = found;
+                break;
+              }
+            } catch (err) {
+              lastTtsErr = err;
+              if (isModelNotFoundError(err)) {
+                markModelUnsupported(ttsModel);
+                break;
+              }
             }
-          } catch (err) {
-            lastTtsErr = err;
           }
+
+          if (foundAudio?.data) break;
         }
 
         if (!foundAudio?.data) {
@@ -1526,7 +1553,7 @@ ${transcriptSnippet || '(Call just started)'}`,
 
       await logUsage({
         userId,
-        model: TTS_MODEL,
+        model: usedTtsModel,
         endpoint: '/api/voice/speak',
         status: 'success',
         latencyMs: Date.now() - startTime,
@@ -1570,11 +1597,14 @@ ${transcriptSnippet || '(Call just started)'}`,
 
     try {
       const transcript = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
-        const candidates: Array<{ model: string; client: typeof defaultAi }> = [
+        const allCandidates: Array<{ model: string; client: typeof defaultAi }> = [
           { model: TRANSCRIBE_MODEL, client: betaAi },
           { model: 'gemini-3.1-flash-lite', client: defaultAi },
           { model: DEFAULT_CHAT_MODEL, client: defaultAi },
         ];
+        const filtered = allCandidates.filter((c) => !isModelKnownUnsupported(c.model));
+        const candidates =
+          filtered.length > 0 ? filtered : [{ model: DEFAULT_CHAT_MODEL, client: defaultAi }];
 
         let outText: string | null = null;
         let lastErr: unknown = null;
@@ -1603,19 +1633,11 @@ ${transcriptSnippet || '(Call just started)'}`,
             break;
           } catch (err) {
             lastErr = err;
-            const msg = err instanceof Error ? err.message : String(err);
-            const status = (err as { status?: number })?.status;
-            // Fall back to multimodal Gemini Flash/Hydrogen on 404/503/500/429/timeout errors
-            if (
-              status === 404 ||
-              status === 503 ||
-              status === 500 ||
-              status === 429 ||
-              msg.includes('NOT_FOUND') ||
-              msg.includes('is not supported') ||
-              msg.includes('UNAVAILABLE') ||
-              msg.includes('timed out')
-            ) {
+            if (isModelNotFoundError(err)) {
+              markModelUnsupported(candidate.model);
+              continue;
+            }
+            if (isTransientModelFallbackError(err)) {
               continue;
             }
             throw err;
@@ -1947,6 +1969,169 @@ ${transcriptSnippet || '(Call just started)'}`,
       }
     }
   );
+
+  app.get('/api/auth/mobile-status', (_req: Request, res: Response) => {
+    res.json({ mobileBridge: true, version: 1 });
+  });
+
+  app.get('/auth/mobile-google', (req: Request, res: Response) => {
+    const mode = req.query.mode === 'gmail' ? 'gmail' : 'signin';
+    const loginHint =
+      typeof req.query.login_hint === 'string' ? req.query.login_hint.trim().slice(0, 254) : '';
+
+    let publicFirebaseConfig: Record<string, string> = {};
+    try {
+      const cfgRaw = fs.readFileSync(
+        path.resolve(process.cwd(), 'firebase-applet-config.json'),
+        'utf8'
+      );
+      const parsed = JSON.parse(cfgRaw) as Record<string, string>;
+      publicFirebaseConfig = {
+        apiKey: parsed.apiKey || '',
+        authDomain: parsed.authDomain || '',
+        projectId: parsed.projectId || '',
+        appId: parsed.appId || '',
+        storageBucket: parsed.storageBucket || '',
+        messagingSenderId: parsed.messagingSenderId || '',
+      };
+    } catch {
+      res.status(500).send('Firebase configuration unavailable.');
+      return;
+    }
+
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FAIZA — Google Sign-In</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #070911; color: #EAF0FA; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px; }
+    .card { width: 100%; max-width: 400px; background: #0C1220; border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 28px; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
+    h1 { margin: 0 0 8px; font-size: 20px; letter-spacing: 0.14em; }
+    p { margin: 0 0 20px; font-size: 13px; line-height: 1.5; color: #9AA8C7; }
+    .btn { display: inline-flex; width: 100%; align-items: center; justify-content: center; gap: 10px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(119,221,247,0.35); background: #FFFFFF; color: #1F1F1F; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; box-sizing: border-box; }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+    .err { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: rgba(244,63,94,0.12); border: 1px solid rgba(244,63,94,0.35); color: #FDA4AF; font-size: 12px; text-align: left; display: none; word-break: break-word; }
+    .back { display: inline-block; margin-top: 14px; font-size: 12px; color: #77DDF7; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>FAIZA</h1>
+    <p id="statusText">${
+      mode === 'gmail'
+        ? 'Authorize Gmail access for your FAIZA assistant, then you will return automatically to the app.'
+        : 'Sign in with your Google account to continue into FAIZA AI.'
+    }</p>
+    <button id="signInBtn" class="btn" type="button">Continue with Google</button>
+    <a id="returnBtn" class="btn" style="display:none;background:#77DDF7;color:#070911;margin-top:10px;" href="#">Return to FAIZA App</a>
+    <div id="errBox" class="err"></div>
+    <a id="cancelLink" class="back" href="com.faiza.ai://auth#error=Cancelled">Cancel and return to app</a>
+  </div>
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+    import { getAuth, GoogleAuthProvider, getRedirectResult, signInWithPopup, signInWithRedirect } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+
+    const firebaseConfig = ${JSON.stringify(publicFirebaseConfig)};
+    const mode = ${JSON.stringify(mode)};
+    const loginHint = ${JSON.stringify(loginHint)};
+    const gmailScopes = ${JSON.stringify([
+      'https://mail.google.com/',
+      'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
+      'https://www.googleapis.com/auth/gmail.addons.current.message.action',
+      'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
+      'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
+      'https://www.googleapis.com/auth/gmail.compose',
+      'https://www.googleapis.com/auth/gmail.insert',
+      'https://www.googleapis.com/auth/gmail.labels',
+      'https://www.googleapis.com/auth/gmail.metadata',
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.send',
+      'https://www.googleapis.com/auth/gmail.settings.basic',
+      'https://www.googleapis.com/auth/gmail.settings.sharing',
+    ])};
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const provider = new GoogleAuthProvider();
+    if (mode === 'gmail') {
+      for (const s of gmailScopes) provider.addScope(s);
+      provider.setCustomParameters({
+        prompt: 'consent select_account',
+        ...(loginHint ? { login_hint: loginHint } : {}),
+      });
+    } else {
+      provider.addScope('email');
+      provider.addScope('profile');
+      provider.setCustomParameters({ prompt: 'select_account' });
+    }
+
+    const btn = document.getElementById('signInBtn');
+    const returnBtn = document.getElementById('returnBtn');
+    const statusText = document.getElementById('statusText');
+    const errBox = document.getElementById('errBox');
+
+    function showError(msg) {
+      errBox.textContent = msg;
+      errBox.style.display = 'block';
+      btn.disabled = false;
+      btn.textContent = 'Try Google Sign-In Again';
+    }
+
+    function sendBackToApp(result) {
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      if (!cred || !cred.idToken) {
+        showError('Google did not return an ID token. Please try again.');
+        return;
+      }
+      const params = new URLSearchParams({
+        id_token: cred.idToken,
+        access_token: cred.accessToken || '',
+        mode,
+      });
+      const deepLink = 'com.faiza.ai://auth#' + params.toString();
+      statusText.textContent = 'Signed in! Returning you to FAIZA...';
+      btn.style.display = 'none';
+      returnBtn.href = deepLink;
+      returnBtn.style.display = 'inline-flex';
+      window.location.replace(deepLink);
+    }
+
+    getRedirectResult(auth).then((res) => {
+      if (res) sendBackToApp(res);
+    }).catch((err) => {
+      if (err && err.code && err.code !== 'auth/no-auth-event') {
+        showError(err.message || err.code);
+      }
+    });
+
+    btn.addEventListener('click', async () => {
+      errBox.style.display = 'none';
+      btn.disabled = true;
+      btn.textContent = 'Opening Google...';
+      try {
+        const res = await signInWithPopup(auth, provider);
+        sendBackToApp(res);
+      } catch (err) {
+        const code = err && err.code ? err.code : '';
+        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+          statusText.textContent = 'Redirecting to Google Sign-In...';
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        showError((err && err.message) || 'Google Sign-In failed.');
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(html);
+  });
 
   const isProduction =
     process.env.NODE_ENV === 'production' ||

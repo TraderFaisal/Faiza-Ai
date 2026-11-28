@@ -158,7 +158,7 @@ export const ScreenVisionPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void stopScreenShare()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-500/45 text-rose-300 hover:bg-rose-500/15"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-500/45 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15"
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                       <span>Stop Sharing</span>
@@ -169,7 +169,7 @@ export const ScreenVisionPage: React.FC = () => {
             </div>
 
             {screenError && (
-              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 flex items-start justify-between gap-2 text-xs text-rose-300">
+              <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 flex items-start justify-between gap-2 text-xs text-rose-700 dark:text-rose-300">
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{screenError}</span>
@@ -177,7 +177,7 @@ export const ScreenVisionPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setScreenError(null)}
-                  className="text-rose-200 hover:text-white"
+                  className="text-rose-700 dark:text-rose-200 hover:text-rose-900 dark:hover:text-white"
                 >
                   Dismiss
                 </button>

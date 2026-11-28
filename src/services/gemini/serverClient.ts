@@ -27,6 +27,11 @@ export const LIVE_VOICE_MODELS = [
 ] as const;
 
 export const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+export const TTS_FALLBACK_MODELS = [
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts',
+] as const;
 export const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 
 const unsupportedModelsCache = new Set<string>();
@@ -37,6 +42,33 @@ export function markModelUnsupported(model: string) {
 
 export function isModelKnownUnsupported(model: string): boolean {
   return unsupportedModelsCache.has(model);
+}
+
+export function isModelNotFoundError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    status === 404 ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('is not supported') ||
+    msg.includes('is not found')
+  );
+}
+
+export function isTransientModelFallbackError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    status === 503 ||
+    status === 500 ||
+    status === 429 ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('timed out') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('ETIMEDOUT')
+  );
 }
 
 export function getTextFallbackChain(primaryModel: string): string[] {
@@ -56,6 +88,11 @@ export function getTextFallbackChain(primaryModel: string): string[] {
     return ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
   }
   return unique;
+}
+
+export function getTtsFallbackChain(): string[] {
+  const filtered = TTS_FALLBACK_MODELS.filter((m) => !isModelKnownUnsupported(m));
+  return filtered.length > 0 ? [...filtered] : [...TTS_FALLBACK_MODELS];
 }
 
 export function getLiveVoiceFallbackChain(): string[] {

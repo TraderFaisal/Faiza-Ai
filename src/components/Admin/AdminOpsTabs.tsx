@@ -730,10 +730,10 @@ export const AdminLogsTab: React.FC = () => {
         <select
           value={actionFilter}
           onChange={(e) => setActionFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg bg-[#0C1220] border border-white/10 text-xs font-mono"
+          className="px-3 py-2 rounded-lg bg-slate-100 dark:bg-[#0C1220] border border-slate-300 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA] text-xs font-mono"
         >
           <option value="ALL">All Actions</option>
-          <option value="CODES_GENERATED">CODES_GENERATED</option>
+          <option value="CODE_GENERATED">CODE_GENERATED</option>
           <option value="CODE_DISABLED">CODE_DISABLED</option>
           <option value="CODE_ENABLED">CODE_ENABLED</option>
           <option value="CODE_DELETED">CODE_DELETED</option>
@@ -743,8 +743,12 @@ export const AdminLogsTab: React.FC = () => {
           <option value="DEVICE_RESET">DEVICE_RESET</option>
           <option value="USER_SUSPENDED">USER_SUSPENDED</option>
           <option value="USER_BANNED">USER_BANNED</option>
+          <option value="USER_RESTORED">USER_RESTORED</option>
+          <option value="ADMIN_ROLE_CHANGED">ADMIN_ROLE_CHANGED</option>
           <option value="FORCE_LOGOUT">FORCE_LOGOUT</option>
-          <option value="PAYMENT_STATUS_UPDATED">PAYMENT_STATUS_UPDATED</option>
+          <option value="NOTIFICATION_SENT">NOTIFICATION_SENT</option>
+          <option value="PAYMENT_STATUS_CHANGED">PAYMENT_STATUS_CHANGED</option>
+          <option value="PAYMENT_LICENSE_ACTIVATED">PAYMENT_LICENSE_ACTIVATED</option>
           <option value="PAYMENT_METHOD_CREATED">PAYMENT_METHOD_CREATED</option>
           <option value="PAYMENT_METHOD_UPDATED">PAYMENT_METHOD_UPDATED</option>
           <option value="PAYMENT_METHOD_DELETED">PAYMENT_METHOD_DELETED</option>
@@ -753,7 +757,10 @@ export const AdminLogsTab: React.FC = () => {
           <option value="API_KEY_TESTED">API_KEY_TESTED</option>
           <option value="API_KEY_DELETED">API_KEY_DELETED</option>
           <option value="API_KEY_CONTROLS_UPDATED">API_KEY_CONTROLS_UPDATED</option>
+          <option value="PLAN_CREATED">PLAN_CREATED</option>
           <option value="PLAN_UPDATED">PLAN_UPDATED</option>
+          <option value="PLAN_REMOVED">PLAN_REMOVED</option>
+          <option value="PLAN_DELETED">PLAN_DELETED</option>
         </select>
         <span className="font-mono text-[11px] text-[#8E9BB2]">{rows.length} immutable entries</span>
       </div>

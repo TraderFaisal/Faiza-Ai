@@ -848,7 +848,7 @@ export const SettingsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void logout()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Sign Out</span>

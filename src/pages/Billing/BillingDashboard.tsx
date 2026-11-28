@@ -137,7 +137,11 @@ export const BillingDashboard: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<string>('BKASH');
   const [gatewayTxId, setGatewayTxId] = useState('');
   const [submittingCheckout, setSubmittingCheckout] = useState(false);
-  const [checkoutMessage, setCheckoutMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checkoutMessage, setCheckoutMessage] = useState<{
+    ok: boolean;
+    text: string;
+    url?: string;
+  } | null>(null);
   const [verifyingPaymentId, setVerifyingPaymentId] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -249,6 +253,7 @@ export const BillingDashboard: React.FC = () => {
         setCheckoutMessage({
           ok: true,
           text: `${res.message} Reference: ${res.payment.paymentReference}`,
+          url: res.checkoutUrl,
         });
       } else {
         setCheckoutMessage({ ok: true, text: res.message });
@@ -1130,13 +1135,23 @@ export const BillingDashboard: React.FC = () => {
 
               {checkoutMessage && (
                 <div
-                  className={`p-3 rounded-xl border text-xs ${
+                  className={`p-3 rounded-xl border text-xs space-y-2 ${
                     checkoutMessage.ok
                       ? 'border-[#00F5D4]/45 bg-[#00F5D4]/10 text-[#A7F3D0]'
                       : 'border-rose-500/45 bg-rose-500/10 text-rose-200'
                   }`}
                 >
-                  {checkoutMessage.text}
+                  <p>{checkoutMessage.text}</p>
+                  {checkoutMessage.url && (
+                    <a
+                      href={checkoutMessage.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00F5D4] text-[#050711] font-semibold hover:opacity-90"
+                    >
+                      Continue to Stripe Checkout
+                    </a>
+                  )}
                 </div>
               )}
 

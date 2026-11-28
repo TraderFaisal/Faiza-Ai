@@ -4,8 +4,11 @@ import {
   auth,
   clearGmailAccessToken,
   connectGmailAccount,
+  formatFirebaseAuthError,
   signInWithGooglePopup,
+  subscribeAuthRedirectError,
   subscribeGmailTokenState,
+  syncUserAccountToFirestore,
 } from '../lib/firebase.ts';
 import { apiClient, ApiError } from '../services/apiClient.ts';
 import { faizaVoicePlayer } from '../services/voice/speechSynthesis.ts';
@@ -706,6 +709,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
+        void syncUserAccountToFirestore(user).catch((err) => {
+          console.warn('Firestore profile sync warning:', err);
+        });
         await bootstrapUserSession();
       } else {
         setUserProfile(null);
@@ -732,12 +738,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
+  useEffect(() => {
+    return subscribeAuthRedirectError((msg) => {
+      if (msg) setAuthError(msg);
+    });
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
       await signInWithGooglePopup();
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      setAuthError(formatFirebaseAuthError(err));
     }
   }, []);
 
@@ -747,7 +759,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       await connectGmailAccount();
       return true;
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to connect Gmail permissions.');
+      setAuthError(formatFirebaseAuthError(err));
       return false;
     }
   }, []);

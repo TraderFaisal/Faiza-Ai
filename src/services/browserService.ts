@@ -12,6 +12,8 @@ import type {
 } from '../types/faiza.ts';
 import {
   getTextFallbackChain,
+  isModelNotFoundError,
+  isTransientModelFallbackError,
   markModelUnsupported,
   runWithGeminiFailover,
   sanitizeGeminiError,
@@ -285,10 +287,11 @@ export async function searchWebWithGemini(
           );
         } catch (err) {
           lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          const status = (err as { status?: number })?.status;
-          if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+          if (isModelNotFoundError(err)) {
             markModelUnsupported(model);
+            continue;
+          }
+          if (isTransientModelFallbackError(err)) {
             continue;
           }
           throw err;
@@ -372,7 +375,7 @@ export async function askAiAboutWebpage(
     targetLanguage?: string;
     comparePages?: Array<{ title: string; url: string; textContent: string }>;
   }
-): Promise<{ success: boolean; answer: string; error?: string }> {
+): Promise<{ success: boolean; answer: string; error?: string; status?: number }> {
   try {
     let prompt = '';
     if (params.mode === 'compare' && Array.isArray(params.comparePages) && params.comparePages.length >= 2) {
@@ -430,10 +433,11 @@ export async function askAiAboutWebpage(
           );
         } catch (err) {
           lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          const status = (err as { status?: number })?.status;
-          if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+          if (isModelNotFoundError(err)) {
             markModelUnsupported(model);
+            continue;
+          }
+          if (isTransientModelFallbackError(err)) {
             continue;
           }
           throw err;
@@ -451,6 +455,7 @@ export async function askAiAboutWebpage(
     return {
       success: false,
       answer: '',
+      status: clean.status,
       error: clean.message,
     };
   }

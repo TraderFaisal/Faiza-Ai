@@ -172,14 +172,14 @@ export const MemoryCenter: React.FC = () => {
         {/* Confirm Clear Modal */}
         {confirmClear && (
           <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-sm text-rose-200">
+            <p className="text-sm text-rose-800 dark:text-rose-200">
               Permanently erase all {memories.length} stored memories? This cannot be undone.
             </p>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="px-3 py-1.5 rounded-lg text-xs border border-white/15 text-[#EAF0FA]"
+                className="px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-white/15 text-slate-700 dark:text-[#EAF0FA]"
               >
                 Cancel
               </button>

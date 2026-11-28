@@ -487,7 +487,7 @@ export const BrowserPage: React.FC = () => {
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <h2 className="font-display text-base font-semibold text-rose-300">
+                  <h2 className="font-display text-base font-semibold text-rose-700 dark:text-rose-300">
                     Unable to Load Resource
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-700 dark:text-[#DCE6FA]">
@@ -929,7 +929,7 @@ export const BrowserPage: React.FC = () => {
               )}
 
               {aiError && (
-                <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 text-xs text-rose-300">
+                <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 text-xs text-rose-700 dark:text-rose-300">
                   {aiError}
                 </div>
               )}

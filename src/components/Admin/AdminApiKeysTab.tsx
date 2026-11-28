@@ -280,8 +280,8 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         <div
           className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
             notice.ok
-              ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+              : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
           }`}
         >
           <span>{notice.text}</span>
@@ -296,8 +296,8 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
       )}
 
       {controls.maintenanceMode && (
-        <div className="p-4 rounded-xl border border-amber-400/50 bg-amber-500/10 flex items-center gap-3 text-xs text-amber-200">
-          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+        <div className="p-4 rounded-xl border border-amber-500/50 bg-amber-500/10 flex items-center gap-3 text-xs text-amber-800 dark:text-amber-200">
+          <AlertTriangle className="w-4 h-4 text-amber-500 dark:text-amber-300 shrink-0" />
           <span>
             AI Maintenance Mode is currently ON. Chat, voice transcription, and voice synthesis requests are paused until you turn it off below.
           </span>

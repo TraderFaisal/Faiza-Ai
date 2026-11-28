@@ -13,6 +13,7 @@ export const ActivationScreen: React.FC = () => {
   const isNative = isCapacitorNative();
   const [serverUrl, setServerUrl] = useState(() => getNativeServerUrl());
   const [savedNotice, setSavedNotice] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
   const handleSaveServer = () => {
     const next = setNativeServerUrl(serverUrl);
@@ -20,6 +21,16 @@ export const ActivationScreen: React.FC = () => {
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
     void refreshHealth();
+  };
+
+  const handleGoogleLogin = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } finally {
+      setSigningIn(false);
+    }
   };
 
   return (
@@ -52,14 +63,15 @@ export const ActivationScreen: React.FC = () => {
         </div>
 
         {authError && (
-          <div className="w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+          <div className="w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 text-left break-words">
             {authError}
           </div>
         )}
 
         <GoogleSignInButton
-          onClick={() => void signInWithGoogle()}
-          label="Sign in with Google"
+          onClick={() => void handleGoogleLogin()}
+          disabled={signingIn}
+          label={signingIn ? 'Connecting to Google...' : 'Sign in with Google'}
           className="w-full py-3"
         />
 
