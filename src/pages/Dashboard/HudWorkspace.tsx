@@ -4,6 +4,7 @@ import { CinematicJarvisLayout } from '../../components/HUD/layouts/CinematicJar
 import { CommandCenterLayout } from '../../components/HUD/layouts/CommandCenterLayout.tsx';
 import { MinimalFuturisticLayout } from '../../components/HUD/layouts/MinimalFuturisticLayout.tsx';
 import { NeuralCoreLayout } from '../../components/HUD/layouts/NeuralCoreLayout.tsx';
+import { SentinelCommandLayout } from '../../components/HUD/layouts/SentinelCommandLayout.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 
 interface HudWorkspaceProps {
@@ -12,19 +13,23 @@ interface HudWorkspaceProps {
 
 export const HudWorkspace: React.FC<HudWorkspaceProps> = ({ showInsightPanel }) => {
   const { preferences } = useFaiza();
-  const activeDesign = preferences.uiDesign || 'cinematic';
+  const activeDesign = preferences.uiDesign || 'sentinel';
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden">
       {activeDesign === 'minimal' && <MinimalFuturisticLayout />}
       {activeDesign === 'neural' && <NeuralCoreLayout />}
       {activeDesign === 'command' && <CommandCenterLayout />}
-      {(activeDesign === 'cinematic' ||
-        !['minimal', 'neural', 'command'].includes(activeDesign)) && <CinematicJarvisLayout />}
-
-      {showInsightPanel && activeDesign !== 'command' && activeDesign !== 'cinematic' && (
-        <InsightPanel />
+      {activeDesign === 'cinematic' && <CinematicJarvisLayout />}
+      {(activeDesign === 'sentinel' ||
+        !['minimal', 'neural', 'command', 'cinematic'].includes(activeDesign)) && (
+        <SentinelCommandLayout />
       )}
+
+      {showInsightPanel &&
+        activeDesign !== 'command' &&
+        activeDesign !== 'cinematic' &&
+        activeDesign !== 'sentinel' && <InsightPanel />}
     </div>
   );
 };

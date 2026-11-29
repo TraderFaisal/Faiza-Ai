@@ -37,14 +37,18 @@ function getStatePalette(
           ? '#B78CFF'
           : variant === 'command'
             ? '#77DDF7'
-            : themeMeta.primaryHex;
+            : variant === 'sentinel'
+              ? '#60A5FA'
+              : themeMeta.primaryHex;
 
   let secondaryHex =
     accentColor && accentColor !== 'violet'
       ? themeMeta.secondaryHex
       : variant === 'minimal'
         ? '#94A3B8'
-        : themeMeta.secondaryHex;
+        : variant === 'sentinel'
+          ? '#8B5CF6'
+          : themeMeta.secondaryHex;
 
   if (emotion && (state === 'READY' || state === 'SPEAKING' || state === 'WAITING_FOR_USER')) {
     if (emotion.orbTone === 'cyan') primaryHex = '#77DDF7';

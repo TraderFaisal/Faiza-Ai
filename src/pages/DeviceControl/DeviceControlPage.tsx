@@ -1,6 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  BatteryCharging,
+  Bell,
   Bot,
   Check,
   CheckCircle2,
@@ -8,21 +13,35 @@ import {
   ChevronUp,
   Copy,
   Cpu,
+  Flashlight,
+  Home,
   Laptop,
+  Layers,
   ListChecks,
   OctagonAlert,
   Play,
   Plus,
   RefreshCw,
+  Settings,
   Shield,
   ShieldAlert,
   Smartphone,
   Terminal,
   Trash2,
+  Volume2,
+  VolumeX,
+  Wifi,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 import type { PermissionKey } from '../../types/faiza.ts';
+import {
+  executeNativeMobileCommand,
+  isNativeAndroidControlSupported,
+  readNativeDeviceStatus,
+  type NativeAndroidDeviceStatus,
+} from '../../utils/mobileControl.ts';
+import { resolveWsUrl } from '../../utils/nativeRuntime.ts';
 
 const STEP_ACTION_OPTIONS = [
   { value: 'browser_search', label: 'Browser Search (Web Grounding)' },
@@ -31,6 +50,12 @@ const STEP_ACTION_OPTIONS = [
   { value: 'browser_scroll_up', label: 'Browser Scroll Up' },
   { value: 'browser_new_tab', label: 'Browser Open New Tab' },
   { value: 'request_screen_analysis', label: 'Analyze Active Screen' },
+  { value: 'mobile_open_app', label: 'Android: Open Mobile App' },
+  { value: 'mobile_open_settings', label: 'Android: Open System Setting' },
+  { value: 'mobile_global_action', label: 'Android: Home / Back / Notifications' },
+  { value: 'mobile_swipe', label: 'Android: Swipe Up / Down' },
+  { value: 'mobile_volume', label: 'Android: Volume Up / Down / Mute' },
+  { value: 'mobile_flashlight', label: 'Android: Toggle Flashlight (on/off)' },
   { value: 'agent_type_text', label: 'Companion Agent: Type Text' },
   { value: 'agent_key_press', label: 'Companion Agent: Key Press' },
   { value: 'agent_launch_app', label: 'Companion Agent: Launch App' },
@@ -51,9 +76,21 @@ export const DeviceControlPage: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Native Android Mobile Control telemetry & WS bridge
+  const nativeMobileReady = isNativeAndroidControlSupported();
+  const [androidStatus, setAndroidStatus] = useState<NativeAndroidDeviceStatus | null>(() =>
+    readNativeDeviceStatus()
+  );
+  const [customAppQuery, setCustomAppQuery] = useState('');
+  const [tapCoords, setTapCoords] = useState('50,50');
+  const [phoneAgentConnected, setPhoneAgentConnected] = useState(false);
+  const phoneAgentWsRef = useRef<WebSocket | null>(null);
+
   // Pair Companion Agent form
   const [agentName, setAgentName] = useState('');
-  const [agentPlatform, setAgentPlatform] = useState<'WINDOWS' | 'ANDROID' | 'MACOS' | 'LINUX'>('WINDOWS');
+  const [agentPlatform, setAgentPlatform] = useState<'WINDOWS' | 'ANDROID' | 'MACOS' | 'LINUX'>(
+    nativeMobileReady ? 'ANDROID' : 'WINDOWS'
+  );
   const [issuedPairing, setIssuedPairing] = useState<{
     deviceId: string;
     name: string;
@@ -71,7 +108,115 @@ export const DeviceControlPage: React.FC = () => {
 
   useEffect(() => {
     void refreshDeviceControlState();
-  }, [refreshDeviceControlState]);
+    if (nativeMobileReady) {
+      setAndroidStatus(readNativeDeviceStatus());
+    }
+  }, [nativeMobileReady, refreshDeviceControlState]);
+
+  useEffect(() => {
+    return () => {
+      if (phoneAgentWsRef.current) {
+        try {
+          phoneAgentWsRef.current.close();
+        } catch {
+          // ignore
+        }
+        phoneAgentWsRef.current = null;
+      }
+    };
+  }, []);
+
+  const refreshAndroidTelemetry = () => {
+    const fresh = readNativeDeviceStatus();
+    setAndroidStatus(fresh);
+  };
+
+  const runMobileQuickAction = (
+    action: Parameters<typeof executeNativeMobileCommand>[0]['action'],
+    target?: string,
+    value?: string
+  ) => {
+    setErrorMessage(null);
+    const result = executeNativeMobileCommand({ action, target, value });
+    if (result.executed) {
+      setStatusMessage(result.message);
+    } else {
+      setErrorMessage(result.message);
+    }
+    setTimeout(refreshAndroidTelemetry, 350);
+  };
+
+  const handleConnectThisPhoneAgent = async () => {
+    setBusyKey('connect_phone_agent');
+    setErrorMessage(null);
+    try {
+      if (phoneAgentWsRef.current && phoneAgentWsRef.current.readyState === WebSocket.OPEN) {
+        phoneAgentWsRef.current.close();
+        phoneAgentWsRef.current = null;
+        setPhoneAgentConnected(false);
+        setStatusMessage('Disconnected this Android device from remote Companion WS.');
+        await refreshDeviceControlState();
+        return;
+      }
+
+      const label = androidStatus?.model ? `Android (${androidStatus.model})` : 'FAIZA Mobile Phone';
+      const paired = await apiClient.pairNativeAgent({ name: label, platform: 'ANDROID' });
+      const wsUrl = resolveWsUrl(
+        `/ws/agent?deviceId=${encodeURIComponent(paired.device.id)}&token=${encodeURIComponent(paired.pairingToken)}`
+      );
+
+      const ws = new WebSocket(wsUrl);
+      phoneAgentWsRef.current = ws;
+
+      ws.onopen = () => {
+        setPhoneAgentConnected(true);
+        setStatusMessage(`Connected "${label}" as an active Online Android Companion Agent.`);
+        void refreshDeviceControlState();
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(String(event.data || '{}')) as {
+            type?: string;
+            action?: string;
+            target?: string;
+            payload?: Record<string, unknown>;
+          };
+          if (msg.type === 'emergency_stop') {
+            setStatusMessage('Emergency stop received by Android Companion Agent.');
+            return;
+          }
+          if (msg.type === 'execute_action' && msg.action) {
+            const act = msg.action.replace(/^mobile_/, '') as Parameters<
+              typeof executeNativeMobileCommand
+            >[0]['action'];
+            executeNativeMobileCommand({
+              action: act,
+              target: msg.target,
+              value: typeof msg.payload?.value === 'string' ? msg.payload.value : undefined,
+            });
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+
+      ws.onclose = () => {
+        setPhoneAgentConnected(false);
+        phoneAgentWsRef.current = null;
+        void refreshDeviceControlState();
+      };
+
+      ws.onerror = () => {
+        setErrorMessage('Could not connect Android Companion WebSocket.');
+        setPhoneAgentConnected(false);
+      };
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to connect phone agent.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const handleTogglePermission = async (
     key: PermissionKey,
@@ -84,6 +229,29 @@ export const DeviceControlPage: React.FC = () => {
       await refreshDeviceControlState();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to update permission.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleEnableMobileBundle = async () => {
+    setBusyKey('enable_mobile_bundle');
+    setErrorMessage(null);
+    try {
+      const keys: PermissionKey[] = [
+        'screen_viewing',
+        'screen_analysis',
+        'app_launching',
+        'device_automation',
+        'text_input',
+      ];
+      await Promise.all(
+        keys.map((k) => apiClient.updateDevicePermission(k, { granted: true }))
+      );
+      await refreshDeviceControlState();
+      setStatusMessage('Enabled Screen Vision, App Launching, and Mobile Automation permissions.');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to enable permissions.');
     } finally {
       setBusyKey(null);
     }
@@ -222,18 +390,30 @@ export const DeviceControlPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <Shield className="w-5 h-5 text-[#77DDF7]" />
               <h1 className="font-display text-xl sm:text-2xl font-semibold">
-                Device Control, Permissions &amp; Automation Loop
+                Device &amp; Mobile Control Center
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-[#9AA8C7] leading-relaxed">
-              Web browsers run inside an OS security sandbox: FAIZA controls the Inbuilt Browser &amp; Workspace directly, while real Windows/Android mouse, keyboard, and app-launch automation requires pairing a verified local Companion Agent over <code className="font-mono text-[#77DDF7]">/ws/agent</code>.
+              Manage Android mobile hardware &amp; Accessibility controls inside the FAIZA APK, control the Inbuilt Browser directly, or pair a verified remote Windows/Android Companion Agent over <code className="font-mono text-[#77DDF7]">/ws/agent</code>.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void refreshDeviceControlState()}
+              disabled={busyKey === 'enable_mobile_bundle'}
+              onClick={() => void handleEnableMobileBundle()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#77DDF7]/45 bg-[#77DDF7]/10 text-[#77DDF7] text-xs font-semibold hover:bg-[#77DDF7]/20"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Enable Mobile &amp; Vision Permissions</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshDeviceControlState();
+                refreshAndroidTelemetry();
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-medium hover:border-[#77DDF7]"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -254,8 +434,8 @@ export const DeviceControlPage: React.FC = () => {
           <div
             className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
               errorMessage
-                ? 'border-rose-500/45 bg-rose-500/10 text-rose-300'
-                : 'border-[#77DDF7]/45 bg-[#77DDF7]/10 text-[#77DDF7]'
+                ? 'border-rose-500/45 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                : 'border-[#77DDF7]/45 bg-[#77DDF7]/10 text-slate-800 dark:text-[#77DDF7]'
             }`}
           >
             <span>{errorMessage || statusMessage}</span>
@@ -272,6 +452,279 @@ export const DeviceControlPage: React.FC = () => {
           </div>
         )}
 
+        {/* 0. Mobile & Android Direct Control Deck */}
+        <section className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-[#77DDF7]" />
+                <h2 className="font-display text-base font-semibold">
+                  Mobile &amp; Android Control Deck
+                </h2>
+                <span
+                  className={`font-mono text-[10px] px-2 py-0.5 rounded border ${
+                    nativeMobileReady
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+                  }`}
+                >
+                  {nativeMobileReady ? 'APK BRIDGE ACTIVE' : 'WEB SANDBOX'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                {nativeMobileReady
+                  ? 'Running natively on Android: launch apps, adjust volume, toggle flashlight, open system settings, or enable FAIZA Accessibility Service for cross-app gestures.'
+                  : 'Install & open the FAIZA Android APK (APK_DOWNLOAD/app-debug.apk) for direct phone hardware & Accessibility control, or pair your Android phone below.'}
+              </p>
+            </div>
+
+            {nativeMobileReady && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('open_settings', 'accessibility')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                    androidStatus?.accessibilityEnabled
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>
+                    {androidStatus?.accessibilityEnabled
+                      ? 'Accessibility: ENABLED'
+                      : 'Enable Accessibility Service'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyKey === 'connect_phone_agent'}
+                  onClick={() => void handleConnectThisPhoneAgent()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                    phoneAgentConnected
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                      : 'border-[#B78CFF]/50 bg-[#17112A] text-[#EAF0FA]'
+                  }`}
+                >
+                  <Wifi className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <span>
+                    {phoneAgentConnected ? 'Phone Agent: ONLINE' : 'Connect Phone as Online Agent'}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {androidStatus && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911]">
+                <p className="font-mono text-[10px] text-slate-400">DEVICE</p>
+                <p className="text-xs font-semibold truncate mt-0.5">{androidStatus.model}</p>
+                <p className="text-[11px] text-slate-500">{androidStatus.osVersion}</p>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911]">
+                <p className="font-mono text-[10px] text-slate-400">BATTERY</p>
+                <p className="text-xs font-semibold flex items-center gap-1 mt-0.5 tabular-nums">
+                  <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
+                  {androidStatus.batteryPct}%
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {androidStatus.isCharging ? 'Charging' : 'On Battery'}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911]">
+                <p className="font-mono text-[10px] text-slate-400">NETWORK</p>
+                <p className="text-xs font-semibold mt-0.5">{androidStatus.networkType}</p>
+                <p className="text-[11px] text-slate-500">
+                  {androidStatus.networkConnected ? 'Connected' : 'Offline'}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911]">
+                <p className="font-mono text-[10px] text-slate-400">ACCESSIBILITY</p>
+                <p
+                  className={`text-xs font-semibold mt-0.5 ${
+                    androidStatus.accessibilityEnabled ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  {androidStatus.accessibilityEnabled ? 'Active' : 'Permission Needed'}
+                </p>
+                <p className="text-[11px] text-slate-500">Tap / Scroll / Home / Back</p>
+              </div>
+            </div>
+          )}
+
+          {/* Instant Phone Controls Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911] space-y-3">
+              <p className="font-mono text-[11px] text-[#77DDF7]">
+                SYSTEM, VOLUME &amp; ACCESSIBILITY CONTROLS
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('global_action', 'home')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <Home className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <span>Home</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('global_action', 'back')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('global_action', 'recents')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <Layers className="w-3.5 h-3.5 text-[#B78CFF]" />
+                  <span>Recents</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('global_action', 'notifications')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <Bell className="w-3.5 h-3.5 text-[#B78CFF]" />
+                  <span>Notifications</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('swipe', 'down')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <ArrowDown className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <span>Scroll Down</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('swipe', 'up')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <ArrowUp className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <span>Scroll Up</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('volume', 'up')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Vol +</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('volume', 'down')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Vol -</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('volume', 'mute')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                >
+                  <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Mute</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runMobileQuickAction('flashlight', androidStatus?.torchOn ? 'off' : 'on')
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border ${
+                    androidStatus?.torchOn
+                      ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                      : 'border-slate-200 dark:border-white/15 hover:border-amber-400'
+                  }`}
+                >
+                  <Flashlight className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{androidStatus?.torchOn ? 'Flashlight OFF' : 'Flashlight ON'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={tapCoords}
+                  onChange={(e) => setTapCoords(e.target.value)}
+                  placeholder="Tap X%,Y% (e.g. 50,50)"
+                  className="w-40 px-2.5 py-1.5 rounded-lg text-xs bg-white dark:bg-[#0B1020] border border-slate-200 dark:border-white/15 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => runMobileQuickAction('tap', tapCoords)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#B78CFF]/50 text-[#B78CFF] hover:bg-[#B78CFF]/10"
+                >
+                  Tap Screen %
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911] space-y-3">
+              <p className="font-mono text-[11px] text-[#B78CFF]">
+                LAUNCH ANDROID APPS &amp; SYSTEM SETTINGS
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {['YouTube', 'WhatsApp', 'Chrome', 'Maps', 'Camera', 'Phone'].map((app) => (
+                  <button
+                    key={app}
+                    type="button"
+                    onClick={() => runMobileQuickAction('open_app', app)}
+                    className="px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]"
+                  >
+                    {app}
+                  </button>
+                ))}
+                {[
+                  { key: 'wifi', label: 'Wi-Fi Settings' },
+                  { key: 'bluetooth', label: 'Bluetooth' },
+                  { key: 'display', label: 'Display' },
+                  { key: 'battery', label: 'Battery' },
+                ].map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => runMobileQuickAction('open_settings', s.key)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]"
+                  >
+                    <Settings className="w-3 h-3 text-[#B78CFF]" />
+                    <span>{s.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!customAppQuery.trim()) return;
+                  runMobileQuickAction('open_app', customAppQuery.trim());
+                }}
+                className="flex items-center gap-2 pt-1"
+              >
+                <input
+                  type="text"
+                  value={customAppQuery}
+                  onChange={(e) => setCustomAppQuery(e.target.value)}
+                  placeholder="App name or Android package (e.g. org.telegram.messenger)..."
+                  className="flex-1 px-2.5 py-1.5 rounded-lg text-xs bg-white dark:bg-[#0B1020] border border-slate-200 dark:border-white/15"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#17112A] text-[#EAF0FA] border border-[#77DDF7]/45"
+                >
+                  Open App
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
+
         {/* 1. Granular Permissions Matrix */}
         <section className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] space-y-4">
           <div className="flex items-center justify-between">
@@ -280,7 +733,7 @@ export const DeviceControlPage: React.FC = () => {
                 Granular Permission Guardrails
               </h2>
               <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
-                Enforced server-side before Screen Vision, Browser actions, or Companion Agent commands execute.
+                Enforced server-side before Screen Vision, Browser actions, or Mobile/Desktop Companion commands execute.
               </p>
             </div>
           </div>
@@ -444,7 +897,7 @@ export const DeviceControlPage: React.FC = () => {
               type="text"
               value={agentName}
               onChange={(e) => setAgentName(e.target.value)}
-              placeholder="New companion device label (e.g. Faisal Windows PC)..."
+              placeholder="New companion device label (e.g. My Android Phone / Windows PC)..."
               className="flex-1 px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#0B1020] border border-slate-200 dark:border-white/15 focus:outline-none focus:border-[#77DDF7]"
             />
             <select
@@ -503,7 +956,7 @@ export const DeviceControlPage: React.FC = () => {
                 1. <strong>Windows / Linux / macOS</strong>: Connect a local Python <code>websockets</code> + <code>pyautogui</code>/<code>uiautomation</code> script to the pairing WebSocket URI above. Listen for JSON messages <code>{`{ type: 'execute_action', stepId, actionType, target }`}</code> and immediately halt local input threads on <code>{`{ type: 'emergency_stop' }`}</code>.
               </p>
               <p className="text-slate-600 dark:text-[#9AA8C7]">
-                2. <strong>Android</strong>: Implement a foreground <code>MediaProjection</code> service for screen capture and an opt-in <code>AccessibilityService</code> for <code>dispatchGesture</code>/<code>GLOBAL_ACTION_BACK</code>/<code>GLOBAL_ACTION_HOME</code>, authenticated over <code>/ws/agent</code>.
+                2. <strong>Android APK</strong>: FAIZA’s Android app includes built-in <code>FaizaScreenCaptureService</code> (MediaProjection) and opt-in <code>FaizaAccessibilityService</code> (<code>dispatchGesture</code>, <code>GLOBAL_ACTION_HOME</code>, <code>GLOBAL_ACTION_BACK</code>, <code>ACTION_SET_TEXT</code>), plus volume, flashlight, and app-launching intents.
               </p>
             </div>
           )}
@@ -532,7 +985,7 @@ export const DeviceControlPage: React.FC = () => {
                 type="text"
                 value={taskTitle}
                 onChange={(e) => setTaskTitle(e.target.value)}
-                placeholder="Task title (e.g. Research Quantum News)"
+                placeholder="Task title (e.g. Open YouTube on Phone)"
                 className="w-full px-3 py-2 rounded-lg text-xs bg-slate-100 dark:bg-[#070911] border border-slate-200 dark:border-white/15"
               />
               <input
@@ -591,7 +1044,7 @@ export const DeviceControlPage: React.FC = () => {
                           )
                         )
                       }
-                      placeholder="Target URL / query / app..."
+                      placeholder="Target URL / app / home / on..."
                       className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-slate-100 dark:bg-[#070911] border border-slate-200 dark:border-white/15"
                     />
                     {stepsDraft.length > 1 && (

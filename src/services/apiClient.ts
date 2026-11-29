@@ -1216,5 +1216,23 @@ export const apiClient = {
 
   listActionLogs: (limit = 60) =>
     apiRequest<{ logs: ActionLogEntry[] }>(`/api/device-control/logs?limit=${limit}`),
+
+  getQuickWeather: (params?: { lat?: number; lon?: number; city?: string }) => {
+    const qs = new URLSearchParams();
+    if (typeof params?.lat === 'number' && typeof params?.lon === 'number') {
+      qs.set('lat', String(params.lat));
+      qs.set('lon', String(params.lon));
+    } else if (params?.city) {
+      qs.set('city', params.city);
+    }
+    return apiRequest<{
+      location: string;
+      temperatureC: number;
+      feelsLikeC: number;
+      humidity: number;
+      windKmh: number;
+      condition: string;
+    }>(`/api/weather/current${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
 };
 

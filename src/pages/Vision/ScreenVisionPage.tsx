@@ -6,21 +6,26 @@ import {
   Copy,
   Eye,
   EyeOff,
+  ImagePlus,
   Loader2,
   Monitor,
   OctagonAlert,
   Pause,
   Play,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Square,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { ScreenCaptureMode } from '../../types/faiza.ts';
+import { isNativeAndroidScreenSupported } from '../../utils/mobileControl.ts';
 
 export const ScreenVisionPage: React.FC = () => {
   const {
     screenStream,
+    nativeScreenFrameUrl,
+    screenSourceType,
     screenShareStatus,
     screenSession,
     screenCaptureMode,
@@ -32,6 +37,8 @@ export const ScreenVisionPage: React.FC = () => {
     screenError,
     setScreenError,
     startScreenShare,
+    startCameraVision,
+    analyzeImageSnapshot,
     pauseScreenShare,
     resumeScreenShare,
     stopScreenShare,
@@ -42,10 +49,17 @@ export const ScreenVisionPage: React.FC = () => {
   } = useFaiza();
 
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [customPrompt, setCustomPrompt] = useState(
     'Analyze what is currently visible on screen, read any important text or errors, and suggest the helpful next step.'
   );
   const [copiedOcr, setCopiedOcr] = useState(false);
+
+  const isNativeAndroid = isNativeAndroidScreenSupported();
+  const hasDisplayMedia =
+    typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+  const hasCameraMedia =
+    typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
 
   useEffect(() => {
     const vid = videoPreviewRef.current;
@@ -64,8 +78,39 @@ export const ScreenVisionPage: React.FC = () => {
     }
   };
 
+  const handleFileUpload = (file: File | null | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        void analyzeImageSnapshot(reader.result, file.name || 'screenshot', customPrompt);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile();
+        if (file) {
+          e.preventDefault();
+          handleFileUpload(file);
+          return;
+        }
+      }
+    }
+  };
+
+  const hasVisualPreview = Boolean(screenStream || nativeScreenFrameUrl);
+
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div
+      onPaste={handlePaste}
+      className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]"
+    >
       <div className="max-w-6xl mx-auto space-y-5">
         {/* Header & Privacy Contract */}
         <div className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -77,7 +122,7 @@ export const ScreenVisionPage: React.FC = () => {
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-[#8E9BB2]">
-              Share a screen, window, or browser tab explicitly with your consent. Screenshots are analyzed transiently in memory and never stored in the database.
+              Share your screen natively (Desktop `getDisplayMedia` or Android `MediaProjection`), stream live Camera Vision, or inspect a screenshot in memory without storing raw frames.
             </p>
           </div>
 
@@ -104,7 +149,7 @@ export const ScreenVisionPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <section className="lg:col-span-7 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 {screenShareStatus === 'ACTIVE' ? (
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
                 ) : (
@@ -113,6 +158,11 @@ export const ScreenVisionPage: React.FC = () => {
                 <span className="font-mono text-xs font-semibold">
                   STATUS: {screenShareStatus}
                 </span>
+                {screenSourceType !== 'NONE' && (
+                  <span className="font-mono text-[10px] text-[#77DDF7] px-1.5 py-0.5 rounded bg-[#77DDF7]/10 border border-[#77DDF7]/25">
+                    {screenSourceType}
+                  </span>
+                )}
                 {screenSession && (
                   <span className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2] tabular-nums">
                     · {screenSession.captureSource}
@@ -125,14 +175,48 @@ export const ScreenVisionPage: React.FC = () => {
 
               <div className="flex flex-wrap items-center gap-2">
                 {screenShareStatus === 'OFF' ? (
-                  <button
-                    type="button"
-                    onClick={() => void startScreenShare()}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911]"
-                  >
-                    <Eye className="w-4 h-4" />
-                    <span>Start Screen Share</span>
-                  </button>
+                  <>
+                    {(isNativeAndroid || hasDisplayMedia) && (
+                      <button
+                        type="button"
+                        onClick={() => void startScreenShare()}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911]"
+                      >
+                        {isNativeAndroid ? (
+                          <Smartphone className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                        <span>
+                          {isNativeAndroid ? 'Share Android Screen' : 'Start Screen Share'}
+                        </span>
+                      </button>
+                    )}
+
+                    {hasCameraMedia && (
+                      <button
+                        type="button"
+                        onClick={() => void startCameraVision()}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                          !isNativeAndroid && !hasDisplayMedia
+                            ? 'bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] border-transparent'
+                            : 'border-slate-200 dark:border-white/15 hover:border-[#77DDF7]'
+                        }`}
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Camera Vision</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5 text-[#B78CFF]" />
+                      <span>Upload Screenshot</span>
+                    </button>
+                  </>
                 ) : (
                   <>
                     {screenShareStatus === 'ACTIVE' ? (
@@ -157,6 +241,15 @@ export const ScreenVisionPage: React.FC = () => {
 
                     <button
                       type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5 text-[#B78CFF]" />
+                      <span>New Image</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => void stopScreenShare()}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-500/45 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15"
                     >
@@ -165,8 +258,25 @@ export const ScreenVisionPage: React.FC = () => {
                     </button>
                   </>
                 )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFileUpload(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
               </div>
             </div>
+
+            {!isNativeAndroid && !hasDisplayMedia && (
+              <div className="p-3 rounded-lg border border-[#77DDF7]/35 bg-[#77DDF7]/10 text-xs text-slate-700 dark:text-[#CBD5EA] leading-relaxed">
+                <strong className="text-[#77DDF7]">Mobile Browser Mode:</strong> OS-level <code>getDisplayMedia</code> is restricted by mobile web browsers. Use <strong>Camera Vision</strong> above, paste/upload any <strong>Screenshot</strong>, or open the <strong>FAIZA Android APK</strong> for native system-wide <code>MediaProjection</code> capture.
+              </div>
+            )}
 
             {screenError && (
               <div className="p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 flex items-start justify-between gap-2 text-xs text-rose-700 dark:text-rose-300">
@@ -177,36 +287,43 @@ export const ScreenVisionPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setScreenError(null)}
-                  className="text-rose-700 dark:text-rose-200 hover:text-rose-900 dark:hover:text-white"
+                  className="text-rose-700 dark:text-rose-200 hover:text-rose-900 dark:hover:text-white shrink-0"
                 >
                   Dismiss
                 </button>
               </div>
             )}
 
-            {/* Live Screen Video Preview */}
+            {/* Live Screen Video or Native/Uploaded Frame Preview */}
             <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-slate-200 dark:border-white/15 bg-slate-900 flex items-center justify-center">
               <video
                 ref={videoPreviewRef}
                 autoPlay
                 playsInline
                 muted
-                className={`w-full h-full object-contain ${
-                  screenStream ? 'block' : 'hidden'
-                }`}
+                className={`w-full h-full object-contain ${screenStream ? 'block' : 'hidden'}`}
               />
-              {!screenStream && (
+              {!screenStream && nativeScreenFrameUrl && (
+                <img
+                  src={nativeScreenFrameUrl}
+                  alt="Captured screen preview"
+                  className="w-full h-full object-contain"
+                />
+              )}
+              {!hasVisualPreview && (
                 <div className="p-6 text-center space-y-2 max-w-md">
                   <Monitor className="w-10 h-10 mx-auto text-[#77DDF7]/60" />
                   <p className="text-sm font-medium text-[#EAF0FA]">
-                    No Screen Currently Shared
+                    {screenShareStatus === 'ACTIVE'
+                      ? 'Waiting for first Android screen frame...'
+                      : 'No Screen Currently Shared'}
                   </p>
                   <p className="text-xs text-[#8E9BB2]">
-                    Click Start Screen Share and select a browser tab, application window, or display. FAIZA will never record or capture frames without your active indicator on screen.
+                    Start Screen Share, open Camera Vision, or paste/upload a screenshot (Ctrl+V). FAIZA never records frames without your active consent indicator.
                   </p>
                 </div>
               )}
-              {screenShareStatus === 'PAUSED' && screenStream && (
+              {screenShareStatus === 'PAUSED' && hasVisualPreview && (
                 <div className="absolute inset-0 bg-black/65 backdrop-blur-xs flex items-center justify-center">
                   <p className="font-mono text-xs tracking-wider text-amber-300">
                     SCREEN CAPTURE PAUSED · NO FRAMES SENT
@@ -311,7 +428,7 @@ export const ScreenVisionPage: React.FC = () => {
               <div className="py-10 text-center space-y-2 text-xs text-slate-500 dark:text-[#8E9BB2]">
                 <ShieldCheck className="w-8 h-8 mx-auto text-[#B78CFF]/60" />
                 <p>
-                  Share your screen and click Analyze Screen Now (or ask FAIZA &ldquo;What is on my screen?&rdquo;).
+                  Share your screen, open Camera Vision, or upload a screenshot and click Analyze Screen Now.
                 </p>
               </div>
             ) : (

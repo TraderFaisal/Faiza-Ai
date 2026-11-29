@@ -52,8 +52,23 @@ export interface UiDesignMeta {
 
 export const UI_DESIGN_OPTIONS: UiDesignMeta[] = [
   {
+    id: 'sentinel',
+    optionLabel: 'Option A · Primary OS',
+    name: 'FAIZA Command OS',
+    tagline: 'Midnight Reticle & Telemetry Deck',
+    description:
+      'Futuristic 3-zone obsidian AI operating system matching the command-center architecture: fixed 180px navigation rail, real system status, large multi-ring orbital visual supporting all 4 avatar modes, assistant panel, and live weather.',
+    accentHex: '#8B5CF6',
+    secondaryHex: '#60A5FA',
+    highlights: [
+      'Large orbital reticle supporting AI Mask, Human & Anime Hologram, and AI Orb',
+      'Fixed 180px left AI OS sidebar + real Memory/Disk/Network gauges',
+      'Contextual assistant prompt, Today Overview & live Open-Meteo weather',
+    ],
+  },
+  {
     id: 'cinematic',
-    optionLabel: 'Option A',
+    optionLabel: 'Option B',
     name: 'Holographic Anime HUD',
     tagline: 'Animated Companion & Voice Stage',
     description:
@@ -68,7 +83,7 @@ export const UI_DESIGN_OPTIONS: UiDesignMeta[] = [
   },
   {
     id: 'minimal',
-    optionLabel: 'Option B',
+    optionLabel: 'Option C',
     name: 'Minimal Futuristic AI',
     tagline: 'Sleek Graphite & Electric Blue',
     description:
@@ -83,7 +98,7 @@ export const UI_DESIGN_OPTIONS: UiDesignMeta[] = [
   },
   {
     id: 'neural',
-    optionLabel: 'Option C',
+    optionLabel: 'Option D',
     name: 'Neural Core / AI Brain',
     tagline: 'Synaptic Memory & Intelligence',
     description:
@@ -98,7 +113,7 @@ export const UI_DESIGN_OPTIONS: UiDesignMeta[] = [
   },
   {
     id: 'command',
-    optionLabel: 'Option D',
+    optionLabel: 'Option E',
     name: 'Next-Gen Command Center',
     tagline: 'Full Multi-Module Control Room',
     description:

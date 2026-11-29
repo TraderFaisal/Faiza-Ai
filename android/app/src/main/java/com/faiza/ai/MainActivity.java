@@ -1,40 +1,106 @@
 package com.faiza.ai;
 
 import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
+import android.media.projection.MediaProjectionManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Message;
+import android.os.StatFs;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
+import java.util.ArrayList;
+import java.util.List;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
-    private static final int REQUEST_AUDIO_PERMISSION = 1001;
+    private static final int REQUEST_RUNTIME_PERMISSIONS = 1001;
     private String pendingAuthUrl = null;
+    private volatile boolean torchEnabled = false;
+    private ActivityResultLauncher<Intent> screenCaptureLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        screenCaptureLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                        Intent svc = new Intent(this, FaizaScreenCaptureService.class);
+                        svc.setAction(FaizaScreenCaptureService.ACTION_START);
+                        svc.putExtra(FaizaScreenCaptureService.EXTRA_RESULT_CODE, result.getResultCode());
+                        svc.putExtra(FaizaScreenCaptureService.EXTRA_RESULT_DATA, result.getData());
+                        ContextCompat.startForegroundService(this, svc);
+                    } else {
+                        dispatchScreenStatus("DENIED", "Android screen capture permission was cancelled.");
+                    }
+                }
+        );
+
         super.onCreate(savedInstanceState);
         captureAuthIntent(getIntent());
 
+        List<String> neededPermissions = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
+            neededPermissions.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            neededPermissions.add(Manifest.permission.CAMERA);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            neededPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!neededPermissions.isEmpty()) {
             ActivityCompat.requestPermissions(
                     this,
-                    new String[] { Manifest.permission.RECORD_AUDIO },
-                    REQUEST_AUDIO_PERMISSION
+                    neededPermissions.toArray(new String[0]),
+                    REQUEST_RUNTIME_PERMISSIONS
             );
         }
+
+        FaizaScreenCaptureService.setFrameListener(new FaizaScreenCaptureService.FrameListener() {
+            @Override
+            public void onFrameCaptured(String dataUrl) {
+                dispatchScreenFrame(dataUrl);
+            }
+
+            @Override
+            public void onCaptureStateChanged(String status, String message) {
+                dispatchScreenStatus(status, message);
+            }
+        });
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
@@ -50,6 +116,8 @@ public class MainActivity extends BridgeActivity {
             }
 
             webView.addJavascriptInterface(new NativeAuthBridge(), "FaizaNativeAuth");
+            webView.addJavascriptInterface(new NativeScreenBridge(), "FaizaScreenBridge");
+            webView.addJavascriptInterface(new NativeMobileControlBridge(), "FaizaMobileControlBridge");
 
             webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override
@@ -64,7 +132,6 @@ public class MainActivity extends BridgeActivity {
                         boolean isUserGesture,
                         Message resultMsg
                 ) {
-                    // Open target="_blank" external links safely in Android browser instead of breaking WebView
                     WebView tempWebView = new WebView(view.getContext());
                     tempWebView.setWebViewClient(new WebViewClient() {
                         @Override
@@ -90,6 +157,12 @@ public class MainActivity extends BridgeActivity {
         captureAuthIntent(intent);
     }
 
+    @Override
+    public void onDestroy() {
+        FaizaScreenCaptureService.setFrameListener(null);
+        super.onDestroy();
+    }
+
     private void captureAuthIntent(Intent intent) {
         if (intent == null) return;
         Uri data = intent.getData();
@@ -106,6 +179,23 @@ public class MainActivity extends BridgeActivity {
         String quoted = JSONObject.quote(url);
         String js = "window.dispatchEvent(new CustomEvent('faiza-native-auth-callback', { detail: { url: "
                 + quoted + " } }));";
+        runOnUiThread(() -> this.bridge.getWebView().evaluateJavascript(js, null));
+    }
+
+    private void dispatchScreenFrame(String dataUrl) {
+        if (this.bridge == null || this.bridge.getWebView() == null || dataUrl == null) return;
+        String quoted = JSONObject.quote(dataUrl);
+        String js = "window.dispatchEvent(new CustomEvent('faiza-native-screen-frame', { detail: { dataUrl: "
+                + quoted + " } }));";
+        runOnUiThread(() -> this.bridge.getWebView().evaluateJavascript(js, null));
+    }
+
+    private void dispatchScreenStatus(String status, String message) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        String qStatus = JSONObject.quote(status != null ? status : "OFF");
+        String qMessage = JSONObject.quote(message != null ? message : "");
+        String js = "window.dispatchEvent(new CustomEvent('faiza-native-screen-status', { detail: { status: "
+                + qStatus + ", message: " + qMessage + " } }));";
         runOnUiThread(() -> this.bridge.getWebView().evaluateJavascript(js, null));
     }
 
@@ -128,6 +218,129 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean isAccessibilityActive() {
+        if (FaizaAccessibilityService.isServiceEnabled()) return true;
+        try {
+            String enabledServices = Settings.Secure.getString(
+                    getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            );
+            return enabledServices != null && enabledServices.contains(getPackageName());
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean launchAppByQuery(String appQuery) {
+        if (appQuery == null || appQuery.trim().isEmpty()) return false;
+        String key = appQuery.trim().toLowerCase();
+        PackageManager pm = getPackageManager();
+
+        String packageName = null;
+        if (key.contains(".") && !key.contains(" ")) {
+            packageName = appQuery.trim();
+        } else if (key.contains("youtube")) {
+            packageName = "com.google.android.youtube";
+        } else if (key.contains("whatsapp")) {
+            packageName = "com.whatsapp";
+        } else if (key.contains("chrome") || key.contains("browser")) {
+            packageName = "com.android.chrome";
+        } else if (key.contains("map")) {
+            packageName = "com.google.android.apps.maps";
+        } else if (key.contains("gmail") || key.contains("mail")) {
+            packageName = "com.google.android.gm";
+        } else if (key.contains("telegram")) {
+            packageName = "org.telegram.messenger";
+        } else if (key.contains("spotify") || key.contains("music")) {
+            packageName = "com.spotify.music";
+        } else if (key.contains("instagram")) {
+            packageName = "com.instagram.android";
+        } else if (key.contains("facebook")) {
+            packageName = "com.facebook.katana";
+        } else if (key.contains("play store") || key.contains("playstore")) {
+            packageName = "com.android.vending";
+        } else if (key.contains("setting")) {
+            return openSystemSettingScreen("main");
+        } else if (key.contains("camera")) {
+            try {
+                Intent cam = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+                cam.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(cam);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        } else if (key.contains("phone") || key.contains("dial")) {
+            try {
+                Intent dial = new Intent(Intent.ACTION_DIAL);
+                dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(dial);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        if (packageName != null) {
+            try {
+                Intent launch = pm.getLaunchIntentForPackage(packageName);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(launch);
+                    return true;
+                }
+            } catch (Exception ignored) {
+                // fall through
+            }
+        }
+
+        return false;
+    }
+
+    private boolean openSystemSettingScreen(String key) {
+        String action = Settings.ACTION_SETTINGS;
+        if (key != null) {
+            switch (key.trim().toLowerCase()) {
+                case "wifi":
+                    action = Settings.ACTION_WIFI_SETTINGS;
+                    break;
+                case "bluetooth":
+                    action = Settings.ACTION_BLUETOOTH_SETTINGS;
+                    break;
+                case "display":
+                    action = Settings.ACTION_DISPLAY_SETTINGS;
+                    break;
+                case "sound":
+                case "volume":
+                    action = Settings.ACTION_SOUND_SETTINGS;
+                    break;
+                case "accessibility":
+                    action = Settings.ACTION_ACCESSIBILITY_SETTINGS;
+                    break;
+                case "battery":
+                    action = Settings.ACTION_BATTERY_SAVER_SETTINGS;
+                    break;
+                case "location":
+                    action = Settings.ACTION_LOCATION_SOURCE_SETTINGS;
+                    break;
+                case "apps":
+                    action = Settings.ACTION_APPLICATION_SETTINGS;
+                    break;
+                default:
+                    action = Settings.ACTION_SETTINGS;
+                    break;
+            }
+        }
+        try {
+            Intent intent = new Intent(action);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private class NativeAuthBridge {
         @JavascriptInterface
         public void openAuthUrl(String url) {
@@ -139,6 +352,244 @@ public class MainActivity extends BridgeActivity {
             String value = pendingAuthUrl;
             pendingAuthUrl = null;
             return value != null ? value : "";
+        }
+    }
+
+    private class NativeScreenBridge {
+        @JavascriptInterface
+        public boolean isSupported() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean isActive() {
+            return FaizaScreenCaptureService.isCaptureActive();
+        }
+
+        @JavascriptInterface
+        public void startCapture() {
+            runOnUiThread(() -> {
+                MediaProjectionManager mpm =
+                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                if (mpm == null) {
+                    dispatchScreenStatus("OFF", "MediaProjection unavailable on this Android device.");
+                    return;
+                }
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent());
+            });
+        }
+
+        @JavascriptInterface
+        public void stopCapture() {
+            runOnUiThread(() -> {
+                Intent svc = new Intent(MainActivity.this, FaizaScreenCaptureService.class);
+                svc.setAction(FaizaScreenCaptureService.ACTION_STOP);
+                startService(svc);
+                dispatchScreenStatus("OFF", "");
+            });
+        }
+
+        @JavascriptInterface
+        public void pauseCapture() {
+            FaizaScreenCaptureService.setPaused(true);
+        }
+
+        @JavascriptInterface
+        public void resumeCapture() {
+            FaizaScreenCaptureService.setPaused(false);
+        }
+
+        @JavascriptInterface
+        public String getLatestFrame() {
+            return FaizaScreenCaptureService.getLatestFrameDataUrl();
+        }
+    }
+
+    private class NativeMobileControlBridge {
+        @JavascriptInterface
+        public boolean isSupported() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean isAccessibilityEnabled() {
+            return isAccessibilityActive();
+        }
+
+        @JavascriptInterface
+        public String getDeviceStatusJson() {
+            try {
+                Intent batteryStatus = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                int batteryPct = 100;
+                boolean isCharging = false;
+                if (batteryStatus != null) {
+                    int level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    if (level >= 0 && scale > 0) {
+                        batteryPct = Math.round((level * 100f) / scale);
+                    }
+                    int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL;
+                }
+
+                boolean networkConnected = false;
+                String networkType = "Offline";
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    Network net = cm.getActiveNetwork();
+                    NetworkCapabilities caps = net != null ? cm.getNetworkCapabilities(net) : null;
+                    if (caps != null) {
+                        networkConnected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            networkType = "Wi-Fi";
+                        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                            networkType = "Mobile Data";
+                        } else {
+                            networkType = "Connected";
+                        }
+                    }
+                }
+
+                int ramUsedPct = -1;
+                try {
+                    ActivityManager actMgr = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                    if (actMgr != null) {
+                        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                        actMgr.getMemoryInfo(mi);
+                        if (mi.totalMem > 0) {
+                            long used = mi.totalMem - mi.availMem;
+                            ramUsedPct = Math.max(1, Math.min(100, Math.round((used * 100f) / mi.totalMem)));
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // unavailable
+                }
+
+                int storageUsedPct = -1;
+                try {
+                    StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                    long totalBytes = stat.getTotalBytes();
+                    long availBytes = stat.getAvailableBytes();
+                    if (totalBytes > 0) {
+                        long usedBytes = totalBytes - availBytes;
+                        storageUsedPct = Math.max(1, Math.min(100, Math.round((usedBytes * 100f) / totalBytes)));
+                    }
+                } catch (Exception ignored) {
+                    // unavailable
+                }
+
+                DisplayMetrics dm = getResources().getDisplayMetrics();
+                JSONObject json = new JSONObject();
+                json.put("supported", true);
+                json.put("platform", "ANDROID");
+                json.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+                json.put("osVersion", "Android " + Build.VERSION.RELEASE);
+                json.put("batteryPct", batteryPct);
+                json.put("isCharging", isCharging);
+                json.put("networkConnected", networkConnected);
+                json.put("networkType", networkType);
+                json.put("accessibilityEnabled", isAccessibilityActive());
+                json.put("torchOn", torchEnabled);
+                json.put("screenWidth", dm.widthPixels);
+                json.put("screenHeight", dm.heightPixels);
+                if (ramUsedPct >= 0) json.put("ramUsedPct", ramUsedPct);
+                if (storageUsedPct >= 0) json.put("storageUsedPct", storageUsedPct);
+                return json.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openApp(String appQuery) {
+            return launchAppByQuery(appQuery);
+        }
+
+        @JavascriptInterface
+        public boolean openSystemSetting(String settingKey) {
+            return openSystemSettingScreen(settingKey);
+        }
+
+        @JavascriptInterface
+        public boolean adjustVolume(String direction) {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return false;
+                String dir = direction != null ? direction.trim().toLowerCase() : "up";
+                int flags = AudioManager.FLAG_SHOW_UI;
+                if ("down".equals(dir)) {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, flags);
+                } else if ("mute".equals(dir)) {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, flags);
+                } else if ("unmute".equals(dir)) {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, flags);
+                } else {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, flags);
+                }
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean toggleFlashlight(boolean on) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;
+            try {
+                CameraManager camMgr = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                if (camMgr == null) return false;
+                for (String id : camMgr.getCameraIdList()) {
+                    CameraCharacteristics chars = camMgr.getCameraCharacteristics(id);
+                    Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                    if (Boolean.TRUE.equals(hasFlash)
+                            && (facing == null || facing == CameraCharacteristics.LENS_FACING_BACK)) {
+                        camMgr.setTorchMode(id, on);
+                        torchEnabled = on;
+                        return true;
+                    }
+                }
+                return false;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean setClipboardText(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                cm.setPrimaryClip(ClipData.newPlainText("FAIZA", text != null ? text : ""));
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean performGlobalAction(String actionName) {
+            FaizaAccessibilityService svc = FaizaAccessibilityService.getInstance();
+            return svc != null && svc.executeNamedGlobalAction(actionName);
+        }
+
+        @JavascriptInterface
+        public boolean performSwipe(String direction) {
+            FaizaAccessibilityService svc = FaizaAccessibilityService.getInstance();
+            return svc != null && svc.swipeDirection(direction);
+        }
+
+        @JavascriptInterface
+        public boolean performTap(double xPct, double yPct) {
+            FaizaAccessibilityService svc = FaizaAccessibilityService.getInstance();
+            return svc != null && svc.tapPercent((float) xPct, (float) yPct);
+        }
+
+        @JavascriptInterface
+        public boolean typeFocusedText(String text) {
+            FaizaAccessibilityService svc = FaizaAccessibilityService.getInstance();
+            return svc != null && svc.setFocusedText(text);
         }
     }
 }

@@ -4,4 +4,5 @@
     <string name="title_activity_main">FAIZA AI</string>
     <string name="package_name">com.faiza.ai</string>
     <string name="custom_url_scheme">com.faiza.ai</string>
+    <string name="faiza_accessibility_description">Optional user-approved control allowing FAIZA AI to execute Home, Back, Recents, scroll swipes, screen taps, and text entry when you trigger Mobile Control commands.</string>
 </resources>

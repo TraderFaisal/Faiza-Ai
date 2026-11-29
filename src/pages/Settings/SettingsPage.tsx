@@ -17,6 +17,7 @@ import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import type {
   AppPage,
+  AvatarVisualMode,
   LanguagePreference,
   RoutingMode,
   ScaleLevel,
@@ -65,6 +66,10 @@ export const SettingsPage: React.FC = () => {
     isSpeaking,
     setActivePage,
     selectConversation,
+    avatarMode,
+    setAvatarMode,
+    requestedSettingsTab,
+    setRequestedSettingsTab,
   } = useFaiza();
   const isAdminUser = Boolean(
     userProfile?.isAdmin ||
@@ -75,6 +80,18 @@ export const SettingsPage: React.FC = () => {
   const [micPermission, setMicPermission] = useState<string>('Checking...');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      requestedSettingsTab &&
+      ['GENERAL', 'AI_MODEL', 'VOICE', 'APPEARANCE', 'PRIVACY', 'ACCOUNT', 'SYSTEM'].includes(
+        requestedSettingsTab
+      )
+    ) {
+      setTab(requestedSettingsTab as SettingsTab);
+      setRequestedSettingsTab(null);
+    }
+  }, [requestedSettingsTab, setRequestedSettingsTab]);
 
   useEffect(() => {
     if (navigator.permissions?.query) {
@@ -691,7 +708,7 @@ export const SettingsPage: React.FC = () => {
                       Active JARVIS UI Design
                     </p>
                     <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
-                      Switch between all 4 live HUD architectures or preview them in the Design Lab.
+                      Switch between all 5 live HUD architectures or preview them in the Design Lab.
                     </p>
                   </div>
                   <button
@@ -706,7 +723,7 @@ export const SettingsPage: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {UI_DESIGN_OPTIONS.map((opt) => {
-                    const active = (preferences.uiDesign || 'cinematic') === opt.id;
+                    const active = (preferences.uiDesign || 'sentinel') === opt.id;
                     return (
                       <button
                         key={opt.id}
@@ -722,6 +739,46 @@ export const SettingsPage: React.FC = () => {
                           {opt.optionLabel.toUpperCase()}
                         </p>
                         <p className="text-xs font-semibold mt-0.5">{opt.name}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                      Central AI Visual / Avatar Mode
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      Choose what renders inside FAIZA&apos;s central holographic orbital core.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
+                      { id: 'human_hologram', label: 'Human Hologram', sub: 'Volumetric Projection' },
+                      { id: 'anime_hologram', label: 'Anime Hologram', sub: 'Expressive Rig' },
+                      { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
+                    ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
+                  ).map((av) => {
+                    const active = avatarMode === av.id;
+                    return (
+                      <button
+                        key={av.id}
+                        type="button"
+                        onClick={() => setAvatarMode(av.id)}
+                        className={`p-3 rounded-lg text-left border transition-colors ${
+                          active
+                            ? 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
+                            : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold">{av.label}</p>
+                        <p className="text-[10px] opacity-70 mt-0.5">{av.sub}</p>
                       </button>
                     );
                   })}

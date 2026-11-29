@@ -95,8 +95,10 @@ const FaizaShell: React.FC = () => {
       firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
   );
 
-  const isPhotoCinematicHud =
-    activePage === 'hud' && (preferences.uiDesign || 'cinematic') === 'cinematic';
+  const activeUiDesign = preferences.uiDesign || 'sentinel';
+  const isStandaloneHud =
+    activePage === 'hud' &&
+    (activeUiDesign === 'cinematic' || activeUiDesign === 'sentinel');
 
   return (
     <div className="h-dvh w-full flex flex-col overflow-hidden bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
@@ -171,16 +173,20 @@ const FaizaShell: React.FC = () => {
         </div>
       )}
 
-      {!isPhotoCinematicHud && (
+      {!isStandaloneHud && (
         <Header
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onToggleInsightPanel={() => setInsightOpen((v) => !v)}
-          showInsightToggle={activePage === 'hud' && preferences.uiDesign !== 'command'}
+          showInsightToggle={
+            activePage === 'hud' &&
+            activeUiDesign !== 'command' &&
+            activeUiDesign !== 'sentinel'
+          }
         />
       )}
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {!isPhotoCinematicHud && (
+        {!isStandaloneHud && (
           <Sidebar open={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} />
         )}
 

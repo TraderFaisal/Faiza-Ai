@@ -666,6 +666,31 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'control_mobile_device',
+    description:
+      'Executes permitted Android/mobile device actions on the user phone inside FAIZA APK or paired Android agent: open apps (YouTube, WhatsApp, Chrome, Maps, Camera, Settings), adjust media volume, toggle flashlight, open system settings (wifi, bluetooth, accessibility), copy to clipboard, or Accessibility gestures (home, back, recents, notifications, swipe, tap, type_text).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: "open_app", "open_settings", "volume", "flashlight", "clipboard", "global_action", "swipe", "tap", "type_text", "device_status".',
+        },
+        target: {
+          type: Type.STRING,
+          description:
+            'App name (e.g. YouTube, WhatsApp), setting ("wifi", "bluetooth", "accessibility"), volume ("up"/"down"/"mute"), flashlight ("on"/"off"), global_action ("home"/"back"/"recents"/"notifications"/"quick_settings"), swipe ("up"/"down"/"left"/"right"), or tap percentage ("50,60").',
+        },
+        value: {
+          type: Type.STRING,
+          description: 'Optional text payload for clipboard or type_text.',
+        },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 function safeEvaluateMath(expr: string): number {
@@ -1887,6 +1912,72 @@ async function runFaizaToolInternal(
         clientAction: {
           type: 'emergency_stop_automation',
           reason,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'control_mobile_device': {
+      const action = (typeof args.action === 'string' ? args.action : '').trim() as
+        | 'open_app'
+        | 'open_settings'
+        | 'volume'
+        | 'flashlight'
+        | 'clipboard'
+        | 'global_action'
+        | 'swipe'
+        | 'tap'
+        | 'type_text'
+        | 'device_status';
+      const target = typeof args.target === 'string' ? args.target.trim() : '';
+      const value = typeof args.value === 'string' ? args.value : undefined;
+      const validActions = [
+        'open_app',
+        'open_settings',
+        'volume',
+        'flashlight',
+        'clipboard',
+        'global_action',
+        'swipe',
+        'tap',
+        'type_text',
+        'device_status',
+      ];
+      if (!validActions.includes(action)) {
+        return { success: false, error: 'Unsupported mobile action.' };
+      }
+
+      const perms = await listUserPermissions(userId);
+      const permMap = new Map(perms.map((p) => [p.permissionKey, p]));
+      const neededKey =
+        action === 'open_app' || action === 'open_settings'
+          ? 'app_launching'
+          : action === 'type_text'
+            ? 'text_input'
+            : action === 'device_status'
+              ? null
+              : 'device_automation';
+
+      if (neededKey && !permMap.get(neededKey)?.granted) {
+        return {
+          success: false,
+          permissionBlocked: neededKey,
+          error: `Permission "${permMap.get(neededKey)?.label || neededKey}" is disabled in Device Control. Open Device Control to enable mobile device commands.`,
+          clientAction: {
+            type: 'open_device_control',
+          } satisfies ClientActionCommand,
+        };
+      }
+
+      return {
+        success: true,
+        action,
+        target,
+        note: `Dispatched mobile device command "${action}" (${target || 'default'}) to connected Android bridge.`,
+        clientAction: {
+          type: 'mobile_device_action',
+          action,
+          target,
+          value,
         } satisfies ClientActionCommand,
       };
     }

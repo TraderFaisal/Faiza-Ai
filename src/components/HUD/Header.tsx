@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, Command, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
+import { Bell, BellOff, Check, Command, LayoutGrid, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
+import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
-import type { AppPage } from '../../types/faiza.ts';
+import type { AppPage, UiDesignId } from '../../types/faiza.ts';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -31,6 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
   } = useFaiza();
   const activeTheme = getThemeColorMeta(preferences.accentColor);
   const [now, setNow] = useState(() => new Date());
+  const [uiMenuOpen, setUiMenuOpen] = useState(false);
 
   const isAdminUser = Boolean(
     userProfile?.isAdmin ||
@@ -218,6 +220,61 @@ export const Header: React.FC<HeaderProps> = ({
             <PanelRight className="w-4 h-4" />
           </button>
         )}
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setUiMenuOpen((v) => !v)}
+            aria-label="Switch UI Layout"
+            title="Switch HUD Interface Layout"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" style={{ color: activeTheme.primaryHex }} />
+            <span className="hidden lg:inline font-mono text-[11px]">UI</span>
+          </button>
+          {uiMenuOpen && (
+            <div className="absolute right-0 mt-2 w-60 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B0F1A] shadow-2xl p-1.5 z-50 space-y-1">
+              <div className="px-2.5 py-1 text-[10px] font-mono tracking-wider text-slate-400 dark:text-[#8E9BB2] flex items-center justify-between">
+                <span>CHOOSE UI LAYOUT</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUiMenuOpen(false);
+                    setActivePage('designlab');
+                  }}
+                  className="text-[#77DDF7] hover:underline"
+                >
+                  Design Lab
+                </button>
+              </div>
+              {UI_DESIGN_OPTIONS.map((opt) => {
+                const selected = (preferences.uiDesign || 'sentinel') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setUiMenuOpen(false);
+                      void updatePreferences({ uiDesign: opt.id as UiDesignId });
+                      setActivePage('hud');
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors ${
+                      selected
+                        ? 'bg-[#17112A] text-white border border-[#77DDF7]/40'
+                        : 'text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-100 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">{opt.name}</p>
+                      <p className="text-[10px] opacity-65 truncate">{opt.tagline}</p>
+                    </div>
+                    {selected && <Check className="w-3.5 h-3.5 text-[#77DDF7] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         <button
           type="button"

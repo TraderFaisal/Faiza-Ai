@@ -14,6 +14,7 @@ import { CinematicJarvisLayout } from '../../components/HUD/layouts/CinematicJar
 import { CommandCenterLayout } from '../../components/HUD/layouts/CommandCenterLayout.tsx';
 import { MinimalFuturisticLayout } from '../../components/HUD/layouts/MinimalFuturisticLayout.tsx';
 import { NeuralCoreLayout } from '../../components/HUD/layouts/NeuralCoreLayout.tsx';
+import { SentinelCommandLayout } from '../../components/HUD/layouts/SentinelCommandLayout.tsx';
 import { UI_DESIGN_OPTIONS, type UiDesignMeta } from '../../components/HUD/hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { AccentColorId, UiDesignId } from '../../types/faiza.ts';
@@ -26,6 +27,8 @@ const renderDesignPreview = (id: UiDesignId, compact = true) => {
       return <NeuralCoreLayout compactPreview={compact} />;
     case 'command':
       return <CommandCenterLayout compactPreview={compact} />;
+    case 'sentinel':
+      return <SentinelCommandLayout compactPreview={compact} />;
     case 'cinematic':
     default:
       return <CinematicJarvisLayout compactPreview={compact} />;
@@ -84,7 +87,7 @@ export const DesignLabPage: React.FC = () => {
               Choose FAIZA’s Interface Architecture
             </h1>
             <p className="text-sm text-slate-500 dark:text-[#8E9BB2]">
-              Preview all 4 live JARVIS interfaces in desktop or mobile view, inspect fullscreen, and switch your active UI anytime.
+              Preview all 5 live JARVIS interfaces in desktop or mobile view, inspect fullscreen, and switch your active UI anytime.
             </p>
           </div>
 
@@ -201,10 +204,10 @@ export const DesignLabPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 4 Live Interactive Design Cards */}
+        {/* 5 Live Interactive Design Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {UI_DESIGN_OPTIONS.map((opt) => {
-            const isActive = (preferences.uiDesign || 'cinematic') === opt.id;
+            const isActive = (preferences.uiDesign || 'sentinel') === opt.id;
             return (
               <section
                 key={opt.id}

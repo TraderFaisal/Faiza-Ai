@@ -129,7 +129,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-designlab',
         section: 'Navigation',
         label: 'Design & 10-Color Theme Studio',
-        subtitle: 'Switch 4 HUD architectures & 10 UI color themes',
+        subtitle: 'Switch 5 HUD architectures & 10 UI color themes',
         keywords: 'design lab ui themes colors layout',
         isActive: activePage === 'designlab',
         icon: LayoutTemplate,
@@ -231,7 +231,7 @@ export const CommandPaletteModal: React.FC = () => {
       label: `HUD: ${opt.name}`,
       subtitle: `${opt.optionLabel} · ${opt.tagline}`,
       keywords: `hud layout architecture ${opt.id} ${opt.name} ${opt.tagline}`,
-      isActive: (preferences.uiDesign || 'cinematic') === opt.id,
+      isActive: (preferences.uiDesign || 'sentinel') === opt.id,
       icon: LayoutTemplate,
       run: closeAndRun(async () => {
         await updatePreferences({ uiDesign: opt.id });

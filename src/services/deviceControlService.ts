@@ -833,6 +833,33 @@ export async function executeAutomationTask(
       } else if (act === 'open_screen_vision') {
         clientActions.push({ type: 'open_screen_vision', analyzeNow: true, prompt: step.target });
         verifiedSummary = 'Opened FAIZA Screen Vision inspector.';
+      } else if (act.startsWith('mobile_')) {
+        const sub = act.replace(/^mobile_/, '') as
+          | 'open_app'
+          | 'open_settings'
+          | 'volume'
+          | 'flashlight'
+          | 'clipboard'
+          | 'global_action'
+          | 'swipe'
+          | 'tap'
+          | 'type_text'
+          | 'device_status';
+        clientActions.push({
+          type: 'mobile_device_action',
+          action: sub,
+          target: step.target,
+          value: typeof step.payload?.value === 'string' ? step.payload.value : undefined,
+        });
+        // Also relay to any online paired Android WS agent if present
+        const relay = await dispatchCommandToOnlineAgent(userId, {
+          action: step.actionType,
+          target: step.target,
+          payload: step.payload || {},
+        });
+        verifiedSummary = relay.dispatched
+          ? `Executed mobile action "${sub}" locally & relayed to "${relay.deviceName}".`
+          : `Dispatched on-device mobile action "${sub}" (${step.target || 'default'}).`;
       } else {
         // Requires native OS Companion Agent (mouse, keyboard, app launch, file ops)
         const capNeed: keyof DeviceCapabilitiesManifest =

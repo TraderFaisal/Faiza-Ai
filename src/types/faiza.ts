@@ -219,6 +219,22 @@ export type ClientActionCommand =
   | {
       type: 'emergency_stop_automation';
       reason?: string;
+    }
+  | {
+      type: 'mobile_device_action';
+      action:
+        | 'open_app'
+        | 'open_settings'
+        | 'volume'
+        | 'flashlight'
+        | 'clipboard'
+        | 'global_action'
+        | 'swipe'
+        | 'tap'
+        | 'type_text'
+        | 'device_status';
+      target?: string;
+      value?: string;
     };
 
 export type MemoryCategory =
@@ -236,7 +252,9 @@ export type LengthLevel = 'Short' | 'Balanced' | 'Detailed';
 export type FormalityLevel = 'Casual' | 'Balanced' | 'Formal';
 export type LanguagePreference = 'Auto' | 'Bangla' | 'Banglish' | 'English';
 export type SilenceBehavior = 'Silent' | 'GentlePrompt' | 'Adaptive';
-export type UiDesignId = 'cinematic' | 'minimal' | 'neural' | 'command';
+export type UiDesignId = 'cinematic' | 'minimal' | 'neural' | 'command' | 'sentinel';
+
+export type AvatarVisualMode = 'ai_mask' | 'human_hologram' | 'anime_hologram' | 'ai_orb';
 export type AccentColorId =
   | 'violet'
   | 'cyan'

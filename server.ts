@@ -236,6 +236,80 @@ async function startServer() {
     });
   });
 
+  app.get('/api/weather/current', async (req: Request, res: Response) => {
+    try {
+      const latParam = Number(req.query.lat);
+      const lonParam = Number(req.query.lon);
+      const cityParam = typeof req.query.city === 'string' && req.query.city.trim() ? req.query.city.trim() : 'Dhaka';
+
+      let lat = Number.isFinite(latParam) && Math.abs(latParam) <= 90 ? latParam : NaN;
+      let lon = Number.isFinite(lonParam) && Math.abs(lonParam) <= 180 ? lonParam : NaN;
+      let label = 'Local Area';
+
+      if (Number.isNaN(lat) || Number.isNaN(lon)) {
+        const geoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityParam)}&count=1&language=en&format=json`,
+          { signal: AbortSignal.timeout(6000) }
+        );
+        const geoJson = (await geoRes.json()) as {
+          results?: Array<{ name: string; latitude: number; longitude: number }>;
+        };
+        const place = geoJson.results?.[0];
+        if (!place) {
+          return res.status(404).json({ error: 'Location unavailable' });
+        }
+        lat = place.latitude;
+        lon = place.longitude;
+        label = place.name;
+      } else {
+        label = typeof req.query.label === 'string' && req.query.label.trim() ? req.query.label.trim() : `${lat.toFixed(1)}, ${lon.toFixed(1)}`;
+      }
+
+      const wRes = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&timezone=auto`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      const wJson = (await wRes.json()) as {
+        current?: {
+          temperature_2m: number;
+          relative_humidity_2m: number;
+          apparent_temperature: number;
+          weather_code: number;
+          wind_speed_10m: number;
+        };
+      };
+      const cur = wJson.current;
+      if (!cur) return res.status(502).json({ error: 'Weather data unavailable' });
+
+      const codeMap: Record<number, string> = {
+        0: 'Clear sky',
+        1: 'Mainly clear',
+        2: 'Partly cloudy',
+        3: 'Overcast',
+        45: 'Fog',
+        48: 'Rime fog',
+        51: 'Light drizzle',
+        53: 'Drizzle',
+        61: 'Light rain',
+        63: 'Moderate rain',
+        65: 'Heavy rain',
+        80: 'Rain showers',
+        95: 'Thunderstorm',
+      };
+
+      return res.json({
+        location: label,
+        temperatureC: cur.temperature_2m,
+        feelsLikeC: cur.apparent_temperature,
+        humidity: cur.relative_humidity_2m,
+        windKmh: cur.wind_speed_10m,
+        condition: codeMap[cur.weather_code] || 'Clear conditions',
+      });
+    } catch {
+      return res.status(502).json({ error: 'Unable to fetch weather right now' });
+    }
+  });
+
   app.use('/api', createLicensingRouter(checkRateLimit));
   app.use('/api', createAdminApiKeyAndUserRouter());
   app.use('/api', createPublicApisRouter(checkRateLimit));
@@ -366,7 +440,7 @@ async function startServer() {
       const theme = pickString(b.theme, ['dark', 'light']);
       if (theme) updateValues.theme = theme;
 
-      const uiDesign = pickString(b.uiDesign, ['cinematic', 'minimal', 'neural', 'command']);
+      const uiDesign = pickString(b.uiDesign, ['cinematic', 'minimal', 'neural', 'command', 'sentinel']);
       if (uiDesign) updateValues.uiDesign = uiDesign;
 
       const hudIntensity = pickString(b.hudIntensity, ['Low', 'Balanced', 'High']);
@@ -2133,14 +2207,19 @@ ${transcriptSnippet || '(Call just started)'}`,
     res.send(html);
   });
 
-  const isProduction =
-    process.env.NODE_ENV === 'production' ||
-    process.env.npm_lifecycle_event === 'start' ||
-    Boolean(process.env.K_SERVICE);
-
   const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  const hasDistBuild = fs.existsSync(distIndexPath);
+  const runningDev = process.env.npm_lifecycle_event === 'dev';
+  const useProductionStatic =
+    hasDistBuild &&
+    !runningDev &&
+    (process.env.NODE_ENV === 'production' ||
+      process.env.npm_lifecycle_event === 'start' ||
+      Boolean(process.env.K_SERVICE));
 
-  if (!isProduction) {
+  let viteMiddlewareAttached = false;
+  if (!useProductionStatic) {
     try {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
@@ -2148,17 +2227,23 @@ ${transcriptSnippet || '(Call just started)'}`,
         appType: 'spa',
       });
       app.use(vite.middlewares);
-    } catch {
+      viteMiddlewareAttached = true;
+    } catch (viteErr) {
+      console.warn('Vite middleware unavailable, checking dist fallback:', viteErr);
+    }
+  }
+
+  if (!viteMiddlewareAttached) {
+    if (hasDistBuild) {
       app.use(express.static(distDir));
       app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(path.join(distDir, 'index.html'));
+        res.sendFile(distIndexPath);
+      });
+    } else {
+      app.get('*', (_req: Request, res: Response) => {
+        res.status(503).send('Frontend build is initializing. Please refresh in a moment.');
       });
     }
-  } else {
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
   }
 
   const httpServer = http.createServer(app);

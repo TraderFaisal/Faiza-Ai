@@ -21,12 +21,18 @@ import {
   connectLiveVoiceSession,
   type LiveVoiceController,
 } from '../services/voice/liveVoiceSession.ts';
+import {
+  executeNativeMobileCommand,
+  getNativeScreenBridge,
+  isNativeAndroidScreenSupported,
+} from '../utils/mobileControl.ts';
 import type {
   ActionLogEntry,
   AppPage,
   AssistantItem,
   AutomationTaskRecord,
   AvatarGesture,
+  AvatarVisualMode,
   BrowserBookmark,
   BrowserHistoryEntry,
   BrowserSearchResult,
@@ -84,7 +90,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoListening: false,
   memoryEnabled: true,
   theme: 'dark',
-  uiDesign: 'cinematic',
+  uiDesign: 'sentinel',
   hudIntensity: 'Balanced',
   accentColor: 'violet',
   animationIntensity: 'Balanced',
@@ -144,6 +150,11 @@ interface FaizaContextValue {
 
   activePage: AppPage;
   setActivePage: (page: AppPage) => void;
+  avatarMode: AvatarVisualMode;
+  setAvatarMode: (mode: AvatarVisualMode) => void;
+  requestedSettingsTab: string | null;
+  setRequestedSettingsTab: (tab: string | null) => void;
+  openSettingsTab: (tab: string) => void;
   hudChatOpen: boolean;
   setHudChatOpen: (open: boolean) => void;
   hudToolModal: HudToolModal;
@@ -257,6 +268,8 @@ interface FaizaContextValue {
 
   // Module 2: Screen Vision State
   screenStream: MediaStream | null;
+  nativeScreenFrameUrl: string | null;
+  screenSourceType: 'NONE' | 'DISPLAY_MEDIA' | 'NATIVE_ANDROID' | 'CAMERA_VISION' | 'IMAGE_SNAPSHOT';
   screenShareStatus: ScreenShareStatus;
   screenSession: ScreenShareSessionRecord | null;
   screenCaptureMode: ScreenCaptureMode;
@@ -268,6 +281,8 @@ interface FaizaContextValue {
   screenError: string | null;
   setScreenError: (err: string | null) => void;
   startScreenShare: () => Promise<boolean>;
+  startCameraVision: () => Promise<boolean>;
+  analyzeImageSnapshot: (dataUrl: string, label?: string, prompt?: string) => Promise<ScreenVisionAnalysis | null>;
   pauseScreenShare: () => Promise<void>;
   resumeScreenShare: () => Promise<void>;
   stopScreenShare: () => Promise<void>;
@@ -306,6 +321,35 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [avatarGesture, setAvatarGesture] = useState<AvatarGesture>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('hud');
+  const [avatarMode, setAvatarModeState] = useState<AvatarVisualMode>(() => {
+    try {
+      const saved = localStorage.getItem('faiza_avatar_mode');
+      if (
+        saved === 'ai_mask' ||
+        saved === 'human_hologram' ||
+        saved === 'anime_hologram' ||
+        saved === 'ai_orb'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'ai_mask';
+  });
+  const setAvatarMode = useCallback((mode: AvatarVisualMode) => {
+    setAvatarModeState(mode);
+    try {
+      localStorage.setItem('faiza_avatar_mode', mode);
+    } catch {
+      // ignore
+    }
+  }, []);
+  const [requestedSettingsTab, setRequestedSettingsTab] = useState<string | null>(null);
+  const openSettingsTab = useCallback((tab: string) => {
+    setRequestedSettingsTab(tab);
+    setActivePage('settings');
+  }, []);
   const [hudChatOpen, setHudChatOpen] = useState(false);
   const [hudToolModal, setHudToolModal] = useState<HudToolModal>(null);
   const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
@@ -438,6 +482,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // ---------------- Module 2: Screen Vision State ----------------
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [nativeScreenFrameUrl, setNativeScreenFrameUrl] = useState<string | null>(null);
+  const [screenSourceType, setScreenSourceType] = useState<
+    'NONE' | 'DISPLAY_MEDIA' | 'NATIVE_ANDROID' | 'CAMERA_VISION' | 'IMAGE_SNAPSHOT'
+  >('NONE');
   const [screenShareStatus, setScreenShareStatus] = useState<ScreenShareStatus>('OFF');
   const [screenSession, setScreenSession] = useState<ScreenShareSessionRecord | null>(null);
   const [screenCaptureMode, setScreenCaptureModeState] = useState<ScreenCaptureMode>('ON_DEMAND');
@@ -446,6 +494,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [lastScreenAnalysis, setLastScreenAnalysis] = useState<ScreenVisionAnalysis | null>(null);
   const [screenError, setScreenError] = useState<string | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const nativeScreenFrameRef = useRef<string | null>(null);
+  nativeScreenFrameRef.current = nativeScreenFrameUrl;
+  const screenSourceTypeRef = useRef<
+    'NONE' | 'DISPLAY_MEDIA' | 'NATIVE_ANDROID' | 'CAMERA_VISION' | 'IMAGE_SNAPSHOT'
+  >('NONE');
+  screenSourceTypeRef.current = screenSourceType;
   const screenSessionRef = useRef<ScreenShareSessionRecord | null>(null);
   screenSessionRef.current = screenSession;
   const screenStatusRef = useRef<ScreenShareStatus>('OFF');
@@ -477,12 +531,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.style.setProperty('--faiza-accent-contrast', meta.contrastText);
   }, [preferences.accentColor]);
 
-  // Global Ctrl+K / Cmd+K Command Palette shortcut
+  // Global Ctrl+K / Cmd+K Command Palette & F1 Quick Tools shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
+      } else if (e.key === 'F1') {
+        e.preventDefault();
+        setHudToolModal((prev) => (prev === 'tools' ? null : 'tools'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -646,7 +703,19 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setNotifications(notifsRes);
       setUnreadNotificationsCount(notifsRes.filter((n) => !n.isRead).length);
 
-      const mergedPrefs = { ...DEFAULT_PREFERENCES, ...prefs };
+      let mergedPrefs = { ...DEFAULT_PREFERENCES, ...prefs };
+      try {
+        const migratedKey = 'faiza_os_sentinel_default_v1';
+        if (!localStorage.getItem(migratedKey)) {
+          localStorage.setItem(migratedKey, '1');
+          if (mergedPrefs.uiDesign !== 'sentinel') {
+            mergedPrefs = { ...mergedPrefs, uiDesign: 'sentinel' };
+            void apiClient.updatePreferences({ uiDesign: 'sentinel' }).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore storage restrictions
+      }
       setPreferences(mergedPrefs);
 
       if (user.accountStatus === 'SUSPENDED') {
@@ -1302,7 +1371,64 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
+  // Listen for native Android MediaProjection frames and capture status events
+  useEffect(() => {
+    const onNativeFrame = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ dataUrl?: string }>).detail;
+      if (detail?.dataUrl) {
+        nativeScreenFrameRef.current = detail.dataUrl;
+        setNativeScreenFrameUrl(detail.dataUrl);
+      }
+    };
+
+    const onNativeStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ status?: string; message?: string }>).detail;
+      const st = detail?.status || 'OFF';
+      if (st === 'ACTIVE') {
+        setScreenSourceType('NATIVE_ANDROID');
+        setScreenShareStatus('ACTIVE');
+        setScreenError(null);
+        if (!screenSessionRef.current || screenSessionRef.current.status === 'STOPPED') {
+          void apiClient
+            .startScreenSession({
+              captureSource: 'android-mediaprojection',
+              captureMode: screenCaptureMode,
+              intervalSec: screenIntervalSec,
+            })
+            .then((r) => {
+              setScreenSession(r.session);
+              void refreshDeviceControlState();
+            })
+            .catch(() => {});
+        }
+      } else if (st === 'PAUSED') {
+        setScreenShareStatus('PAUSED');
+      } else {
+        setScreenSourceType('NONE');
+        setScreenShareStatus('OFF');
+        setNativeScreenFrameUrl(null);
+        if (st === 'DENIED' && detail?.message) {
+          setScreenError(detail.message);
+        }
+      }
+    };
+
+    window.addEventListener('faiza-native-screen-frame', onNativeFrame);
+    window.addEventListener('faiza-native-screen-status', onNativeStatus);
+    return () => {
+      window.removeEventListener('faiza-native-screen-frame', onNativeFrame);
+      window.removeEventListener('faiza-native-screen-status', onNativeStatus);
+    };
+  }, [refreshDeviceControlState, screenCaptureMode, screenIntervalSec]);
+
   const stopScreenShare = useCallback(async () => {
+    if (screenSourceTypeRef.current === 'NATIVE_ANDROID') {
+      try {
+        getNativeScreenBridge()?.stopCapture?.();
+      } catch {
+        // ignore
+      }
+    }
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((tr) => {
         try {
@@ -1318,6 +1444,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       hiddenVideoRef.current = null;
     }
     setScreenStream(null);
+    setNativeScreenFrameUrl(null);
+    nativeScreenFrameRef.current = null;
+    setScreenSourceType('NONE');
     setScreenShareStatus('OFF');
     if (screenSessionRef.current) {
       try {
@@ -1332,27 +1461,110 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void refreshDeviceControlState();
   }, [refreshDeviceControlState]);
 
-  const startScreenShare = useCallback(async (): Promise<boolean> => {
+  const startCameraVision = useCallback(async (): Promise<boolean> => {
     setScreenError(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setScreenError(
-        'Screen Sharing (getDisplayMedia) is not supported on this browser or device.'
+        'Live camera & getDisplayMedia are unavailable here. Use "Upload / Capture Screenshot" below to analyze any screen image immediately.'
       );
       return false;
     }
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 10, max: 15 } },
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
 
-      // Clean up previous stream if active
       if (screenStreamRef.current) {
         screenStreamRef.current.getTracks().forEach((t) => t.stop());
       }
 
       screenStreamRef.current = stream;
       setScreenStream(stream);
+      setNativeScreenFrameUrl(null);
+      setScreenSourceType('CAMERA_VISION');
+      setScreenShareStatus('ACTIVE');
+
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          void stopScreenShare();
+        };
+      }
+
+      const hiddenVid = document.createElement('video');
+      hiddenVid.muted = true;
+      hiddenVid.playsInline = true;
+      hiddenVid.srcObject = stream;
+      await hiddenVid.play().catch(() => {});
+      hiddenVideoRef.current = hiddenVid;
+
+      const res = await apiClient.startScreenSession({
+        captureSource: `camera:${(videoTrack?.label || 'environment').slice(0, 48)}`,
+        captureMode: screenCaptureMode,
+        intervalSec: screenIntervalSec,
+      });
+      setScreenSession(res.session);
+      void refreshDeviceControlState();
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Camera permission was denied. You can still upload or snap a screenshot below.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to open camera vision.';
+      setScreenError(msg);
+      return false;
+    }
+  }, [refreshDeviceControlState, screenCaptureMode, screenIntervalSec, stopScreenShare]);
+
+  const startScreenShare = useCallback(async (): Promise<boolean> => {
+    setScreenError(null);
+
+    // 1. Native Android APK MediaProjection Bridge
+    if (isNativeAndroidScreenSupported()) {
+      try {
+        getNativeScreenBridge()?.startCapture?.();
+        return true;
+      } catch (err) {
+        setScreenError(err instanceof Error ? err.message : 'Unable to start Android screen capture.');
+        return false;
+      }
+    }
+
+    // 2. Mobile/Unsupported Browsers without getDisplayMedia -> seamless Camera Vision fallback
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.mediaDevices?.getDisplayMedia !== 'function'
+    ) {
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.mediaDevices?.getUserMedia === 'function'
+      ) {
+        return startCameraVision();
+      }
+      setScreenError(
+        'Direct OS screen sharing requires desktop Chrome/Edge or the FAIZA Android APK. On this browser, use Camera Vision or Upload Screenshot below.'
+      );
+      return false;
+    }
+
+    // 3. Standard Desktop getDisplayMedia
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 10, max: 15 } },
+        audio: false,
+      });
+
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+
+      screenStreamRef.current = stream;
+      setScreenStream(stream);
+      setNativeScreenFrameUrl(null);
+      setScreenSourceType('DISPLAY_MEDIA');
       setScreenShareStatus('ACTIVE');
 
       const videoTrack = stream.getVideoTracks()[0];
@@ -1388,9 +1600,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setScreenError(msg);
       return false;
     }
-  }, [refreshDeviceControlState, screenCaptureMode, screenIntervalSec, stopScreenShare]);
+  }, [
+    refreshDeviceControlState,
+    screenCaptureMode,
+    screenIntervalSec,
+    startCameraVision,
+    stopScreenShare,
+  ]);
 
   const pauseScreenShare = useCallback(async () => {
+    if (screenSourceTypeRef.current === 'NATIVE_ANDROID') {
+      getNativeScreenBridge()?.pauseCapture?.();
+    }
     setScreenShareStatus('PAUSED');
     if (screenSessionRef.current) {
       try {
@@ -1405,7 +1626,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const resumeScreenShare = useCallback(async () => {
-    if (!screenStreamRef.current) return;
+    const hasNative = screenSourceTypeRef.current === 'NATIVE_ANDROID' && Boolean(getNativeScreenBridge()?.isActive?.());
+    if (!screenStreamRef.current && !hasNative) return;
+    if (hasNative) {
+      getNativeScreenBridge()?.resumeCapture?.();
+    }
     setScreenShareStatus('ACTIVE');
     if (screenSessionRef.current) {
       try {
@@ -1444,6 +1669,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     base64: string;
     signature: string;
   } | null => {
+    if (screenSourceTypeRef.current === 'NATIVE_ANDROID') {
+      const frame =
+        getNativeScreenBridge()?.getLatestFrame?.() || nativeScreenFrameRef.current || '';
+      if (!frame) return null;
+      const sig = `${frame.length}:${frame.slice(64, 96)}:${frame.slice(-32)}`;
+      return { base64: frame, signature: sig };
+    }
+    if (screenSourceTypeRef.current === 'IMAGE_SNAPSHOT' && nativeScreenFrameRef.current) {
+      const f = nativeScreenFrameRef.current;
+      return { base64: f, signature: `${f.length}:${f.slice(64, 96)}` };
+    }
+
     const vid = hiddenVideoRef.current;
     if (!vid || vid.readyState < 2 || vid.videoWidth === 0 || vid.videoHeight === 0) {
       return null;
@@ -1460,7 +1697,6 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!ctx) return null;
     ctx.drawImage(vid, 0, 0, width, height);
 
-    // Lightweight 16x16 thumbnail signature for change detection
     const sigCanvas = document.createElement('canvas');
     sigCanvas.width = 16;
     sigCanvas.height = 16;
@@ -1480,15 +1716,66 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { base64: dataUrl, signature };
   }, []);
 
+  const analyzeImageSnapshot = useCallback(
+    async (
+      dataUrl: string,
+      label = 'uploaded-screenshot',
+      prompt?: string
+    ): Promise<ScreenVisionAnalysis | null> => {
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+        setScreenError('Please select a valid screenshot image (PNG, JPEG, or WebP).');
+        return null;
+      }
+      setScreenError(null);
+      setNativeScreenFrameUrl(dataUrl);
+      nativeScreenFrameRef.current = dataUrl;
+      setScreenSourceType('IMAGE_SNAPSHOT');
+      setScreenShareStatus('ACTIVE');
+      setIsAnalyzingScreen(true);
+      try {
+        let activeSession = screenSessionRef.current;
+        if (!activeSession || activeSession.status === 'STOPPED') {
+          const started = await apiClient.startScreenSession({
+            captureSource: label.slice(0, 60),
+            captureMode: 'ON_DEMAND',
+            intervalSec: screenIntervalSec,
+          });
+          activeSession = started.session;
+          setScreenSession(started.session);
+        }
+        const res = await apiClient.analyzeScreenFrame({
+          imageBase64: dataUrl,
+          mimeType: dataUrl.includes('image/png') ? 'image/png' : 'image/jpeg',
+          prompt,
+          sessionId: activeSession?.id,
+        });
+        setLastScreenAnalysis(res.analysis);
+        void refreshDeviceControlState();
+        return res.analysis;
+      } catch (err) {
+        setScreenError(err instanceof Error ? err.message : 'Screenshot analysis failed.');
+        return null;
+      } finally {
+        setIsAnalyzingScreen(false);
+      }
+    },
+    [refreshDeviceControlState, screenIntervalSec]
+  );
+
   const captureAndAnalyzeScreen = useCallback(
     async (prompt?: string): Promise<ScreenVisionAnalysis | null> => {
-      if (screenStatusRef.current !== 'ACTIVE' || !screenStreamRef.current) {
-        setScreenError('Start Screen Share first so FAIZA can view and analyze the frame.');
+      const hasSource =
+        Boolean(screenStreamRef.current) ||
+        screenSourceTypeRef.current === 'NATIVE_ANDROID' ||
+        (screenSourceTypeRef.current === 'IMAGE_SNAPSHOT' && Boolean(nativeScreenFrameRef.current));
+
+      if (screenStatusRef.current !== 'ACTIVE' || !hasSource) {
+        setScreenError('Start Screen Share, Camera Vision, or upload a screenshot first.');
         return null;
       }
       const captured = captureFrameBase64();
       if (!captured) {
-        setScreenError('Screen video stream is warming up. Please try again in a moment.');
+        setScreenError('Screen capture stream is warming up. Please try again in a moment.');
         return null;
       }
       setIsAnalyzingScreen(true);
@@ -1697,6 +1984,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         case 'emergency_stop_automation':
           void emergencyStopAll(action.reason || 'Voice command stop');
           break;
+        case 'mobile_device_action': {
+          const outcome = executeNativeMobileCommand({
+            action: action.action,
+            target: action.target,
+            value: action.value,
+          });
+          if (!outcome.executed) {
+            setChatError(outcome.message);
+          }
+          break;
+        }
       }
     },
     [
@@ -2186,6 +2484,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         triggerAvatarGesture,
         activePage,
         setActivePage,
+        avatarMode,
+        setAvatarMode,
+        requestedSettingsTab,
+        setRequestedSettingsTab,
+        openSettingsTab,
         hudChatOpen,
         setHudChatOpen,
         hudToolModal,
@@ -2272,6 +2575,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshBrowserLibrary,
         updateBrowserSettings,
         screenStream,
+        nativeScreenFrameUrl,
+        screenSourceType,
         screenShareStatus,
         screenSession,
         screenCaptureMode,
@@ -2283,6 +2588,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         screenError,
         setScreenError,
         startScreenShare,
+        startCameraVision,
+        analyzeImageSnapshot,
         pauseScreenShare,
         resumeScreenShare,
         stopScreenShare,
