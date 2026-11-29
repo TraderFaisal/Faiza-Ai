@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FaizaCore } from '../../components/AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from '../../components/Avatar/FaizaAnimeAvatar.tsx';
+import { FaizaHumanHologram } from '../../components/Avatar/FaizaHumanHologram.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 import {
@@ -81,6 +82,8 @@ export const VoiceModeOverlay: React.FC = () => {
     audioLevel,
     setAudioLevel,
     avatarGesture,
+    avatarMode,
+    setAvatarMode,
     preferences,
     updatePreferences,
     activeConversationId,
@@ -101,7 +104,6 @@ export const VoiceModeOverlay: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
-  const [visualMode, setVisualMode] = useState<'avatar' | 'orb'>('avatar');
   const [callSeconds, setCallSeconds] = useState(0);
   const [userTranscript, setUserTranscript] = useState('');
   const [faizaCaption, setFaizaCaption] = useState('');
@@ -515,16 +517,14 @@ export const VoiceModeOverlay: React.FC = () => {
         </div>
       </div>
 
-      {/* Central Reactive Anime Avatar / AI Core & Live Waveform */}
+      {/* Central Reactive Hologram / Anime Avatar / AI Core & Live Waveform */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-4 py-2 min-h-0">
-        {visualMode === 'avatar' ? (
-          <FaizaAnimeAvatar
+        {avatarMode === 'human_hologram' ? (
+          <FaizaHumanHologram
             state={isDisconnected ? 'OFFLINE' : jarvisState}
-            emotion={currentEmotion}
             audioLevel={audioLevel}
-            gesture={avatarGesture}
+            sizePx={268}
             animationIntensity={preferences.animationIntensity}
-            size="lg"
             onClick={() => {
               if (jarvisState === 'SPEAKING') {
                 stopSpeaking();
@@ -533,9 +533,9 @@ export const VoiceModeOverlay: React.FC = () => {
                 controllerRef.current?.forceCommitUtterance();
               }
             }}
-            label="FAIZA Call Avatar"
+            label="FAIZA Human Hologram"
           />
-        ) : (
+        ) : avatarMode === 'ai_orb' || avatarMode === 'ai_mask' ? (
           <FaizaCore
             state={isDisconnected ? 'OFFLINE' : jarvisState}
             emotion={currentEmotion}
@@ -553,15 +553,53 @@ export const VoiceModeOverlay: React.FC = () => {
             }}
             label="FAIZA Call Core"
           />
+        ) : (
+          <FaizaAnimeAvatar
+            state={isDisconnected ? 'OFFLINE' : jarvisState}
+            emotion={currentEmotion}
+            audioLevel={audioLevel}
+            gesture={avatarGesture}
+            animationIntensity={preferences.animationIntensity}
+            size="lg"
+            onClick={() => {
+              if (jarvisState === 'SPEAKING') {
+                stopSpeaking();
+                setJarvisState('WAITING_FOR_USER');
+              } else if (jarvisState === 'LISTENING') {
+                controllerRef.current?.forceCommitUtterance();
+              }
+            }}
+            label="FAIZA Call Avatar"
+          />
         )}
 
-        <button
-          type="button"
-          onClick={() => setVisualMode((v) => (v === 'avatar' ? 'orb' : 'avatar'))}
-          className="px-3 py-1 rounded-full text-[11px] font-mono border border-white/15 bg-white/5 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/50 transition-colors"
-        >
-          {visualMode === 'avatar' ? 'Switch to AI Core Orb' : 'Switch to Anime Avatar'}
-        </button>
+        <div className="inline-flex items-center gap-1 p-1 rounded-lg border border-white/10 bg-white/[0.04]">
+          {(
+            [
+              { id: 'human_hologram', label: 'Human Hologram' },
+              { id: 'anime_hologram', label: 'Anime Avatar' },
+              { id: 'ai_orb', label: 'AI Core Orb' },
+            ] as const
+          ).map((modeOption) => {
+            const isSelected =
+              modeOption.id === avatarMode ||
+              (modeOption.id === 'ai_orb' && avatarMode === 'ai_mask');
+            return (
+              <button
+                key={modeOption.id}
+                type="button"
+                onClick={() => setAvatarMode(modeOption.id)}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono transition-colors ${
+                  isSelected
+                    ? 'bg-[#17112A] text-[#77DDF7] border border-[#77DDF7]/45'
+                    : 'text-[#8E9BB2] hover:text-white border border-transparent'
+                }`}
+              >
+                {modeOption.label}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Audio Waveform Strip */}
         <div className="h-10 flex items-center justify-center gap-1.5" aria-hidden="true">

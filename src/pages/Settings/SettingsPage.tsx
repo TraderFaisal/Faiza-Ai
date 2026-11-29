@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { FAIZA_THEME_COLORS } from '../../constants/themes.ts';
+import { HUMAN_HOLOGRAM_IMAGE_SRC } from '../../components/Avatar/FaizaHumanHologram.tsx';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import type {
@@ -760,7 +761,7 @@ export const SettingsPage: React.FC = () => {
                   {(
                     [
                       { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
-                      { id: 'human_hologram', label: 'Human Hologram', sub: 'Volumetric Projection' },
+                      { id: 'human_hologram', label: 'Human Hologram', sub: 'Realistic Blue Hologram' },
                       { id: 'anime_hologram', label: 'Anime Hologram', sub: 'Expressive Rig' },
                       { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
                     ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
@@ -771,14 +772,24 @@ export const SettingsPage: React.FC = () => {
                         key={av.id}
                         type="button"
                         onClick={() => setAvatarMode(av.id)}
-                        className={`p-3 rounded-lg text-left border transition-colors ${
+                        className={`p-3 rounded-lg text-left border transition-colors flex items-center gap-2.5 ${
                           active
                             ? 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
                             : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
                         }`}
                       >
-                        <p className="text-xs font-semibold">{av.label}</p>
-                        <p className="text-[10px] opacity-70 mt-0.5">{av.sub}</p>
+                        {av.id === 'human_hologram' && (
+                          <img
+                            src={HUMAN_HOLOGRAM_IMAGE_SRC}
+                            alt="Human Hologram preview"
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-md object-cover border border-[#38BDF8]/40 bg-[#050610] shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold truncate">{av.label}</p>
+                          <p className="text-[10px] opacity-70 mt-0.5 truncate">{av.sub}</p>
+                        </div>
                       </button>
                     );
                   })}

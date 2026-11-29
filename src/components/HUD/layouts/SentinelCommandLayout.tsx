@@ -43,6 +43,7 @@ import type { AvatarVisualMode, ChatMessage, UiDesignId } from '../../../types/f
 import { readNativeDeviceStatus } from '../../../utils/mobileControl.ts';
 import { FaizaCore } from '../../AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
+import { FaizaHumanHologram } from '../../Avatar/FaizaHumanHologram.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { UI_DESIGN_OPTIONS } from '../hudHelpers.ts';
@@ -560,65 +561,12 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
     if (avatarMode === 'human_hologram') {
       return (
-        <div
-          className="relative flex items-center justify-center rounded-full overflow-hidden border border-[#38BDF8]/40 bg-[#060C1E]/85 shadow-[0_0_32px_rgba(56,189,248,0.26)]"
-          style={{ width: dim, height: dim }}
-        >
-          <svg viewBox="0 0 200 200" className="w-full h-full">
-            <defs>
-              <linearGradient id="holoBustGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#77DDF7" stopOpacity="0.95" />
-                <stop offset="55%" stopColor="#60A5FA" stopOpacity="0.65" />
-                <stop offset="100%" stopColor="#8B5CF6" stopOpacity="0.18" />
-              </linearGradient>
-              <pattern id="holoScanlines" width="4" height="4" patternUnits="userSpaceOnUse">
-                <line x1="0" y1="0" x2="4" y2="0" stroke="#77DDF7" strokeOpacity="0.18" strokeWidth="1" />
-              </pattern>
-            </defs>
-            <circle cx="100" cy="100" r="88" fill="url(#holoScanlines)" />
-            {/* Volumetric Holographic Female AI Bust Wireframe */}
-            <path
-              d="M 52 192 C 54 152, 72 138, 86 132 L 86 116 C 77 109, 73 95, 74 79 C 75 56, 86 44, 100 44 C 114 44, 125 56, 126 79 C 127 95, 123 109, 114 116 L 114 132 C 128 138, 146 152, 148 192 Z"
-              fill="url(#holoBustGrad)"
-              fillOpacity="0.28"
-              stroke="#77DDF7"
-              strokeWidth="1.4"
-            />
-            {/* Neural wireframe lattice across hologram silhouette */}
-            <path
-              d="M 76 78 Q 100 92 124 78 M 78 96 Q 100 108 122 96 M 86 116 Q 100 124 114 116 M 66 156 Q 100 170 134 156"
-              fill="none"
-              stroke="#77DDF7"
-              strokeOpacity="0.45"
-              strokeWidth="0.9"
-            />
-            {/* Glowing holographic eyes & focus core */}
-            <ellipse
-              cx="90"
-              cy="81"
-              rx="4.2"
-              ry={isSpeaking ? 2.6 + audioLevel * 1.5 : 2.3}
-              fill="#E0F7FF"
-            />
-            <ellipse
-              cx="110"
-              cy="81"
-              rx="4.2"
-              ry={isSpeaking ? 2.6 + audioLevel * 1.5 : 2.3}
-              fill="#E0F7FF"
-            />
-            <line
-              x1="40"
-              y1="100"
-              x2="160"
-              y2="100"
-              stroke="#77DDF7"
-              strokeOpacity={isThinking ? 0.5 : 0.16}
-              strokeWidth="1"
-              strokeDasharray="3 5"
-            />
-          </svg>
-        </div>
+        <FaizaHumanHologram
+          state={jarvisState}
+          audioLevel={audioLevel}
+          sizePx={compactPreview ? 98 : 238}
+          animationIntensity={preferences.animationIntensity}
+        />
       );
     }
 
