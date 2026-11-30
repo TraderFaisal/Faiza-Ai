@@ -2287,12 +2287,16 @@ ${transcriptSnippet || '(Call just started)'}`,
   const distIndexPath = path.join(distDir, 'index.html');
   const hasDistBuild = fs.existsSync(distIndexPath);
   const runningDev = process.env.npm_lifecycle_event === 'dev';
+  const isTsxRuntime =
+    process.argv.some((arg) => arg.includes('tsx')) ||
+    process.execArgv.some((arg) => arg.includes('tsx'));
   const useProductionStatic =
     hasDistBuild &&
     !runningDev &&
     (process.env.NODE_ENV === 'production' ||
       process.env.npm_lifecycle_event === 'start' ||
-      Boolean(process.env.K_SERVICE));
+      Boolean(process.env.K_SERVICE) ||
+      (!isTsxRuntime && process.env.NODE_ENV !== 'development'));
 
   let viteMiddlewareAttached = false;
   if (!useProductionStatic) {
