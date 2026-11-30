@@ -302,9 +302,9 @@ export const CommandPaletteModal: React.FC = () => {
 
     const avatarCommands: CommandItem[] = (
       [
+        { id: 'human_hologram', label: 'Arabian Genie Hologram', sub: 'Anime Genie volumetric projection' },
         { id: 'ai_mask', label: 'AI Mask Hologram', sub: 'Cybernetic visor stage' },
-        { id: 'human_hologram', label: 'Human Hologram', sub: 'Photorealistic blue projection' },
-        { id: 'anime_hologram', label: 'Anime Hologram', sub: 'Expressive animated avatar' },
+        { id: 'anime_hologram', label: 'Anime Rig Hologram', sub: 'Expressive animated avatar' },
         { id: 'ai_orb', label: 'AI Core Orb', sub: 'Luminous neural sphere' },
       ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
     ).map((av) => ({
@@ -312,7 +312,7 @@ export const CommandPaletteModal: React.FC = () => {
       section: 'Avatar Visual',
       label: `Visual: ${av.label}`,
       subtitle: av.sub,
-      keywords: `avatar hologram mask orb anime human ${av.label}`,
+      keywords: `avatar hologram mask orb anime genie arabian ${av.label}`,
       isActive: avatarMode === av.id,
       icon: Sparkles,
       run: () => setAvatarMode(av.id),

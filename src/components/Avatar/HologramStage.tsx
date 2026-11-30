@@ -10,7 +10,7 @@ import type {
 } from '../../types/faiza.ts';
 import { FaizaCore } from '../AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from './FaizaAnimeAvatar.tsx';
-import { FaizaHumanHologram } from './FaizaHumanHologram.tsx';
+import { FaizaGenieHologram } from './FaizaGenieHologram.tsx';
 
 export type HologramSixState =
   | 'IDLE'
@@ -89,9 +89,9 @@ interface HologramStageProps {
 }
 
 const AVATAR_MODES: Array<{ id: AvatarVisualMode; label: string }> = [
-  { id: 'human_hologram', label: 'Human' },
+  { id: 'human_hologram', label: 'Genie' },
   { id: 'ai_mask', label: 'AI Mask' },
-  { id: 'anime_hologram', label: 'Anime' },
+  { id: 'anime_hologram', label: 'Anime Rig' },
   { id: 'ai_orb', label: 'Orb' },
 ];
 
@@ -253,7 +253,7 @@ export const HologramStage: React.FC<HologramStageProps> = ({
     <div className="flex flex-col items-center gap-2.5 select-none w-full">
       {mode === 'human_hologram' ? (
         <div className="relative flex items-center justify-center w-full">
-          <FaizaHumanHologram
+          <FaizaGenieHologram
             state={state}
             audioLevel={audioLevel}
             sizePx={compactPreview ? sizePx : Math.round(sizePx * 1.18)}
@@ -261,7 +261,7 @@ export const HologramStage: React.FC<HologramStageProps> = ({
             compactPreview={compactPreview}
             animationIntensity={animationIntensity}
             onClick={onClick}
-            label={onClick ? 'Activate FAIZA Voice Interaction' : 'FAIZA Hologram Projection'}
+            label={onClick ? 'Activate FAIZA Voice Interaction' : 'FAIZA Genie Hologram Projection'}
           />
         </div>
       ) : (

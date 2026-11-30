@@ -914,7 +914,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     accentColor={preferences.accentColor}
                     animationIntensity={preferences.animationIntensity}
                     sizePx={236}
-                    heightCss="clamp(330px, 48dvh, 430px)"
+                    heightCss="clamp(330px, 49dvh, 430px)"
                     showStateBadge
                     showModeSwitcher
                     onChangeMode={setAvatarMode}
@@ -1297,7 +1297,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   accentColor={preferences.accentColor}
                   animationIntensity={preferences.animationIntensity}
                   sizePx={compactPreview ? 148 : 320}
-                  heightCss={compactPreview ? '148px' : 'clamp(360px, 53vh, 490px)'}
+                  heightCss={compactPreview ? '150px' : 'clamp(380px, 55vh, 520px)'}
                   compactPreview={compactPreview}
                   onClick={handleHologramTap}
                   showModeSwitcher={!compactPreview}

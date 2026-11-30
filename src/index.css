@@ -143,6 +143,26 @@
   }
 }
 
+@keyframes faiza-genie-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(0.35deg);
+  }
+}
+
+@keyframes faiza-gem-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+}
+
 .animate-faiza-spin {
   animation: faiza-spin-slow 24s linear infinite;
 }
@@ -171,6 +191,14 @@
   animation: faiza-emitter-ripple 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
+.animate-faiza-genie-float {
+  animation: faiza-genie-float 4.8s ease-in-out infinite;
+}
+
+.animate-faiza-gem-pulse {
+  animation: faiza-gem-pulse 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-faiza-spin,
   .animate-faiza-spin-fast,
@@ -178,7 +206,9 @@
   .animate-faiza-pulse,
   .animate-faiza-breathe,
   .animate-faiza-holo-scan,
-  .animate-faiza-emitter-ripple {
+  .animate-faiza-emitter-ripple,
+  .animate-faiza-genie-float,
+  .animate-faiza-gem-pulse {
     animation: none !important;
   }
 }

@@ -867,8 +867,8 @@ export const SettingsPage: React.FC = () => {
                   {(
                     [
                       { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
-                      { id: 'human_hologram', label: 'Human Hologram', sub: 'Realistic Blue Hologram' },
-                      { id: 'anime_hologram', label: 'Anime Hologram', sub: 'Expressive Rig' },
+                      { id: 'human_hologram', label: 'Arabian Genie', sub: 'Anime Genie Hologram' },
+                      { id: 'anime_hologram', label: 'Anime Rig', sub: 'Expressive SVG Rig' },
                       { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
                     ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
                   ).map((av) => {
@@ -887,9 +887,9 @@ export const SettingsPage: React.FC = () => {
                         {av.id === 'human_hologram' && (
                           <img
                             src={HUMAN_HOLOGRAM_IMAGE_SRC}
-                            alt="Human Hologram preview"
+                            alt="Arabian Genie Hologram preview"
                             referrerPolicy="no-referrer"
-                            className="w-9 h-12 rounded-md object-contain bg-[#070810] shrink-0"
+                            className="w-10 h-11 rounded-md object-contain bg-[#070810] shrink-0"
                           />
                         )}
                         <div className="min-w-0">
