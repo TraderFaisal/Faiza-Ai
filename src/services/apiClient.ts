@@ -17,6 +17,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   ClientActionCommand,
+  CompanionContextPayload,
   Conversation,
   DeviceConnectionRecord,
   EmotionSignal,
@@ -871,6 +872,7 @@ export const apiClient = {
     regenerateFromMessageId?: string;
     editMessageId?: string;
     activeBrowserContext?: { url: string; title: string; excerpt: string };
+    companionContext?: CompanionContextPayload;
     signal?: AbortSignal;
     onConversation?: (conv: Conversation) => void;
     onUserMessage?: (msg: ChatMessage) => void;
@@ -906,6 +908,7 @@ export const apiClient = {
         regenerateFromMessageId: params.regenerateFromMessageId,
         editMessageId: params.editMessageId,
         activeBrowserContext: params.activeBrowserContext,
+        companionContext: params.companionContext,
       }),
     });
 

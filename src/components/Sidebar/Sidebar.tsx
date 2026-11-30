@@ -6,6 +6,7 @@ import {
   Compass,
   Download,
   Globe,
+  HeartHandshake,
   LayoutTemplate,
   Mail,
   MessageSquare,
@@ -21,6 +22,7 @@ import {
   Terminal,
   Trash2,
   User,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -260,6 +262,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
       </div>
 
       <div className="p-3 border-t border-slate-200 dark:border-white/10 space-y-1">
+        <button
+          type="button"
+          onClick={() => navigate('companion')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'companion'
+              ? 'bg-[#9870FF]/20 text-slate-900 dark:text-[#F4F6FF] border border-[#9870FF]/35'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <HeartHandshake className="w-4 h-4 text-[#C4A5FF]" />
+          <span>Companion Mode</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('tools')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'tools'
+              ? 'bg-[#67DFFF]/15 text-slate-900 dark:text-[#F4F6FF] border border-[#67DFFF]/35'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <Wrench className="w-4 h-4 text-[#67DFFF]" />
+          <span>Smart Tools Center</span>
+        </button>
+
         <button
           type="button"
           onClick={() => {

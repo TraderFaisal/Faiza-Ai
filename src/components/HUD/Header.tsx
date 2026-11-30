@@ -46,6 +46,8 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navItems: Array<{ id: AppPage; label: string }> = [
     { id: 'hud', label: 'HUD' },
+    { id: 'companion', label: 'Companion' },
+    { id: 'tools', label: 'Tools' },
     { id: 'browser', label: 'Browser' },
     { id: 'vision', label: 'Vision' },
     { id: 'device', label: 'Control' },
@@ -63,14 +65,14 @@ export const Header: React.FC<HeaderProps> = ({
   }
 
   return (
-    <header className="h-14 shrink-0 border-b border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#070911]/90 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-3 sm:gap-5 z-30">
+    <header className="h-14 shrink-0 border-b border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#070810]/95 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 z-30">
       {/* Zone 1: Brand + Drawer Trigger */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2.5 shrink-0">
         <button
           type="button"
           onClick={onToggleSidebar}
           aria-label="Toggle conversations menu"
-          className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-600 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] hover:bg-slate-100 dark:hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77DDF7]"
+          className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-lg text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-100 dark:hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#67DFFF]"
         >
           <Menu className="w-4 h-4" />
         </button>
@@ -79,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => {
             setActivePage('hud');
           }}
-          className="font-display text-lg font-semibold tracking-[0.2em] text-slate-900 dark:text-[#EAF0FA] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B78CFF] rounded"
+          className="font-display text-lg font-semibold tracking-[0.2em] text-slate-900 dark:text-[#F4F6FF] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9870FF] rounded"
         >
           FAIZA
         </button>

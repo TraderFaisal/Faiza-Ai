@@ -4,8 +4,10 @@ import remarkGfm from 'remark-gfm';
 import {
   Check,
   Copy,
+  Download,
   ExternalLink,
   Globe,
+  MessageSquarePlus,
   Pencil,
   RotateCcw,
   Trash2,
@@ -61,6 +63,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
     stopSpeaking,
     isSpeaking,
     openPublicApisHub,
+    createNewConversation,
   } = useFaiza();
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -93,14 +96,54 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
     }
   };
 
+  const handleExportMarkdown = () => {
+    if (messages.length === 0) return;
+    const md = [
+      `# FAIZA Conversation (${new Date().toLocaleDateString()})`,
+      '',
+      ...messages.map(
+        (m) =>
+          `### ${m.role === 'user' ? 'You' : 'FAIZA'} (${new Date(m.createdAt).toLocaleString()})\n${m.content}\n`
+      ),
+    ].join('\n');
+    const blob = new Blob([md], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `faiza-chat-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-5">
+      {messages.length > 0 && (
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleExportMarkdown}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0A0D16] text-[11px] text-slate-600 dark:text-[#A2A8BC] hover:text-[#67DFFF] transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export MD</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void createNewConversation()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0A0D16] text-[11px] text-slate-600 dark:text-[#A2A8BC] hover:text-[#67DFFF] transition-colors"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+            <span>New Thread</span>
+          </button>
+        </div>
+      )}
+
       {hasMoreMessages && (
         <div className="flex justify-center">
           <button
             type="button"
             onClick={() => void loadOlderMessages()}
-            className="text-xs font-medium text-[#77DDF7] hover:underline py-1.5 px-3"
+            className="text-xs font-medium text-[#67DFFF] hover:underline py-1.5 px-3"
           >
             Load earlier messages
           </button>

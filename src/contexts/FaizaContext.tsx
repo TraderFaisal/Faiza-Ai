@@ -41,6 +41,8 @@ import type {
   ChatAttachment,
   ChatMessage,
   ClientActionCommand,
+  CompanionContextPayload,
+  CompanionMoodId,
   Conversation,
   DeviceConnectionRecord,
   EmotionSignal,
@@ -99,6 +101,9 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   routingMode: 'auto',
   thinkingLevel: 'LOW',
   customInstructions: '',
+  companionPersonality: 'friendly',
+  companionCustomPrompt: '',
+  companionMemoryEnabled: true,
 };
 
 export interface MediaDockState {
@@ -215,6 +220,11 @@ interface FaizaContextValue {
   isStreaming: boolean;
   chatError: string | null;
   setChatError: (err: string | null) => void;
+  activeCompanionMood: CompanionMoodId | null;
+  setActiveCompanionMood: React.Dispatch<React.SetStateAction<CompanionMoodId | null>>;
+  activeCompanionActivity: string | null;
+  setActiveCompanionActivity: React.Dispatch<React.SetStateAction<string | null>>;
+
   sendMessage: (params: {
     text: string;
     attachments?: ChatAttachment[];
@@ -223,6 +233,7 @@ interface FaizaContextValue {
     editMessageId?: string;
     regenerateFromMessageId?: string;
     speakResponse?: boolean;
+    companionContext?: CompanionContextPayload;
   }) => Promise<{ text: string; emotion?: EmotionSignal | null } | null>;
   stopGeneration: () => void;
   deleteMessage: (id: string) => Promise<void>;
@@ -321,6 +332,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [avatarGesture, setAvatarGesture] = useState<AvatarGesture>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('hud');
+  const [activeCompanionMood, setActiveCompanionMood] = useState<CompanionMoodId | null>(null);
+  const [activeCompanionActivity, setActiveCompanionActivity] = useState<string | null>(null);
   const [avatarMode, setAvatarModeState] = useState<AvatarVisualMode>(() => {
     try {
       const saved = localStorage.getItem('faiza_avatar_mode');
@@ -335,7 +348,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // ignore storage errors
     }
-    return 'ai_mask';
+    return 'human_hologram';
   });
   const setAvatarMode = useCallback((mode: AvatarVisualMode) => {
     setAvatarModeState(mode);
@@ -738,6 +751,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (
           [
             'hud',
+            'companion',
+            'tools',
             'browser',
             'vision',
             'device',
@@ -2045,6 +2060,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [refreshMemories]
   );
 
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+  const activeMoodRef = useRef(activeCompanionMood);
+  activeMoodRef.current = activeCompanionMood;
+  const activeActivityRef = useRef(activeCompanionActivity);
+  activeActivityRef.current = activeCompanionActivity;
+
   const sendMessage = useCallback(
     async (params: {
       text: string;
@@ -2054,6 +2076,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       editMessageId?: string;
       regenerateFromMessageId?: string;
       speakResponse?: boolean;
+      companionContext?: CompanionContextPayload;
     }): Promise<{ text: string; emotion?: EmotionSignal | null } | null> => {
       if (isStreaming) return null;
       // Unlock Web Audio synchronously before any async awaiting so voice replies work for both text and speech
@@ -2101,6 +2124,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
           : undefined;
 
+      const resolvedCompanionContext: CompanionContextPayload | undefined =
+        params.companionContext ||
+        (activePageRef.current === 'companion'
+          ? {
+              mode: 'companion',
+              personality: prefsRef.current.companionPersonality || 'friendly',
+              customNote: prefsRef.current.companionCustomPrompt || '',
+              mood: activeMoodRef.current || undefined,
+              activity: activeActivityRef.current || undefined,
+            }
+          : undefined);
+
       try {
         await apiClient.streamChat({
           conversationId: activeConversationId || undefined,
@@ -2111,6 +2146,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           editMessageId: params.editMessageId,
           regenerateFromMessageId: params.regenerateFromMessageId,
           activeBrowserContext,
+          companionContext: resolvedCompanionContext,
           signal: controller.signal,
           onConversation: (conv) => {
             resolvedConvId = conv.id;
@@ -2543,6 +2579,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isStreaming,
         chatError,
         setChatError,
+        activeCompanionMood,
+        setActiveCompanionMood,
+        activeCompanionActivity,
+        setActiveCompanionActivity,
         sendMessage,
         stopGeneration,
         deleteMessage,

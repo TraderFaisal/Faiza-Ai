@@ -73,6 +73,9 @@ import { searchYouTubeVideos } from './src/services/youtubeSearch.ts';
 import type {
   AssistantItem,
   ChatAttachment,
+  CompanionContextPayload,
+  CompanionMoodId,
+  CompanionPersonalityId,
   GroundingSource,
   MemoryItem,
   ToolExecutionRecord,
@@ -465,6 +468,8 @@ async function startServer() {
 
       const defaultPage = pickString(b.defaultPage, [
         'hud',
+        'companion',
+        'tools',
         'browser',
         'vision',
         'device',
@@ -491,6 +496,26 @@ async function startServer() {
 
       if (typeof b.customInstructions === 'string') {
         updateValues.customInstructions = b.customInstructions.slice(0, 2000);
+      }
+
+      const companionPersonality = pickString(b.companionPersonality, [
+        'friendly',
+        'calm',
+        'cheerful',
+        'caring',
+        'funny',
+        'intelligent',
+        'motivational',
+        'custom',
+      ]);
+      if (companionPersonality) updateValues.companionPersonality = companionPersonality;
+
+      if (typeof b.companionCustomPrompt === 'string') {
+        updateValues.companionCustomPrompt = b.companionCustomPrompt.slice(0, 1500);
+      }
+
+      if (typeof b.companionMemoryEnabled === 'boolean') {
+        updateValues.companionMemoryEnabled = b.companionMemoryEnabled;
       }
 
       const [updated] = await db
@@ -665,6 +690,7 @@ async function startServer() {
       regenerateFromMessageId,
       editMessageId,
       activeBrowserContext,
+      companionContext,
     } = req.body || {};
 
     const userText = typeof message === 'string' ? message.trim() : '';
@@ -852,9 +878,58 @@ async function startServer() {
         effectiveUserPrompt = lastUser?.content || '';
       }
 
+      const ALLOWED_PERSONALITIES = new Set<CompanionPersonalityId>([
+        'friendly',
+        'calm',
+        'cheerful',
+        'caring',
+        'funny',
+        'intelligent',
+        'motivational',
+        'custom',
+      ]);
+      const ALLOWED_MOODS = new Set<CompanionMoodId>([
+        'happy',
+        'calm',
+        'tired',
+        'stressed',
+        'sad',
+        'motivated',
+        'unsure',
+      ]);
+
+      const parsedCompanionContext: CompanionContextPayload | undefined =
+        companionContext &&
+        typeof companionContext === 'object' &&
+        (companionContext as { mode?: unknown }).mode === 'companion'
+          ? {
+              mode: 'companion',
+              personality: ALLOWED_PERSONALITIES.has(
+                (companionContext as { personality?: CompanionPersonalityId }).personality!
+              )
+                ? (companionContext as { personality: CompanionPersonalityId }).personality
+                : undefined,
+              mood: ALLOWED_MOODS.has((companionContext as { mood?: CompanionMoodId }).mood!)
+                ? (companionContext as { mood: CompanionMoodId }).mood
+                : undefined,
+              customNote:
+                typeof (companionContext as { customNote?: unknown }).customNote === 'string'
+                  ? (companionContext as { customNote: string }).customNote.slice(0, 1500)
+                  : undefined,
+              activity:
+                typeof (companionContext as { activity?: unknown }).activity === 'string'
+                  ? (companionContext as { activity: string }).activity.slice(0, 120)
+                  : undefined,
+            }
+          : undefined;
+
+      const allowMemoriesForTurn =
+        prefs.memoryEnabled &&
+        (parsedCompanionContext?.mode !== 'companion' || prefs.companionMemoryEnabled !== false);
+
       // Parallel context loading + instant zero-blocking emotion signal + intelligent model routing
       const [allUserMemories, userItems, emotionSignal] = await Promise.all([
-        prefs.memoryEnabled
+        allowMemoriesForTurn
           ? (db
               .select()
               .from(memories)
@@ -917,6 +992,7 @@ async function startServer() {
           emotionSignal,
           routingTier: route.tier,
           isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
+          companionContext: parsedCompanionContext,
         }) + browserContextBlock;
 
       const contents: Content[] = [];

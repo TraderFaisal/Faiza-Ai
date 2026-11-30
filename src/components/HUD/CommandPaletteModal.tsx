@@ -6,9 +6,11 @@ import {
   Command,
   Compass,
   Globe,
+  HeartHandshake,
   LayoutTemplate,
   ListTodo,
   Mail,
+  MessageSquare,
   MessageSquarePlus,
   Monitor,
   Moon,
@@ -19,6 +21,7 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  Sparkles,
   Sun,
   Terminal,
   User,
@@ -28,10 +31,18 @@ import {
 import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts';
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import type { AvatarVisualMode } from '../../types/faiza.ts';
 
 interface CommandItem {
   id: string;
-  section: 'Navigation' | 'Theme Colors' | 'HUD Architecture' | 'Quick Actions';
+  section:
+    | 'Instant AI'
+    | 'Conversations'
+    | 'Navigation'
+    | 'Avatar Visual'
+    | 'Theme Colors'
+    | 'HUD Architecture'
+    | 'Quick Actions';
   label: string;
   subtitle: string;
   keywords: string;
@@ -47,8 +58,15 @@ export const CommandPaletteModal: React.FC = () => {
     setCommandPaletteOpen,
     setActivePage,
     activePage,
+    setHudChatOpen,
     preferences,
     updatePreferences,
+    avatarMode,
+    setAvatarMode,
+    conversations,
+    selectConversation,
+    sendMessage,
+    searchInBrowser,
     userProfile,
     firebaseUser,
     setCallModeOpen,
@@ -84,16 +102,87 @@ export const CommandPaletteModal: React.FC = () => {
       await fn();
     };
 
+    const trimmedQuery = query.trim();
+    const instantCommands: CommandItem[] = trimmedQuery
+      ? [
+          {
+            id: 'instant-ask',
+            section: 'Instant AI',
+            label: `Ask FAIZA: "${trimmedQuery}"`,
+            subtitle: 'Send directly to FAIZA Assistant',
+            keywords: trimmedQuery,
+            icon: Sparkles,
+            run: closeAndRun(async () => {
+              setActivePage('hud');
+              setHudChatOpen(true);
+              await sendMessage({ text: trimmedQuery });
+            }),
+          },
+          {
+            id: 'instant-web',
+            section: 'Instant AI',
+            label: `Search Web: "${trimmedQuery}"`,
+            subtitle: 'Open in FAIZA Inbuilt AI Browser',
+            keywords: trimmedQuery,
+            icon: Globe,
+            run: closeAndRun(async () => {
+              setActivePage('browser');
+              await searchInBrowser(trimmedQuery);
+            }),
+          },
+        ]
+      : [];
+
+    const conversationCommands: CommandItem[] = conversations.slice(0, 12).map((conv) => ({
+      id: `conv-${conv.id}`,
+      section: 'Conversations',
+      label: conv.title || 'Untitled conversation',
+      subtitle: new Date(conv.updatedAt).toLocaleDateString([], {
+        month: 'short',
+        day: 'numeric',
+      }),
+      keywords: `chat thread conversation ${conv.title}`,
+      icon: MessageSquare,
+      run: closeAndRun(async () => {
+        await selectConversation(conv.id);
+        setActivePage('hud');
+        setHudChatOpen(true);
+      }),
+    }));
+
     const navCommands: CommandItem[] = [
       {
         id: 'nav-hud',
         section: 'Navigation',
-        label: 'FAIZA Main HUD',
-        subtitle: 'Companion stage, voice dock & conversation',
-        keywords: 'home hud companion voice avatar',
+        label: 'FAIZA Home HUD',
+        subtitle: 'Hologram stage, voice dock & daily overview',
+        keywords: 'home hud avatar voice',
         isActive: activePage === 'hud',
         icon: Command,
-        run: closeAndRun(() => setActivePage('hud')),
+        run: closeAndRun(() => {
+          setActivePage('hud');
+          setHudChatOpen(false);
+        }),
+      },
+      {
+        id: 'nav-companion',
+        section: 'Navigation',
+        label: 'Companion Mode',
+        subtitle: '8 personalities, mood check-ins & companion chat',
+        keywords: 'companion friend chat mood personality',
+        isActive: activePage === 'companion',
+        icon: HeartHandshake,
+        run: closeAndRun(() => setActivePage('companion')),
+      },
+      {
+        id: 'nav-tools',
+        section: 'Navigation',
+        label: 'Smart Tools Command Center',
+        subtitle: 'All intelligence, productivity, vision, system & web tools',
+        keywords: 'tools command center capabilities',
+        isActive: activePage === 'tools',
+        icon: Wrench,
+        run: closeAndRun(() => setActivePage('tools')),
       },
       {
         id: 'nav-browser',
@@ -189,7 +278,7 @@ export const CommandPaletteModal: React.FC = () => {
         id: 'nav-settings',
         section: 'Navigation',
         label: 'Settings & Preferences',
-        subtitle: 'Voice, appearance, AI routing & system rules',
+        subtitle: 'Voice, companion, appearance, AI routing & system rules',
         keywords: 'settings preferences voice theme',
         isActive: activePage === 'settings',
         icon: Settings,
@@ -210,6 +299,24 @@ export const CommandPaletteModal: React.FC = () => {
           ]
         : []),
     ];
+
+    const avatarCommands: CommandItem[] = (
+      [
+        { id: 'ai_mask', label: 'AI Mask Hologram', sub: 'Cybernetic visor stage' },
+        { id: 'human_hologram', label: 'Human Hologram', sub: 'Photorealistic blue projection' },
+        { id: 'anime_hologram', label: 'Anime Hologram', sub: 'Expressive animated avatar' },
+        { id: 'ai_orb', label: 'AI Core Orb', sub: 'Luminous neural sphere' },
+      ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
+    ).map((av) => ({
+      id: `avatar-${av.id}`,
+      section: 'Avatar Visual',
+      label: `Visual: ${av.label}`,
+      subtitle: av.sub,
+      keywords: `avatar hologram mask orb anime human ${av.label}`,
+      isActive: avatarMode === av.id,
+      icon: Sparkles,
+      run: () => setAvatarMode(av.id),
+    }));
 
     const themeCommands: CommandItem[] = FAIZA_THEME_COLORS.map((themeItem) => ({
       id: `theme-${themeItem.id}`,
@@ -247,7 +354,10 @@ export const CommandPaletteModal: React.FC = () => {
         subtitle: 'Start a fresh thread with FAIZA',
         keywords: 'new chat conversation reset',
         icon: MessageSquarePlus,
-        run: closeAndRun(() => createNewConversation()),
+        run: closeAndRun(async () => {
+          await createNewConversation();
+          setHudChatOpen(true);
+        }),
       },
       {
         id: 'act-voice-call',
@@ -277,7 +387,7 @@ export const CommandPaletteModal: React.FC = () => {
         run: closeAndRun(() => openPublicApisHub()),
       },
       {
-        id: 'act-tools',
+        id: 'act-tools-drawer',
         section: 'Quick Actions',
         label: 'Open Quick Tools Drawer',
         subtitle: 'YouTube media, calculator & quick reminders',
@@ -314,9 +424,19 @@ export const CommandPaletteModal: React.FC = () => {
       },
     ];
 
-    return [...themeCommands, ...navCommands, ...designCommands, ...actionCommands];
+    return [
+      ...instantCommands,
+      ...navCommands,
+      ...avatarCommands,
+      ...conversationCommands,
+      ...actionCommands,
+      ...designCommands,
+      ...themeCommands,
+    ];
   }, [
     activePage,
+    avatarMode,
+    conversations,
     createNewConversation,
     emergencyStopAll,
     firebaseUser?.email,
@@ -327,9 +447,15 @@ export const CommandPaletteModal: React.FC = () => {
     preferences.quietMode,
     preferences.theme,
     preferences.uiDesign,
+    query,
+    searchInBrowser,
+    selectConversation,
+    sendMessage,
     setActivePage,
+    setAvatarMode,
     setCallModeOpen,
     setCommandPaletteOpen,
+    setHudChatOpen,
     setHudToolModal,
     updatePreferences,
   ]);
@@ -339,6 +465,7 @@ export const CommandPaletteModal: React.FC = () => {
     if (!q) return items;
     return items.filter(
       (item) =>
+        item.section === 'Instant AI' ||
         item.label.toLowerCase().includes(q) ||
         item.subtitle.toLowerCase().includes(q) ||
         item.section.toLowerCase().includes(q) ||
@@ -376,42 +503,42 @@ export const CommandPaletteModal: React.FC = () => {
       aria-modal="true"
       aria-label="FAIZA Command & Theme Launcher"
       onClick={() => setCommandPaletteOpen(false)}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center p-4 pt-12 sm:pt-20"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center p-3 sm:p-4 pt-10 sm:pt-20"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B1020] shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
-        style={{ boxShadow: `0 24px 60px rgba(0,0,0,0.55), 0 0 32px ${activeTheme.softRgba}` }}
+        className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0A0D16] shadow-2xl overflow-hidden flex flex-col max-h-[84vh]"
+        style={{ boxShadow: `0 24px 60px rgba(0,0,0,0.6), 0 0 32px ${activeTheme.softRgba}` }}
       >
         {/* Search Input Header */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-white/10">
-          <Search className="w-4 h-4 shrink-0" style={{ color: activeTheme.primaryHex }} />
+          <Search className="w-4 h-4 shrink-0 text-[#67DFFF]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pages, 10 UI theme colors, HUD designs, or actions..."
-            className="flex-1 bg-transparent text-sm text-slate-900 dark:text-[#EAF0FA] placeholder:text-slate-400 dark:placeholder:text-[#6C7A96] focus:outline-none"
+            placeholder="Ask FAIZA, search chats, switch hologram, or run commands..."
+            className="flex-1 bg-transparent text-sm text-slate-900 dark:text-[#F4F6FF] placeholder:text-slate-400 dark:placeholder:text-[#6F768C] focus:outline-none"
           />
-          <span className="hidden sm:inline font-mono text-[11px] text-slate-400 dark:text-[#6C7A96]">
+          <span className="hidden sm:inline font-mono text-[11px] text-slate-400 dark:text-[#6F768C]">
             ESC
           </span>
           <button
             type="button"
             onClick={() => setCommandPaletteOpen(false)}
             aria-label="Close command palette"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Instant 10-Theme Swatch Strip */}
-        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070B16] flex items-center justify-between gap-3">
-          <span className="text-[11px] font-medium text-slate-500 dark:text-[#8E9BB2] whitespace-nowrap">
-            Theme: <strong className="text-slate-900 dark:text-white">{activeTheme.name}</strong>
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070810] flex items-center justify-between gap-3">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-[#A2A8BC] whitespace-nowrap">
+            Theme: <strong className="text-slate-900 dark:text-[#F4F6FF]">{activeTheme.name}</strong>
           </span>
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
             {FAIZA_THEME_COLORS.map((t) => {
@@ -425,7 +552,7 @@ export const CommandPaletteModal: React.FC = () => {
                   onClick={() => void updatePreferences({ accentColor: t.id })}
                   className={`w-6 h-6 rounded-full shrink-0 border transition-transform ${
                     selected
-                      ? 'scale-110 border-white ring-2 ring-offset-2 ring-offset-[#070B16]'
+                      ? 'scale-110 border-white ring-2 ring-offset-2 ring-offset-[#070810]'
                       : 'border-white/25 hover:scale-105'
                   }`}
                   style={{
@@ -441,8 +568,8 @@ export const CommandPaletteModal: React.FC = () => {
         {/* Command List */}
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
           {filtered.length === 0 ? (
-            <div className="py-12 text-center text-sm text-slate-500 dark:text-[#8E9BB2]">
-              No matching commands or themes for &ldquo;{query}&rdquo;.
+            <div className="py-12 text-center text-sm text-slate-500 dark:text-[#A2A8BC]">
+              No matching commands or chats for &ldquo;{query}&rdquo;.
             </div>
           ) : (
             filtered.map((item, idx) => {
@@ -454,10 +581,10 @@ export const CommandPaletteModal: React.FC = () => {
                   type="button"
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => void item.run()}
-                  className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition-colors ${
+                  className={`w-full min-h-[46px] px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors ${
                     isFocused
-                      ? 'bg-slate-100 dark:bg-white/10 text-slate-900 dark:text-white'
-                      : 'text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-50 dark:hover:bg-white/5'
+                      ? 'bg-slate-100 dark:bg-[#101421] text-slate-900 dark:text-[#F4F6FF] border border-[#67DFFF]/30'
+                      : 'text-slate-700 dark:text-[#A2A8BC] hover:bg-slate-50 dark:hover:bg-white/5 border border-transparent'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -469,22 +596,21 @@ export const CommandPaletteModal: React.FC = () => {
                         }}
                       />
                     ) : (
-                      <span className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
-                        <Icon className="w-3.5 h-3.5" />
+                      <span className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-[#101421] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                        <Icon className="w-3.5 h-3.5 text-[#67DFFF]" />
                       </span>
                     )}
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-medium truncate">{item.label}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate">
+                      <p className="text-xs sm:text-sm font-medium truncate text-[#F4F6FF]">
+                        {item.label}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#6F768C] truncate">
                         {item.section} · {item.subtitle}
                       </p>
                     </div>
                   </div>
                   {item.isActive && (
-                    <span
-                      className="inline-flex items-center gap-1 text-[11px] font-mono shrink-0"
-                      style={{ color: activeTheme.primaryHex }}
-                    >
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono shrink-0 text-[#67DFFF]">
                       <Check className="w-3.5 h-3.5" />
                       Active
                     </span>

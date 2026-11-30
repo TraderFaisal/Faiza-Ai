@@ -14,9 +14,7 @@ import {
   VolumeX,
   Wrench,
 } from 'lucide-react';
-import { FaizaCore } from '../../components/AIOrb/FaizaCore.tsx';
-import { FaizaAnimeAvatar } from '../../components/Avatar/FaizaAnimeAvatar.tsx';
-import { FaizaHumanHologram } from '../../components/Avatar/FaizaHumanHologram.tsx';
+import { HologramStage } from '../../components/Avatar/HologramStage.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 import {
@@ -462,18 +460,31 @@ export const VoiceModeOverlay: React.FC = () => {
 
         <div className="text-center">
           <div className="flex items-center justify-center gap-2">
-            <p className="font-display text-sm tracking-[0.22em] text-[#EAF0FA]">FAIZA CALL</p>
-            <span className="font-mono text-xs text-[#77DDF7]">
+            <p className="font-display text-sm tracking-[0.22em] text-[#F4F6FF]">FAIZA CALL</p>
+            <span className="font-mono text-xs text-[#67DFFF]">
               · {formatCallDuration(callSeconds)}
             </span>
           </div>
-          <p className="font-mono text-[11px] text-[#8E9BB2] mt-0.5">
-            {preferences.voiceId.toUpperCase()} · {preferences.voiceSpeed}x ·{' '}
-            {preferences.routingMode.toUpperCase()} · {preferences.silenceBehavior.toUpperCase()}
-            {currentEmotion && currentEmotion.emotion.toUpperCase() !== 'NEUTRAL'
-              ? ` · ${currentEmotion.emotion.toUpperCase()}`
-              : ''}
-          </p>
+          <div className="mt-1 flex items-center justify-center flex-wrap gap-2">
+            <select
+              aria-label="Voice Persona"
+              value={preferences.voiceId}
+              onChange={(e) => void updatePreferences({ voiceId: e.target.value })}
+              className="rounded-lg border border-white/15 bg-[#0A0D16] px-2 py-0.5 font-mono text-[11px] text-[#67DFFF] focus:outline-none"
+            >
+              {['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'].map((v) => (
+                <option key={v} value={v}>
+                  Voice: {v}
+                </option>
+              ))}
+            </select>
+            <span className="font-mono text-[11px] text-[#A2A8BC]">
+              {preferences.voiceSpeed}x · {preferences.routingMode.toUpperCase()}
+              {currentEmotion && currentEmotion.emotion.toUpperCase() !== 'NEUTRAL'
+                ? ` · ${currentEmotion.emotion.toUpperCase()}`
+                : ''}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -517,89 +528,29 @@ export const VoiceModeOverlay: React.FC = () => {
         </div>
       </div>
 
-      {/* Central Reactive Hologram / Anime Avatar / AI Core & Live Waveform */}
+      {/* Central Reactive Hologram 2.0 Stage */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-4 py-2 min-h-0">
-        {avatarMode === 'human_hologram' ? (
-          <FaizaHumanHologram
-            state={isDisconnected ? 'OFFLINE' : jarvisState}
-            audioLevel={audioLevel}
-            sizePx={268}
-            animationIntensity={preferences.animationIntensity}
-            onClick={() => {
-              if (jarvisState === 'SPEAKING') {
-                stopSpeaking();
-                setJarvisState('WAITING_FOR_USER');
-              } else if (jarvisState === 'LISTENING') {
-                controllerRef.current?.forceCommitUtterance();
-              }
-            }}
-            label="FAIZA Human Hologram"
-          />
-        ) : avatarMode === 'ai_orb' || avatarMode === 'ai_mask' ? (
-          <FaizaCore
-            state={isDisconnected ? 'OFFLINE' : jarvisState}
-            emotion={currentEmotion}
-            audioLevel={audioLevel}
-            size="xl"
-            accentColor={preferences.accentColor}
-            animationIntensity={preferences.animationIntensity}
-            onClick={() => {
-              if (jarvisState === 'SPEAKING') {
-                stopSpeaking();
-                setJarvisState('WAITING_FOR_USER');
-              } else if (jarvisState === 'LISTENING') {
-                controllerRef.current?.forceCommitUtterance();
-              }
-            }}
-            label="FAIZA Call Core"
-          />
-        ) : (
-          <FaizaAnimeAvatar
-            state={isDisconnected ? 'OFFLINE' : jarvisState}
-            emotion={currentEmotion}
-            audioLevel={audioLevel}
-            gesture={avatarGesture}
-            animationIntensity={preferences.animationIntensity}
-            size="lg"
-            onClick={() => {
-              if (jarvisState === 'SPEAKING') {
-                stopSpeaking();
-                setJarvisState('WAITING_FOR_USER');
-              } else if (jarvisState === 'LISTENING') {
-                controllerRef.current?.forceCommitUtterance();
-              }
-            }}
-            label="FAIZA Call Avatar"
-          />
-        )}
-
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg border border-white/10 bg-white/[0.04]">
-          {(
-            [
-              { id: 'human_hologram', label: 'Human Hologram' },
-              { id: 'anime_hologram', label: 'Anime Avatar' },
-              { id: 'ai_orb', label: 'AI Core Orb' },
-            ] as const
-          ).map((modeOption) => {
-            const isSelected =
-              modeOption.id === avatarMode ||
-              (modeOption.id === 'ai_orb' && avatarMode === 'ai_mask');
-            return (
-              <button
-                key={modeOption.id}
-                type="button"
-                onClick={() => setAvatarMode(modeOption.id)}
-                className={`px-2.5 py-1 rounded text-[11px] font-mono transition-colors ${
-                  isSelected
-                    ? 'bg-[#17112A] text-[#77DDF7] border border-[#77DDF7]/45'
-                    : 'text-[#8E9BB2] hover:text-white border border-transparent'
-                }`}
-              >
-                {modeOption.label}
-              </button>
-            );
-          })}
-        </div>
+        <HologramStage
+          mode={avatarMode}
+          state={isDisconnected ? 'OFFLINE' : jarvisState}
+          emotion={currentEmotion}
+          audioLevel={audioLevel}
+          gesture={avatarGesture}
+          accentColor={preferences.accentColor}
+          animationIntensity={preferences.animationIntensity}
+          sizePx={252}
+          heightCss="clamp(250px, 42dvh, 360px)"
+          showModeSwitcher
+          onChangeMode={setAvatarMode}
+          onClick={() => {
+            if (jarvisState === 'SPEAKING') {
+              stopSpeaking();
+              setJarvisState('WAITING_FOR_USER');
+            } else if (jarvisState === 'LISTENING') {
+              controllerRef.current?.forceCommitUtterance();
+            }
+          }}
+        />
 
         {/* Audio Waveform Strip */}
         <div className="h-10 flex items-center justify-center gap-1.5" aria-hidden="true">
@@ -668,9 +619,14 @@ export const VoiceModeOverlay: React.FC = () => {
           )}
 
           {voiceError && (
-            <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 inline-block">
-              {voiceError}
-            </p>
+            <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3.5 py-2.5 inline-block text-left max-w-md space-y-1">
+              <p>{voiceError}</p>
+              {/permission|microphone/i.test(voiceError) && (
+                <p className="text-[11px] text-[#A2A8BC]">
+                  Allow microphone access in your browser or Android app settings, then tap Reconnect or close &amp; reopen Call Mode.
+                </p>
+              )}
+            </div>
           )}
 
           {isDisconnected && (

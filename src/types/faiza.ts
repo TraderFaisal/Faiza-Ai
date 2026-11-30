@@ -268,8 +268,37 @@ export type AccentColorId =
   | 'platinum';
 export type RoutingMode = 'auto' | 'fast' | 'smart' | 'deep';
 export type RoutingTier = 'FAST' | 'SMART' | 'DEEP';
+export type CompanionPersonalityId =
+  | 'friendly'
+  | 'calm'
+  | 'cheerful'
+  | 'caring'
+  | 'funny'
+  | 'intelligent'
+  | 'motivational'
+  | 'custom';
+
+export type CompanionMoodId =
+  | 'happy'
+  | 'calm'
+  | 'tired'
+  | 'stressed'
+  | 'sad'
+  | 'motivated'
+  | 'unsure';
+
+export interface CompanionContextPayload {
+  mode: 'companion' | 'assistant';
+  personality?: CompanionPersonalityId;
+  customNote?: string;
+  mood?: CompanionMoodId;
+  activity?: string;
+}
+
 export type AppPage =
   | 'hud'
+  | 'companion'
+  | 'tools'
   | 'browser'
   | 'vision'
   | 'device'
@@ -470,6 +499,9 @@ export interface UserPreferences {
   routingMode: RoutingMode;
   thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
   customInstructions: string;
+  companionPersonality?: CompanionPersonalityId;
+  companionCustomPrompt?: string;
+  companionMemoryEnabled?: boolean;
 }
 
 export interface Conversation {

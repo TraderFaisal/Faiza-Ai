@@ -19,6 +19,7 @@ import { apiClient } from '../../services/apiClient.ts';
 import type {
   AppPage,
   AvatarVisualMode,
+  CompanionPersonalityId,
   LanguagePreference,
   RoutingMode,
   ScaleLevel,
@@ -28,6 +29,7 @@ import type {
 
 type SettingsTab =
   | 'GENERAL'
+  | 'COMPANION'
   | 'AI_MODEL'
   | 'VOICE'
   | 'APPEARANCE'
@@ -37,6 +39,7 @@ type SettingsTab =
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'GENERAL', label: 'General' },
+  { id: 'COMPANION', label: 'Companion' },
   { id: 'AI_MODEL', label: 'AI Model' },
   { id: 'VOICE', label: 'Voice' },
   { id: 'APPEARANCE', label: 'Appearance' },
@@ -85,7 +88,7 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     if (
       requestedSettingsTab &&
-      ['GENERAL', 'AI_MODEL', 'VOICE', 'APPEARANCE', 'PRIVACY', 'ACCOUNT', 'SYSTEM'].includes(
+      ['GENERAL', 'COMPANION', 'AI_MODEL', 'VOICE', 'APPEARANCE', 'PRIVACY', 'ACCOUNT', 'SYSTEM'].includes(
         requestedSettingsTab
       )
     ) {
@@ -211,6 +214,8 @@ export const SettingsPage: React.FC = () => {
                     className="w-full px-3 py-2.5 rounded-lg text-sm bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
                   >
                     <option value="hud">Assistant HUD</option>
+                    <option value="companion">Companion Mode</option>
+                    <option value="tools">Smart Tools Center</option>
                     <option value="userpanel">User Panel</option>
                     <option value="designlab">UI Design Lab</option>
                     <option value="tasks">Task Center</option>
@@ -234,17 +239,118 @@ export const SettingsPage: React.FC = () => {
               <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-wrap gap-3">
                 <button
                   type="button"
+                  onClick={() => setActivePage('companion')}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs border border-[#67DFFF]/40 text-[#67DFFF] hover:border-[#67DFFF]"
+                >
+                  Open Companion Mode
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActivePage('personality')}
-                  className="px-3.5 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]/50"
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]/50"
                 >
                   Open Personality Studio
                 </button>
                 <button
                   type="button"
                   onClick={() => setActivePage('memory')}
-                  className="px-3.5 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/50"
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/50"
                 >
                   Open Memory Center
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'COMPANION' && (
+            <div className="space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                    Companion Personality Mode
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                    Choose how FAIZA relates to you inside Companion conversations.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('companion')}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-medium bg-[#101421] text-[#67DFFF] border border-[#67DFFF]/45 shrink-0"
+                >
+                  Open Companion Mode
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    'friendly',
+                    'calm',
+                    'cheerful',
+                    'caring',
+                    'funny',
+                    'intelligent',
+                    'motivational',
+                    'custom',
+                  ] as CompanionPersonalityId[]
+                ).map((p) => {
+                  const selected = (preferences.companionPersonality || 'friendly') === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => void updatePreferences({ companionPersonality: p })}
+                      className={`min-h-[44px] px-3 py-2 rounded-lg border text-xs font-medium capitalize transition-colors ${
+                        selected
+                          ? 'bg-[#101421] text-[#67DFFF] border-[#67DFFF]/60'
+                          : 'bg-white dark:bg-[#070810] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#A2A8BC]'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                  Custom Companion Prompt / Style Note
+                </label>
+                <textarea
+                  rows={3}
+                  value={preferences.companionCustomPrompt || ''}
+                  onChange={(e) =>
+                    void updatePreferences({ companionCustomPrompt: e.target.value })
+                  }
+                  placeholder="Optional custom instructions for Companion Mode..."
+                  className="w-full px-3 py-2.5 rounded-lg text-xs bg-white dark:bg-[#070810] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F4F6FF]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-white/10 gap-3">
+                <div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                    Companion Personal Memory
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                    Let FAIZA recall saved goals, interests, and context in Companion chats.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updatePreferences({
+                      companionMemoryEnabled: !(preferences.companionMemoryEnabled !== false),
+                    })
+                  }
+                  className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-medium border shrink-0 ${
+                    preferences.companionMemoryEnabled !== false
+                      ? 'bg-[#67DFFF]/15 text-[#67DFFF] border-[#67DFFF]/40'
+                      : 'bg-slate-200 dark:bg-[#101421] text-slate-500 border-transparent'
+                  }`}
+                >
+                  {preferences.companionMemoryEnabled !== false ? 'Enabled' : 'Paused'}
                 </button>
               </div>
             </div>
@@ -783,7 +889,7 @@ export const SettingsPage: React.FC = () => {
                             src={HUMAN_HOLOGRAM_IMAGE_SRC}
                             alt="Human Hologram preview"
                             referrerPolicy="no-referrer"
-                            className="w-9 h-9 rounded-md object-cover border border-[#38BDF8]/40 bg-[#050610] shrink-0"
+                            className="w-9 h-12 rounded-md object-contain bg-[#070810] shrink-0"
                           />
                         )}
                         <div className="min-w-0">

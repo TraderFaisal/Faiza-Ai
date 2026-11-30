@@ -22,8 +22,22 @@ import { VoiceModeOverlay } from './pages/Voice/VoiceModeOverlay.tsx';
 import { BrowserPage } from './pages/Browser/BrowserPage.tsx';
 import { ScreenVisionPage } from './pages/Vision/ScreenVisionPage.tsx';
 import { DeviceControlPage } from './pages/DeviceControl/DeviceControlPage.tsx';
+import { CompanionPage } from './pages/Companion/CompanionPage.tsx';
+import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
-import { Camera, Monitor, OctagonAlert, Pause, Play, Square } from 'lucide-react';
+import {
+  Camera,
+  HeartHandshake,
+  Home,
+  MessageSquare,
+  Monitor,
+  OctagonAlert,
+  Pause,
+  Play,
+  Square,
+  User,
+  Wrench,
+} from 'lucide-react';
 
 const FaizaShell: React.FC = () => {
   const {
@@ -32,10 +46,8 @@ const FaizaShell: React.FC = () => {
     authError,
     activePage,
     setActivePage,
+    hudChatOpen,
     setHudChatOpen,
-    setHudToolModal,
-    setCallModeOpen,
-    setMemoryCategoryFilter,
     userProfile,
     preferences,
     accountBlocked,
@@ -192,6 +204,8 @@ const FaizaShell: React.FC = () => {
 
         <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {activePage === 'hud' && <HudWorkspace showInsightPanel={insightOpen} />}
+          {activePage === 'companion' && <CompanionPage />}
+          {activePage === 'tools' && <ToolsCenterPage />}
           {activePage === 'browser' && <BrowserPage />}
           {activePage === 'vision' && <ScreenVisionPage />}
           {activePage === 'device' && <DeviceControlPage />}
@@ -206,124 +220,77 @@ const FaizaShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Compact Page Switcher Bar */}
+      {/* Mobile Floating 5-Tab Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden shrink-0 border-t border-white/10 bg-[#070B17]/95 backdrop-blur-md px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto text-[11px] font-medium text-[#8E9BB2]"
+        className="md:hidden shrink-0 border-t border-white/10 bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 z-30"
       >
-        <button
-          type="button"
-          onClick={() => {
-            setActivePage('hud');
-            setHudChatOpen(false);
-          }}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'hud' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
-          }`}
-        >
-          Home
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePage('browser')}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'browser' ? 'text-[#77DDF7] bg-[#77DDF7]/15' : ''
-          }`}
-        >
-          Browser
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePage('vision')}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'vision' ? 'text-[#77DDF7] bg-[#77DDF7]/15' : ''
-          }`}
-        >
-          Vision
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePage('device')}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'device' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
-          }`}
-        >
-          Control
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setActivePage('hud');
-            setHudChatOpen(true);
-          }}
-          className="px-2.5 py-1.5 rounded-lg transition-colors hover:text-[#77DDF7] whitespace-nowrap shrink-0"
-        >
-          Chat
-        </button>
-        <button
-          type="button"
-          onClick={() => setCallModeOpen(true)}
-          className="px-2.5 py-1.5 rounded-lg transition-colors text-[#77DDF7] whitespace-nowrap shrink-0"
-        >
-          Voice
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMemoryCategoryFilter('ALL');
-            setActivePage('memory');
-          }}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'memory' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
-          }`}
-        >
-          Memory
-        </button>
-        <button
-          type="button"
-          onClick={() => setHudToolModal('tools')}
-          className="px-2.5 py-1.5 rounded-lg transition-colors hover:text-[#77DDF7] whitespace-nowrap shrink-0"
-        >
-          Tools
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePage('tasks')}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'tasks' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
-          }`}
-        >
-          Tasks
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePage('billing')}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'billing' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
-          }`}
-        >
-          Plans
-        </button>
-        <button
-          type="button"
-          onClick={() => setActivePage('settings')}
-          className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-            activePage === 'settings' ? 'text-[#B78CFF] bg-[#B78CFF]/15' : ''
-          }`}
-        >
-          Settings
-        </button>
-        {isAdminUser && (
-          <button
-            type="button"
-            onClick={() => setActivePage('admin')}
-            className={`px-2.5 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              activePage === 'admin' ? 'text-[#77DDF7] bg-[#77DDF7]/15 font-semibold' : 'text-[#77DDF7]'
-            }`}
-          >
-            Admin
-          </button>
-        )}
+        {(
+          [
+            {
+              id: 'home',
+              label: 'Home',
+              icon: Home,
+              active: activePage === 'hud' && !hudChatOpen,
+              onClick: () => {
+                setActivePage('hud');
+                setHudChatOpen(false);
+              },
+            },
+            {
+              id: 'chat',
+              label: 'Chat',
+              icon: MessageSquare,
+              active: activePage === 'hud' && hudChatOpen,
+              onClick: () => {
+                setActivePage('hud');
+                setHudChatOpen(true);
+              },
+            },
+            {
+              id: 'companion',
+              label: 'Companion',
+              icon: HeartHandshake,
+              active: activePage === 'companion',
+              onClick: () => setActivePage('companion'),
+            },
+            {
+              id: 'tools',
+              label: 'Tools',
+              icon: Wrench,
+              active: activePage === 'tools',
+              onClick: () => setActivePage('tools'),
+            },
+            {
+              id: 'profile',
+              label: 'Profile',
+              icon: User,
+              active:
+                activePage === 'userpanel' ||
+                activePage === 'settings' ||
+                activePage === 'billing' ||
+                activePage === 'admin',
+              onClick: () => setActivePage('userpanel'),
+            },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={tab.onClick}
+              className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
+                tab.active
+                  ? 'bg-[#101421] text-[#67DFFF] border border-[#67DFFF]/35'
+                  : 'text-[#A2A8BC] hover:text-[#F4F6FF] border border-transparent'
+              }`}
+            >
+              <Icon className={`w-4 h-4 ${tab.active ? 'text-[#67DFFF]' : ''}`} />
+              <span className="text-[11px] font-medium leading-none">{tab.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       <MediaPlayerDock />

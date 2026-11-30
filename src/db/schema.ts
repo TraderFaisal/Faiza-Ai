@@ -451,6 +451,9 @@ export const userPreferences = pgTable('user_preferences', {
   routingMode: text('routing_mode').default('auto').notNull(),
   thinkingLevel: text('thinking_level').default('LOW').notNull(),
   customInstructions: text('custom_instructions').default('').notNull(),
+  companionPersonality: text('companion_personality').default('friendly').notNull(),
+  companionCustomPrompt: text('companion_custom_prompt').default('').notNull(),
+  companionMemoryEnabled: boolean('companion_memory_enabled').default(true).notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
