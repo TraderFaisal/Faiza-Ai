@@ -235,6 +235,25 @@ export type ClientActionCommand =
         | 'device_status';
       target?: string;
       value?: string;
+    }
+  | {
+      type: 'run_autonomous_device_task';
+      command: string;
+      targetApp?: string;
+    }
+  | {
+      type: 'trading_vision_command';
+      commandType: TradingVoiceCommandType;
+      prompt?: string;
+      speakConcise?: boolean;
+      timeframeHint?: string;
+    }
+  | {
+      type: 'apply_live_trading_analysis';
+      analysis: TradingChartAnalysis;
+      historyRecord?: TradingHistoryRecord;
+      symbol?: string;
+      interval?: string;
     };
 
 export type MemoryCategory =
@@ -583,7 +602,7 @@ export interface SystemHealthStatus {
   timestamp: string;
 }
 
-export type ApiKeyProvider = 'GEMINI' | 'YOUTUBE' | 'CUSTOM';
+export type ApiKeyProvider = 'GEMINI' | 'TWELVE_DATA' | 'YOUTUBE' | 'CUSTOM';
 
 export interface ManagedApiKeyInfo {
   id: string;
@@ -801,6 +820,515 @@ export interface ScreenVisionAnalysis {
   detectedErrors: string[];
   suggestedNextStep: string;
   analyzedAt: string;
+}
+
+export type TradingSignalDecision =
+  | 'CALL BIAS'
+  | 'PUT BIAS'
+  | 'CONFIRMED BULLISH SETUP'
+  | 'CONFIRMED BEARISH SETUP'
+  | 'WAIT'
+  | 'NO SIGNAL'
+  | 'INSUFFICIENT DATA';
+
+export type TradingDataSource = 'SCREEN_VISION' | 'NUMERICAL_OHLCV' | 'HYBRID';
+
+export type TradingMarketType =
+  | 'Forex'
+  | 'OTC'
+  | 'Crypto'
+  | 'Stocks'
+  | 'Indices'
+  | 'Commodities'
+  | 'Unknown';
+
+export type TradingMarketRegime =
+  | 'STRONG_BULLISH_TREND'
+  | 'WEAK_BULLISH_TREND'
+  | 'STRONG_BEARISH_TREND'
+  | 'WEAK_BEARISH_TREND'
+  | 'SIDEWAYS_RANGE'
+  | 'VOLATILITY_EXPANSION'
+  | 'VOLATILITY_COMPRESSION'
+  | 'TRANSITION_UNCLEAR';
+
+export type TradingStrategyId =
+  | 'STRATEGY_A_TREND_CONTINUATION'
+  | 'STRATEGY_B_BREAKOUT_RETEST'
+  | 'STRATEGY_C_LIQUIDITY_SWEEP_REVERSAL'
+  | 'NONE';
+
+export type CandleFormationState = 'FORMING' | 'CLOSED' | 'UNKNOWN';
+
+export type TradingVoiceCommandType =
+  | 'full_analysis'
+  | 'explain_trend'
+  | 'find_sr'
+  | 'explain_last_20'
+  | 'detect_breakout'
+  | 'check_reversal'
+  | 'explain_no_signal'
+  | 'reanalyze_next_candle';
+
+export interface OhlcvCandle {
+  timestamp: number | string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export interface FeatureConfluenceItem {
+  featureName: string;
+  category:
+    | 'TREND'
+    | 'KEY_ZONE'
+    | 'PRICE_ACTION'
+    | 'MOMENTUM'
+    | 'MARKET_STRUCTURE'
+    | 'RISK_CONTEXT';
+  direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  weight: number;
+  score: number;
+  evidence: string;
+  evidenceSource: 'VISUAL' | 'CALCULATED';
+}
+
+export interface TradingScoreBreakdown {
+  trendAlignment: number; // max 20
+  keyZoneQuality: number; // max 20
+  priceActionConfirmation: number; // max 20
+  momentum: number; // max 15
+  marketStructure: number; // max 15
+  riskAndContext: number; // max 10
+  total: number; // 0..100
+  setupQualityBand:
+    | 'Weak (No Signal)'
+    | 'Insufficient (No Signal)'
+    | 'Developing (Wait)'
+    | 'Strong Analytical Alignment'
+    | 'Very Strong Rule Alignment';
+}
+
+export interface TradingValidationChecklistItem {
+  id: string;
+  label: string;
+  passed: boolean;
+  note: string;
+}
+
+export interface TradingMultiTimeframeContext {
+  isSingleTimeframe: boolean;
+  summary: string;
+  htfTimeframe?: string;
+  htfTrend?: string;
+  htfStructure?: string;
+  mtfTimeframe?: string;
+  mtfTrend?: string;
+  alignmentStatus: 'ALIGNED' | 'CONFLICTING' | 'SINGLE_TIMEFRAME';
+}
+
+export interface TradingRiskAndExpiry {
+  contractStyle: 'CONVENTIONAL' | 'BINARY';
+  stopInvalidation: string;
+  rewardToRiskNote: string;
+  expiryGuidance: string;
+  payoutPct: number | null;
+  breakEvenWinRatePct: number | null;
+  riskWarnings: string[];
+}
+
+export interface TradingNumericalMetrics {
+  candleCount: number;
+  lastClose: number;
+  ema7: number | null;
+  ema21: number | null;
+  ema7SlopePct: number | null;
+  ema21SlopePct: number | null;
+  emaSeparationPct: number | null;
+  rsi14: number | null;
+  atr14: number | null;
+  volatilityPct: number | null;
+  hasMeaningfulVolume: boolean;
+  supportLevels: number[];
+  resistanceLevels: number[];
+  swingHighs: number[];
+  swingLows: number[];
+  last20Summary: string;
+}
+
+export interface TradingChartAnalysis {
+  id?: string;
+  asset: string;
+  marketType: TradingMarketType;
+  brokerOrProvider: string;
+  timeframe: string;
+  dataSource: TradingDataSource;
+  dataTimestamp: string;
+  dataCompleteness: string;
+  priceFeedConsistency: string;
+  feedConflictReport: string | null;
+  marketCondition: string;
+  marketRegime: TradingMarketRegime;
+  trend: string;
+  marketStructure: string;
+  ema7Label: string;
+  ema21Label: string;
+  rsiSummary: string;
+  atrVolatility: string;
+  support: string;
+  resistance: string;
+  liquidity: string;
+  momentum: string;
+  candleAnalysis: string;
+  strategyDetected: string;
+  strategyId?: TradingStrategyId;
+  bullishScore: number;
+  bearishScore: number;
+  setupStrength: number;
+  scoreBreakdown: TradingScoreBreakdown;
+  dataQuality: string;
+  decision: TradingSignalDecision;
+  confirmation: string;
+  evidence: string[];
+  conflictingEvidence: string[];
+  hardNoSignalFilters: string[];
+  validationChecklist: TradingValidationChecklistItem[];
+  invalidationConditions: string;
+  analysisLimitations: string[];
+  multiTimeframe: TradingMultiTimeframeContext;
+  riskAndExpiry: TradingRiskAndExpiry;
+  summary: string;
+  spokenSummary: string;
+  chartDetected: boolean;
+  chartDetectionNotes: string;
+  chartType: string;
+  candleState: CandleFormationState;
+  zoomAndVisibility: string;
+  visibleIndicators: string[];
+  isBlurryOrObstructed: boolean;
+  featureBreakdown: FeatureConfluenceItem[];
+  numericalMetrics?: TradingNumericalMetrics | null;
+  marketSourceClassification?: MarketDataSourceClassification;
+  providerDataAgeSec?: number | null;
+  providerCandleCount?: number | null;
+  providerDeliveryMode?: MarketDataDeliveryMode;
+  strategyVersion: string;
+  analyzedAt: string;
+}
+
+// ---------------- Real-Time Market Data (Twelve Data & Provider-Independent) ----------------
+
+export type TwelveDataInterval =
+  | '1min'
+  | '5min'
+  | '15min'
+  | '30min'
+  | '45min'
+  | '1h'
+  | '2h'
+  | '4h'
+  | '1day'
+  | '1week'
+  | '1month';
+
+export type MarketDataSourceClassification =
+  | 'FOREX'
+  | 'FOREX_PROVIDER_DATA'
+  | 'OTC'
+  | 'CRYPTO'
+  | 'STOCK'
+  | 'INDEX'
+  | 'COMMODITY'
+  | 'UNKNOWN';
+
+export type MarketDataFeedState =
+  | 'LOADING'
+  | 'CONNECTED'
+  | 'UPDATING'
+  | 'DELAYED'
+  | 'CACHED'
+  | 'RATE_LIMITED'
+  | 'ERROR'
+  | 'DISCONNECTED';
+
+export type MarketDataDeliveryMode =
+  | 'STREAMING'
+  | 'POLLING'
+  | 'DELAYED'
+  | 'CACHED'
+  | 'HISTORICAL'
+  | 'UNAVAILABLE';
+
+export interface NormalizedOhlcvCandle {
+  timestamp: number; // Epoch ms (UTC)
+  datetime: string; // ISO-8601 UTC
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number | null;
+  isClosed: boolean;
+}
+
+export interface MarketDataValidationReport {
+  valid: boolean;
+  qualityTier: 'HIGH' | 'ACCEPTABLE' | 'LOW' | 'INVALID';
+  totalCandles: number;
+  validCandles: number;
+  invalidOhlcCount: number;
+  duplicateCount: number;
+  gapCount: number;
+  staleData: boolean;
+  dataAgeSec: number | null;
+  notes: string[];
+}
+
+export interface MarketSymbolSearchResult {
+  symbol: string;
+  instrumentName: string;
+  exchange: string;
+  micCode?: string;
+  instrumentType: string;
+  marketClassification: MarketDataSourceClassification;
+  country?: string;
+  currency?: string;
+  currencyBase?: string;
+  currencyQuote?: string;
+}
+
+export interface MarketDataLatestQuote {
+  provider: 'Twelve Data';
+  symbol: string;
+  interval: TwelveDataInterval | string;
+  price: number;
+  timestamp: number;
+  datetime: string;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close?: number | null;
+  previousClose?: number | null;
+  change?: number | null;
+  percentChange?: number | null;
+  volume?: number | null;
+  exchange?: string | null;
+  currency?: string | null;
+  isMarketOpen?: boolean | null;
+  marketClassification: MarketDataSourceClassification;
+  deliveryMode: MarketDataDeliveryMode;
+  feedState: MarketDataFeedState;
+  cached: boolean;
+  dataAgeSec: number;
+  fetchedAt: string;
+}
+
+export interface MarketDataSeriesResult {
+  provider: 'Twelve Data';
+  symbol: string;
+  interval: TwelveDataInterval;
+  exchange?: string | null;
+  timezone: 'UTC';
+  currencyBase?: string | null;
+  currencyQuote?: string | null;
+  instrumentType?: string | null;
+  marketClassification: MarketDataSourceClassification;
+  deliveryMode: MarketDataDeliveryMode;
+  feedState: MarketDataFeedState;
+  cached: boolean;
+  dataAgeSec: number;
+  candleStatus: 'CLOSED' | 'FORMING' | 'MIXED' | 'UNKNOWN';
+  latestPrice: number | null;
+  dataTimestamp: string;
+  fetchedAt: string;
+  candles: NormalizedOhlcvCandle[];
+  validation: MarketDataValidationReport;
+  warnings: string[];
+}
+
+export interface MarketDataProviderStatus {
+  provider: 'Twelve Data';
+  configured: boolean;
+  keySource: 'ENV' | 'ADMIN_VAULT' | 'NONE';
+  keyMasked: string | null;
+  feedState: MarketDataFeedState;
+  deliveryMode: MarketDataDeliveryMode;
+  supportedIntervals: TwelveDataInterval[];
+  lastSuccessfulFetchAt: string | null;
+  lastError: string | null;
+  rateLimit: {
+    requestsLastMinute: number;
+    maxRequestsPerMinute: number;
+    upstreamCurrentUsage: number | null;
+    upstreamPlanLimit: number | null;
+    upstreamPlanCategory: string | null;
+  };
+  cache: {
+    entries: number;
+    hits: number;
+    misses: number;
+    inFlightDeduped: number;
+    ttlSec: number;
+  };
+  config: MarketDataConfigSettings;
+}
+
+export interface MarketDataConfigSettings {
+  provider: 'twelvedata';
+  defaultSymbol: string;
+  defaultInterval: TwelveDataInterval;
+  defaultOutputSize: number;
+  cacheDurationSec: number;
+  requestTimeoutMs: number;
+  retryCount: number;
+  refreshIntervalSec: number;
+  maxRequestsPerMinute: number;
+  staleThresholdMultiplier: number;
+}
+
+export interface ActiveTradingContextPayload {
+  symbol: string;
+  interval: TwelveDataInterval;
+  marketClassification?: MarketDataSourceClassification;
+  exchange?: string | null;
+  latestPrice?: number | null;
+  candleStatus?: string | null;
+  feedState?: MarketDataFeedState;
+}
+
+export type TradingOutcome = 'PENDING' | 'WIN' | 'LOSS' | 'BREAKEVEN' | 'SKIPPED';
+
+export interface TradingHistoryRecord {
+  id: string;
+  asset: string;
+  marketType?: TradingMarketType;
+  timeframe: string;
+  dataSource: TradingDataSource;
+  marketCondition: string;
+  marketRegime?: string;
+  strategyDetected: string;
+  decision: TradingSignalDecision;
+  setupStrength: number;
+  bullishScore: number;
+  bearishScore: number;
+  dataQuality: string;
+  strategyVersion: string;
+  reasoning: string;
+  analysis: TradingChartAnalysis;
+  hasSnapshot: boolean;
+  snapshotDataUrl: string | null;
+  outcome: TradingOutcome;
+  outcomeNotes: string | null;
+  verifiedAt: string | null;
+  analyzedAt: string;
+}
+
+export interface TradingHistoryFilters {
+  asset?: string;
+  strategy?: string;
+  timeframe?: string;
+  outcome?: TradingOutcome | 'ALL';
+  fromDate?: string;
+  toDate?: string;
+}
+
+export interface StrategyPerformanceStats {
+  strategyId: TradingStrategyId;
+  strategyName: string;
+  signalsGenerated: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  rawHitRatePct: number | null;
+  avgSetupStrength: number;
+  expectancyR: number | null;
+  profitFactor: number | null;
+}
+
+export interface RegimePerformanceStats {
+  regime: TradingMarketRegime;
+  bars: number;
+  signals: number;
+  wins: number;
+  losses: number;
+  rawHitRatePct: number | null;
+  noSignalRatePct: number;
+}
+
+export interface WalkForwardFoldResult {
+  foldIndex: number;
+  trainBars: number;
+  testBars: number;
+  trainSignals: number;
+  testSignals: number;
+  testWins: number;
+  testLosses: number;
+  testHitRatePct: number | null;
+  testNoSignalRatePct: number;
+}
+
+export interface FalseSignalExample {
+  barIndex: number;
+  timestamp: string;
+  decision: TradingSignalDecision;
+  strategyId: TradingStrategyId;
+  regime: TradingMarketRegime;
+  setupStrength: number;
+  rootCause: string;
+}
+
+export interface TradingValidationReport {
+  datasetName: string;
+  strategyVersion: string;
+  horizonBars: number;
+  totalBarsEvaluated: number;
+  inSampleBars: number;
+  outOfSampleBars: number;
+  validationStatus:
+    | 'STRATEGY VALIDATED'
+    | 'PRELIMINARY — SMALL SAMPLE'
+    | 'STRATEGY NOT YET VALIDATED.';
+  sampleSizeWarning: string | null;
+  lookAheadBiasGuard: string;
+  executionAssumptions: {
+    spreadBps: number;
+    slippageBps: number;
+    commissionBps: number;
+    totalFrictionBps: number;
+    binaryPayoutPct: number | null;
+    breakEvenWinRatePct: number | null;
+  };
+  dataQuality: {
+    valid: boolean;
+    totalRows: number;
+    gapsDetected: number;
+    duplicateTimestamps: number;
+    flatCandles: number;
+    outlierSpikes: number;
+    hasVolume: boolean;
+    notes: string[];
+  };
+  overall: {
+    evaluatedBars: number;
+    totalSignals: number;
+    noSignalCount: number;
+    noSignalRatePct: number;
+    wins: number;
+    losses: number;
+    breakeven: number;
+    rawHitRatePct: number | null;
+    inSampleHitRatePct: number | null;
+    outOfSampleSignals: number;
+    outOfSampleHitRatePct: number | null;
+    profitFactor: number | null;
+    netExpectancyR: number | null;
+  };
+  strategyComparison: StrategyPerformanceStats[];
+  regimeBreakdown: RegimePerformanceStats[];
+  walkForwardFolds: WalkForwardFoldResult[];
+  falseSignals: FalseSignalExample[];
+  generatedAt: string;
 }
 
 // ---------------- Module 3–5: Device Control, Permissions & Automation ----------------

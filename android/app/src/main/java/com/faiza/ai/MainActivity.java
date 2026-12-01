@@ -50,6 +50,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(FaizaAutomationPlugin.class);
+
         screenCaptureLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
                 result -> {
@@ -136,7 +138,9 @@ public class MainActivity extends BridgeActivity {
                     tempWebView.setWebViewClient(new WebViewClient() {
                         @Override
                         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                            openExternalBrowser(request.getUrl().toString());
+                            if (request != null && request.getUrl() != null) {
+                                openExternalBrowser(request.getUrl().toString());
+                            }
                             v.destroy();
                             return true;
                         }
@@ -218,6 +222,18 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public void requestScreenCaptureFromPlugin() {
+        runOnUiThread(() -> {
+            MediaProjectionManager mpm =
+                    (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                dispatchScreenStatus("OFF", "MediaProjection unavailable on this Android device.");
+                return;
+            }
+            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent());
+        });
+    }
+
     private boolean isAccessibilityActive() {
         if (FaizaAccessibilityService.isServiceEnabled()) return true;
         try {
@@ -257,6 +273,18 @@ public class MainActivity extends BridgeActivity {
             packageName = "com.instagram.android";
         } else if (key.contains("facebook")) {
             packageName = "com.facebook.katana";
+        } else if (key.contains("calculator") || key.equals("calc")) {
+            for (String calcPkg : new String[]{
+                    "com.google.android.calculator",
+                    "com.sec.android.app.popupcalculator",
+                    "com.android.calculator2",
+                    "com.miui.calculator"
+            }) {
+                if (pm.getLaunchIntentForPackage(calcPkg) != null) {
+                    packageName = calcPkg;
+                    break;
+                }
+            }
         } else if (key.contains("play store") || key.contains("playstore")) {
             packageName = "com.android.vending";
         } else if (key.contains("setting")) {
@@ -368,15 +396,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void startCapture() {
-            runOnUiThread(() -> {
-                MediaProjectionManager mpm =
-                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-                if (mpm == null) {
-                    dispatchScreenStatus("OFF", "MediaProjection unavailable on this Android device.");
-                    return;
-                }
-                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent());
-            });
+            requestScreenCaptureFromPlugin();
         }
 
         @JavascriptInterface

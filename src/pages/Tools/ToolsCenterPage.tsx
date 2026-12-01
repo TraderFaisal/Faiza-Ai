@@ -4,6 +4,7 @@ import {
   Brain,
   Calculator,
   Camera,
+  CandlestickChart,
   CheckSquare,
   CloudSun,
   Compass,
@@ -75,6 +76,7 @@ export const ToolsCenterPage: React.FC = () => {
     searchInBrowser,
     startScreenShare,
     startCameraVision,
+    setScreenVisionMode,
   } = useFaiza();
 
   const [category, setCategory] = useState<ToolCategory>('ALL');
@@ -232,6 +234,20 @@ export const ToolsCenterPage: React.FC = () => {
         },
       },
       {
+        id: 'vision-trading-chart',
+        category: 'VISION',
+        name: 'Trading Chart Analyst',
+        description: 'Structured EMA 7/21, price action, support/resistance, and CALL/PUT/NO SIGNAL chart analysis.',
+        statusLabel: 'Price Action',
+        statusTone: 'cyan',
+        actionLabel: 'Open Chart Analyst',
+        icon: CandlestickChart,
+        onExecute: () => {
+          setScreenVisionMode('chart');
+          setActivePage('vision');
+        },
+      },
+      {
         id: 'sys-device',
         category: 'SYSTEM',
         name: 'Device Control & Permissions',
@@ -358,6 +374,7 @@ export const ToolsCenterPage: React.FC = () => {
       setCallModeOpen,
       setHudChatOpen,
       setHudToolModal,
+      setScreenVisionMode,
       startCameraVision,
       startScreenShare,
     ]

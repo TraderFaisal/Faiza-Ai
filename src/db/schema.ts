@@ -816,6 +816,43 @@ export const actionLogs = pgTable(
   ]
 );
 
+// ---------------- Trading Vision & Intelligence History ----------------
+
+export const tradingAnalyses = pgTable(
+  'trading_analyses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    asset: text('asset').notNull().default('Unknown'),
+    timeframe: text('timeframe').notNull().default('Unknown'),
+    dataSource: text('data_source').notNull().default('SCREEN_VISION'), // SCREEN_VISION | NUMERICAL_OHLCV | HYBRID
+    marketCondition: text('market_condition').notNull().default('Unclear'),
+    strategyDetected: text('strategy_detected').notNull().default('None'),
+    decision: text('decision').notNull().default('NO SIGNAL'), // CALL BIAS | PUT BIAS | NO SIGNAL | INSUFFICIENT DATA
+    setupStrength: integer('setup_strength').notNull().default(0),
+    bullishScore: integer('bullish_score').notNull().default(0),
+    bearishScore: integer('bearish_score').notNull().default(0),
+    dataQuality: text('data_quality').notNull().default('Unverified'),
+    strategyVersion: text('strategy_version').notNull().default('2.0.0'),
+    analysisJson: jsonb('analysis_json').$type<Record<string, unknown>>().notNull(),
+    reasoning: text('reasoning').notNull().default(''),
+    snapshotDataUrl: text('snapshot_data_url'),
+    outcome: text('outcome').notNull().default('PENDING'), // PENDING | WIN | LOSS | BREAKEVEN | SKIPPED
+    outcomeNotes: text('outcome_notes'),
+    verifiedAt: timestamp('verified_at'),
+    analyzedAt: timestamp('analyzed_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('trading_analyses_user_id_idx').on(table.userId),
+    index('trading_analyses_asset_idx').on(table.asset),
+    index('trading_analyses_decision_idx').on(table.decision),
+    index('trading_analyses_outcome_idx').on(table.outcome),
+    index('trading_analyses_analyzed_at_idx').on(table.analyzedAt),
+  ]
+);
+
 export const usersRelations = relations(users, ({ many, one }) => ({
   conversations: many(conversations),
   memories: many(memories),
@@ -843,6 +880,7 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   deviceConnections: many(deviceConnections),
   automationTasks: many(automationTasks),
   actionLogs: many(actionLogs),
+  tradingAnalyses: many(tradingAnalyses),
 }));
 
 export const plansRelations = relations(plans, ({ many }) => ({

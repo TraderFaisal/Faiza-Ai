@@ -21,6 +21,7 @@ import type {
   AvatarVisualMode,
   CompanionPersonalityId,
   LanguagePreference,
+  MarketDataProviderStatus,
   RoutingMode,
   ScaleLevel,
   SilenceBehavior,
@@ -84,6 +85,22 @@ export const SettingsPage: React.FC = () => {
   const [micPermission, setMicPermission] = useState<string>('Checking...');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [marketStatusDiag, setMarketStatusDiag] = useState<MarketDataProviderStatus | null>(null);
+
+  const loadMarketDiag = async () => {
+    try {
+      const res = await apiClient.getMarketDataStatus(false);
+      setMarketStatusDiag(res.status);
+    } catch {
+      setMarketStatusDiag(null);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'SYSTEM') {
+      void loadMarketDiag();
+    }
+  }, [tab]);
 
   useEffect(() => {
     if (
@@ -1039,7 +1056,10 @@ export const SettingsPage: React.FC = () => {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => void refreshHealth()}
+                  onClick={() => {
+                    void refreshHealth();
+                    void loadMarketDiag();
+                  }}
                   className="inline-flex items-center gap-1.5 text-xs text-[#77DDF7] hover:underline"
                 >
                   <Activity className="w-3.5 h-3.5" />
@@ -1051,16 +1071,27 @@ export const SettingsPage: React.FC = () => {
                 {[
                   { label: 'AI CORE', value: health?.aiCore || 'ACTIVE' },
                   { label: 'GEMINI API', value: health?.geminiApi || 'CHECKING' },
+                  {
+                    label: 'TWELVE DATA FEED',
+                    value: marketStatusDiag
+                      ? marketStatusDiag.configured
+                        ? `${marketStatusDiag.feedState} (${marketStatusDiag.deliveryMode} · ${marketStatusDiag.keySource})`
+                        : 'NOT CONFIGURED'
+                      : 'CHECKING',
+                  },
                   { label: 'DATABASE (CLOUD SQL)', value: health?.database || 'CHECKING' },
                   { label: 'VOICE ENGINE', value: health?.voiceEngine || 'READY' },
                   { label: 'MICROPHONE', value: micPermission },
                   { label: 'MEMORY SYSTEM', value: preferences.memoryEnabled ? 'ACTIVE' : 'PAUSED' },
                 ].map((row) => (
-                  <div key={row.label} className="py-3 flex items-center justify-between">
+                  <div key={row.label} className="py-3 flex items-center justify-between gap-2">
                     <span className="font-mono text-slate-500 dark:text-[#8E9BB2]">{row.label}</span>
                     <span
-                      className={`font-mono font-medium ${
-                        row.value === 'ERROR' || row.value === 'DISCONNECTED' || row.value === 'DENIED'
+                      className={`font-mono font-medium text-right ${
+                        row.value === 'ERROR' ||
+                        row.value === 'DISCONNECTED' ||
+                        row.value === 'DENIED' ||
+                        row.value === 'NOT CONFIGURED'
                           ? 'text-rose-400'
                           : 'text-emerald-600 dark:text-[#77DDF7]'
                       }`}

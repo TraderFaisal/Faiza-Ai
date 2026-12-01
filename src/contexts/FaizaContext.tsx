@@ -26,8 +26,17 @@ import {
   getNativeScreenBridge,
   isNativeAndroidScreenSupported,
 } from '../utils/mobileControl.ts';
+import { taskExecutor } from '../services/automation/TaskExecutor.ts';
+import { parseVoiceConfirmation } from '../services/automation/ConfirmationManager.ts';
+import { DeviceAutomationBridge } from '../services/automation/DeviceAutomationBridge.ts';
+import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanner.ts';
+import type {
+  AgentTaskSession,
+  ContactCandidate,
+} from '../services/automation/types.ts';
 import type {
   ActionLogEntry,
+  ActiveTradingContextPayload,
   AppPage,
   AssistantItem,
   AutomationTaskRecord,
@@ -50,6 +59,11 @@ import type {
   GmailFolderTab,
   HudToolModal,
   JarvisState,
+  ManagedApiKeyInfo,
+  MarketDataFeedState,
+  MarketDataLatestQuote,
+  MarketDataProviderStatus,
+  MarketDataSeriesResult,
   MediaControlCommand,
   MemoryItem,
   NotificationItem,
@@ -62,11 +76,68 @@ import type {
   SubscriptionPlan,
   SystemHealthStatus,
   ToolExecutionRecord,
+  OhlcvCandle,
+  TradingChartAnalysis,
+  TradingHistoryFilters,
+  TradingHistoryRecord,
+  TradingOutcome,
+  TradingVoiceCommandType,
+  TwelveDataInterval,
   UserEntitlement,
   UserPreferences,
   UserProfile,
   YouTubeVideoResult,
 } from '../types/faiza.ts';
+
+function parseTimeframeToMs(rawTf?: string): { label: string; intervalMs: number } {
+  const tf = (rawTf || '').trim().toLowerCase();
+  const match = tf.match(/(\d+)\s*(s|sec|m|min|h|hr|d)/i);
+  if (match) {
+    const val = Math.max(1, Number(match[1]) || 1);
+    const unit = match[2][0].toLowerCase();
+    if (unit === 's') return { label: `${val}s`, intervalMs: Math.max(5_000, val * 1_000) };
+    if (unit === 'm') return { label: `${val}m`, intervalMs: val * 60_000 };
+    if (unit === 'h') return { label: `${val}h`, intervalMs: val * 3_600_000 };
+    if (unit === 'd') return { label: `${val}d`, intervalMs: val * 86_400_000 };
+  }
+  return { label: '1m', intervalMs: 60_000 };
+}
+
+function formatFocusedTradingSpokenResponse(
+  a: TradingChartAnalysis,
+  commandType: TradingVoiceCommandType
+): string {
+  switch (commandType) {
+    case 'explain_trend':
+      return `${a.asset} ${a.timeframe} (${a.marketCondition}): ${a.trend}.`;
+    case 'find_sr':
+      return `${a.asset} ${a.timeframe} key zones — Support: ${a.support}. Resistance: ${a.resistance}. Liquidity: ${a.liquidity}.`;
+    case 'explain_last_20':
+      return `${a.asset} ${a.timeframe} recent price action: ${a.candleAnalysis}`;
+    case 'detect_breakout':
+      return `${a.asset} ${a.timeframe} breakout & retest check (Strategy B): ${a.strategyDetected}. Decision: ${a.decision}. ${a.spokenSummary || a.summary}`;
+    case 'check_reversal':
+      return `${a.asset} ${a.timeframe} liquidity sweep & reversal check (Strategy C): ${a.strategyDetected}. Structure: ${a.marketStructure}. Decision: ${a.decision}. ${a.spokenSummary || a.summary}`;
+    case 'explain_no_signal':
+      if (a.decision === 'NO SIGNAL' || a.decision === 'INSUFFICIENT DATA' || a.decision === 'WAIT') {
+        const reasons =
+          a.hardNoSignalFilters?.length
+            ? a.hardNoSignalFilters.join('; ')
+            : a.conflictingEvidence.length > 0
+              ? a.conflictingEvidence.join('; ')
+              : a.summary;
+        return `Decision is ${a.decision} on ${a.asset} ${a.timeframe} because ${reasons}. Bullish confluence ${a.bullishScore}, bearish confluence ${a.bearishScore}.`;
+      }
+      return `${a.asset} ${a.timeframe} shows ${a.decision} via ${a.strategyDetected} at ${a.setupStrength} out of 100 confluence. Confirmation: ${a.confirmation}. Invalidation: ${a.invalidationConditions}`;
+    case 'full_analysis':
+    case 'reanalyze_next_candle':
+    default:
+      return (
+        a.spokenSummary ||
+        `${a.asset} ${a.timeframe} (${a.marketCondition}). ${a.strategyDetected}. Decision: ${a.decision} at ${a.setupStrength} out of 100 confluence.`
+      );
+  }
+}
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   language: 'Auto',
@@ -289,15 +360,115 @@ interface FaizaContextValue {
   setScreenIntervalSec: (sec: number) => void;
   isAnalyzingScreen: boolean;
   lastScreenAnalysis: ScreenVisionAnalysis | null;
+  lastChartAnalysis: TradingChartAnalysis | null;
+  screenVisionMode: 'screen' | 'chart';
+  setScreenVisionMode: (mode: 'screen' | 'chart') => void;
   screenError: string | null;
   setScreenError: (err: string | null) => void;
   startScreenShare: () => Promise<boolean>;
   startCameraVision: () => Promise<boolean>;
   analyzeImageSnapshot: (dataUrl: string, label?: string, prompt?: string) => Promise<ScreenVisionAnalysis | null>;
+  analyzeTradingChartSnapshot: (
+    dataUrl: string,
+    label?: string,
+    prompt?: string,
+    options?: {
+      focusMode?: TradingVoiceCommandType;
+      candlesInput?: string | OhlcvCandle[];
+      saveSnapshot?: boolean;
+    }
+  ) => Promise<TradingChartAnalysis | null>;
   pauseScreenShare: () => Promise<void>;
   resumeScreenShare: () => Promise<void>;
   stopScreenShare: () => Promise<void>;
   captureAndAnalyzeScreen: (prompt?: string) => Promise<ScreenVisionAnalysis | null>;
+  captureAndAnalyzeTradingChart: (
+    prompt?: string,
+    options?: {
+      focusMode?: TradingVoiceCommandType;
+      candlesInput?: string | OhlcvCandle[];
+      saveSnapshot?: boolean;
+    }
+  ) => Promise<TradingChartAnalysis | null>;
+
+  // Trading Intelligence History, Hybrid OHLCV & Next-Candle Scheduler
+  tradingHistory: TradingHistoryRecord[];
+  tradingHistoryLoading: boolean;
+  refreshTradingHistory: (filters?: TradingHistoryFilters) => Promise<void>;
+  verifyTradingHistoryOutcome: (
+    id: string,
+    outcome: TradingOutcome,
+    outcomeNotes?: string
+  ) => Promise<TradingHistoryRecord | null>;
+  deleteTradingHistoryEntry: (id: string) => Promise<boolean>;
+  analyzeTradingOhlcv: (payload: {
+    asset?: string;
+    marketType?: 'Forex' | 'OTC' | 'Crypto' | 'Stocks' | 'Indices' | 'Commodities' | 'Unknown';
+    brokerOrProvider?: string;
+    timeframe?: string;
+    candlesInput: string | OhlcvCandle[];
+    candleState?: 'FORMING' | 'CLOSED';
+    htfCandlesInput?: string | OhlcvCandle[];
+    htfTimeframe?: string;
+    mtfCandlesInput?: string | OhlcvCandle[];
+    mtfTimeframe?: string;
+    contractStyle?: 'CONVENTIONAL' | 'BINARY';
+    payoutPct?: number;
+    saveToHistory?: boolean;
+  }) => Promise<TradingChartAnalysis | null>;
+  saveChartSnapshotsOptIn: boolean;
+  setSaveChartSnapshotsOptIn: (val: boolean) => void;
+  pendingOhlcvInput: string;
+  setPendingOhlcvInput: (val: string) => void;
+  nextCandleCountdownSec: number | null;
+  nextCandleTargetLabel: string | null;
+  scheduleNextCandleReanalysis: (timeframeHint?: string) => {
+    scheduled: boolean;
+    label: string;
+    secondsRemaining: number;
+    message: string;
+  };
+  cancelNextCandleReanalysis: () => void;
+  handleTradingVisionCommand: (
+    commandType: TradingVoiceCommandType,
+    prompt?: string,
+    timeframeHint?: string
+  ) => Promise<void>;
+
+  // Twelve Data Market Feed State & Actions
+  marketSymbol: string;
+  setMarketSymbol: (sym: string) => void;
+  marketInterval: TwelveDataInterval;
+  setMarketInterval: (interval: TwelveDataInterval) => void;
+  marketExchange: string;
+  setMarketExchange: (ex: string) => void;
+  marketQuote: MarketDataLatestQuote | null;
+  marketSeries: MarketDataSeriesResult | null;
+  marketStatus: MarketDataProviderStatus | null;
+  marketFeedState: MarketDataFeedState;
+  marketError: string | null;
+  marketAutoRefresh: boolean;
+  setMarketAutoRefresh: (enabled: boolean) => void;
+  marketHybridPairEnabled: boolean;
+  setMarketHybridPairEnabled: (enabled: boolean) => void;
+  recentMarketSymbols: string[];
+  refreshMarketStatus: (probe?: boolean) => Promise<void>;
+  refreshMarketFeed: (options?: {
+    symbol?: string;
+    interval?: TwelveDataInterval;
+    exchange?: string;
+    fresh?: boolean;
+    includeSeries?: boolean;
+  }) => Promise<void>;
+  analyzeLiveMarketSymbol: (options?: {
+    symbol?: string;
+    interval?: TwelveDataInterval;
+    exchange?: string;
+    includeHtf?: boolean;
+    contractStyle?: 'CONVENTIONAL' | 'BINARY';
+    payoutPct?: number;
+    saveToHistory?: boolean;
+  }) => Promise<TradingChartAnalysis | null>;
 
   // Module 3-5: Device Control & Safety State
   devicePermissions: PermissionRecordItem[];
@@ -306,6 +477,19 @@ interface FaizaContextValue {
   actionLogs: ActionLogEntry[];
   refreshDeviceControlState: () => Promise<void>;
   emergencyStopAll: (reason?: string) => Promise<void>;
+
+  // Autonomous Android UI Agent
+  agentSession: AgentTaskSession | null;
+  runDeviceCommand: (
+    command: string,
+    opts?: { speakFeedback?: boolean }
+  ) => Promise<AgentTaskSession>;
+  stopDeviceAgent: (reason?: string) => Promise<void>;
+  confirmAgentAction: (editedMessage?: string) => void;
+  cancelAgentAction: () => void;
+  selectAgentContact: (contact: ContactCandidate) => void;
+  retryAgentPermission: () => void;
+  dismissAgentPanel: () => void;
 }
 
 const FaizaContext = createContext<FaizaContextValue | null>(null);
@@ -505,6 +689,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [screenIntervalSec, setScreenIntervalSecState] = useState<number>(10);
   const [isAnalyzingScreen, setIsAnalyzingScreen] = useState(false);
   const [lastScreenAnalysis, setLastScreenAnalysis] = useState<ScreenVisionAnalysis | null>(null);
+  const [lastChartAnalysis, setLastChartAnalysis] = useState<TradingChartAnalysis | null>(null);
+  const [screenVisionMode, setScreenVisionMode] = useState<'screen' | 'chart'>('screen');
   const [screenError, setScreenError] = useState<string | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const nativeScreenFrameRef = useRef<string | null>(null);
@@ -520,11 +706,94 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
   const lastFrameSignatureRef = useRef<string>('');
 
+  // Trading Intelligence History, Hybrid OHLCV & Candle-Close Scheduler
+  const [tradingHistory, setTradingHistory] = useState<TradingHistoryRecord[]>([]);
+  const [tradingHistoryLoading, setTradingHistoryLoading] = useState(false);
+  const [saveChartSnapshotsOptIn, setSaveChartSnapshotsOptIn] = useState(false);
+  const [pendingOhlcvInput, setPendingOhlcvInput] = useState('');
+  const [nextCandleCountdownSec, setNextCandleCountdownSec] = useState<number | null>(null);
+  const [nextCandleTargetLabel, setNextCandleTargetLabel] = useState<string | null>(null);
+  const lastChartAnalysisRef = useRef<TradingChartAnalysis | null>(null);
+  lastChartAnalysisRef.current = lastChartAnalysis;
+  const saveChartSnapshotsOptInRef = useRef(saveChartSnapshotsOptIn);
+  saveChartSnapshotsOptInRef.current = saveChartSnapshotsOptIn;
+  const pendingOhlcvInputRef = useRef(pendingOhlcvInput);
+  pendingOhlcvInputRef.current = pendingOhlcvInput;
+  const nextCandleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextCandleIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const nextCandleTargetMsRef = useRef<number | null>(null);
+
+  // Twelve Data Market Data Feed State
+  const [marketSymbol, setMarketSymbolState] = useState<string>('EUR/USD');
+  const [marketInterval, setMarketIntervalState] = useState<TwelveDataInterval>('5min');
+  const [marketExchange, setMarketExchange] = useState<string>('');
+  const [marketQuote, setMarketQuote] = useState<MarketDataLatestQuote | null>(null);
+  const [marketSeries, setMarketSeries] = useState<MarketDataSeriesResult | null>(null);
+  const [marketStatus, setMarketStatus] = useState<MarketDataProviderStatus | null>(null);
+  const [marketFeedState, setMarketFeedState] = useState<MarketDataFeedState>('DISCONNECTED');
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [marketAutoRefresh, setMarketAutoRefresh] = useState<boolean>(false);
+  const [marketHybridPairEnabled, setMarketHybridPairEnabled] = useState<boolean>(true);
+  const [recentMarketSymbols, setRecentMarketSymbols] = useState<string[]>([
+    'EUR/USD',
+    'GBP/USD',
+    'BTC/USD',
+    'XAU/USD',
+    'AAPL',
+  ]);
+  const marketSymbolRef = useRef(marketSymbol);
+  marketSymbolRef.current = marketSymbol;
+  const marketIntervalRef = useRef(marketInterval);
+  marketIntervalRef.current = marketInterval;
+  const marketExchangeRef = useRef(marketExchange);
+  marketExchangeRef.current = marketExchange;
+  const marketQuoteRef = useRef(marketQuote);
+  marketQuoteRef.current = marketQuote;
+  const marketFeedStateRef = useRef(marketFeedState);
+  marketFeedStateRef.current = marketFeedState;
+  const marketHybridPairRef = useRef(marketHybridPairEnabled);
+  marketHybridPairRef.current = marketHybridPairEnabled;
+
+  const setMarketSymbol = useCallback((sym: string) => {
+    const clean = sym.trim().toUpperCase();
+    if (!clean) return;
+    setMarketSymbolState(clean);
+    setRecentMarketSymbols((prev) => [clean, ...prev.filter((s) => s !== clean)].slice(0, 8));
+  }, []);
+
+  const setMarketInterval = useCallback((interval: TwelveDataInterval) => {
+    setMarketIntervalState(interval);
+  }, []);
+
   // ---------------- Module 3-5: Device Control State ----------------
   const [devicePermissions, setDevicePermissions] = useState<PermissionRecordItem[]>([]);
   const [deviceConnections, setDeviceConnections] = useState<DeviceConnectionRecord[]>([]);
   const [automationTasks, setAutomationTasks] = useState<AutomationTaskRecord[]>([]);
   const [actionLogs, setActionLogs] = useState<ActionLogEntry[]>([]);
+  const [agentSession, setAgentSession] = useState<AgentTaskSession | null>(() =>
+    taskExecutor.getSession()
+  );
+  const agentSessionRef = useRef<AgentTaskSession | null>(agentSession);
+  agentSessionRef.current = agentSession;
+
+  useEffect(() => {
+    const unsub = taskExecutor.subscribe((session) => {
+      setAgentSession(session);
+      if (
+        session &&
+        ['UNDERSTANDING', 'PLANNING', 'EXECUTING', 'VERIFYING'].includes(session.state)
+      ) {
+        setJarvisState('EXECUTING');
+      } else if (
+        session &&
+        ['COMPLETED', 'FAILED', 'CANCELLED'].includes(session.state) &&
+        !isStreamingRef.current
+      ) {
+        setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'READY');
+      }
+    });
+    return unsub;
+  }, []);
 
   // Sync theme class & 10 UI Theme Color CSS variables on <html>
   useEffect(() => {
@@ -623,6 +892,19 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAssistantItems(list);
     } catch {
       // handled gracefully
+    }
+  }, []);
+
+  const refreshTradingHistory = useCallback(async (filters?: TradingHistoryFilters) => {
+    if (!auth.currentUser) return;
+    setTradingHistoryLoading(true);
+    try {
+      const res = await apiClient.listTradingHistory(filters);
+      setTradingHistory(res.records);
+    } catch {
+      // non-fatal
+    } finally {
+      setTradingHistoryLoading(false);
     }
   }, []);
 
@@ -779,6 +1061,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       void refreshMemories();
       void refreshAssistantItems();
+      void refreshTradingHistory();
       triggerAvatarGesture('greeting', 3800);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ACCOUNT_BANNED') {
@@ -787,7 +1070,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAuthError(err instanceof Error ? err.message : 'Failed to initialize session.');
       }
     }
-  }, [refreshAssistantItems, refreshMemories, selectConversation, triggerAvatarGesture]);
+  }, [
+    refreshAssistantItems,
+    refreshMemories,
+    refreshTradingHistory,
+    selectConversation,
+    triggerAvatarGesture,
+  ]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -808,6 +1097,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setMessages([]);
         setMemories([]);
         setAssistantItems([]);
+        setTradingHistory([]);
+        setLastChartAnalysis(null);
         setActiveConversationId(null);
         setJarvisState('IDLE');
       }
@@ -1816,6 +2107,470 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [captureFrameBase64, refreshDeviceControlState]
   );
 
+  const verifyTradingHistoryOutcome = useCallback(
+    async (
+      id: string,
+      outcome: TradingOutcome,
+      outcomeNotes?: string
+    ): Promise<TradingHistoryRecord | null> => {
+      const res = await apiClient.verifyTradingOutcome(id, outcome, outcomeNotes);
+      setTradingHistory((prev) => prev.map((r) => (r.id === id ? res.record : r)));
+      return res.record;
+    },
+    []
+  );
+
+  const deleteTradingHistoryEntry = useCallback(async (id: string): Promise<boolean> => {
+    await apiClient.deleteTradingHistoryRecord(id);
+    setTradingHistory((prev) => prev.filter((r) => r.id !== id));
+    return true;
+  }, []);
+
+  const analyzeTradingChartSnapshot = useCallback(
+    async (
+      dataUrl: string,
+      label = 'trading-chart',
+      prompt?: string,
+      options?: {
+        focusMode?: TradingVoiceCommandType;
+        candlesInput?: string | OhlcvCandle[];
+        saveSnapshot?: boolean;
+      }
+    ): Promise<TradingChartAnalysis | null> => {
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+        setScreenError('Please select a valid trading chart image (PNG, JPEG, or WebP).');
+        return null;
+      }
+      setScreenVisionMode('chart');
+      setScreenError(null);
+      setNativeScreenFrameUrl(dataUrl);
+      nativeScreenFrameRef.current = dataUrl;
+      setScreenSourceType('IMAGE_SNAPSHOT');
+      setScreenShareStatus('ACTIVE');
+      setIsAnalyzingScreen(true);
+      try {
+        let activeSession = screenSessionRef.current;
+        if (!activeSession || activeSession.status === 'STOPPED') {
+          const started = await apiClient.startScreenSession({
+            captureSource: label.slice(0, 60),
+            captureMode: 'ON_DEMAND',
+            intervalSec: screenIntervalSec,
+          });
+          activeSession = started.session;
+          setScreenSession(started.session);
+        }
+        const effectiveCandles =
+          options?.candlesInput !== undefined
+            ? options.candlesInput
+            : pendingOhlcvInputRef.current.trim()
+              ? pendingOhlcvInputRef.current.trim()
+              : undefined;
+        const res = await apiClient.analyzeTradingChart({
+          imageBase64: dataUrl,
+          mimeType: dataUrl.includes('image/png') ? 'image/png' : 'image/jpeg',
+          prompt,
+          sessionId: activeSession?.id,
+          candlesInput: effectiveCandles,
+          focusMode: options?.focusMode,
+          saveSnapshot: options?.saveSnapshot ?? saveChartSnapshotsOptInRef.current,
+          liveSymbol: marketHybridPairRef.current ? marketSymbolRef.current : undefined,
+          liveInterval: marketHybridPairRef.current ? marketIntervalRef.current : undefined,
+          liveExchange:
+            marketHybridPairRef.current && marketExchangeRef.current.trim()
+              ? marketExchangeRef.current.trim()
+              : undefined,
+          useLiveMarketFeed: marketHybridPairRef.current,
+        });
+        setLastChartAnalysis(res.analysis);
+        if (res.historyRecord) {
+          setTradingHistory((prev) => [
+            res.historyRecord!,
+            ...prev.filter((r) => r.id !== res.historyRecord!.id),
+          ]);
+        }
+        void refreshDeviceControlState();
+        return res.analysis;
+      } catch (err) {
+        setScreenError(err instanceof Error ? err.message : 'Trading chart analysis failed.');
+        return null;
+      } finally {
+        setIsAnalyzingScreen(false);
+      }
+    },
+    [refreshDeviceControlState, screenIntervalSec]
+  );
+
+  const captureAndAnalyzeTradingChart = useCallback(
+    async (
+      prompt?: string,
+      options?: {
+        focusMode?: TradingVoiceCommandType;
+        candlesInput?: string | OhlcvCandle[];
+        saveSnapshot?: boolean;
+      }
+    ): Promise<TradingChartAnalysis | null> => {
+      const hasSource =
+        Boolean(screenStreamRef.current) ||
+        screenSourceTypeRef.current === 'NATIVE_ANDROID' ||
+        (screenSourceTypeRef.current === 'IMAGE_SNAPSHOT' && Boolean(nativeScreenFrameRef.current));
+
+      if (screenStatusRef.current !== 'ACTIVE' || !hasSource) {
+        setScreenError('Start Screen Share, Camera Vision, or upload a trading chart screenshot first.');
+        return null;
+      }
+      const captured = captureFrameBase64();
+      if (!captured) {
+        setScreenError('Screen capture stream is warming up. Please try again in a moment.');
+        return null;
+      }
+      setScreenVisionMode('chart');
+      setIsAnalyzingScreen(true);
+      setScreenError(null);
+      try {
+        lastFrameSignatureRef.current = captured.signature;
+        const effectiveCandles =
+          options?.candlesInput !== undefined
+            ? options.candlesInput
+            : pendingOhlcvInputRef.current.trim()
+              ? pendingOhlcvInputRef.current.trim()
+              : undefined;
+        const res = await apiClient.analyzeTradingChart({
+          imageBase64: captured.base64,
+          mimeType: 'image/jpeg',
+          prompt,
+          sessionId: screenSessionRef.current?.id,
+          candlesInput: effectiveCandles,
+          focusMode: options?.focusMode,
+          saveSnapshot: options?.saveSnapshot ?? saveChartSnapshotsOptInRef.current,
+          liveSymbol: marketHybridPairRef.current ? marketSymbolRef.current : undefined,
+          liveInterval: marketHybridPairRef.current ? marketIntervalRef.current : undefined,
+          liveExchange:
+            marketHybridPairRef.current && marketExchangeRef.current.trim()
+              ? marketExchangeRef.current.trim()
+              : undefined,
+          useLiveMarketFeed: marketHybridPairRef.current,
+        });
+        setLastChartAnalysis(res.analysis);
+        if (res.historyRecord) {
+          setTradingHistory((prev) => [
+            res.historyRecord!,
+            ...prev.filter((r) => r.id !== res.historyRecord!.id),
+          ]);
+        }
+        void refreshDeviceControlState();
+        return res.analysis;
+      } catch (err) {
+        setScreenError(err instanceof Error ? err.message : 'Trading chart analysis failed.');
+        return null;
+      } finally {
+        setIsAnalyzingScreen(false);
+      }
+    },
+    [captureFrameBase64, refreshDeviceControlState]
+  );
+
+  const analyzeTradingOhlcv = useCallback(
+    async (payload: {
+      asset?: string;
+      marketType?: 'Forex' | 'OTC' | 'Crypto' | 'Stocks' | 'Indices' | 'Commodities' | 'Unknown';
+      brokerOrProvider?: string;
+      timeframe?: string;
+      candlesInput: string | OhlcvCandle[];
+      candleState?: 'FORMING' | 'CLOSED';
+      htfCandlesInput?: string | OhlcvCandle[];
+      htfTimeframe?: string;
+      mtfCandlesInput?: string | OhlcvCandle[];
+      mtfTimeframe?: string;
+      contractStyle?: 'CONVENTIONAL' | 'BINARY';
+      payoutPct?: number;
+      saveToHistory?: boolean;
+    }): Promise<TradingChartAnalysis | null> => {
+      setScreenVisionMode('chart');
+      setIsAnalyzingScreen(true);
+      setScreenError(null);
+      try {
+        const res = await apiClient.analyzeTradingOhlcv(payload);
+        setLastChartAnalysis(res.analysis);
+        if (res.historyRecord) {
+          setTradingHistory((prev) => [
+            res.historyRecord!,
+            ...prev.filter((r) => r.id !== res.historyRecord!.id),
+          ]);
+        }
+        return res.analysis;
+      } catch (err) {
+        setScreenError(err instanceof Error ? err.message : 'OHLCV technical analysis failed.');
+        return null;
+      } finally {
+        setIsAnalyzingScreen(false);
+      }
+    },
+    []
+  );
+
+  const cancelNextCandleReanalysis = useCallback(() => {
+    if (nextCandleTimeoutRef.current) {
+      clearTimeout(nextCandleTimeoutRef.current);
+      nextCandleTimeoutRef.current = null;
+    }
+    if (nextCandleIntervalRef.current) {
+      clearInterval(nextCandleIntervalRef.current);
+      nextCandleIntervalRef.current = null;
+    }
+    nextCandleTargetMsRef.current = null;
+    setNextCandleCountdownSec(null);
+    setNextCandleTargetLabel(null);
+  }, []);
+
+  const scheduleNextCandleReanalysis = useCallback(
+    (timeframeHint?: string) => {
+      cancelNextCandleReanalysis();
+      const rawTf = timeframeHint || lastChartAnalysisRef.current?.timeframe || '1m';
+      const { label, intervalMs } = parseTimeframeToMs(rawTf);
+
+      const now = Date.now();
+      const msIntoBar = now % intervalMs;
+      const waitMs = Math.max(2_500, intervalMs - msIntoBar + 1_200);
+      const targetMs = now + waitMs;
+      const secondsRemaining = Math.max(1, Math.ceil(waitMs / 1000));
+
+      nextCandleTargetMsRef.current = targetMs;
+      setNextCandleTargetLabel(label);
+      setNextCandleCountdownSec(secondsRemaining);
+
+      nextCandleIntervalRef.current = setInterval(() => {
+        if (!nextCandleTargetMsRef.current) return;
+        const rem = Math.max(0, Math.ceil((nextCandleTargetMsRef.current - Date.now()) / 1000));
+        setNextCandleCountdownSec(rem);
+      }, 1000);
+
+      nextCandleTimeoutRef.current = setTimeout(() => {
+        cancelNextCandleReanalysis();
+        void (async () => {
+          const analysis = await captureAndAnalyzeTradingChart(
+            `Automatic reanalysis after ${label} candle closed. Evaluate the freshly closed candle, updated EMA 7/21, S/R, and setup confirmation.`,
+            { focusMode: 'reanalyze_next_candle' }
+          );
+          if (analysis && !prefsRef.current.quietMode) {
+            await speakTextRef.current(
+              `${label} candle closed. ${analysis.spokenSummary || analysis.summary}`
+            );
+          }
+        })();
+      }, waitMs);
+
+      return {
+        scheduled: true,
+        label,
+        secondsRemaining,
+        message: `Scheduled automatic re-analysis when the next ${label} candle closes in ${secondsRemaining} seconds.`,
+      };
+    },
+    [cancelNextCandleReanalysis, captureAndAnalyzeTradingChart]
+  );
+
+  const handleTradingVisionCommand = useCallback(
+    async (
+      commandType: TradingVoiceCommandType,
+      prompt?: string,
+      timeframeHint?: string
+    ) => {
+      setScreenVisionMode('chart');
+      if (!callModeOpenRef.current) {
+        setActivePage('vision');
+      }
+
+      if (commandType === 'reanalyze_next_candle') {
+        if (screenStatusRef.current !== 'ACTIVE') {
+          const msg =
+            'Please start Screen Share, Camera Vision, or upload a trading chart first so I can reanalyze it after the next candle closes.';
+          setScreenError(msg);
+          if (!prefsRef.current.quietMode) {
+            await speakTextRef.current(msg);
+          }
+          return;
+        }
+        const scheduled = scheduleNextCandleReanalysis(timeframeHint);
+        if (!prefsRef.current.quietMode) {
+          await speakTextRef.current(scheduled.message);
+        }
+        return;
+      }
+
+      const canReuseCachedSnapshot =
+        ['explain_trend', 'find_sr', 'explain_last_20', 'explain_no_signal'].includes(
+          commandType
+        ) &&
+        Boolean(lastChartAnalysisRef.current) &&
+        (screenStatusRef.current !== 'ACTIVE' ||
+          (screenSourceTypeRef.current === 'IMAGE_SNAPSHOT' &&
+            Date.now() - new Date(lastChartAnalysisRef.current!.analyzedAt).getTime() < 90_000));
+
+      let analysis = canReuseCachedSnapshot ? lastChartAnalysisRef.current : null;
+
+      if (!analysis && screenStatusRef.current === 'ACTIVE') {
+        analysis = await captureAndAnalyzeTradingChart(prompt, {
+          focusMode: commandType,
+        });
+      }
+
+      if (!analysis) {
+        const msg =
+          'No active trading chart is currently visible. Please start Screen Share, Camera Vision, or upload a chart or OHLCV data in Screen Vision.';
+        setScreenError(msg);
+        if (!prefsRef.current.quietMode) {
+          await speakTextRef.current(msg);
+        }
+        return;
+      }
+
+      const spoken = formatFocusedTradingSpokenResponse(analysis, commandType);
+      if (!prefsRef.current.quietMode) {
+        await speakTextRef.current(spoken);
+      }
+    },
+    [captureAndAnalyzeTradingChart, scheduleNextCandleReanalysis]
+  );
+
+  const refreshMarketStatus = useCallback(async (probe = false) => {
+    try {
+      const res = await apiClient.getMarketDataStatus(probe);
+      setMarketStatus(res.status);
+      setMarketFeedState(res.status.feedState);
+      if (!res.status.configured) {
+        setMarketError('Twelve Data API key not configured on server.');
+      } else if (res.status.lastError) {
+        setMarketError(res.status.lastError);
+      } else {
+        setMarketError(null);
+      }
+    } catch (err) {
+      setMarketFeedState('ERROR');
+      setMarketError(err instanceof Error ? err.message : 'Failed to load market status.');
+    }
+  }, []);
+
+  const refreshMarketFeed = useCallback(
+    async (options?: {
+      symbol?: string;
+      interval?: TwelveDataInterval;
+      exchange?: string;
+      fresh?: boolean;
+      includeSeries?: boolean;
+    }) => {
+      const sym = (options?.symbol || marketSymbolRef.current).trim();
+      const iv = options?.interval || marketIntervalRef.current;
+      const ex = (options?.exchange ?? marketExchangeRef.current).trim() || undefined;
+      if (!sym) return;
+
+      setMarketFeedState((prev) => (prev === 'CONNECTED' ? 'UPDATING' : 'LOADING'));
+      setMarketError(null);
+      try {
+        const quotePromise = apiClient.getMarketDataLatest({
+          symbol: sym,
+          interval: iv,
+          exchange: ex,
+          fresh: options?.fresh,
+        });
+        const seriesPromise = options?.includeSeries
+          ? apiClient.getMarketDataSeries({
+              symbol: sym,
+              interval: iv,
+              exchange: ex,
+              fresh: options?.fresh,
+            })
+          : Promise.resolve(null);
+
+        const [quoteRes, seriesRes] = await Promise.all([quotePromise, seriesPromise]);
+        setMarketQuote(quoteRes.quote);
+        if (seriesRes) {
+          setMarketSeries(seriesRes.marketData);
+          setMarketFeedState(seriesRes.marketData.feedState);
+        } else {
+          setMarketFeedState(quoteRes.quote.feedState);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to fetch Twelve Data feed.';
+        setMarketError(msg);
+        if (/rate limit|quota/i.test(msg)) setMarketFeedState('RATE_LIMITED');
+        else if (/not configured|disconnected/i.test(msg)) setMarketFeedState('DISCONNECTED');
+        else setMarketFeedState('ERROR');
+      } finally {
+        void refreshMarketStatus(false);
+      }
+    },
+    [refreshMarketStatus]
+  );
+
+  const analyzeLiveMarketSymbol = useCallback(
+    async (options?: {
+      symbol?: string;
+      interval?: TwelveDataInterval;
+      exchange?: string;
+      includeHtf?: boolean;
+      contractStyle?: 'CONVENTIONAL' | 'BINARY';
+      payoutPct?: number;
+      saveToHistory?: boolean;
+    }): Promise<TradingChartAnalysis | null> => {
+      const sym = (options?.symbol || marketSymbolRef.current).trim();
+      const iv = options?.interval || marketIntervalRef.current;
+      const ex = (options?.exchange ?? marketExchangeRef.current).trim() || undefined;
+      if (!sym) {
+        setMarketError('Select or enter a market symbol first.');
+        return null;
+      }
+
+      setScreenVisionMode('chart');
+      setIsAnalyzingScreen(true);
+      setMarketFeedState('UPDATING');
+      setMarketError(null);
+      setScreenError(null);
+      try {
+        const res = await apiClient.analyzeLiveMarket({
+          symbol: sym,
+          interval: iv,
+          exchange: ex,
+          includeHtf: options?.includeHtf ?? true,
+          contractStyle: options?.contractStyle,
+          payoutPct: options?.payoutPct,
+          saveToHistory: options?.saveToHistory ?? true,
+        });
+        setLastChartAnalysis(res.analysis);
+        setMarketSymbol(res.analysis.asset);
+        if (res.historyRecord) {
+          setTradingHistory((prev) => [
+            res.historyRecord!,
+            ...prev.filter((r) => r.id !== res.historyRecord!.id),
+          ]);
+        }
+        if (res.marketData) {
+          setMarketFeedState(res.marketData.feedState as MarketDataFeedState);
+        }
+        void refreshMarketFeed({ symbol: sym, interval: iv, exchange: ex, includeSeries: true });
+        return res.analysis;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Live Twelve Data analysis failed.';
+        setMarketError(msg);
+        setScreenError(msg);
+        setMarketFeedState(/not configured/i.test(msg) ? 'DISCONNECTED' : 'ERROR');
+        return null;
+      } finally {
+        setIsAnalyzingScreen(false);
+      }
+    },
+    [refreshMarketFeed, setMarketSymbol]
+  );
+
+  // Controlled polling loop for Twelve Data ONLY while Auto-Refresh is enabled on Vision page
+  useEffect(() => {
+    if (!firebaseUser || !marketAutoRefresh || activePage !== 'vision') return;
+    const pollSec = Math.max(10, marketStatus?.config.refreshIntervalSec || 15);
+    const id = setInterval(() => {
+      void refreshMarketFeed({ includeSeries: false });
+    }, pollSec * 1000);
+    return () => clearInterval(id);
+  }, [activePage, firebaseUser, marketAutoRefresh, marketStatus?.config.refreshIntervalSec, refreshMarketFeed]);
+
   // Event-driven / interval screen capture ONLY when user explicitly opted in and stream is ACTIVE
   useEffect(() => {
     if (
@@ -1835,26 +2590,38 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return; // No meaningful screen change — skip analysis!
         }
       }
-      void captureAndAnalyzeScreen(
-        screenCaptureMode === 'CHANGE_TRIGGERED'
-          ? 'Screen changed significantly. Summarize what changed, any new errors, and the next helpful step.'
-          : undefined
-      );
+      if (screenVisionMode === 'chart') {
+        void captureAndAnalyzeTradingChart(
+          screenCaptureMode === 'CHANGE_TRIGGERED'
+            ? 'Chart screen changed significantly. Re-evaluate trend, S/R, and newly closed candle confirmation.'
+            : undefined
+        );
+      } else {
+        void captureAndAnalyzeScreen(
+          screenCaptureMode === 'CHANGE_TRIGGERED'
+            ? 'Screen changed significantly. Summarize what changed, any new errors, and the next helpful step.'
+            : undefined
+        );
+      }
     }, periodMs);
 
     return () => clearInterval(timer);
   }, [
     captureAndAnalyzeScreen,
+    captureAndAnalyzeTradingChart,
     captureFrameBase64,
     isAnalyzingScreen,
     screenCaptureMode,
     screenIntervalSec,
     screenShareStatus,
+    screenVisionMode,
   ]);
 
   const emergencyStopAll = useCallback(
     async (reason = 'User triggered Emergency Stop') => {
       stopSpeaking();
+      cancelNextCandleReanalysis();
+      await taskExecutor.stopTask(reason);
       if (isStreamingRef.current) {
         abortRef.current?.abort();
         setIsStreaming(false);
@@ -1868,8 +2635,50 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       void refreshDeviceControlState();
       setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'READY');
     },
-    [refreshDeviceControlState, stopScreenShare, stopSpeaking]
+    [cancelNextCandleReanalysis, refreshDeviceControlState, stopScreenShare, stopSpeaking]
   );
+
+  const runDeviceCommand = useCallback(
+    async (command: string, opts?: { speakFeedback?: boolean }) => {
+      taskExecutor.setHooks({
+        onSpeak: (text) => {
+          if (!prefsRef.current.quietMode) {
+            void speakTextRef.current(text);
+          }
+        },
+        onInAppBrowserFallback: (query) => {
+          setActivePage('browser');
+          void searchInBrowser(query);
+        },
+      });
+      return taskExecutor.runCommand(command, opts);
+    },
+    [searchInBrowser]
+  );
+
+  const stopDeviceAgent = useCallback(async (reason = 'Stopped by user.') => {
+    await taskExecutor.stopTask(reason);
+  }, []);
+
+  const confirmAgentAction = useCallback((editedMessage?: string) => {
+    taskExecutor.getConfirmationManager().confirm(editedMessage);
+  }, []);
+
+  const cancelAgentAction = useCallback(() => {
+    taskExecutor.getConfirmationManager().cancelPending();
+  }, []);
+
+  const selectAgentContact = useCallback((contact: ContactCandidate) => {
+    taskExecutor.getConfirmationManager().selectContact(contact);
+  }, []);
+
+  const retryAgentPermission = useCallback(() => {
+    taskExecutor.getConfirmationManager().retryPermission();
+  }, []);
+
+  const dismissAgentPanel = useCallback(() => {
+    taskExecutor.clearSession();
+  }, []);
 
   const executeClientAction = useCallback(
     (action: ClientActionCommand) => {
@@ -2010,6 +2819,35 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
           break;
         }
+        case 'run_autonomous_device_task': {
+          void runDeviceCommand(action.command, {
+            speakFeedback:
+              !prefsRef.current.quietMode &&
+              (callModeOpenRef.current || continuousActiveRef.current),
+          });
+          break;
+        }
+        case 'trading_vision_command': {
+          void handleTradingVisionCommand(
+            action.commandType,
+            action.prompt,
+            action.timeframeHint
+          );
+          break;
+        }
+        case 'apply_live_trading_analysis': {
+          setScreenVisionMode('chart');
+          setLastChartAnalysis(action.analysis);
+          if (action.symbol) setMarketSymbol(action.symbol);
+          if (action.interval) setMarketInterval(action.interval as TwelveDataInterval);
+          if (action.historyRecord) {
+            setTradingHistory((prev) => [
+              action.historyRecord!,
+              ...prev.filter((r) => r.id !== action.historyRecord!.id),
+            ]);
+          }
+          break;
+        }
       }
     },
     [
@@ -2020,12 +2858,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       emergencyStopAll,
       goBackBrowserTab,
       goForwardBrowserTab,
+      handleTradingVisionCommand,
       hudChatOpen,
       openBrowserUrl,
       openPublicApisHub,
       playYouTubeTrack,
       refreshDeviceControlState,
       reloadBrowserTab,
+      runDeviceCommand,
       searchInBrowser,
     ]
   );
@@ -2079,6 +2919,46 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       companionContext?: CompanionContextPayload;
     }): Promise<{ text: string; emotion?: EmotionSignal | null } | null> => {
       if (isStreaming) return null;
+
+      // Handle active confirmation state first (touch/text/voice confirmation gate)
+      const pendingAgent = agentSessionRef.current;
+      if (
+        pendingAgent?.state === 'WAITING_FOR_CONFIRMATION' &&
+        (pendingAgent.pendingConfirmation?.kind === 'send_message' ||
+          pendingAgent.pendingConfirmation?.kind === 'generic_action')
+      ) {
+        const verdict = parseVoiceConfirmation(params.text);
+        if (verdict === 'confirm') {
+          taskExecutor.getConfirmationManager().confirm();
+          return { text: 'Confirmed. Executing now.' };
+        }
+        if (verdict === 'cancel') {
+          taskExecutor.getConfirmationManager().cancelPending();
+          return { text: 'Okay, I cancelled that action.' };
+        }
+        if (params.isVoiceOrCallMode) {
+          const askAgain =
+            'Please say Yes to send or No to cancel.';
+          if (!prefsRef.current.quietMode) {
+            void speakTextRef.current(askAgain);
+          }
+          return { text: askAgain };
+        }
+      }
+
+      // Direct local Android agent dispatch for instant app/WhatsApp/UI automation on Android APK
+      if (
+        DeviceAutomationBridge.isNativeAndroid() &&
+        !params.attachments?.length &&
+        looksLikeDeviceControlCommand(params.text)
+      ) {
+        const speakBack =
+          !prefsRef.current.quietMode &&
+          Boolean(params.speakResponse ?? (params.isVoiceOrCallMode || prefsRef.current.autoSpeak));
+        const finished = await runDeviceCommand(params.text, { speakFeedback: speakBack });
+        return { text: finished.spokenSummary || finished.statusText };
+      }
+
       // Unlock Web Audio synchronously before any async awaiting so voice replies work for both text and speech
       if (!prefsRef.current.quietMode) {
         faizaVoicePlayer.unlockAudio();
@@ -2136,6 +3016,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
           : undefined);
 
+      const activeTradingContext: ActiveTradingContextPayload | null = marketSymbolRef.current
+        ? {
+            symbol: marketSymbolRef.current,
+            interval: marketIntervalRef.current,
+            marketClassification: marketQuoteRef.current?.marketClassification,
+            exchange: marketExchangeRef.current || null,
+            latestPrice: marketQuoteRef.current?.price ?? null,
+            feedState: marketFeedStateRef.current,
+          }
+        : null;
+
       try {
         await apiClient.streamChat({
           conversationId: activeConversationId || undefined,
@@ -2146,6 +3037,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           editMessageId: params.editMessageId,
           regenerateFromMessageId: params.regenerateFromMessageId,
           activeBrowserContext,
+          activeTradingContext,
           companionContext: resolvedCompanionContext,
           signal: controller.signal,
           onConversation: (conv) => {
@@ -2362,6 +3254,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setJarvisState('USER_SPEAKING');
         if (/\b(faiza\s*,?\s*stop|stop\s+automation|emergency\s+stop|stop\s+sharing)\b/i.test(text)) {
           void emergencyStopAll('Voice command: Faiza stop');
+          return;
+        }
+        if (agentSessionRef.current?.state === 'WAITING_FOR_CONFIRMATION') {
+          const verdict = parseVoiceConfirmation(text);
+          if (verdict === 'confirm') {
+            continuousLiveCtrlRef.current?.interruptOutput();
+            confirmAgentAction();
+          } else if (verdict === 'cancel') {
+            continuousLiveCtrlRef.current?.interruptOutput();
+            cancelAgentAction();
+          }
         }
       },
       onOutputTranscript: (text) => {
@@ -2434,6 +3337,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [
     applyLiveConversation,
     applyLiveVoiceTurn,
+    cancelAgentAction,
+    confirmAgentAction,
+    emergencyStopAll,
     executeClientAction,
     refreshAssistantItems,
     startVadFallbackContinuousVoice,
@@ -2479,11 +3385,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [firebaseUser, preferences.autoListening, callModeOpen, startContinuousVoice]);
 
-  // Clean up continuous HUD voice on unmount
+  // Clean up continuous HUD voice and scheduled candle timers on unmount
   useEffect(() => {
     return () => {
       continuousLiveCtrlRef.current?.destroy();
       continuousCtrlRef.current?.destroy();
+      if (nextCandleTimeoutRef.current) clearTimeout(nextCandleTimeoutRef.current);
+      if (nextCandleIntervalRef.current) clearInterval(nextCandleIntervalRef.current);
     };
   }, []);
 
@@ -2625,21 +3533,68 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setScreenIntervalSec,
         isAnalyzingScreen,
         lastScreenAnalysis,
+        lastChartAnalysis,
+        screenVisionMode,
+        setScreenVisionMode,
         screenError,
         setScreenError,
         startScreenShare,
         startCameraVision,
         analyzeImageSnapshot,
+        analyzeTradingChartSnapshot,
         pauseScreenShare,
         resumeScreenShare,
         stopScreenShare,
         captureAndAnalyzeScreen,
+        captureAndAnalyzeTradingChart,
+        tradingHistory,
+        tradingHistoryLoading,
+        refreshTradingHistory,
+        verifyTradingHistoryOutcome,
+        deleteTradingHistoryEntry,
+        analyzeTradingOhlcv,
+        saveChartSnapshotsOptIn,
+        setSaveChartSnapshotsOptIn,
+        pendingOhlcvInput,
+        setPendingOhlcvInput,
+        nextCandleCountdownSec,
+        nextCandleTargetLabel,
+        scheduleNextCandleReanalysis,
+        cancelNextCandleReanalysis,
+        handleTradingVisionCommand,
+        marketSymbol,
+        setMarketSymbol,
+        marketInterval,
+        setMarketInterval,
+        marketExchange,
+        setMarketExchange,
+        marketQuote,
+        marketSeries,
+        marketStatus,
+        marketFeedState,
+        marketError,
+        marketAutoRefresh,
+        setMarketAutoRefresh,
+        marketHybridPairEnabled,
+        setMarketHybridPairEnabled,
+        recentMarketSymbols,
+        refreshMarketStatus,
+        refreshMarketFeed,
+        analyzeLiveMarketSymbol,
         devicePermissions,
         deviceConnections,
         automationTasks,
         actionLogs,
         refreshDeviceControlState,
         emergencyStopAll,
+        agentSession,
+        runDeviceCommand,
+        stopDeviceAgent,
+        confirmAgentAction,
+        cancelAgentAction,
+        selectAgentContact,
+        retryAgentPermission,
+        dismissAgentPanel,
       }}
     >
       {children}

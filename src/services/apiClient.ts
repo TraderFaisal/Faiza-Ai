@@ -4,6 +4,7 @@ import { resolveApiUrl } from '../utils/nativeRuntime.ts';
 import type {
   AccountStatus,
   ActionLogEntry,
+  ActiveTradingContextPayload,
   AdminRoleType,
   ApiKeyControlsSettings,
   ApiKeyProvider,
@@ -24,6 +25,11 @@ import type {
   JarvisState,
   LicenseRecord,
   ManagedApiKeyInfo,
+  MarketDataConfigSettings,
+  MarketDataLatestQuote,
+  MarketDataProviderStatus,
+  MarketDataSeriesResult,
+  MarketSymbolSearchResult,
   MemoryItem,
   NotificationItem,
   PaymentMethodInfo,
@@ -45,6 +51,14 @@ import type {
   SystemHealthStatus,
   TaskPriority,
   ToolExecutionRecord,
+  OhlcvCandle,
+  TradingChartAnalysis,
+  TradingHistoryFilters,
+  TradingHistoryRecord,
+  TradingOutcome,
+  TradingValidationReport,
+  TradingVoiceCommandType,
+  TwelveDataInterval,
   UserApiKeyStatus,
   UserEntitlement,
   UserPanelDashboardData,
@@ -740,7 +754,20 @@ export const apiClient = {
       keys: ManagedApiKeyInfo[];
       controls: ApiKeyControlsSettings;
       envStatus: { configured: boolean; masked: string | null };
+      twelveDataEnvStatus?: { configured: boolean; masked: string | null };
     }>('/api/admin/api-keys'),
+
+  getAdminMarketDataConfig: () =>
+    apiRequest<{ status: MarketDataProviderStatus }>('/api/admin/market-data/config'),
+
+  updateAdminMarketDataConfig: (patch: Partial<MarketDataConfigSettings>) =>
+    apiRequest<{ config: MarketDataConfigSettings; status: MarketDataProviderStatus }>(
+      '/api/admin/market-data/config',
+      {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      }
+    ),
 
   createAdminApiKey: (payload: {
     label: string;
@@ -872,6 +899,7 @@ export const apiClient = {
     regenerateFromMessageId?: string;
     editMessageId?: string;
     activeBrowserContext?: { url: string; title: string; excerpt: string };
+    activeTradingContext?: ActiveTradingContextPayload | null;
     companionContext?: CompanionContextPayload;
     signal?: AbortSignal;
     onConversation?: (conv: Conversation) => void;
@@ -908,6 +936,7 @@ export const apiClient = {
         regenerateFromMessageId: params.regenerateFromMessageId,
         editMessageId: params.editMessageId,
         activeBrowserContext: params.activeBrowserContext,
+        activeTradingContext: params.activeTradingContext,
         companionContext: params.companionContext,
       }),
     });
@@ -1146,6 +1175,195 @@ export const apiClient = {
       body: JSON.stringify(payload),
     }),
 
+  analyzeTradingChart: (payload: {
+    imageBase64: string;
+    mimeType?: string;
+    prompt?: string;
+    sessionId?: string;
+    candlesInput?: string | OhlcvCandle[];
+    htfCandlesInput?: string | OhlcvCandle[];
+    htfTimeframe?: string;
+    mtfCandlesInput?: string | OhlcvCandle[];
+    mtfTimeframe?: string;
+    contractStyle?: 'CONVENTIONAL' | 'BINARY';
+    payoutPct?: number;
+    focusMode?: TradingVoiceCommandType | string;
+    saveSnapshot?: boolean;
+    liveSymbol?: string;
+    liveInterval?: string;
+    liveExchange?: string;
+    useLiveMarketFeed?: boolean;
+  }) =>
+    apiRequest<{ analysis: TradingChartAnalysis; historyRecord?: TradingHistoryRecord }>(
+      '/api/vision/trading-chart',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  // ---------------- TWELVE DATA MARKET DATA ROUTES ----------------
+  getMarketDataStatus: (probe = false) =>
+    apiRequest<{ status: MarketDataProviderStatus }>(
+      `/api/trading/market-data/status${probe ? '?probe=true' : ''}`
+    ),
+
+  searchMarketSymbols: (params: { query: string; type?: string; exchange?: string; limit?: number }) => {
+    const qs = new URLSearchParams({ query: params.query });
+    if (params.type) qs.set('type', params.type);
+    if (params.exchange) qs.set('exchange', params.exchange);
+    if (params.limit) qs.set('limit', String(params.limit));
+    return apiRequest<{ results: MarketSymbolSearchResult[] }>(
+      `/api/trading/market-data/symbol-search?${qs.toString()}`
+    );
+  },
+
+  getMarketDataLatest: (params: {
+    symbol: string;
+    interval?: TwelveDataInterval | string;
+    exchange?: string;
+    fresh?: boolean;
+  }) => {
+    const qs = new URLSearchParams({ symbol: params.symbol });
+    if (params.interval) qs.set('interval', params.interval);
+    if (params.exchange) qs.set('exchange', params.exchange);
+    if (params.fresh) qs.set('fresh', 'true');
+    return apiRequest<{ quote: MarketDataLatestQuote }>(
+      `/api/trading/market-data/latest?${qs.toString()}`
+    );
+  },
+
+  getMarketDataSeries: (params: {
+    symbol: string;
+    interval: TwelveDataInterval | string;
+    outputsize?: number;
+    exchange?: string;
+    startDate?: string;
+    endDate?: string;
+    fresh?: boolean;
+  }) => {
+    const qs = new URLSearchParams({
+      symbol: params.symbol,
+      interval: params.interval,
+    });
+    if (params.outputsize) qs.set('outputsize', String(params.outputsize));
+    if (params.exchange) qs.set('exchange', params.exchange);
+    if (params.startDate) qs.set('start_date', params.startDate);
+    if (params.endDate) qs.set('end_date', params.endDate);
+    if (params.fresh) qs.set('fresh', 'true');
+    return apiRequest<{ marketData: MarketDataSeriesResult }>(
+      `/api/trading/market-data?${qs.toString()}`
+    );
+  },
+
+  analyzeLiveMarket: (payload: {
+    symbol: string;
+    interval: TwelveDataInterval | string;
+    outputsize?: number;
+    exchange?: string;
+    includeHtf?: boolean;
+    contractStyle?: 'CONVENTIONAL' | 'BINARY';
+    payoutPct?: number;
+    saveToHistory?: boolean;
+  }) =>
+    apiRequest<{
+      analysis: TradingChartAnalysis;
+      historyRecord?: TradingHistoryRecord;
+      marketData?: {
+        symbol: string;
+        interval: TwelveDataInterval;
+        exchange?: string | null;
+        marketClassification: string;
+        deliveryMode: string;
+        feedState: string;
+        cached: boolean;
+        dataAgeSec: number;
+        candleStatus: string;
+        latestPrice: number | null;
+        dataTimestamp: string;
+        candleCount: number;
+      };
+    }>('/api/trading/analyze-live', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  analyzeTradingOhlcv: (payload: {
+    asset?: string;
+    marketType?: 'Forex' | 'OTC' | 'Crypto' | 'Stocks' | 'Indices' | 'Commodities' | 'Unknown';
+    brokerOrProvider?: string;
+    timeframe?: string;
+    candlesInput: string | OhlcvCandle[];
+    candleState?: 'FORMING' | 'CLOSED';
+    htfCandlesInput?: string | OhlcvCandle[];
+    htfTimeframe?: string;
+    mtfCandlesInput?: string | OhlcvCandle[];
+    mtfTimeframe?: string;
+    contractStyle?: 'CONVENTIONAL' | 'BINARY';
+    payoutPct?: number;
+    saveToHistory?: boolean;
+  }) =>
+    apiRequest<{ analysis: TradingChartAnalysis; historyRecord?: TradingHistoryRecord }>(
+      '/api/trading/analyze-ohlcv',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  listTradingHistory: (filters?: TradingHistoryFilters) => {
+    const qs = new URLSearchParams();
+    if (filters?.asset?.trim()) qs.set('asset', filters.asset.trim());
+    if (filters?.strategy?.trim()) qs.set('strategy', filters.strategy.trim());
+    if (filters?.timeframe?.trim()) qs.set('timeframe', filters.timeframe.trim());
+    if (filters?.outcome && filters.outcome !== 'ALL') qs.set('outcome', filters.outcome);
+    if (filters?.fromDate) qs.set('from', filters.fromDate);
+    if (filters?.toDate) qs.set('to', filters.toDate);
+    return apiRequest<{ records: TradingHistoryRecord[] }>(
+      `/api/trading/history${qs.toString() ? `?${qs.toString()}` : ''}`
+    );
+  },
+
+  verifyTradingOutcome: (id: string, outcome: TradingOutcome, outcomeNotes?: string) =>
+    apiRequest<{ record: TradingHistoryRecord }>(
+      `/api/trading/history/${encodeURIComponent(id)}/outcome`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ outcome, outcomeNotes }),
+      }
+    ),
+
+  deleteTradingHistoryRecord: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/trading/history/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  runTradingValidation: (payload: {
+    sourceMode?: 'benchmark' | 'custom' | 'twelvedata';
+    datasetId?:
+      | 'multi-regime-eurusd-1m'
+      | 'trending-up-btc-15m'
+      | 'choppy-range-xauusd-5m'
+      | 'breakout-retest-nas100-5m';
+    symbol?: string;
+    interval?: TwelveDataInterval | string;
+    outputsize?: number;
+    exchange?: string;
+    startDate?: string;
+    endDate?: string;
+    datasetName?: string;
+    candlesInput?: string | OhlcvCandle[];
+    horizonBars?: number;
+    spreadBps?: number;
+    slippageBps?: number;
+    commissionBps?: number;
+    binaryPayoutPct?: number | null;
+  }) =>
+    apiRequest<{ report: TradingValidationReport }>('/api/trading/validate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // ---------------- MODULE 3-5: DEVICE CONTROL, PERMISSIONS & AUTOMATION ----------------
   listDevicePermissions: () =>
     apiRequest<{ permissions: PermissionRecordItem[] }>('/api/device-control/permissions'),
@@ -1219,6 +1437,102 @@ export const apiClient = {
 
   listActionLogs: (limit = 60) =>
     apiRequest<{ logs: ActionLogEntry[] }>(`/api/device-control/logs?limit=${limit}`),
+
+  planAutomationCommand: (payload: {
+    command: string;
+    foregroundApp?: { packageName?: string; appName?: string };
+    installedApps?: Array<{ appName: string; packageName: string }>;
+    screenElements?: Array<{
+      nodePath?: string;
+      text?: string;
+      contentDescription?: string;
+      viewId?: string;
+      clickable?: boolean;
+      editable?: boolean;
+    }>;
+  }) =>
+    apiRequest<{
+      plan: {
+        isDeviceTask: boolean;
+        intentType: string;
+        taskTitle: string;
+        targetApp: string;
+        spokenAck: string;
+        requiresConfirmation: boolean;
+        contactQuery?: string;
+        messageText?: string;
+        searchQuery?: string;
+        mathExpression?: string;
+        scrollDirection?: 'up' | 'down' | 'left' | 'right';
+        systemAction?:
+          | 'back'
+          | 'home'
+          | 'recents'
+          | 'notifications'
+          | 'wifi'
+          | 'bluetooth'
+          | 'display'
+          | 'accessibility'
+          | 'sound';
+        elementTarget?: string;
+        screenQuestion?: string;
+        steps: Array<{
+          actionType: string;
+          description: string;
+          target: string;
+          requiresConfirmation: boolean;
+        }>;
+      };
+    }>('/api/automation/plan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  decideAutomationNextStep: (payload: {
+    goal: string;
+    stepIndex: number;
+    previousActions: string[];
+    foregroundApp?: { packageName?: string; appName?: string };
+    elements: Array<{
+      nodePath: string;
+      text?: string;
+      contentDescription?: string;
+      viewId?: string;
+      className?: string;
+      clickable?: boolean;
+      editable?: boolean;
+      scrollable?: boolean;
+      focused?: boolean;
+    }>;
+    screenshotBase64?: string;
+  }) =>
+    apiRequest<{
+      decision: {
+        action:
+          | 'tap_element'
+          | 'type_text'
+          | 'scroll'
+          | 'press_back'
+          | 'wait'
+          | 'ask_confirmation'
+          | 'complete'
+          | 'fail';
+        selector?: {
+          nodePath?: string;
+          text?: string;
+          contentDescription?: string;
+          viewId?: string;
+        };
+        textToType?: string;
+        submitAfterType?: boolean;
+        direction?: 'up' | 'down' | 'left' | 'right';
+        reason: string;
+        verificationNote: string;
+      };
+    }>('/api/automation/next-step', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getQuickWeather: (params?: { lat?: number; lon?: number; city?: string }) => {
     const qs = new URLSearchParams();

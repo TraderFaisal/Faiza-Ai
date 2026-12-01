@@ -15,8 +15,10 @@ import {
   Wrench,
 } from 'lucide-react';
 import { HologramStage } from '../../components/Avatar/HologramStage.tsx';
+import { FaizaAutomationPanel } from '../../components/Automation/FaizaAutomationPanel.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { parseVoiceConfirmation } from '../../services/automation/ConfirmationManager.ts';
 import {
   startContinuousVadCall,
   type ContinuousCallController,
@@ -97,6 +99,14 @@ export const VoiceModeOverlay: React.FC = () => {
     applyLiveConversation,
     applyLiveVoiceTurn,
     refreshAssistantItems,
+    emergencyStopAll,
+    agentSession,
+    stopDeviceAgent,
+    confirmAgentAction,
+    cancelAgentAction,
+    selectAgentContact,
+    retryAgentPermission,
+    dismissAgentPanel,
   } = useFaiza();
 
   const [muted, setMuted] = useState(false);
@@ -122,6 +132,7 @@ export const VoiceModeOverlay: React.FC = () => {
   const stopGenerationRef = useRef(stopGeneration);
   const isStreamingRef = useRef(isStreaming);
   const liveSpeakingRef = useRef(liveSpeaking);
+  const agentSessionRef = useRef(agentSession);
 
   callOpenRef.current = callModeOpen;
   prefsRef.current = preferences;
@@ -133,6 +144,7 @@ export const VoiceModeOverlay: React.FC = () => {
   stopSpeakingRef.current = stopSpeaking;
   stopGenerationRef.current = stopGeneration;
   isStreamingRef.current = isStreaming;
+  agentSessionRef.current = agentSession;
 
   const cleanupCall = useCallback(() => {
     liveCtrlRef.current?.destroy();
@@ -321,6 +333,20 @@ export const VoiceModeOverlay: React.FC = () => {
         setVoiceError(null);
         setUserTranscript(text);
         setJarvisState('USER_SPEAKING');
+        if (/\b(faiza\s*,?\s*stop|stop\s+automation|emergency\s+stop|stop\s+sharing)\b/i.test(text)) {
+          void emergencyStopAll('Voice Call stop command');
+          return;
+        }
+        if (agentSessionRef.current?.state === 'WAITING_FOR_CONFIRMATION') {
+          const verdict = parseVoiceConfirmation(text);
+          if (verdict === 'confirm') {
+            liveCtrlRef.current?.interruptOutput();
+            confirmAgentAction();
+          } else if (verdict === 'cancel') {
+            liveCtrlRef.current?.interruptOutput();
+            cancelAgentAction();
+          }
+        }
       },
       onOutputTranscript: (text) => {
         setFaizaCaption(text);
@@ -643,6 +669,21 @@ export const VoiceModeOverlay: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Active Android Automation Panel inside Live Call */}
+      {agentSession && agentSession.state !== 'IDLE' && (
+        <div className="relative z-20 mb-3 w-full">
+          <FaizaAutomationPanel
+            session={agentSession}
+            onStop={() => void stopDeviceAgent()}
+            onDismiss={dismissAgentPanel}
+            onConfirmSend={confirmAgentAction}
+            onCancelConfirmation={cancelAgentAction}
+            onSelectContact={selectAgentContact}
+            onRetryPermission={retryAgentPermission}
+          />
+        </div>
+      )}
 
       {/* Bottom Hands-Free Call Controls */}
       <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">

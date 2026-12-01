@@ -22,10 +22,13 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Send,
   Settings,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
+  Sparkles,
   Terminal,
   Trash2,
   Volume2,
@@ -34,6 +37,10 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import {
+  AutomationPermissionManager,
+  type PermissionGuidanceItem,
+} from '../../services/automation/AutomationPermissionManager.ts';
 import type { PermissionKey } from '../../types/faiza.ts';
 import {
   executeNativeMobileCommand,
@@ -70,17 +77,24 @@ export const DeviceControlPage: React.FC = () => {
     refreshDeviceControlState,
     emergencyStopAll,
     executeClientAction,
+    runDeviceCommand,
   } = useFaiza();
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Native Android Mobile Control telemetry & WS bridge
+  // Native Android Mobile Control telemetry, Permissions Center & NL Command Bar
   const nativeMobileReady = isNativeAndroidControlSupported();
   const [androidStatus, setAndroidStatus] = useState<NativeAndroidDeviceStatus | null>(() =>
     readNativeDeviceStatus()
   );
+  const [nativePermissions, setNativePermissions] = useState<{
+    isNativeAndroid: boolean;
+    items: PermissionGuidanceItem[];
+  } | null>(null);
+  const [permBusyKey, setPermBusyKey] = useState<string | null>(null);
+  const [nlCommand, setNlCommand] = useState('');
   const [customAppQuery, setCustomAppQuery] = useState('');
   const [tapCoords, setTapCoords] = useState('50,50');
   const [phoneAgentConnected, setPhoneAgentConnected] = useState(false);
@@ -106,11 +120,43 @@ export const DeviceControlPage: React.FC = () => {
     { actionType: 'browser_open_url', target: 'https://en.wikipedia.org/wiki/Artificial_intelligence' },
   ]);
 
+  const refreshNativePermissions = async () => {
+    try {
+      const detailed = await AutomationPermissionManager.getDetailedList();
+      setNativePermissions({
+        isNativeAndroid: detailed.isNativeAndroid,
+        items: detailed.items,
+      });
+    } catch {
+      // ignore fallback
+    }
+  };
+
   useEffect(() => {
     void refreshDeviceControlState();
+    void refreshNativePermissions();
     if (nativeMobileReady) {
       setAndroidStatus(readNativeDeviceStatus());
     }
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshNativePermissions();
+        if (nativeMobileReady) setAndroidStatus(readNativeDeviceStatus());
+      }
+    };
+    const onNativeScreenStatus = () => {
+      void refreshNativePermissions();
+      if (nativeMobileReady) setAndroidStatus(readNativeDeviceStatus());
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    window.addEventListener('faiza-native-screen-status', onNativeScreenStatus);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      window.removeEventListener('faiza-native-screen-status', onNativeScreenStatus);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [nativeMobileReady, refreshDeviceControlState]);
 
   useEffect(() => {
@@ -129,6 +175,35 @@ export const DeviceControlPage: React.FC = () => {
   const refreshAndroidTelemetry = () => {
     const fresh = readNativeDeviceStatus();
     setAndroidStatus(fresh);
+    void refreshNativePermissions();
+  };
+
+  const handleRequestNativePermission = async (item: PermissionGuidanceItem) => {
+    setPermBusyKey(item.key);
+    setErrorMessage(null);
+    try {
+      const res = await AutomationPermissionManager.ensurePermission(item.key);
+      if (res.granted) {
+        setStatusMessage(`${item.title}: Granted and ready.`);
+      } else {
+        setStatusMessage(res.explanation);
+      }
+      await refreshNativePermissions();
+      refreshAndroidTelemetry();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to request permission.');
+    } finally {
+      setPermBusyKey(null);
+    }
+  };
+
+  const handleRunNaturalLanguageCommand = async (cmdText?: string) => {
+    const text = (cmdText ?? nlCommand).trim();
+    if (!text) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    if (!cmdText) setNlCommand('');
+    await runDeviceCommand(text, { speakFeedback: false });
   };
 
   const runMobileQuickAction = (
@@ -450,6 +525,158 @@ export const DeviceControlPage: React.FC = () => {
               Dismiss
             </button>
           </div>
+        )}
+
+        {/* Autonomous Device Agent Command Center */}
+        <section className="p-5 rounded-2xl border border-[#77DDF7]/35 bg-white dark:bg-[#0B1020] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#77DDF7]" />
+                <h2 className="font-display text-base font-semibold">
+                  Autonomous Android UI Agent (English · Bangla · Banglish)
+                </h2>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                Command FAIZA to open apps, read screens, search contacts on-device, fill WhatsApp drafts (with pre-send confirmation), run YouTube searches, or calculate.
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleRunNaturalLanguageCommand();
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          >
+            <input
+              type="text"
+              value={nlCommand}
+              onChange={(e) => setNlCommand(e.target.value)}
+              placeholder='Try: "WhatsApp e Ujjal ke Hi bolo" or "Open calculator and calculate 150 * 25"...'
+              className="flex-1 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-100 dark:bg-[#070911] border border-slate-200 dark:border-white/15 focus:outline-none focus:border-[#77DDF7]"
+            />
+            <button
+              type="submit"
+              disabled={!nlCommand.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070810] disabled:opacity-45 whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Run Agent Task</span>
+            </button>
+          </form>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              'Open WhatsApp',
+              'WhatsApp e Ujjal ke Hi bolo',
+              'উজ্জ্বলকে WhatsApp-এ Hi পাঠিয়ে দাও',
+              'Open YouTube and search for trading tutorials',
+              'Open calculator and calculate 150 multiplied by 25',
+              'এই স্ক্রিনটা দেখে আমাকে বুঝিয়ে বলো',
+            ].map((sample) => (
+              <button
+                key={sample}
+                type="button"
+                onClick={() => void handleRunNaturalLanguageCommand(sample)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070911] hover:border-[#77DDF7]/60 text-left transition-colors"
+              >
+                {sample}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Native Android Permissions Center */}
+        {nativePermissions && (
+          <section className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#77DDF7]" />
+                  <h2 className="font-display text-base font-semibold">
+                    Android Native Permissions Center
+                  </h2>
+                  <span
+                    className={`font-mono text-[10px] px-2 py-0.5 rounded border ${
+                      nativePermissions.isNativeAndroid
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+                    }`}
+                  >
+                    {nativePermissions.isNativeAndroid ? 'NATIVE ANDROID APK' : 'BROWSER PREVIEW'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                  {nativePermissions.isNativeAndroid
+                    ? 'Grant these on-device Android capabilities when needed. Contacts are never uploaded in bulk; Accessibility acts only on tasks you trigger.'
+                    : 'Running inside a web browser sandbox. Install APK_DOWNLOAD/app-debug.apk on Android to grant native Accessibility, Contacts, and Screen Capture permissions.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshNativePermissions()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs hover:border-[#77DDF7]"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Status</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {nativePermissions.items.map((item) => (
+                <div
+                  key={item.key}
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070911] flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">{item.title}</span>
+                      <span
+                        className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                          item.granted
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                            : item.optional
+                              ? 'border-slate-400/30 bg-slate-500/10 text-slate-400'
+                              : 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+                        }`}
+                      >
+                        {item.granted ? 'ACTIVE' : item.optional ? 'OPTIONAL' : 'SETUP NEEDED'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2] leading-snug">
+                      {item.explanation}
+                    </p>
+                    {!item.granted && (
+                      <p className="text-[10px] font-mono text-[#77DDF7]/90 leading-snug">
+                        {item.howToEnable}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={permBusyKey === item.key || !nativePermissions.isNativeAndroid}
+                    onClick={() => void handleRequestNativePermission(item)}
+                    className={`w-full py-2 px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                      item.granted
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                        : 'border-[#77DDF7]/45 bg-[#17112A] text-[#EAF0FA] hover:border-[#77DDF7]'
+                    } disabled:opacity-50`}
+                  >
+                    {permBusyKey === item.key
+                      ? 'Requesting...'
+                      : item.granted
+                        ? item.buttonLabel
+                        : nativePermissions.isNativeAndroid
+                          ? item.buttonLabel
+                          : 'Available in Android APK'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* 0. Mobile & Android Direct Control Deck */}

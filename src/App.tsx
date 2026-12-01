@@ -25,6 +25,7 @@ import { DeviceControlPage } from './pages/DeviceControl/DeviceControlPage.tsx';
 import { CompanionPage } from './pages/Companion/CompanionPage.tsx';
 import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
+import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import {
   Camera,
   HeartHandshake,
@@ -59,6 +60,14 @@ const FaizaShell: React.FC = () => {
     captureAndAnalyzeScreen,
     isAnalyzingScreen,
     emergencyStopAll,
+    callModeOpen,
+    agentSession,
+    stopDeviceAgent,
+    confirmAgentAction,
+    cancelAgentAction,
+    selectAgentContact,
+    retryAgentPermission,
+    dismissAgentPanel,
   } = useFaiza();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
@@ -292,6 +301,22 @@ const FaizaShell: React.FC = () => {
           );
         })}
       </nav>
+
+      {!callModeOpen && agentSession && agentSession.state !== 'IDLE' && (
+        <div className="fixed bottom-[76px] md:bottom-5 inset-x-3 z-40 pointer-events-none">
+          <div className="pointer-events-auto">
+            <FaizaAutomationPanel
+              session={agentSession}
+              onStop={() => void stopDeviceAgent()}
+              onDismiss={dismissAgentPanel}
+              onConfirmSend={confirmAgentAction}
+              onCancelConfirmation={cancelAgentAction}
+              onSelectContact={selectAgentContact}
+              onRetryPermission={retryAgentPermission}
+            />
+          </div>
+        </div>
+      )}
 
       <MediaPlayerDock />
       <CommandPaletteModal />

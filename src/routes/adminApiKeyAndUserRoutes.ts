@@ -25,6 +25,8 @@ import {
   updateApiKeyControls,
   updateManagedApiKey,
 } from '../services/gemini/apiKeyManager.ts';
+import { marketDataService } from '../services/marketData/marketDataService.ts';
+import { MarketDataError } from '../services/marketData/providerInterface.ts';
 import type { ApiKeyProvider } from '../types/faiza.ts';
 
 const STARTER_SHORTCUTS = [
@@ -91,7 +93,11 @@ export function createAdminApiKeyAndUserRouter(): Router {
       const b = req.body || {};
       const providerRaw = String(b.provider || 'GEMINI').toUpperCase();
       const provider: ApiKeyProvider =
-        providerRaw === 'YOUTUBE' || providerRaw === 'CUSTOM' ? providerRaw : 'GEMINI';
+        providerRaw === 'TWELVE_DATA' ||
+        providerRaw === 'YOUTUBE' ||
+        providerRaw === 'CUSTOM'
+          ? providerRaw
+          : 'GEMINI';
 
       const created = await createManagedApiKey({
         label: String(b.label || ''),
@@ -152,7 +158,10 @@ export function createAdminApiKeyAndUserRouter(): Router {
       const b = req.body || {};
       const providerRaw = typeof b.provider === 'string' ? b.provider.toUpperCase() : undefined;
       const provider: ApiKeyProvider | undefined =
-        providerRaw === 'GEMINI' || providerRaw === 'YOUTUBE' || providerRaw === 'CUSTOM'
+        providerRaw === 'GEMINI' ||
+        providerRaw === 'TWELVE_DATA' ||
+        providerRaw === 'YOUTUBE' ||
+        providerRaw === 'CUSTOM'
           ? providerRaw
           : undefined;
 
@@ -232,6 +241,54 @@ export function createAdminApiKeyAndUserRouter(): Router {
       res.json({ deleted: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete API key.' });
+    }
+  });
+
+  // ================================================================
+  // ADMIN MARKET DATA CONFIGURATION (TWELVE DATA)
+  // ================================================================
+  router.get('/admin/market-data/config', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      const status = await marketDataService.getProviderStatus(true);
+      res.json({ status });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load market data configuration.',
+      });
+    }
+  });
+
+  router.put('/admin/market-data/config', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const b = req.body || {};
+      const updated = await marketDataService.updateConfig({
+        defaultSymbol: typeof b.defaultSymbol === 'string' ? b.defaultSymbol : undefined,
+        defaultInterval: typeof b.defaultInterval === 'string' ? b.defaultInterval : undefined,
+        defaultOutputSize: b.defaultOutputSize !== undefined ? Number(b.defaultOutputSize) : undefined,
+        cacheDurationSec: b.cacheDurationSec !== undefined ? Number(b.cacheDurationSec) : undefined,
+        requestTimeoutMs: b.requestTimeoutMs !== undefined ? Number(b.requestTimeoutMs) : undefined,
+        retryCount: b.retryCount !== undefined ? Number(b.retryCount) : undefined,
+        refreshIntervalSec: b.refreshIntervalSec !== undefined ? Number(b.refreshIntervalSec) : undefined,
+        maxRequestsPerMinute: b.maxRequestsPerMinute !== undefined ? Number(b.maxRequestsPerMinute) : undefined,
+        staleThresholdMultiplier:
+          b.staleThresholdMultiplier !== undefined ? Number(b.staleThresholdMultiplier) : undefined,
+      });
+
+      await recordAdminAction({
+        adminUserId: req.dbUser!.id,
+        adminEmail: req.dbUser!.email,
+        action: 'MARKET_DATA_CONFIG_UPDATED',
+        ipAddress: req.clientIp,
+        details: updated as unknown as Record<string, unknown>,
+      });
+
+      const status = await marketDataService.getProviderStatus(false);
+      res.json({ config: updated, status });
+    } catch (err) {
+      const statusCode = err instanceof MarketDataError ? err.statusCode : 400;
+      res.status(statusCode).json({
+        error: err instanceof Error ? err.message : 'Failed to update market data configuration.',
+      });
     }
   });
 

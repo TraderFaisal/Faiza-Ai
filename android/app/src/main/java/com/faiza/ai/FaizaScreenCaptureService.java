@@ -94,27 +94,34 @@ public class FaizaScreenCaptureService extends Service {
         }
 
         if (ACTION_START.equals(intent.getAction())) {
-            Notification notification = buildNotification();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                        NOTIF_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                );
-            } else {
-                startForeground(NOTIF_ID, notification);
-            }
+            try {
+                Notification notification = buildNotification();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                            NOTIF_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    );
+                } else {
+                    startForeground(NOTIF_ID, notification);
+                }
 
-            int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
-            Intent resultData = getParcelableIntent(intent);
-            if (resultCode != Activity.RESULT_OK || resultData == null) {
-                notifyState("OFF", "Screen capture permission data missing.");
+                int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
+                Intent resultData = getParcelableIntent(intent);
+                if (resultCode != Activity.RESULT_OK || resultData == null) {
+                    notifyState("OFF", "Screen capture permission data missing.");
+                    stopForegroundCompat();
+                    stopSelf();
+                    return START_NOT_STICKY;
+                }
+
+                startProjection(resultCode, resultData);
+            } catch (Throwable err) {
+                cleanupProjection();
+                notifyState("OFF", "Unable to start Android screen capture: " + err.getMessage());
                 stopForegroundCompat();
                 stopSelf();
-                return START_NOT_STICKY;
             }
-
-            startProjection(resultCode, resultData);
         }
 
         return START_NOT_STICKY;

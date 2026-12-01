@@ -690,6 +690,7 @@ async function startServer() {
       regenerateFromMessageId,
       editMessageId,
       activeBrowserContext,
+      activeTradingContext,
       companionContext,
     } = req.body || {};
 
@@ -982,6 +983,14 @@ async function startServer() {
           ? `\n\nCURRENT OPEN INBUILT BROWSER TAB:\n- Title: ${String((activeBrowserContext as { title?: unknown }).title || '')}\n- URL: ${String((activeBrowserContext as { url?: unknown }).url || '')}\n- Excerpt: ${String((activeBrowserContext as { excerpt?: unknown }).excerpt || '').slice(0, 2000)}`
           : '';
 
+      const tradingContextBlock =
+        activeTradingContext &&
+        typeof activeTradingContext === 'object' &&
+        typeof (activeTradingContext as { symbol?: unknown }).symbol === 'string' &&
+        String((activeTradingContext as { symbol?: unknown }).symbol).trim()
+          ? `\n\nACTIVE TRADING VISION MARKET CONTEXT (Twelve Data):\n- Selected Symbol: ${String((activeTradingContext as { symbol?: unknown }).symbol).trim()}\n- Interval: ${String((activeTradingContext as { interval?: unknown }).interval || '5min')}\n- Classification: ${String((activeTradingContext as { marketClassification?: unknown }).marketClassification || 'UNKNOWN')}\n- Latest Cached Quote: ${(activeTradingContext as { latestPrice?: unknown }).latestPrice ?? 'Not yet loaded'}\n- Feed State: ${String((activeTradingContext as { feedState?: unknown }).feedState || 'UNKNOWN')}`
+          : '';
+
       const systemInstruction =
         buildFaizaSystemPrompt({
           preferences: prefs as unknown as Partial<UserPreferences>,
@@ -993,7 +1002,9 @@ async function startServer() {
           routingTier: route.tier,
           isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
           companionContext: parsedCompanionContext,
-        }) + browserContextBlock;
+        }) +
+        browserContextBlock +
+        tradingContextBlock;
 
       const contents: Content[] = [];
       for (const msg of historyRows) {
@@ -1212,6 +1223,10 @@ async function startServer() {
         for (const fc of pendingFunctionCalls) {
           const { result, clientAction } = await executeFaizaTool(userId, fc.name, fc.args, {
             gmailAccessToken,
+            activeTradingContext:
+              activeTradingContext && typeof activeTradingContext === 'object'
+                ? (activeTradingContext as import('./src/types/faiza.ts').ActiveTradingContextPayload)
+                : null,
           });
           const record: ToolExecutionRecord = {
             name: fc.name,

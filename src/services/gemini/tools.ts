@@ -2,7 +2,12 @@ import { Type, type FunctionDeclaration } from '@google/genai';
 import { and, desc, eq, ilike, isNotNull, or } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { assistantItems, conversations, messages } from '../../db/schema.ts';
-import type { ClientActionCommand, MediaControlCommand } from '../../types/faiza.ts';
+import type {
+  ActiveTradingContextPayload,
+  ClientActionCommand,
+  MediaControlCommand,
+  TradingVoiceCommandType,
+} from '../../types/faiza.ts';
 import {
   comparePublicApis,
   fetchApiDocumentation,
@@ -26,6 +31,13 @@ import {
   listUserPermissions,
 } from '../deviceControlService.ts';
 import { searchYouTubeVideos } from '../youtubeSearch.ts';
+import { marketDataService } from '../marketData/marketDataService.ts';
+import { runLiveTwelveDataAnalysis } from '../marketData/marketAnalysisBridge.ts';
+import {
+  isOtcSymbolOrLabel,
+  mapUiTimeframeToTwelveDataInterval,
+  MarketDataError,
+} from '../marketData/providerInterface.ts';
 
 // 5-minute TTL cache for geocoding & weather lookups
 const weatherCache = new Map<string, { data: Record<string, unknown>; expiresAt: number }>();
@@ -691,6 +703,112 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
       required: ['action'],
     },
   },
+  {
+    name: 'run_android_automation_task',
+    description:
+      'Executes a real natural-language multi-step Android device automation workflow inside the FAIZA Android APK (e.g. open WhatsApp and prepare a message to a contact with confirmation, open YouTube & search, use Calculator, scroll/back/tap UI elements, or inspect the active screen). Supports English, Bangla, and Banglish.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        command: {
+          type: Type.STRING,
+          description:
+            'The user’s natural-language Android command (e.g. "WhatsApp e Ujjal ke Hi bolo", "Open YouTube and search for trading tutorials").',
+        },
+        targetApp: {
+          type: Type.STRING,
+          description: 'Optional target Android app name (WhatsApp, YouTube, Calculator, Settings, Chrome).',
+        },
+      },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'analyze_trading_chart_vision',
+    description:
+      'Triggers FAIZA Elite Price Action & Market Intelligence analysis on the currently shared chart screen, uploaded chart snapshot, or latest analyzed chart. Evaluates Data Integrity, 8 Market Regimes, BOS/CHoCH, Liquidity Sweeps, Strategy A (Trend Continuation), Strategy B (Breakout & Retest), Strategy C (Liquidity Sweep & Reversal), 6-category Confluence Scoring, NO SIGNAL / WAIT discipline, and automatic next-candle re-analysis.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        commandType: {
+          type: Type.STRING,
+          description:
+            'One of: "full_analysis", "explain_trend", "find_sr", "explain_last_20", "detect_breakout", "check_reversal", "explain_no_signal", "reanalyze_next_candle".',
+        },
+        prompt: {
+          type: Type.STRING,
+          description: 'Optional user question or focus context for the chart analysis.',
+        },
+        timeframeHint: {
+          type: Type.STRING,
+          description: 'Optional candle timeframe hint if mentioned by the user (e.g. "1m", "5m", "15m", "1h").',
+        },
+      },
+      required: ['commandType'],
+    },
+  },
+  {
+    name: 'analyze_live_market',
+    description:
+      'Fetches real-time / recent OHLCV candles from Twelve Data for a financial symbol (Forex, Crypto, Stocks, Indices, Commodities) and runs FAIZA’s deterministic quantitative Price Action & Market Intelligence Engine (EMA 7/21, RSI 14, ATR 14, BOS/CHoCH, S/R, Liquidity Sweeps, Strategies A/B/C, Confluence Score, Hard No-Signal filters). Use whenever the user asks to analyze a specific symbol (e.g. "Analyze EUR/USD", "Check BTC/USD 15m") or asks "What is happening in the market?" when an active symbol is selected. Never use for OTC charts — Twelve Data has no OTC feed.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        symbol: {
+          type: Type.STRING,
+          description:
+            'Market symbol to analyze (e.g. "EUR/USD", "BTC/USD", "AAPL", "XAU/USD"). Omit only if activeTradingContext is set.',
+        },
+        interval: {
+          type: Type.STRING,
+          description:
+            'Candle interval: "1min", "5min", "15min", "30min", "45min", "1h", "2h", "4h", "1day", "1week", "1month".',
+        },
+        includeHtf: {
+          type: Type.BOOLEAN,
+          description: 'If true, also fetch higher-timeframe feed for multi-timeframe alignment verification.',
+        },
+        exchange: {
+          type: Type.STRING,
+          description: 'Optional exchange name (e.g. "NASDAQ", "Binance").',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_market_quote',
+    description:
+      'Fetches the latest verified market price quote and daily change from Twelve Data for a Forex, Crypto, Stock, Commodity, or Index symbol.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        symbol: {
+          type: Type.STRING,
+          description: 'Market symbol (e.g. "EUR/USD", "BTC/USD", "TSLA").',
+        },
+        interval: {
+          type: Type.STRING,
+          description: 'Optional Twelve Data interval (defaults to 5min).',
+        },
+      },
+      required: ['symbol'],
+    },
+  },
+  {
+    name: 'search_market_symbols',
+    description:
+      'Searches Twelve Data for tradable asset symbols, exchanges, and instrument types (e.g. "gold", "Apple", "EUR/USD", "Bitcoin").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Ticker or company/asset search query.',
+        },
+      },
+      required: ['query'],
+    },
+  },
 ];
 
 function safeEvaluateMath(expr: string): number {
@@ -832,6 +950,7 @@ export interface ExecutedToolOutput {
 
 export interface ToolExecutionContext {
   gmailAccessToken?: string | null;
+  activeTradingContext?: ActiveTradingContextPayload | null;
 }
 
 export async function executeFaizaTool(
@@ -1980,6 +2099,228 @@ async function runFaizaToolInternal(
           value,
         } satisfies ClientActionCommand,
       };
+    }
+
+    case 'run_android_automation_task': {
+      const command = typeof args.command === 'string' ? args.command.trim() : '';
+      const targetApp = typeof args.targetApp === 'string' ? args.targetApp.trim() : undefined;
+      if (!command) {
+        return { success: false, error: 'Automation command is required.' };
+      }
+      return {
+        success: true,
+        queuedOnDevice: true,
+        command,
+        targetApp: targetApp || null,
+        note: 'Started FAIZA Android Device Agent workflow on the device. Sensitive actions such as sending WhatsApp messages will pause and ask for user confirmation before tapping Send.',
+        clientAction: {
+          type: 'run_autonomous_device_task',
+          command,
+          targetApp,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'analyze_trading_chart_vision': {
+      const validCommands: TradingVoiceCommandType[] = [
+        'full_analysis',
+        'explain_trend',
+        'find_sr',
+        'explain_last_20',
+        'detect_breakout',
+        'check_reversal',
+        'explain_no_signal',
+        'reanalyze_next_candle',
+      ];
+      const rawCmd = typeof args.commandType === 'string' ? args.commandType.trim() : 'full_analysis';
+      const commandType: TradingVoiceCommandType = validCommands.includes(rawCmd as TradingVoiceCommandType)
+        ? (rawCmd as TradingVoiceCommandType)
+        : 'full_analysis';
+      const prompt = typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.trim() : undefined;
+      const timeframeHint =
+        typeof args.timeframeHint === 'string' && args.timeframeHint.trim()
+          ? args.timeframeHint.trim()
+          : undefined;
+
+      return {
+        success: true,
+        commandType,
+        timeframeHint: timeframeHint || null,
+        instructionToAssistant:
+          'Do NOT fabricate any prices, candles, indicators, or signal direction. Tell the user concisely that you are running live Trading Vision inspection on the shared chart right now; the client will deliver and speak the evidence-based result immediately.',
+        clientAction: {
+          type: 'trading_vision_command',
+          commandType,
+          prompt,
+          speakConcise: true,
+          timeframeHint,
+        } satisfies ClientActionCommand,
+      };
+    }
+
+    case 'analyze_live_market': {
+      const rawSymbol = typeof args.symbol === 'string' ? args.symbol.trim() : '';
+      const rawInterval = typeof args.interval === 'string' ? args.interval.trim() : '';
+      const exchange = typeof args.exchange === 'string' && args.exchange.trim() ? args.exchange.trim() : undefined;
+      const includeHtf = Boolean(args.includeHtf);
+
+      const resolvedSymbol = rawSymbol || context?.activeTradingContext?.symbol || '';
+      if (!resolvedSymbol) {
+        return {
+          success: false,
+          needsSymbolSelection: true,
+          error:
+            'No symbol was provided and no active market symbol is selected in Trading Vision. Ask the user which symbol and timeframe they want analyzed (e.g. EUR/USD 5min, BTC/USD 15min, AAPL 1h).',
+        };
+      }
+
+      if (isOtcSymbolOrLabel(resolvedSymbol)) {
+        return {
+          success: false,
+          otcRejected: true,
+          error: `"${resolvedSymbol}" is a proprietary broker OTC market and is NOT available on Twelve Data. Never substitute spot Forex candles for OTC — ask the user to upload or share the OTC chart screenshot via Trading Vision instead.`,
+        };
+      }
+
+      const cfg = await marketDataService.getConfig();
+      const mappedInterval = rawInterval
+        ? mapUiTimeframeToTwelveDataInterval(rawInterval) || rawInterval
+        : context?.activeTradingContext?.interval || cfg.defaultInterval;
+
+      try {
+        const res = await runLiveTwelveDataAnalysis({
+          userId,
+          symbol: resolvedSymbol,
+          interval: mappedInterval,
+          outputsize: cfg.defaultOutputSize,
+          exchange,
+          includeHtf,
+          saveToHistory: true,
+        });
+
+        const a = res.analysis;
+        return {
+          success: true,
+          provider: 'Twelve Data',
+          symbol: res.series.symbol,
+          interval: res.series.interval,
+          exchange: res.series.exchange,
+          marketSourceClassification: res.series.marketClassification,
+          deliveryMode: res.series.deliveryMode,
+          cached: res.series.cached,
+          dataTimestamp: res.series.dataTimestamp,
+          dataAgeSec: res.series.dataAgeSec,
+          candleCount: res.series.candles.length,
+          candleStatus: a.candleState,
+          latestPrice: res.series.latestPrice,
+          decision: a.decision,
+          marketCondition: a.marketCondition,
+          strategyDetected: a.strategyDetected,
+          setupStrength: a.setupStrength,
+          bullishScore: a.bullishScore,
+          bearishScore: a.bearishScore,
+          ema7: a.ema7Label,
+          ema21: a.ema21Label,
+          rsi14: a.rsiSummary,
+          atrVolatility: a.atrVolatility,
+          support: a.support,
+          resistance: a.resistance,
+          liquidity: a.liquidity,
+          confirmation: a.confirmation,
+          invalidationConditions: a.invalidationConditions,
+          evidence: a.evidence,
+          conflictingEvidence: a.conflictingEvidence,
+          hardNoSignalFilters: a.hardNoSignalFilters,
+          multiTimeframe: a.multiTimeframe.summary,
+          analysisLimitations: a.analysisLimitations,
+          summary: a.summary,
+          spokenSummary: a.spokenSummary,
+          instructionToAssistant:
+            'Present ONLY the verified metrics, confluence breakdown, decision, and limitations returned by this tool. State asset, timeframe, data timestamp, candle status (CLOSED vs FORMING), and never describe the confluence score as win probability.',
+          clientAction: {
+            type: 'apply_live_trading_analysis',
+            analysis: a,
+            historyRecord: res.historyRecord,
+            symbol: res.series.symbol,
+            interval: res.series.interval,
+          } satisfies ClientActionCommand,
+        };
+      } catch (err) {
+        if (err instanceof MarketDataError) {
+          return {
+            success: false,
+            code: err.code,
+            feedState: err.feedState,
+            error: err.message,
+          };
+        }
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Live market analysis failed.',
+        };
+      }
+    }
+
+    case 'get_market_quote': {
+      const symbol = typeof args.symbol === 'string' ? args.symbol.trim() : '';
+      const intervalRaw = typeof args.interval === 'string' ? args.interval.trim() : undefined;
+      if (!symbol) {
+        return { success: false, error: 'Market symbol is required.' };
+      }
+      const mappedInterval = intervalRaw
+        ? mapUiTimeframeToTwelveDataInterval(intervalRaw) || intervalRaw
+        : undefined;
+      try {
+        const quote = await marketDataService.fetchLatestQuote({
+          symbol,
+          interval: mappedInterval,
+        });
+        return {
+          success: true,
+          quote,
+        };
+      } catch (err) {
+        if (err instanceof MarketDataError) {
+          return {
+            success: false,
+            code: err.code,
+            feedState: err.feedState,
+            error: err.message,
+          };
+        }
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Failed to fetch market quote.',
+        };
+      }
+    }
+
+    case 'search_market_symbols': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        return { success: false, error: 'Search query is required.' };
+      }
+      try {
+        const results = await marketDataService.searchSymbols({ query, outputsize: 12 });
+        return {
+          success: true,
+          count: results.length,
+          results: results.slice(0, 10),
+        };
+      } catch (err) {
+        if (err instanceof MarketDataError) {
+          return {
+            success: false,
+            code: err.code,
+            feedState: err.feedState,
+            error: err.message,
+          };
+        }
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Symbol search failed.',
+        };
+      }
     }
 
     default:

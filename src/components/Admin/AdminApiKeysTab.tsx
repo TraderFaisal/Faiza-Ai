@@ -21,6 +21,9 @@ import type {
   ApiKeyControlsSettings,
   ApiKeyProvider,
   ManagedApiKeyInfo,
+  MarketDataConfigSettings,
+  MarketDataProviderStatus,
+  TwelveDataInterval,
 } from '../../types/faiza.ts';
 
 interface AdminApiKeysTabProps {
@@ -42,6 +45,13 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
     configured: false,
     masked: null,
   });
+  const [twelveDataEnvStatus, setTwelveDataEnvStatus] = useState<{
+    configured: boolean;
+    masked: string | null;
+  }>({ configured: false, masked: null });
+  const [marketStatus, setMarketStatus] = useState<MarketDataProviderStatus | null>(null);
+  const [marketConfigDraft, setMarketConfigDraft] = useState<MarketDataConfigSettings | null>(null);
+  const [savingMarketConfig, setSavingMarketConfig] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingControls, setSavingControls] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -77,10 +87,20 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await apiClient.listAdminApiKeys();
+      const [data, mdRes] = await Promise.all([
+        apiClient.listAdminApiKeys(),
+        apiClient.getAdminMarketDataConfig().catch(() => null),
+      ]);
       setKeys(data.keys);
       setControls(data.controls);
       setEnvStatus(data.envStatus);
+      if (data.twelveDataEnvStatus) {
+        setTwelveDataEnvStatus(data.twelveDataEnvStatus);
+      }
+      if (mdRes?.status) {
+        setMarketStatus(mdRes.status);
+        setMarketConfigDraft(mdRes.status.config);
+      }
     } catch (err) {
       setNotice({
         ok: false,
@@ -94,6 +114,36 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleSaveMarketConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!marketConfigDraft) return;
+    setSavingMarketConfig(true);
+    setNotice(null);
+    try {
+      const res = await apiClient.updateAdminMarketDataConfig({
+        defaultSymbol: marketConfigDraft.defaultSymbol,
+        defaultInterval: marketConfigDraft.defaultInterval,
+        defaultOutputSize: marketConfigDraft.defaultOutputSize,
+        cacheDurationSec: marketConfigDraft.cacheDurationSec,
+        requestTimeoutMs: marketConfigDraft.requestTimeoutMs,
+        retryCount: marketConfigDraft.retryCount,
+        refreshIntervalSec: marketConfigDraft.refreshIntervalSec,
+        maxRequestsPerMinute: marketConfigDraft.maxRequestsPerMinute,
+      });
+      setMarketStatus(res.status);
+      setMarketConfigDraft(res.config);
+      setNotice({ ok: true, text: 'Twelve Data market feed runtime configuration saved.' });
+      onChanged?.();
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to save market data settings.',
+      });
+    } finally {
+      setSavingMarketConfig(false);
+    }
+  };
 
   const handleToggleControl = async (key: keyof ApiKeyControlsSettings, nextValue: boolean) => {
     setSavingControls(true);
@@ -317,7 +367,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
             <span className="text-slate-500 dark:text-[#8E9BB2]">
               Active Managed Gemini Keys:{' '}
               <strong className="text-[#77DDF7] tabular-nums">{activeGeminiCount}</strong>
@@ -326,6 +376,14 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
               .env GEMINI_API_KEY:{' '}
               <strong className={envStatus.configured ? 'text-emerald-400' : 'text-rose-400'}>
                 {envStatus.configured ? envStatus.masked || 'SET' : 'NOT SET'}
+              </strong>
+            </span>
+            <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911]">
+              .env TWELVE_DATA_API_KEY:{' '}
+              <strong
+                className={twelveDataEnvStatus.configured ? 'text-emerald-400' : 'text-amber-300'}
+              >
+                {twelveDataEnvStatus.configured ? twelveDataEnvStatus.masked || 'SET' : 'NOT SET'}
               </strong>
             </span>
           </div>
@@ -437,6 +495,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono"
                 >
                   <option value="GEMINI">GEMINI (AI &amp; Voice)</option>
+                  <option value="TWELVE_DATA">TWELVE_DATA (Market Data)</option>
                   <option value="YOUTUBE">YOUTUBE (Media API)</option>
                   <option value="CUSTOM">CUSTOM (External)</option>
                 </select>
@@ -737,6 +796,220 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         </div>
       </div>
 
+      {/* Twelve Data Market Data Runtime Configuration */}
+      {marketConfigDraft && (
+        <form
+          onSubmit={handleSaveMarketConfig}
+          className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220] p-5 space-y-4 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/10 pb-3">
+            <div>
+              <h2 className="text-sm font-semibold">Twelve Data Market Data Configuration</h2>
+              <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                Server-side caching, timeout, retry, polling interval, and rate-limit guard for Twelve Data feeds.
+              </p>
+            </div>
+            {marketStatus && (
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911]">
+                  Source: <strong className="text-[#77DDF7]">{marketStatus.keySource}</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911]">
+                  Cache Hits/Misses:{' '}
+                  <strong className="text-[#B78CFF]">
+                    {marketStatus.cache.hits}/{marketStatus.cache.misses}
+                  </strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911]">
+                  Req/Min:{' '}
+                  <strong>
+                    {marketStatus.rateLimit.requestsLastMinute}/{marketStatus.rateLimit.maxRequestsPerMinute}
+                  </strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Default Symbol
+              </label>
+              <input
+                type="text"
+                value={marketConfigDraft.defaultSymbol}
+                onChange={(e) =>
+                  setMarketConfigDraft({ ...marketConfigDraft, defaultSymbol: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Default Interval
+              </label>
+              <select
+                value={marketConfigDraft.defaultInterval}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    defaultInterval: e.target.value as TwelveDataInterval,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              >
+                {(
+                  [
+                    '1min',
+                    '5min',
+                    '15min',
+                    '30min',
+                    '45min',
+                    '1h',
+                    '2h',
+                    '4h',
+                    '1day',
+                    '1week',
+                    '1month',
+                  ] as TwelveDataInterval[]
+                ).map((iv) => (
+                  <option key={iv} value={iv}>
+                    {iv}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Default Candle Count
+              </label>
+              <input
+                type="number"
+                min={25}
+                max={2000}
+                value={marketConfigDraft.defaultOutputSize}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    defaultOutputSize: Number(e.target.value) || 120,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Cache TTL (sec)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={3600}
+                value={marketConfigDraft.cacheDurationSec}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    cacheDurationSec: Number(e.target.value) || 30,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Timeout (ms)
+              </label>
+              <input
+                type="number"
+                min={3000}
+                max={30000}
+                step={500}
+                value={marketConfigDraft.requestTimeoutMs}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    requestTimeoutMs: Number(e.target.value) || 12000,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Retry Count
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={3}
+                value={marketConfigDraft.retryCount}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    retryCount: Number(e.target.value) || 0,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                UI Refresh Interval (sec)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={600}
+                value={marketConfigDraft.refreshIntervalSec}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    refreshIntervalSec: Number(e.target.value) || 15,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                Rate Cap / Min
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={1000}
+                value={marketConfigDraft.maxRequestsPerMinute}
+                onChange={(e) =>
+                  setMarketConfigDraft({
+                    ...marketConfigDraft,
+                    maxRequestsPerMinute: Number(e.target.value) || 40,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingMarketConfig}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingMarketConfig ? 'Saving...' : 'Save Market Feed Config'}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Edit / Rotate Modal */}
       {editingKey && (
         <div
@@ -782,6 +1055,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   className="w-full px-3 py-2 rounded-lg bg-[#070911] border border-white/15 font-mono"
                 >
                   <option value="GEMINI">GEMINI</option>
+                  <option value="TWELVE_DATA">TWELVE_DATA</option>
                   <option value="YOUTUBE">YOUTUBE</option>
                   <option value="CUSTOM">CUSTOM</option>
                 </select>

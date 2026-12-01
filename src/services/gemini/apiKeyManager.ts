@@ -365,6 +365,7 @@ export async function listManagedApiKeys(): Promise<{
   keys: ManagedApiKeyInfo[];
   controls: ApiKeyControlsSettings;
   envStatus: { configured: boolean; masked: string | null };
+  twelveDataEnvStatus: { configured: boolean; masked: string | null };
 }> {
   const [rows, controls] = await Promise.all([
     db
@@ -374,12 +375,17 @@ export async function listManagedApiKeys(): Promise<{
     getApiKeyControls(),
   ]);
   const envRaw = (process.env.GEMINI_API_KEY || '').trim();
+  const tdEnvRaw = (process.env.TWELVE_DATA_API_KEY || '').trim();
   return {
     keys: rows.map(toSafeManagedKeyInfo),
     controls,
     envStatus: {
       configured: envRaw.length > 0,
       masked: envRaw ? maskApiKey(envRaw) : null,
+    },
+    twelveDataEnvStatus: {
+      configured: tdEnvRaw.length > 0,
+      masked: tdEnvRaw ? maskApiKey(tdEnvRaw) : null,
     },
   };
 }
@@ -404,7 +410,11 @@ export async function createManagedApiKey(params: {
     throw new Error('Key label is required.');
   }
   const provider: ApiKeyProvider =
-    params.provider === 'YOUTUBE' || params.provider === 'CUSTOM' ? params.provider : 'GEMINI';
+    params.provider === 'TWELVE_DATA' ||
+    params.provider === 'YOUTUBE' ||
+    params.provider === 'CUSTOM'
+      ? params.provider
+      : 'GEMINI';
 
   const [created] = await db
     .insert(managedApiKeys)
@@ -448,7 +458,12 @@ export async function updateManagedApiKey(
   if (typeof patch.label === 'string' && patch.label.trim()) {
     updates.label = patch.label.trim().slice(0, 80);
   }
-  if (patch.provider === 'GEMINI' || patch.provider === 'YOUTUBE' || patch.provider === 'CUSTOM') {
+  if (
+    patch.provider === 'GEMINI' ||
+    patch.provider === 'TWELVE_DATA' ||
+    patch.provider === 'YOUTUBE' ||
+    patch.provider === 'CUSTOM'
+  ) {
     updates.provider = patch.provider;
   }
   if (typeof patch.rawKey === 'string' && patch.rawKey.trim()) {
@@ -590,6 +605,55 @@ export async function pingProviderApiKey(
         status: 'INVALID',
         latencyMs: Date.now() - started,
         message: 'Unable to reach YouTube API for key verification.',
+      };
+    }
+  }
+
+  if (provider === 'TWELVE_DATA') {
+    try {
+      const resp = await fetch('https://api.twelvedata.com/api_usage', {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `apikey ${rawKey.trim()}`,
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      const json = (await resp.json().catch(() => ({}))) as {
+        status?: string;
+        code?: number;
+        message?: string;
+        current_usage?: number;
+        plan_limit?: number;
+        plan_category?: string;
+      };
+      if (resp.ok && json.status !== 'error') {
+        const usageNote =
+          typeof json.current_usage === 'number' && typeof json.plan_limit === 'number'
+            ? ` Usage: ${json.current_usage}/${json.plan_limit} (${json.plan_category || 'standard'}).`
+            : '';
+        return {
+          status: 'VALID',
+          latencyMs: Date.now() - started,
+          message: `Twelve Data API key verified.${usageNote}`,
+        };
+      }
+      if (resp.status === 429 || json.code === 429) {
+        return {
+          status: 'RATE_LIMITED',
+          latencyMs: Date.now() - started,
+          message: 'Twelve Data key is valid, but currently rate-limited.',
+        };
+      }
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: 'Twelve Data API rejected this key.',
+      };
+    } catch {
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: 'Unable to reach Twelve Data API for key verification.',
       };
     }
   }
