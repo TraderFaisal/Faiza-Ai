@@ -37,6 +37,8 @@ import type {
   TradingVoiceCommandType,
   TwelveDataInterval,
 } from '../../types/faiza.ts';
+import { LiveMarketChart } from './LiveMarketChart.tsx';
+import { MarketWatchlistPanel } from './MarketWatchlistPanel.tsx';
 
 const TWELVE_DATA_INTERVALS: TwelveDataInterval[] = [
   '1min',
@@ -673,6 +675,56 @@ export const TradingVisionDashboard: React.FC = () => {
               Market Data Notice: {marketError}
             </div>
           )}
+
+          {/* Interactive Live Candlestick Terminal */}
+          <LiveMarketChart
+            symbol={marketSymbol}
+            interval={marketInterval}
+            exchange={marketExchange || marketSeries?.exchange}
+            candles={marketSeries?.candles || []}
+            analysis={lastChartAnalysis}
+            loading={loadingLiveFeed}
+            onRefreshSeries={() => void handleRefreshLiveFeed()}
+          />
+
+          {/* Persistent Watchlist & Price Alerts Engine */}
+          <MarketWatchlistPanel
+            activeSymbol={marketSymbol}
+            activeInterval={marketInterval}
+            activeQuote={marketQuote}
+            providerConfigured={Boolean(marketStatus?.configured)}
+            isAnalyzing={isAnalyzingScreen}
+            onSelectSymbol={(sym) => {
+              setMarketSymbol(sym);
+              setSymbolQuery(sym);
+              setMarketExchange('');
+              void refreshMarketFeed({
+                symbol: sym,
+                interval: marketInterval,
+                exchange: '',
+                fresh: true,
+                includeSeries: true,
+              });
+            }}
+            onAnalyzeSymbol={(sym) => {
+              setMarketSymbol(sym);
+              setSymbolQuery(sym);
+              setMarketExchange('');
+              const payoutNum = Number(payoutPctInput);
+              void analyzeLiveMarketSymbol({
+                symbol: sym,
+                interval: marketInterval,
+                includeHtf: includeHtfLive,
+                contractStyle,
+                payoutPct:
+                  contractStyle === 'BINARY' && Number.isFinite(payoutNum) && payoutNum > 0
+                    ? payoutNum
+                    : undefined,
+                saveToHistory: true,
+              });
+            }}
+            onSpeakAlert={(msg) => speakText(msg)}
+          />
         </div>
 
         {/* Voice Command Quick Bar */}
