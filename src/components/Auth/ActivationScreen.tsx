@@ -126,7 +126,7 @@ export const ActivationScreen: React.FC = () => {
                 type="url"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="https://your-faiza-server.run.app"
+                placeholder="https://faizaai.ai.studio"
                 className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#070911] border border-white/15 text-xs text-[#EAF0FA] focus:outline-none focus:border-[#77DDF7]"
               />
               <button
@@ -140,7 +140,7 @@ export const ActivationScreen: React.FC = () => {
             <p className="text-[10px] text-[#8E9BB2] leading-snug break-words">
               {serverCheckNote && serverReachable === false
                 ? serverCheckNote
-                : 'In AI Studio, click Share / Deploy App so the ais-pre-... URL goes live, or enter your deployed server URL above.'}
+                : 'Connected endpoint for FAIZA AI backend & Google Sign-In (default: https://faizaai.ai.studio).'}
             </p>
           </div>
         )}
