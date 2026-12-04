@@ -26,6 +26,7 @@ import android.os.StatFs;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebResourceRequest;
@@ -36,6 +37,11 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import java.util.ArrayList;
@@ -68,6 +74,30 @@ public class MainActivity extends BridgeActivity {
         );
 
         super.onCreate(savedInstanceState);
+
+        // Apply clean safe-area padding for status bar, camera cutout, and keyboard on Android 15/16 (targetSdk 36)
+        View rootContent = findViewById(android.R.id.content);
+        if (rootContent != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(rootContent, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars()
+                                | WindowInsetsCompat.Type.displayCutout()
+                                | WindowInsetsCompat.Type.ime()
+                );
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsetsCompat.CONSUMED;
+            });
+        }
+        try {
+            WindowInsetsControllerCompat controller =
+                    WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(false);
+                controller.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Exception ignored) {
+        }
+
         captureAuthIntent(getIntent());
 
         List<String> neededPermissions = new ArrayList<>();
@@ -162,6 +192,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (pendingAuthUrl != null) {
+            dispatchAuthUrlToWebView(pendingAuthUrl);
+        }
+    }
+
+    @Override
     public void onDestroy() {
         FaizaScreenCaptureService.setFrameListener(null);
         super.onDestroy();
@@ -209,7 +247,7 @@ public class MainActivity extends BridgeActivity {
             Intent customTab = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             customTab.putExtra("android.support.customtabs.extra.SESSION", (Bundle) null);
             customTab.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", 0xFF070911);
-            customTab.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Keep Custom Tab in history stack so Google Auth popups/redirects can return cleanly to com.faiza.ai://auth
             startActivity(customTab);
         } catch (Exception ignored) {
             try {

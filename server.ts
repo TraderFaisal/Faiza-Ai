@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import express, { type Request, type Response } from 'express';
@@ -2138,6 +2139,91 @@ ${transcriptSnippet || '(Call just started)'}`,
   app.get('/api/auth/mobile-status', (_req: Request, res: Response) => {
     res.json({ mobileBridge: true, version: 1 });
   });
+
+  const resolveApkArtifact = () => {
+    const dir = path.resolve(process.cwd(), 'APK_DOWNLOAD');
+    const releasePath = path.join(dir, 'faiza-ai-release.apk');
+    const debugPath = path.join(dir, 'app-debug.apk');
+    const targetPath = fs.existsSync(releasePath)
+      ? releasePath
+      : fs.existsSync(debugPath)
+        ? debugPath
+        : null;
+    if (!targetPath) return null;
+    const filename = path.basename(targetPath);
+    const stat = fs.statSync(targetPath);
+    const metaPath = path.join(dir, 'apk-meta.json');
+    let meta: Record<string, unknown> = {};
+    if (fs.existsSync(metaPath)) {
+      try {
+        meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+    }
+    return { targetPath, filename, stat, meta };
+  };
+
+  app.get('/api/apk/info', (_req: Request, res: Response) => {
+    try {
+      const artifact = resolveApkArtifact();
+      if (!artifact) {
+        res.status(404).json({ available: false, error: 'Android APK file is not built yet.' });
+        return;
+      }
+      const { targetPath, filename, stat, meta } = artifact;
+      let sha256 =
+        typeof meta.sha256 === 'string' && meta.sizeBytes === stat.size ? meta.sha256 : '';
+      if (!sha256) {
+        sha256 = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        available: true,
+        filename,
+        downloadUrl: '/api/apk/download',
+        packageName: typeof meta.packageName === 'string' ? meta.packageName : 'com.faiza.ai',
+        versionName: typeof meta.versionName === 'string' ? meta.versionName : '2.2',
+        versionCode: typeof meta.versionCode === 'number' ? meta.versionCode : 4,
+        buildType:
+          typeof meta.buildType === 'string'
+            ? meta.buildType
+            : filename.includes('release')
+              ? 'release'
+              : 'debug',
+        sizeBytes: stat.size,
+        sha256,
+        certSha256:
+          typeof meta.certSha256 === 'string'
+            ? meta.certSha256
+            : 'd2fe9ca9e2f245a51209241fe0ddec8173b895a5a4c237c92481c04edfd780e9',
+        signingSchemes: Array.isArray(meta.signingSchemes) ? meta.signingSchemes : ['v1', 'v2', 'v3'],
+        updatedAt: stat.mtime.toISOString(),
+      });
+    } catch (err: unknown) {
+      res.status(500).json({
+        available: false,
+        error: err instanceof Error ? err.message : 'Unable to inspect APK metadata.',
+      });
+    }
+  });
+
+  const handleApkDownload = (_req: Request, res: Response) => {
+    const artifact = resolveApkArtifact();
+    if (!artifact) {
+      res.status(404).json({ error: 'Android APK file is not built yet.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${artifact.filename}"`);
+    res.setHeader('Content-Length', String(artifact.stat.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(artifact.targetPath);
+  };
+  app.get('/api/apk/download', handleApkDownload);
+  app.get('/APK_DOWNLOAD/faiza-ai-release.apk', handleApkDownload);
+  app.get('/APK_DOWNLOAD/app-debug.apk', handleApkDownload);
 
   app.get('/auth/mobile-google', (req: Request, res: Response) => {
     const mode = req.query.mode === 'gmail' ? 'gmail' : 'signin';

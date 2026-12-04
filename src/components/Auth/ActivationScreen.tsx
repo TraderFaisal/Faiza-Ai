@@ -14,6 +14,22 @@ export const ActivationScreen: React.FC = () => {
   const [serverUrl, setServerUrl] = useState(() => getNativeServerUrl());
   const [savedNotice, setSavedNotice] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [serverCheckNote, setServerCheckNote] = useState<string | null>(null);
+
+  const probeServer = async (urlToTest: string) => {
+    if (!isNative) return;
+    setServerCheckNote('Checking server...');
+    try {
+      const resp = await fetch(`${urlToTest.replace(/\/+$/, '')}/api/auth/mobile-status`);
+      if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
+        setServerCheckNote('Connected to FAIZA server');
+      } else {
+        setServerCheckNote(`Server returned HTTP ${resp.status} — publish/deploy backend or set a live URL`);
+      }
+    } catch {
+      setServerCheckNote('Server unreachable — publish/deploy backend or update URL');
+    }
+  };
 
   const handleSaveServer = () => {
     const next = setNativeServerUrl(serverUrl);
@@ -21,6 +37,7 @@ export const ActivationScreen: React.FC = () => {
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
     void refreshHealth();
+    void probeServer(next);
   };
 
   const handleGoogleLogin = async () => {
@@ -59,7 +76,7 @@ export const ActivationScreen: React.FC = () => {
         <div className="flex items-center justify-center gap-2 text-xs font-mono text-[#77DDF7]">
           <span>AI CORE {health?.aiCore || 'READY'}</span>
           <span aria-hidden="true">·</span>
-          <span>DATABASE {health?.database || 'CHECKING'}</span>
+          <span>DATABASE {health?.database || 'UNCONNECTED'}</span>
         </div>
 
         {authError && (
@@ -77,9 +94,14 @@ export const ActivationScreen: React.FC = () => {
 
         {isNative && (
           <div className="w-full p-3 rounded-xl bg-[#0C1220]/90 border border-white/10 text-left space-y-2">
-            <label className="block text-[11px] font-mono text-[#8E9BB2]">
-              SERVER ENDPOINT
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-[11px] font-mono text-[#8E9BB2]">
+                SERVER ENDPOINT
+              </label>
+              <span className="text-[10px] font-mono text-[#77DDF7]">
+                {health?.aiCore === 'ACTIVE' ? 'ONLINE' : serverCheckNote || 'CHECK ENDPOINT'}
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <input
                 type="url"
@@ -96,6 +118,9 @@ export const ActivationScreen: React.FC = () => {
                 {savedNotice ? 'Saved' : 'Connect'}
               </button>
             </div>
+            <p className="text-[10px] text-[#8E9BB2] leading-snug">
+              Enter your published FAIZA Cloud Run URL (or local server URL) if the default endpoint is not yet deployed.
+            </p>
           </div>
         )}
 

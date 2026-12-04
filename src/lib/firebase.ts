@@ -288,19 +288,43 @@ async function applyNativeAuthCallbackUrl(rawUrl: string): Promise<{
   return { user: result.user, accessToken: accessToken ?? null };
 }
 
-async function checkMobileBridgeAvailable(serverOrigin: string): Promise<boolean> {
+async function checkMobileBridgeAvailable(serverOrigin: string): Promise<{
+  ok: boolean;
+  reason?: string;
+}> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const resp = await fetch(`${serverOrigin}/api/auth/mobile-status`, {
       method: 'GET',
       signal: controller.signal,
     });
-    if (!resp.ok) return false;
+    if (!resp.ok) {
+      return {
+        ok: false,
+        reason: `HTTP ${resp.status} from ${serverOrigin}/api/auth/mobile-status`,
+      };
+    }
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        reason: `Server at ${serverOrigin} returned non-JSON response (preview auth gate or HTML fallback)`,
+      };
+    }
     const data = (await resp.json().catch(() => ({}))) as { mobileBridge?: boolean };
-    return data.mobileBridge === true;
-  } catch {
-    return false;
+    if (data.mobileBridge === true) {
+      return { ok: true };
+    }
+    return { ok: false, reason: `Mobile auth bridge flag missing from ${serverOrigin}` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      reason: msg.toLowerCase().includes('abort')
+        ? `Connection to ${serverOrigin} timed out`
+        : `Cannot reach ${serverOrigin} (${msg})`,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -313,10 +337,10 @@ async function signInViaNativeCustomTab(
   const bridge = getNativeAuthBridge();
   const serverOrigin = getNativeServerUrl();
 
-  const bridgeReady = await checkMobileBridgeAvailable(serverOrigin);
-  if (!bridgeReady) {
+  const bridgeStatus = await checkMobileBridgeAvailable(serverOrigin);
+  if (!bridgeStatus.ok) {
     throw new Error(
-      `The connected FAIZA server (${serverOrigin}) does not yet have /auth/mobile-google active. Please re-deploy/publish the web app to update ${serverOrigin}, or check your Server Endpoint URL below.`
+      `FAIZA Server unreachable (${bridgeStatus.reason}). Ensure the web app is published/running at ${serverOrigin} or update Server Endpoint below.`
     );
   }
   if (!bridge?.openAuthUrl) {

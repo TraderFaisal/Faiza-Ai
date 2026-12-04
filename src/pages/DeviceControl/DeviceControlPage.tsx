@@ -13,6 +13,7 @@ import {
   ChevronUp,
   Copy,
   Cpu,
+  Download,
   Flashlight,
   Home,
   Laptop,
@@ -48,7 +49,22 @@ import {
   readNativeDeviceStatus,
   type NativeAndroidDeviceStatus,
 } from '../../utils/mobileControl.ts';
-import { resolveWsUrl } from '../../utils/nativeRuntime.ts';
+import { resolveApiUrl, resolveWsUrl } from '../../utils/nativeRuntime.ts';
+
+interface ApkMetaInfo {
+  available: boolean;
+  filename: string;
+  downloadUrl: string;
+  packageName: string;
+  versionName: string;
+  versionCode: number;
+  buildType: string;
+  sizeBytes: number;
+  sha256: string;
+  certSha256: string;
+  signingSchemes: string[];
+  updatedAt?: string;
+}
 
 const STEP_ACTION_OPTIONS = [
   { value: 'browser_search', label: 'Browser Search (Web Grounding)' },
@@ -99,6 +115,8 @@ export const DeviceControlPage: React.FC = () => {
   const [tapCoords, setTapCoords] = useState('50,50');
   const [phoneAgentConnected, setPhoneAgentConnected] = useState(false);
   const phoneAgentWsRef = useRef<WebSocket | null>(null);
+  const [apkInfo, setApkInfo] = useState<ApkMetaInfo | null>(null);
+  const [showApkTroubleshooter, setShowApkTroubleshooter] = useState(false);
 
   // Pair Companion Agent form
   const [agentName, setAgentName] = useState('');
@@ -138,6 +156,12 @@ export const DeviceControlPage: React.FC = () => {
     if (nativeMobileReady) {
       setAndroidStatus(readNativeDeviceStatus());
     }
+    fetch(resolveApiUrl('/api/apk/info'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: ApkMetaInfo | null) => {
+        if (data?.available) setApkInfo(data);
+      })
+      .catch(() => undefined);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -611,18 +635,108 @@ export const DeviceControlPage: React.FC = () => {
                 <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
                   {nativePermissions.isNativeAndroid
                     ? 'Grant these on-device Android capabilities when needed. Contacts are never uploaded in bulk; Accessibility acts only on tasks you trigger.'
-                    : 'Running inside a web browser sandbox. Install APK_DOWNLOAD/app-debug.apk on Android to grant native Accessibility, Contacts, and Screen Capture permissions.'}
+                    : `Running inside a web browser sandbox. Install ${apkInfo?.filename || 'faiza-ai-release.apk'} on Android to grant native Accessibility, Contacts, and Screen Capture permissions.`}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void refreshNativePermissions()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs hover:border-[#77DDF7]"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Refresh Status</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!nativePermissions.isNativeAndroid && (
+                  <a
+                    href={resolveApiUrl('/api/apk/download')}
+                    download={apkInfo?.filename || 'faiza-ai-release.apk'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#17112A] border border-[#77DDF7]/50 text-[#77DDF7] text-xs font-semibold hover:border-[#77DDF7]"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      Download Release APK{apkInfo ? ` (v${apkInfo.versionName})` : ''}
+                    </span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowApkTroubleshooter((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs hover:border-[#77DDF7]"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                  <span>APK Install Guide</span>
+                  {showApkTroubleshooter ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshNativePermissions()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs hover:border-[#77DDF7]"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh Status</span>
+                </button>
+              </div>
             </div>
+
+            {(!nativePermissions.isNativeAndroid || showApkTroubleshooter) && (
+              <div className="p-4 rounded-xl border border-[#77DDF7]/25 bg-slate-50 dark:bg-[#070911] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span className="text-xs font-semibold">
+                      Android APK Release Verification &amp; Install Troubleshooter
+                    </span>
+                  </div>
+                  {apkInfo && (
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+                      <span className="px-2 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
+                        {apkInfo.buildType.toUpperCase()} · SIGNED ({apkInfo.signingSchemes.join('+').toUpperCase()})
+                      </span>
+                      <span className="px-2 py-0.5 rounded border border-slate-300 dark:border-white/15 text-slate-500 dark:text-[#9AA8C7] tabular-nums">
+                        v{apkInfo.versionName} ({apkInfo.versionCode}) · {(apkInfo.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {apkInfo && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono text-[10px] text-slate-600 dark:text-[#8E9BB2]">
+                    <div className="p-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] truncate">
+                      <span className="text-slate-400">APK SHA-256: </span>
+                      <span className="text-[#77DDF7]">{apkInfo.sha256}</span>
+                    </div>
+                    <div className="p-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] truncate">
+                      <span className="text-slate-400">CERT SHA-256: </span>
+                      <span className="text-emerald-400">{apkInfo.certSha256}</span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px] text-slate-600 dark:text-[#9AA8C7]">
+                  <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-[#0B1020]/70 space-y-1">
+                    <p className="font-semibold text-slate-800 dark:text-[#EAF0FA]">
+                      1. Fix “App not installed”
+                    </p>
+                    <p className="leading-snug">
+                      If an older FAIZA test build is already installed, uninstall it once before installing v{apkInfo?.versionName || '2.2'}. Future releases keep this same persistent signing key.
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-[#0B1020]/70 space-y-1">
+                    <p className="font-semibold text-slate-800 dark:text-[#EAF0FA]">
+                      2. Play Protect / Unknown Apps
+                    </p>
+                    <p className="leading-snug">
+                      Allow “Install unknown apps” for Chrome/Files. If Play Protect asks during direct sideload, tap <strong>More details → Install anyway</strong>.
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-[#0B1020]/70 space-y-1">
+                    <p className="font-semibold text-slate-800 dark:text-[#EAF0FA]">
+                      3. Android 13+ Accessibility
+                    </p>
+                    <p className="leading-snug">
+                      If Accessibility is greyed out after sideload, open <strong>Settings → Apps → FAIZA AI → ⋮ → Allow restricted settings</strong>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {nativePermissions.items.map((item) => (
@@ -701,7 +815,7 @@ export const DeviceControlPage: React.FC = () => {
               <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
                 {nativeMobileReady
                   ? 'Running natively on Android: launch apps, adjust volume, toggle flashlight, open system settings, or enable FAIZA Accessibility Service for cross-app gestures.'
-                  : 'Install & open the FAIZA Android APK (APK_DOWNLOAD/app-debug.apk) for direct phone hardware & Accessibility control, or pair your Android phone below.'}
+                  : 'Install & open the signed FAIZA Android Release APK (faiza-ai-release.apk) for direct phone hardware & Accessibility control, or pair your Android phone below.'}
               </p>
             </div>
 
