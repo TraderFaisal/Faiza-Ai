@@ -198,8 +198,11 @@ async function startServer() {
       (origin === 'https://localhost' ||
         origin === 'http://localhost' ||
         origin === 'capacitor://localhost' ||
-        origin.startsWith('http://localhost:'))
+        origin.startsWith('https://localhost:') ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('http://127.0.0.1:'))
     ) {
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader(

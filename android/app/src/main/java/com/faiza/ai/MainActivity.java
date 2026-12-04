@@ -44,6 +44,11 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -418,6 +423,65 @@ public class MainActivity extends BridgeActivity {
             String value = pendingAuthUrl;
             pendingAuthUrl = null;
             return value != null ? value : "";
+        }
+
+        @JavascriptInterface
+        public String probeServerStatus(String baseUrl) {
+            JSONObject result = new JSONObject();
+            HttpURLConnection conn = null;
+            try {
+                if (baseUrl == null || baseUrl.trim().isEmpty()) {
+                    result.put("ok", false);
+                    result.put("status", 0);
+                    result.put("error", "Empty server URL");
+                    return result.toString();
+                }
+                String trimmed = baseUrl.trim().replaceAll("/+$", "");
+                if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+                    trimmed = "https://" + trimmed;
+                }
+                URL target = new URL(trimmed + "/api/auth/mobile-status");
+                conn = (HttpURLConnection) target.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(4500);
+                conn.setReadTimeout(4500);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("Accept", "application/json");
+                int code = conn.getResponseCode();
+                String contentType = conn.getContentType() != null ? conn.getContentType() : "";
+                String location = conn.getHeaderField("Location");
+                StringBuilder bodySnippet = new StringBuilder();
+                try {
+                    InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    if (is != null) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(is));
+                        char[] buf = new char[256];
+                        int read = br.read(buf, 0, buf.length);
+                        if (read > 0) bodySnippet.append(buf, 0, read);
+                        br.close();
+                    }
+                } catch (Exception ignored) {
+                }
+                String body = bodySnippet.toString();
+                boolean isMobileBridge = code == 200
+                        && contentType.contains("application/json")
+                        && body.contains("mobileBridge");
+                result.put("ok", isMobileBridge);
+                result.put("status", code);
+                result.put("contentType", contentType);
+                if (location != null) result.put("location", location);
+                return result.toString();
+            } catch (Exception e) {
+                try {
+                    result.put("ok", false);
+                    result.put("status", 0);
+                    result.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                } catch (Exception ignored) {
+                }
+                return result.toString();
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
     }
 

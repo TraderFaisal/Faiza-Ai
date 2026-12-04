@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FaizaCore } from '../AIOrb/FaizaCore.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { checkMobileBridgeAvailable } from '../../lib/firebase.ts';
 import { GoogleSignInButton } from './GoogleSignInButton.tsx';
 import {
   getNativeServerUrl,
@@ -15,21 +16,27 @@ export const ActivationScreen: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [serverCheckNote, setServerCheckNote] = useState<string | null>(null);
+  const [serverReachable, setServerReachable] = useState<boolean | null>(null);
 
   const probeServer = async (urlToTest: string) => {
     if (!isNative) return;
     setServerCheckNote('Checking server...');
-    try {
-      const resp = await fetch(`${urlToTest.replace(/\/+$/, '')}/api/auth/mobile-status`);
-      if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
-        setServerCheckNote('Connected to FAIZA server');
-      } else {
-        setServerCheckNote(`Server returned HTTP ${resp.status} — publish/deploy backend or set a live URL`);
-      }
-    } catch {
-      setServerCheckNote('Server unreachable — publish/deploy backend or update URL');
+    const res = await checkMobileBridgeAvailable(urlToTest.replace(/\/+$/, ''));
+    if (res.ok) {
+      setServerReachable(true);
+      setServerCheckNote('Connected to FAIZA server');
+    } else {
+      setServerReachable(false);
+      setServerCheckNote(res.reason || 'Server unreachable — publish backend or update URL');
     }
   };
+
+  useEffect(() => {
+    if (isNative) {
+      void probeServer(serverUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNative]);
 
   const handleSaveServer = () => {
     const next = setNativeServerUrl(serverUrl);
@@ -98,8 +105,20 @@ export const ActivationScreen: React.FC = () => {
               <label className="block text-[11px] font-mono text-[#8E9BB2]">
                 SERVER ENDPOINT
               </label>
-              <span className="text-[10px] font-mono text-[#77DDF7]">
-                {health?.aiCore === 'ACTIVE' ? 'ONLINE' : serverCheckNote || 'CHECK ENDPOINT'}
+              <span
+                className={`text-[10px] font-mono ${
+                  health?.aiCore === 'ACTIVE' || serverReachable === true
+                    ? 'text-emerald-400'
+                    : serverReachable === false
+                      ? 'text-amber-400'
+                      : 'text-[#77DDF7]'
+                }`}
+              >
+                {health?.aiCore === 'ACTIVE' || serverReachable === true
+                  ? 'ONLINE'
+                  : serverReachable === false
+                    ? 'NOT CONNECTED'
+                    : 'CHECKING...'}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -118,8 +137,10 @@ export const ActivationScreen: React.FC = () => {
                 {savedNotice ? 'Saved' : 'Connect'}
               </button>
             </div>
-            <p className="text-[10px] text-[#8E9BB2] leading-snug">
-              Enter your published FAIZA Cloud Run URL (or local server URL) if the default endpoint is not yet deployed.
+            <p className="text-[10px] text-[#8E9BB2] leading-snug break-words">
+              {serverCheckNote && serverReachable === false
+                ? serverCheckNote
+                : 'In AI Studio, click Share / Deploy App so the ais-pre-... URL goes live, or enter your deployed server URL above.'}
             </p>
           </div>
         )}

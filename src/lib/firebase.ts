@@ -231,6 +231,7 @@ export function clearGmailAccessToken(): void {
 interface FaizaNativeAuthBridge {
   openAuthUrl?: (url: string) => void;
   consumePendingAuthUrl?: () => string;
+  probeServerStatus?: (baseUrl: string) => string;
 }
 
 function getNativeAuthBridge(): FaizaNativeAuthBridge | null {
@@ -288,10 +289,11 @@ async function applyNativeAuthCallbackUrl(rawUrl: string): Promise<{
   return { user: result.user, accessToken: accessToken ?? null };
 }
 
-async function checkMobileBridgeAvailable(serverOrigin: string): Promise<{
+export async function checkMobileBridgeAvailable(serverOrigin: string): Promise<{
   ok: boolean;
   reason?: string;
 }> {
+  const bridge = getNativeAuthBridge();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
@@ -302,14 +304,17 @@ async function checkMobileBridgeAvailable(serverOrigin: string): Promise<{
     if (!resp.ok) {
       return {
         ok: false,
-        reason: `HTTP ${resp.status} from ${serverOrigin}/api/auth/mobile-status`,
+        reason:
+          resp.status === 404
+            ? `HTTP 404 — App is not published/running at ${serverOrigin} yet. Click "Share" / Deploy in Google AI Studio to activate this URL.`
+            : `HTTP ${resp.status} from ${serverOrigin}/api/auth/mobile-status`,
       };
     }
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        reason: `Server at ${serverOrigin} returned non-JSON response (preview auth gate or HTML fallback)`,
+        reason: `Server at ${serverOrigin} returned non-JSON HTML (AI Studio preview auth gate or fallback). Use your published ais-pre-... URL.`,
       };
     }
     const data = (await resp.json().catch(() => ({}))) as { mobileBridge?: boolean };
@@ -318,6 +323,51 @@ async function checkMobileBridgeAvailable(serverOrigin: string): Promise<{
     }
     return { ok: false, reason: `Mobile auth bridge flag missing from ${serverOrigin}` };
   } catch (err) {
+    // WebView fetch() throws "Failed to fetch" when Cloud Run / Google Frontend returns 404 or 302 without CORS headers.
+    // Probe directly from native Java HttpURLConnection to report the exact HTTP status.
+    if (bridge?.probeServerStatus) {
+      try {
+        const raw = bridge.probeServerStatus(serverOrigin);
+        const probe = JSON.parse(raw) as {
+          ok?: boolean;
+          status?: number;
+          error?: string;
+          contentType?: string;
+        };
+        if (probe.status === 404) {
+          return {
+            ok: false,
+            reason: `HTTP 404 — App is not published/deployed at ${serverOrigin} yet. In Google AI Studio, click "Share app" / Deploy so the live server starts at this URL.`,
+          };
+        }
+        if (probe.status === 301 || probe.status === 302 || probe.status === 401 || probe.status === 403) {
+          return {
+            ok: false,
+            reason: `HTTP ${probe.status} — ${serverOrigin} is a private preview gate requiring browser cookies. Publish/Share the app in AI Studio so the public ais-pre-... URL is live.`,
+          };
+        }
+        if (probe.ok) {
+          return {
+            ok: false,
+            reason: `Server answered HTTP 200 natively, but WebView CORS blocked origin ${window.location.origin}. Re-publish the updated server.`,
+          };
+        }
+        if (probe.status && probe.status > 0) {
+          return {
+            ok: false,
+            reason: `Server returned HTTP ${probe.status} (${probe.contentType || 'unknown'}) at ${serverOrigin}`,
+          };
+        }
+        if (probe.error) {
+          return {
+            ok: false,
+            reason: `Cannot reach ${serverOrigin} (${probe.error})`,
+          };
+        }
+      } catch {
+        // fall through to browser fetch message
+      }
+    }
     const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
