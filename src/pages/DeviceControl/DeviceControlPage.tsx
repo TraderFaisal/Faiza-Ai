@@ -94,6 +94,7 @@ export const DeviceControlPage: React.FC = () => {
     emergencyStopAll,
     executeClientAction,
     runDeviceCommand,
+    setActivePage,
   } = useFaiza();
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -500,6 +501,14 @@ export const DeviceControlPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setActivePage('mobile-control')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#B78CFF]/45 bg-[#B78CFF]/10 text-[#C4A5FF] text-xs font-semibold hover:bg-[#B78CFF]/20"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Voice, Keyboard &amp; Floating Orb</span>
+            </button>
+            <button
+              type="button"
               disabled={busyKey === 'enable_mobile_bundle'}
               onClick={() => void handleEnableMobileBundle()}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#77DDF7]/45 bg-[#77DDF7]/10 text-[#77DDF7] text-xs font-semibold hover:bg-[#77DDF7]/20"
@@ -678,8 +687,13 @@ export const DeviceControlPage: React.FC = () => {
             {(!nativePermissions.isNativeAndroid || showApkTroubleshooter) && (
               <div className="p-4 rounded-xl border border-[#77DDF7]/25 bg-slate-50 dark:bg-[#070911] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
+                      alt="FAIZA AI App Icon"
+                      className="w-8 h-8 rounded-lg object-cover border border-[#B78CFF]/40 shrink-0"
+                    />
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-xs font-semibold">
                       Android APK Release Verification &amp; Install Troubleshooter
                     </span>

@@ -138,7 +138,7 @@ public class FaizaAccessibilityService extends AccessibilityService {
         }
     }
 
-    private AccessibilityNodeInfo getBestRootNode() {
+    public AccessibilityNodeInfo getBestRootNode() {
         AccessibilityNodeInfo active = getRootInActiveWindow();
         if (active != null) return active;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

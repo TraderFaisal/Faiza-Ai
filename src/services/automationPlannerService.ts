@@ -14,6 +14,8 @@ export type AutomationIntentType =
   | 'send_whatsapp_message'
   | 'youtube_search_play'
   | 'browser_search'
+  | 'chrome_search'
+  | 'keyboard_edit'
   | 'calculator_compute'
   | 'screen_explain'
   | 'ui_interact'
@@ -39,6 +41,17 @@ export interface AutomationPlanResult {
   messageText?: string;
   searchQuery?: string;
   mathExpression?: string;
+  keyboardMode?:
+    | 'type'
+    | 'append'
+    | 'replace'
+    | 'clear'
+    | 'delete_last_word'
+    | 'newline'
+    | 'select_all'
+    | 'copy'
+    | 'paste';
+  draftOnly?: boolean;
   scrollDirection?: 'up' | 'down' | 'left' | 'right';
   systemAction?:
     | 'back'
@@ -49,7 +62,9 @@ export interface AutomationPlanResult {
     | 'bluetooth'
     | 'display'
     | 'accessibility'
-    | 'sound';
+    | 'sound'
+    | 'battery'
+    | 'apps';
   elementTarget?: string;
   screenQuestion?: string;
   steps: PlannedStepItem[];

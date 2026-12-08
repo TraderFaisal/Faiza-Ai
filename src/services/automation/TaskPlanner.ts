@@ -14,27 +14,50 @@ function sanitizeMathExpr(raw: string): string {
     .trim();
 }
 
+function stripWakeWordPrefix(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:hey\s+faiza|hi\s+faiza|ok\s+faiza|faiza|হে\s*ফাইজা|ফাইজা)[,\s!.:;-]+/i, '')
+    .trim();
+}
+
+function normalizeBanglaAppAlias(name: string): string {
+  const clean = name.trim();
+  const lower = clean.toLowerCase();
+  if (/হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|^wa$|^wp$/i.test(clean)) return 'WhatsApp';
+  if (/ইউটিউব|^yt$/i.test(clean)) return 'YouTube';
+  if (/ক্রোম|browser/i.test(clean)) return 'Chrome';
+  if (/ক্যালকুলেটর|^calc$/i.test(clean)) return 'Calculator';
+  if (/সেটিংস|settings/i.test(clean)) return 'Settings';
+  if (/ক্যামেরা|camera/i.test(clean)) return 'Camera';
+  if (/ম্যাপস|maps/i.test(clean)) return 'Maps';
+  if (lower === 'gmail') return 'Gmail';
+  return clean;
+}
+
 export function looksLikeDeviceControlCommand(text: string): boolean {
-  const clean = text.trim().toLowerCase();
+  const clean = stripWakeWordPrefix(text).toLowerCase();
   if (!clean) return false;
 
-  // Explicit system/navigation/device/app keywords across English, Bangla, and Banglish
   const patterns = [
     /\b(open|launch|start)\s+(whatsapp|youtube|yt|chrome|calculator|calc|settings|camera|telegram|maps|gmail|spotify|facebook|instagram)\b/i,
     /\b(whatsapp|youtube|yt|chrome|calculator|calc|settings)\b.*\b(kholo|khulo|open|bolo|pathao|search|calculate|kore dao|koro)\b/i,
-    /(হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|ইউটিউব|ক্যালকুলেটর|সেটিংস|স্ক্রিনটা|স্ক্রিন)/,
-    /(পাঠিয়ে দাও|পাঠিয়ে দাও|পাঠাও|খোলো|খুলে|সার্চ করো|দেখে.*বুঝিয়ে|দেখে.*বলো)/,
+    /(হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|ইউটিউব|ক্রোম|ক্যালকুলেটর|সেটিংস|স্ক্রিনটা|স্ক্রিন)/,
+    /(পাঠিয়ে দাও|পাঠিয়ে দাও|পাঠাও|খোলো|খুলে|সার্চ করো|দেখে.*বুঝিয়ে|দেখে.*বলো|লিখে দাও|মুছে|নতুন করে লিখো)/,
     /^(scroll\s+(up|down|left|right)|go\s+back|back|go\s+home|notifications|recents|scroll\s+koro|back\s+koro)$/i,
     /\b(tap|click|press)\s+(on\s+)?["']?[\w\s]{2,30}["']?$/i,
     /\b(what('?s| is)\s+on\s+(my\s+)?screen|read\s+(my\s+)?screen|explain\s+(this\s+)?screen)\b/i,
     /\b(send|write)\s+.+\s+(to|on)\s+whatsapp\b/i,
     /\bwhatsapp\s+(to|e|te)\s+.+\s+(bolo|likho|send|message)\b/i,
+    /\b(type|write|replace|delete|clear|copy|paste|select all)\b.*\b(text|message|field|input|box)?\b/i,
+    /\b(wifi|bluetooth|display|accessibility|sound|battery)\s+settings?\b/i,
   ];
   return patterns.some((rx) => rx.test(clean));
 }
 
 function tryFastDeterministicPlan(command: string): AutomationPlanResult | null {
-  const raw = command.trim();
+  const raw = stripWakeWordPrefix(command);
+  if (!raw) return null;
   const lower = raw.toLowerCase();
 
   // 1. Navigation / scroll / back / home
@@ -241,6 +264,95 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
     }
   }
 
+  // 4b. Chrome / Google Search ("Chrome খুলে Google-এ সার্চ করো", "Open Chrome and search ...", "Search ... on Chrome")
+  const chromeMatch =
+    raw.match(/^(?:open\s+)?chrome(?:\s+and|\s+kore|\s+খুলে|\s*এ|\s*e)?\s*(?:google(?:-এ|-e|\s+e|\s+on)?\s*)?(?:search(?:\s+for)?\s+|সার্চ\s+করো\s*)?(.*)$/i) ||
+    raw.match(/^(?:search(?:\s+for)?\s+)(.+?)\s+(?:on|in)\s+chrome$/i);
+  if (chromeMatch && /(chrome|ক্রোম)/i.test(raw) && /(search|সার্চ|google|গুগল)/i.test(raw)) {
+    const query = (chromeMatch[1] || '')
+      .replace(/^(search\s+for|search|সার্চ\s+করো|google-এ|google\s+e)/i, '')
+      .replace(/(সার্চ\s+করো|search\s+koro)$/i, '')
+      .trim();
+    return {
+      isDeviceTask: true,
+      intentType: 'chrome_search',
+      taskTitle: query ? `Chrome Search: ${query}` : 'Open Chrome & Google Search',
+      targetApp: 'Chrome',
+      spokenAck: query ? `ঠিক আছে, Chrome-এ "${query}" সার্চ করছি।` : 'ঠিক আছে, Chrome ও Google খুলছি।',
+      requiresConfirmation: false,
+      searchQuery: query,
+      steps: [
+        { actionType: 'launch_app', description: 'Open Chrome browser', target: 'Chrome', requiresConfirmation: false },
+        { actionType: 'chrome_search', description: query ? `Search "${query}" on Google` : 'Open Google homepage', target: query || 'Google', requiresConfirmation: false },
+      ],
+    };
+  }
+
+  // 4c. Keyboard & Active Input Control ("আগের লেখাটা মুছে নতুন করে লিখো", "এই মেসেজটা লিখে পাঠানোর আগে আমাকে দেখাও", "Type ...", "Delete text")
+  if (/(আগের\s*লেখাটা\s*মুছে|নতুন\s*করে\s*লিখো|লিখে\s*পাঠানোর\s*আগে|আগে\s*আমাকে\s*দেখাও|clear\s+text|delete\s+(?:the\s+)?text|replace\s+text|select\s+all|copy\s+text|paste\s+text)/i.test(raw)) {
+    const draftOnly = /(পাঠানোর\s*আগে|আগে\s*আমাকে\s*দেখাও|before\s+sending|show\s+me\s+first|draft)/i.test(raw);
+    const isClear = /(clear\s+text|delete\s+(?:the\s+)?text|সব\s*মুছে)/i.test(raw) && !/নতুন\s*করে\s*লিখো/i.test(raw);
+    const isCopy = /\bcopy\b/i.test(lower);
+    const isPaste = /\bpaste\b/i.test(lower);
+    const isSelectAll = /\bselect\s+all\b/i.test(lower);
+    const replaceExtract =
+      raw.match(/(?:নতুন\s*করে\s*লিখো|replace\s+(?:text\s+)?with|type|write)[:\s]+["“']?(.+?)["”']?$/i) ||
+      raw.match(/^["“'](.+?)["”']$/);
+    const textToType = replaceExtract ? replaceExtract[1].trim() : '';
+    const keyboardMode = isCopy
+      ? 'copy'
+      : isPaste
+        ? 'paste'
+        : isSelectAll
+          ? 'select_all'
+          : isClear
+            ? 'clear'
+            : 'replace';
+
+    return {
+      isDeviceTask: true,
+      intentType: 'keyboard_edit',
+      taskTitle: draftOnly ? 'Draft Message for Review' : `Keyboard: ${keyboardMode}`,
+      targetApp: 'Active Input',
+      spokenAck: draftOnly
+        ? 'মেসেজ লিখে দিচ্ছি, পাঠানোর আগে আপনাকে দেখাব।'
+        : 'অ্যাক্টিভ ইনপুট ফিল্ডে লেখা আপডেট করছি।',
+      requiresConfirmation: draftOnly,
+      keyboardMode,
+      messageText: textToType,
+      draftOnly,
+      steps: [
+        { actionType: 'inspect_input', description: 'Detect focused editable input field', target: 'Active Input', requiresConfirmation: false },
+        { actionType: 'keyboard_edit', description: `Apply ${keyboardMode} and verify readback`, target: textToType || keyboardMode, requiresConfirmation: draftOnly },
+      ],
+    };
+  }
+
+  // Bangla quick draft/type: "উজ্জ্বলকে Hi লিখে দাও" (when WhatsApp isn't explicitly mentioned, still support drafting or WhatsApp!)
+  const banglaDraft = raw.match(/^(.+?)(?:কে|ke)\s+["“']?(.+?)["”']?\s+(?:লিখে\s+দাও|likhe\s+dao)$/i);
+  if (banglaDraft && !/whatsapp|হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ/i.test(raw)) {
+    const contactQuery = banglaDraft[1].trim();
+    const messageText = banglaDraft[2].trim();
+    return {
+      isDeviceTask: true,
+      intentType: 'send_whatsapp_message',
+      taskTitle: `Message draft to ${contactQuery}`,
+      targetApp: 'WhatsApp',
+      spokenAck: `ঠিক আছে জান, ${contactQuery}-এর জন্য "${messageText}" প্রস্তুত করছি।`,
+      requiresConfirmation: true,
+      contactQuery,
+      messageText,
+      draftOnly: true,
+      steps: [
+        { actionType: 'check_whatsapp', description: 'Verify WhatsApp installed', target: 'WhatsApp', requiresConfirmation: false },
+        { actionType: 'resolve_contact', description: `Resolve contact "${contactQuery}" on device`, target: contactQuery, requiresConfirmation: false },
+        { actionType: 'open_chat_and_draft', description: `Open chat and prepare "${messageText}"`, target: messageText, requiresConfirmation: false },
+        { actionType: 'confirm_send', description: 'Show draft & ask confirmation before Send', target: contactQuery, requiresConfirmation: true },
+        { actionType: 'verify_sent', description: 'Verify message sent if confirmed', target: 'WhatsApp', requiresConfirmation: false },
+      ],
+    };
+  }
+
   // 5. Calculator compute
   if (/calculator|calc|ক্যালকুলেটর/i.test(raw) && /\d/.test(raw)) {
     const mathExpr = sanitizeMathExpr(raw);
@@ -262,18 +374,36 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
     }
   }
 
-  // 6. Simple Launch App ("Open WhatsApp", "WhatsApp kholo", "WhatsApp open koro")
+  // 5b. Deep Android Settings ("Open Wi-Fi settings", "Display settings kholo", "Battery settings")
+  const settingsMatch = lower.match(/^(?:open\s+)?(wifi|wi-fi|bluetooth|display|accessibility|sound|battery|apps)\s+settings?(?:\s+kholo|\s+open)?$/i);
+  if (settingsMatch) {
+    const key = settingsMatch[1].replace('wi-fi', 'wifi').toLowerCase() as NonNullable<AutomationPlanResult['systemAction']>;
+    return {
+      isDeviceTask: true,
+      intentType: 'settings_open',
+      taskTitle: `Open ${key.toUpperCase()} Settings`,
+      targetApp: 'Settings',
+      spokenAck: `Opening Android ${key} settings.`,
+      requiresConfirmation: false,
+      systemAction: key,
+      steps: [
+        { actionType: 'open_settings', description: `Open Android ${key} settings screen`, target: key, requiresConfirmation: false },
+      ],
+    };
+  }
+
+  // 6. Simple Launch App ("Open WhatsApp", "WhatsApp kholo", "WhatsApp খুলে দাও", "Chrome খোলো")
   const simpleLaunch =
-    raw.match(/^(?:open|launch|start)\s+([a-zA-Z0-9\s._-]{2,32})$/i) ||
-    raw.match(/^([a-zA-Z0-9\s._-]{2,28})\s+(?:kholo|khulo|open\s+koro|open\s+kor)$/i);
+    raw.match(/^(?:open|launch|start)\s+([a-zA-Z0-9\u0980-\u09FF\s._-]{2,32})$/i) ||
+    raw.match(/^([a-zA-Z0-9\u0980-\u09FF\s._-]{2,28})\s+(?:kholo|khulo|open\s+koro|open\s+kor|খুলে\s*দাও|খোলো|চালু\s*করো)$/i);
   if (simpleLaunch) {
-    const appName = simpleLaunch[1].trim();
+    const appName = normalizeBanglaAppAlias(simpleLaunch[1]);
     return {
       isDeviceTask: true,
       intentType: 'launch_app',
       taskTitle: `Open ${appName}`,
       targetApp: appName,
-      spokenAck: `Opening ${appName}.`,
+      spokenAck: `ঠিক আছে জান, ${appName} খুলছি।`,
       requiresConfirmation: false,
       steps: [
         {

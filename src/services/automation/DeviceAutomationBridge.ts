@@ -3,11 +3,16 @@ import { isCapacitorNative } from '../../utils/nativeRuntime.ts';
 import { getNativeMobileBridge, getNativeScreenBridge } from '../../utils/mobileControl.ts';
 import type {
   AccessibilityNodeItem,
+  ActiveFieldInspection,
   ContactCandidate,
+  FloatingOrbVisualState,
   InstalledAppInfo,
+  KeyboardEditMode,
+  KeyboardEditResult,
   NativeCapabilities,
   NativePermissionKey,
   NativePermissionStatus,
+  NativeVoiceStatus,
   ScreenSnapshot,
   UiSelector,
 } from './types.ts';
@@ -95,6 +100,33 @@ interface FaizaAutomationPluginApi {
     timedOut?: boolean;
   }>;
   emergencyStop(): Promise<{ stopped: boolean }>;
+  inspectActiveField(): Promise<ActiveFieldInspection>;
+  keyboardEdit(opts: {
+    mode: KeyboardEditMode;
+    text?: string;
+    cursorPosition?: number;
+    submit?: boolean;
+  }): Promise<KeyboardEditResult>;
+  speakNative(opts: {
+    text: string;
+    rate?: number;
+    pitch?: number;
+    languageTag?: string;
+  }): Promise<{ queued: boolean }>;
+  stopNativeSpeech(): Promise<{ stopped: boolean }>;
+  startBackgroundVoice(opts: {
+    continuous?: boolean;
+    wakeWord?: boolean;
+    languageTag?: string;
+  }): Promise<{ started: boolean; continuous?: boolean; wakeWord?: boolean; error?: string }>;
+  stopBackgroundVoice(): Promise<{ stopped: boolean }>;
+  startSingleVoiceListen(opts: { languageTag?: string }): Promise<{ started: boolean; error?: string }>;
+  getVoiceStatus(): Promise<NativeVoiceStatus>;
+  startFloatingOrb(): Promise<{ started: boolean; needsOverlayPermission?: boolean; state?: string; error?: string }>;
+  stopFloatingOrb(): Promise<{ stopped: boolean }>;
+  setFloatingOrbState(opts: { state: FloatingOrbVisualState; detail?: string }): Promise<{ state: string }>;
+  openSystemSetting(opts: { settingKey: string }): Promise<{ opened: boolean; settingKey: string }>;
+  openChromeSearch(opts: { query: string }): Promise<{ launched: boolean; url?: string; packageName?: string; error?: string }>;
 }
 
 const nativePlugin = registerPlugin<FaizaAutomationPluginApi>('FaizaAutomation');
@@ -373,5 +405,159 @@ export const DeviceAutomationBridge = {
       }
     }
     return { stopped: true };
+  },
+
+  async inspectActiveField(): Promise<ActiveFieldInspection> {
+    if (hasPluginMethod('inspectActiveField')) {
+      try {
+        return await nativePlugin.inspectActiveField();
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      hasEditableField: false,
+      accessibilityEnabled: false,
+      reason: 'Active Android field inspection requires the FAIZA Android APK with Accessibility enabled.',
+    };
+  },
+
+  async keyboardEdit(params: {
+    mode: KeyboardEditMode;
+    text?: string;
+    cursorPosition?: number;
+    submit?: boolean;
+  }): Promise<KeyboardEditResult> {
+    if (hasPluginMethod('keyboardEdit')) {
+      return nativePlugin.keyboardEdit(params);
+    }
+    return {
+      success: false,
+      verified: false,
+      reason: 'Cross-app Android keyboard control requires the FAIZA Android APK.',
+    };
+  },
+
+  async speakNative(text: string, opts?: { rate?: number; pitch?: number; languageTag?: string }) {
+    if (hasPluginMethod('speakNative')) {
+      try {
+        return await nativePlugin.speakNative({ text, ...opts });
+      } catch {
+        return { queued: false };
+      }
+    }
+    return { queued: false };
+  },
+
+  async stopNativeSpeech() {
+    if (hasPluginMethod('stopNativeSpeech')) {
+      try {
+        return await nativePlugin.stopNativeSpeech();
+      } catch {
+        return { stopped: true };
+      }
+    }
+    return { stopped: true };
+  },
+
+  async startBackgroundVoice(opts?: {
+    continuous?: boolean;
+    wakeWord?: boolean;
+    languageTag?: string;
+  }) {
+    if (hasPluginMethod('startBackgroundVoice')) {
+      return nativePlugin.startBackgroundVoice(opts || {});
+    }
+    return {
+      started: false,
+      error: 'Foreground microphone service is available inside the FAIZA Android APK.',
+    };
+  },
+
+  async stopBackgroundVoice() {
+    if (hasPluginMethod('stopBackgroundVoice')) {
+      return nativePlugin.stopBackgroundVoice();
+    }
+    return { stopped: true };
+  },
+
+  async startSingleVoiceListen(languageTag?: string) {
+    if (hasPluginMethod('startSingleVoiceListen')) {
+      return nativePlugin.startSingleVoiceListen({ languageTag });
+    }
+    return {
+      started: false,
+      error: 'Native SpeechRecognizer requires the FAIZA Android APK.',
+    };
+  },
+
+  async getVoiceStatus(): Promise<NativeVoiceStatus> {
+    if (hasPluginMethod('getVoiceStatus')) {
+      try {
+        return await nativePlugin.getVoiceStatus();
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      state: 'IDLE',
+      continuousMode: false,
+      wakeWordRequired: false,
+      languageTag: 'bn-BD',
+      ttsReady: false,
+      backgroundServiceRunning: false,
+    };
+  },
+
+  async startFloatingOrb() {
+    if (hasPluginMethod('startFloatingOrb')) {
+      return nativePlugin.startFloatingOrb();
+    }
+    return {
+      started: false,
+      error: 'System-wide floating overlay orb requires the FAIZA Android APK.',
+    };
+  },
+
+  async stopFloatingOrb() {
+    if (hasPluginMethod('stopFloatingOrb')) {
+      return nativePlugin.stopFloatingOrb();
+    }
+    return { stopped: true };
+  },
+
+  async setFloatingOrbState(state: FloatingOrbVisualState, detail = '') {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('faiza-web-orb-state', { detail: { state, detail } }));
+    }
+    if (hasPluginMethod('setFloatingOrbState')) {
+      try {
+        return await nativePlugin.setFloatingOrbState({ state, detail });
+      } catch {
+        return { state };
+      }
+    }
+    return { state };
+  },
+
+  async openSystemSetting(settingKey: string) {
+    if (hasPluginMethod('openSystemSetting')) {
+      return nativePlugin.openSystemSetting({ settingKey });
+    }
+    const mobile = getNativeMobileBridge();
+    if (mobile?.openSystemSetting) {
+      return { opened: Boolean(mobile.openSystemSetting(settingKey)), settingKey };
+    }
+    return { opened: false, settingKey };
+  },
+
+  async openChromeSearch(query: string) {
+    if (hasPluginMethod('openChromeSearch')) {
+      return nativePlugin.openChromeSearch({ query });
+    }
+    return {
+      launched: false,
+      error: 'Native Chrome launch requires the FAIZA Android APK.',
+    };
   },
 };

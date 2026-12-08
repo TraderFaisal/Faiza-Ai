@@ -1038,6 +1038,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             'browser',
             'vision',
             'device',
+            'mobile-control',
             'userpanel',
             'designlab',
             'tasks',
@@ -2620,6 +2621,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const emergencyStopAll = useCallback(
     async (reason = 'User triggered Emergency Stop') => {
       stopSpeaking();
+      void DeviceAutomationBridge.stopNativeSpeech();
       cancelNextCandleReanalysis();
       await taskExecutor.stopTask(reason);
       if (isStreamingRef.current) {
@@ -3384,6 +3386,71 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cancelled = true;
     };
   }, [firebaseUser, preferences.autoListening, callModeOpen, startContinuousVoice]);
+
+  // Listen for native Android SpeechRecognizer, Floating Orb, and Emergency Stop events
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const onVoiceTranscript = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; isPartial?: boolean; wakeTriggered?: boolean }>).detail;
+      if (!detail || detail.isPartial) return;
+      const text = (detail.text || '').trim();
+      if (!text) return;
+
+      if (/\b(faiza\s*,?\s*stop|stop\s+automation|emergency\s+stop|ফাইজা\s*থামো|বন্ধ\s*করো)\b/i.test(text)) {
+        void emergencyStopAll('Voice command: Faiza stop');
+        return;
+      }
+
+      if (agentSessionRef.current?.state === 'WAITING_FOR_CONFIRMATION') {
+        const verdict = parseVoiceConfirmation(text);
+        if (verdict === 'confirm') {
+          confirmAgentAction();
+          return;
+        }
+        if (verdict === 'cancel') {
+          cancelAgentAction();
+          return;
+        }
+      }
+
+      // Skip routing duplicate commands if live WebView continuous call is already handling mic audio
+      if (continuousActiveRef.current || callModeOpenRef.current) return;
+
+      if (looksLikeDeviceControlCommand(text)) {
+        void runDeviceCommand(text, { speakFeedback: true });
+      } else {
+        void sendMessageRef.current({ text, isVoiceOrCallMode: true, speakResponse: true });
+      }
+    };
+
+    const onOverlayAction = (ev: Event) => {
+      const action = (ev as CustomEvent<{ action?: string }>).detail?.action;
+      if (!action) return;
+      if (action === 'emergency_stop') {
+        void emergencyStopAll('Floating Orb Emergency Stop');
+      } else if (action === 'read_screen') {
+        setActivePage('vision');
+        void runDeviceCommand('এই স্ক্রিনটা দেখে আমাকে বুঝিয়ে বলো', { speakFeedback: true });
+      } else if (action === 'open_app') {
+        setActivePage('mobile-control');
+      }
+    };
+
+    const onNativeEmergencyStop = (ev: Event) => {
+      const reason = (ev as CustomEvent<{ reason?: string }>).detail?.reason || 'Native Emergency Stop';
+      void emergencyStopAll(reason);
+    };
+
+    window.addEventListener('faiza-voice-transcript', onVoiceTranscript);
+    window.addEventListener('faiza-overlay-action', onOverlayAction);
+    window.addEventListener('faiza-emergency-stop', onNativeEmergencyStop);
+    return () => {
+      window.removeEventListener('faiza-voice-transcript', onVoiceTranscript);
+      window.removeEventListener('faiza-overlay-action', onOverlayAction);
+      window.removeEventListener('faiza-emergency-stop', onNativeEmergencyStop);
+    };
+  }, [cancelAgentAction, confirmAgentAction, emergencyStopAll, runDeviceCommand]);
 
   // Clean up continuous HUD voice and scheduled candle timers on unmount
   useEffect(() => {

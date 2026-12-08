@@ -155,6 +155,7 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(new NativeAuthBridge(), "FaizaNativeAuth");
             webView.addJavascriptInterface(new NativeScreenBridge(), "FaizaScreenBridge");
             webView.addJavascriptInterface(new NativeMobileControlBridge(), "FaizaMobileControlBridge");
+            FaizaNativeBridge.INSTANCE.attachWebView(webView);
 
             webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override
@@ -207,11 +208,21 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         FaizaScreenCaptureService.setFrameListener(null);
+        FaizaNativeBridge.INSTANCE.detach();
         super.onDestroy();
     }
 
     private void captureAuthIntent(Intent intent) {
         if (intent == null) return;
+        String overlayAction = intent.getStringExtra("overlayAction");
+        if (overlayAction != null && !overlayAction.isEmpty()) {
+            try {
+                JSONObject detail = new JSONObject();
+                detail.put("action", overlayAction);
+                FaizaNativeBridge.INSTANCE.dispatchEvent("faiza-overlay-action", detail);
+            } catch (Exception ignored) {
+            }
+        }
         Uri data = intent.getData();
         if (data == null) return;
         if ("com.faiza.ai".equals(data.getScheme()) && "auth".equals(data.getHost())) {
@@ -630,7 +641,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean openSystemSetting(String settingKey) {
-            return openSystemSettingScreen(settingKey);
+            return FaizaAutomationEngine.INSTANCE.openSystemSetting(MainActivity.this, settingKey);
         }
 
         @JavascriptInterface

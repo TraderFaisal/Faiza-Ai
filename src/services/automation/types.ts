@@ -15,7 +15,9 @@ export type NativePermissionKey =
   | 'screen_capture'
   | 'contacts'
   | 'microphone'
-  | 'overlay';
+  | 'overlay'
+  | 'battery_optimization'
+  | 'notifications';
 
 export interface NativeCapabilities {
   isNativeAndroid: boolean;
@@ -29,6 +31,10 @@ export interface NativeCapabilities {
   contactsPermissionGranted: boolean;
   microphonePermissionGranted: boolean;
   overlayPermissionGranted: boolean;
+  batteryOptimizationIgnored?: boolean;
+  notifications?: boolean;
+  backgroundVoiceActive?: boolean;
+  floatingOrbActive?: boolean;
 }
 
 export interface NativePermissionStatus {
@@ -38,6 +44,10 @@ export interface NativePermissionStatus {
   contacts: boolean;
   microphone: boolean;
   overlay: boolean;
+  batteryOptimizationIgnored?: boolean;
+  notifications?: boolean;
+  backgroundVoiceActive?: boolean;
+  floatingOrbActive?: boolean;
   sdkInt: number;
 }
 
@@ -159,4 +169,82 @@ export interface AgentTaskSession {
   errorMessage?: string | null;
   startedAt: string;
   finishedAt?: string | null;
+}
+
+export type KeyboardEditMode =
+  | 'type'
+  | 'append'
+  | 'replace'
+  | 'clear'
+  | 'delete_last_word'
+  | 'newline'
+  | 'select_all'
+  | 'set_cursor'
+  | 'copy'
+  | 'paste';
+
+export interface ActiveFieldInspection {
+  hasEditableField: boolean;
+  accessibilityEnabled: boolean;
+  isFocused?: boolean;
+  isPassword?: boolean;
+  activePackage?: string;
+  activeAppName?: string;
+  viewId?: string;
+  fieldHint?: string;
+  currentText?: string;
+  textLength?: number;
+  selectionStart?: number;
+  selectionEnd?: number;
+  reason?: string;
+}
+
+export interface KeyboardEditResult {
+  success: boolean;
+  verified: boolean;
+  mode?: string;
+  isPassword?: boolean;
+  activePackage?: string;
+  activeAppName?: string;
+  fieldHint?: string;
+  currentText?: string;
+  reason?: string;
+}
+
+export type FloatingOrbVisualState =
+  | 'IDLE'
+  | 'LISTENING'
+  | 'THINKING'
+  | 'EXECUTING'
+  | 'SPEAKING'
+  | 'SUCCESS'
+  | 'ERROR';
+
+export interface NativeVoiceStatus {
+  state: string;
+  continuousMode: boolean;
+  wakeWordRequired: boolean;
+  languageTag: string;
+  ttsReady: boolean;
+  backgroundServiceRunning?: boolean;
+}
+
+export interface AutomationHistoryEntry {
+  id: string;
+  command: string;
+  taskTitle: string;
+  targetApp: string;
+  state: AgentLifecycleState;
+  statusText: string;
+  startedAt: string;
+  finishedAt: string;
+  stepCount: number;
+}
+
+export interface AutomationErrorEntry {
+  id: string;
+  command: string;
+  targetApp: string;
+  error: string;
+  timestamp: string;
 }

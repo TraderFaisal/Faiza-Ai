@@ -4,5 +4,5 @@
     <string name="title_activity_main">FAIZA AI</string>
     <string name="package_name">com.faiza.ai</string>
     <string name="custom_url_scheme">com.faiza.ai</string>
-    <string name="faiza_accessibility_description">Enables FAIZA AI to inspect visible screen controls, click buttons, scroll, and enter text only during automation tasks you start or confirm. Press Stop anytime to halt.</string>
+    <string name="faiza_accessibility_description">Enables FAIZA AI to inspect visible screen controls, click buttons, scroll, type into text fields, and verify multi-step mobile tasks you trigger. Tap Stop anytime to halt.</string>
 </resources>

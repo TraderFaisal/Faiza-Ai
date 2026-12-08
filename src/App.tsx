@@ -22,10 +22,12 @@ import { VoiceModeOverlay } from './pages/Voice/VoiceModeOverlay.tsx';
 import { BrowserPage } from './pages/Browser/BrowserPage.tsx';
 import { ScreenVisionPage } from './pages/Vision/ScreenVisionPage.tsx';
 import { DeviceControlPage } from './pages/DeviceControl/DeviceControlPage.tsx';
+import { MobileControlCenter } from './pages/DeviceControl/MobileControlCenter.tsx';
 import { CompanionPage } from './pages/Companion/CompanionPage.tsx';
 import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
+import { FloatingFaizaOrb } from './components/Automation/FloatingFaizaOrb.tsx';
 import {
   Camera,
   HeartHandshake,
@@ -218,6 +220,7 @@ const FaizaShell: React.FC = () => {
           {activePage === 'browser' && <BrowserPage />}
           {activePage === 'vision' && <ScreenVisionPage />}
           {activePage === 'device' && <DeviceControlPage />}
+          {activePage === 'mobile-control' && <MobileControlCenter />}
           {activePage === 'designlab' && <DesignLabPage />}
           {activePage === 'tasks' && <TaskCenter />}
           {activePage === 'memory' && <MemoryCenter />}
@@ -319,6 +322,7 @@ const FaizaShell: React.FC = () => {
       )}
 
       <MediaPlayerDock />
+      <FloatingFaizaOrb />
       <CommandPaletteModal />
       <QuickToolModals />
       <GmailModal />

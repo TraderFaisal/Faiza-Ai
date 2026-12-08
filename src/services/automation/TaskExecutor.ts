@@ -11,9 +11,35 @@ import type {
   AgentLifecycleState,
   AgentTaskSession,
   AgentTaskStep,
+  AutomationErrorEntry,
+  AutomationHistoryEntry,
   ContactCandidate,
-  NativePermissionKey,
+  FloatingOrbVisualState,
 } from './types.ts';
+
+const HISTORY_KEY = 'faiza_automation_history_v1';
+const ERRORS_KEY = 'faiza_automation_errors_v1';
+
+function readStoredList<T>(key: string): T[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredList<T>(key: string, items: T[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,6 +68,9 @@ export interface TaskExecutorHooks {
 class AutonomousTaskExecutor {
   private currentSession: AgentTaskSession | null = null;
   private listeners = new Set<(session: AgentTaskSession | null) => void>();
+  private logListeners = new Set<() => void>();
+  private history: AutomationHistoryEntry[] = readStoredList<AutomationHistoryEntry>(HISTORY_KEY);
+  private errors: AutomationErrorEntry[] = readStoredList<AutomationErrorEntry>(ERRORS_KEY);
   private confirmationManager = new ConfirmationManager();
   private abortController: AbortController | null = null;
   private hooks: TaskExecutorHooks = {};
@@ -58,6 +87,58 @@ class AutonomousTaskExecutor {
     };
   }
 
+  subscribeLogs(listener: () => void): () => void {
+    this.logListeners.add(listener);
+    return () => {
+      this.logListeners.delete(listener);
+    };
+  }
+
+  getHistory(): AutomationHistoryEntry[] {
+    return this.history;
+  }
+
+  getErrors(): AutomationErrorEntry[] {
+    return this.errors;
+  }
+
+  clearLogs() {
+    this.history = [];
+    this.errors = [];
+    writeStoredList(HISTORY_KEY, []);
+    writeStoredList(ERRORS_KEY, []);
+    this.logListeners.forEach((cb) => cb());
+  }
+
+  private recordFinishedSession(session: AgentTaskSession) {
+    const entry: AutomationHistoryEntry = {
+      id: session.id,
+      command: session.command,
+      taskTitle: session.taskTitle,
+      targetApp: session.targetApp,
+      state: session.state,
+      statusText: session.statusText,
+      startedAt: session.startedAt,
+      finishedAt: session.finishedAt || new Date().toISOString(),
+      stepCount: session.steps.length,
+    };
+    this.history = [entry, ...this.history.filter((h) => h.id !== entry.id)].slice(0, 40);
+    writeStoredList(HISTORY_KEY, this.history);
+
+    if (session.state === 'FAILED' && session.errorMessage) {
+      const errEntry: AutomationErrorEntry = {
+        id: `${session.id}_err`,
+        command: session.command,
+        targetApp: session.targetApp,
+        error: session.errorMessage,
+        timestamp: entry.finishedAt,
+      };
+      this.errors = [errEntry, ...this.errors].slice(0, 50);
+      writeStoredList(ERRORS_KEY, this.errors);
+    }
+    this.logListeners.forEach((cb) => cb());
+  }
+
   getSession(): AgentTaskSession | null {
     return this.currentSession;
   }
@@ -66,8 +147,43 @@ class AutonomousTaskExecutor {
     return this.confirmationManager;
   }
 
+  private mapOrbState(state: AgentLifecycleState): FloatingOrbVisualState {
+    switch (state) {
+      case 'UNDERSTANDING':
+      case 'PLANNING':
+        return 'THINKING';
+      case 'EXECUTING':
+      case 'VERIFYING':
+      case 'WAITING_FOR_CONFIRMATION':
+      case 'WAITING_FOR_PERMISSION':
+        return 'EXECUTING';
+      case 'COMPLETED':
+        return 'SUCCESS';
+      case 'FAILED':
+        return 'ERROR';
+      default:
+        return 'IDLE';
+    }
+  }
+
   private emit(session: AgentTaskSession | null) {
     this.currentSession = session ? { ...session, steps: session.steps.map((s) => ({ ...s })) } : null;
+    if (this.currentSession) {
+      void DeviceAutomationBridge.setFloatingOrbState(
+        this.mapOrbState(this.currentSession.state),
+        this.currentSession.taskTitle
+      );
+      if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(this.currentSession.state)) {
+        this.recordFinishedSession(this.currentSession);
+        setTimeout(() => {
+          if (this.currentSession && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(this.currentSession.state)) {
+            void DeviceAutomationBridge.setFloatingOrbState('IDLE', '');
+          }
+        }, 2800);
+      }
+    } else {
+      void DeviceAutomationBridge.setFloatingOrbState('IDLE', '');
+    }
     this.listeners.forEach((cb) => cb(this.currentSession));
   }
 
@@ -97,6 +213,10 @@ class AutonomousTaskExecutor {
   private speak(text: string) {
     if (!text.trim()) return;
     try {
+      if (typeof document !== 'undefined' && document.hidden && DeviceAutomationBridge.isNativeAndroid()) {
+        void DeviceAutomationBridge.speakNative(text);
+        return;
+      }
       this.hooks.onSpeak?.(text);
     } catch {
       // ignore speech errors
@@ -306,6 +426,12 @@ class AutonomousTaskExecutor {
           break;
         case 'youtube_search_play':
           await this.executeYouTubeWorkflow(plan, signal, opts?.speakFeedback);
+          break;
+        case 'chrome_search':
+          await this.executeChromeWorkflow(plan, signal, opts?.speakFeedback);
+          break;
+        case 'keyboard_edit':
+          await this.executeKeyboardWorkflow(plan, signal, opts?.speakFeedback);
           break;
         case 'calculator_compute':
           await this.executeCalculatorWorkflow(plan, signal, opts?.speakFeedback);
@@ -942,21 +1068,197 @@ class AutonomousTaskExecutor {
     if (speakFeedback) this.speak(summary);
   }
 
+  private async executeChromeWorkflow(
+    plan: AutomationPlanResult,
+    signal: AbortSignal,
+    speakFeedback?: boolean
+  ) {
+    const query = (plan.searchQuery || '').trim();
+    this.updateStep(0, { status: 'RUNNING' });
+    this.setState('EXECUTING', query ? `Opening Chrome to search "${query}"...` : 'Opening Chrome...');
+
+    const res = await DeviceAutomationBridge.openChromeSearch(query);
+    if (signal.aborted) return;
+
+    if (!res.launched) {
+      const msg = res.error || 'Unable to open Chrome browser on this device.';
+      this.updateStep(0, { status: 'FAILED', verificationNote: msg });
+      this.updateSession({
+        state: 'FAILED',
+        statusText: msg,
+        errorMessage: msg,
+        finishedAt: new Date().toISOString(),
+      });
+      if (speakFeedback) this.speak(msg);
+      return;
+    }
+
+    this.updateStep(0, { status: 'VERIFIED', verificationNote: `Opened ${res.packageName || 'Chrome'}` });
+    if (this.currentSession && this.currentSession.steps.length > 1) {
+      this.updateStep(1, {
+        status: 'VERIFIED',
+        verificationNote: query ? `Loaded Google search for "${query}"` : 'Opened Google homepage',
+      });
+    }
+
+    const doneMsg = query ? `Chrome opened with Google search for "${query}".` : 'Chrome opened on Google.';
+    this.updateSession({
+      state: 'COMPLETED',
+      statusText: doneMsg,
+      spokenSummary: doneMsg,
+      finishedAt: new Date().toISOString(),
+    });
+    if (speakFeedback) this.speak(doneMsg);
+  }
+
+  private async executeKeyboardWorkflow(
+    plan: AutomationPlanResult,
+    signal: AbortSignal,
+    speakFeedback?: boolean
+  ) {
+    const accReady = await this.ensureAccessibilityOrPrompt(
+      signal,
+      'FAIZA needs Accessibility enabled to detect active text fields and safely edit or verify keyboard input.'
+    );
+    if (signal.aborted || !accReady) {
+      this.updateSession({
+        state: 'FAILED',
+        statusText: 'Accessibility Service is required for keyboard control.',
+        errorMessage: 'Accessibility disabled.',
+        finishedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    this.updateStep(0, { status: 'RUNNING' });
+    this.setState('EXECUTING', 'Inspecting focused Android input field...');
+    const field = await DeviceAutomationBridge.inspectActiveField();
+    if (signal.aborted) return;
+
+    if (!field.hasEditableField) {
+      const msg = field.reason || 'No editable text field is currently focused.';
+      this.updateStep(0, { status: 'FAILED', verificationNote: msg });
+      this.updateSession({
+        state: 'FAILED',
+        statusText: msg,
+        errorMessage: msg,
+        finishedAt: new Date().toISOString(),
+      });
+      if (speakFeedback) this.speak(msg);
+      return;
+    }
+
+    if (field.isPassword) {
+      const msg = 'Protected password fields cannot be modified by FAIZA for security.';
+      this.updateStep(0, { status: 'FAILED', verificationNote: msg });
+      this.updateSession({
+        state: 'FAILED',
+        statusText: msg,
+        errorMessage: msg,
+        finishedAt: new Date().toISOString(),
+      });
+      if (speakFeedback) this.speak(msg);
+      return;
+    }
+
+    this.updateStep(0, {
+      status: 'VERIFIED',
+      verificationNote: `Focused field in ${field.activeAppName || field.activePackage || 'Active App'}`,
+    });
+
+    if (this.currentSession && this.currentSession.steps.length > 1) {
+      this.updateStep(1, { status: 'RUNNING' });
+    }
+
+    const mode = plan.keyboardMode || 'replace';
+    const text = (plan.messageText || '').trim();
+    const res = await DeviceAutomationBridge.keyboardEdit({
+      mode,
+      text,
+      submit: false,
+    });
+    if (signal.aborted) return;
+
+    if (!res.success || !res.verified) {
+      const msg = res.reason || 'Active input field did not accept the keyboard edit.';
+      if (this.currentSession && this.currentSession.steps.length > 1) {
+        this.updateStep(1, { status: 'FAILED', verificationNote: msg });
+      }
+      this.updateSession({
+        state: 'FAILED',
+        statusText: msg,
+        errorMessage: msg,
+        finishedAt: new Date().toISOString(),
+      });
+      if (speakFeedback) this.speak(msg);
+      return;
+    }
+
+    if (this.currentSession && this.currentSession.steps.length > 1) {
+      this.updateStep(1, {
+        status: 'VERIFIED',
+        verificationNote: res.reason || 'Verified live readback',
+      });
+    }
+
+    if (plan.draftOnly) {
+      const reviewMsg = `Draft ready (${res.currentText || text}). Would you like me to submit or keep editing?`;
+      this.updateSession({
+        state: 'WAITING_FOR_CONFIRMATION',
+        statusText: 'Review drafted text before sending',
+        pendingConfirmation: {
+          kind: 'generic_action',
+          title: 'Draft Prepared — Review Before Sending',
+          description: `Active App: ${res.activeAppName || 'Active Field'}\nText: "${res.currentText || text}"`,
+          voicePrompt: reviewMsg,
+        },
+      });
+      if (speakFeedback) this.speak(reviewMsg);
+      const decision = await this.confirmationManager.waitForConfirmation(
+        this.currentSession!.pendingConfirmation!,
+        signal
+      );
+      if (decision.outcome !== 'confirmed') {
+        this.updateSession({
+          state: 'COMPLETED',
+          statusText: 'Draft kept in active field without sending.',
+          pendingConfirmation: null,
+          finishedAt: new Date().toISOString(),
+        });
+        return;
+      }
+      await DeviceAutomationBridge.tapElement({ query: 'send', clickableOnly: true });
+    }
+
+    const doneMsg = res.reason || 'Keyboard input updated and verified.';
+    this.updateSession({
+      state: 'COMPLETED',
+      statusText: doneMsg,
+      spokenSummary: doneMsg,
+      pendingConfirmation: null,
+      finishedAt: new Date().toISOString(),
+    });
+    if (speakFeedback) this.speak(doneMsg);
+  }
+
   private async executeSystemWorkflow(
     plan: AutomationPlanResult,
     signal: AbortSignal,
     speakFeedback?: boolean
   ) {
     const act = plan.systemAction || 'back';
-    if (['wifi', 'bluetooth', 'display', 'accessibility', 'sound'].includes(act)) {
+    if (['wifi', 'bluetooth', 'display', 'accessibility', 'sound', 'battery', 'apps'].includes(act)) {
       this.updateStep(0, { status: 'RUNNING' });
-      const ok = await AppLauncher.launch('Settings');
-      this.updateStep(0, { status: ok.launched ? 'VERIFIED' : 'FAILED' });
+      const res = await DeviceAutomationBridge.openSystemSetting(act);
+      this.updateStep(0, { status: res.opened ? 'VERIFIED' : 'FAILED' });
+      const msg = res.opened ? `Opened Android Settings (${act}).` : `Unable to open Android ${act} settings.`;
       this.updateSession({
-        state: ok.launched ? 'COMPLETED' : 'FAILED',
-        statusText: ok.launched ? `Opened Android Settings (${act}).` : 'Unable to open Settings.',
+        state: res.opened ? 'COMPLETED' : 'FAILED',
+        statusText: msg,
+        spokenSummary: msg,
         finishedAt: new Date().toISOString(),
       });
+      if (speakFeedback) this.speak(msg);
       return;
     }
 

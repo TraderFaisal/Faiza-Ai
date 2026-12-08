@@ -128,20 +128,12 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void getCapabilities(PluginCall call) {
-        call.resolve(buildCapabilitiesObject());
+        call.resolve(jsonToJsObject(FaizaPermissionManager.INSTANCE.getStatusJson(getContext())));
     }
 
     @PluginMethod
     public void getPermissionStatus(PluginCall call) {
-        JSObject obj = new JSObject();
-        obj.put("accessibility", isAccessibilityEnabledInternal());
-        obj.put("accessibilityConnected", FaizaAccessibilityService.isServiceEnabled());
-        obj.put("screenCapture", FaizaScreenCaptureService.isCaptureActive());
-        obj.put("contacts", hasContactsPermission());
-        obj.put("microphone", hasMicrophonePermission());
-        obj.put("overlay", hasOverlayPermission());
-        obj.put("sdkInt", Build.VERSION.SDK_INT);
-        call.resolve(obj);
+        call.resolve(jsonToJsObject(FaizaPermissionManager.INSTANCE.getStatusJson(getContext())));
     }
 
     @PluginMethod
@@ -226,6 +218,22 @@ public class FaizaAutomationPlugin extends Plugin {
                     return;
                 }
                 requestPermissionForAlias("microphone", call, "microphonePermissionCallback");
+                return;
+            }
+            case "battery_optimization": {
+                boolean opened = FaizaPermissionManager.INSTANCE.openBatteryOptimizationSettings(ctx);
+                JSObject res = new JSObject();
+                res.put("openedSettings", opened);
+                res.put("granted", FaizaPermissionManager.INSTANCE.isBatteryOptimizationIgnored(ctx));
+                call.resolve(res);
+                return;
+            }
+            case "notifications": {
+                boolean opened = FaizaPermissionManager.INSTANCE.openAppDetailsSettings(ctx);
+                JSObject res = new JSObject();
+                res.put("openedSettings", opened);
+                res.put("granted", FaizaPermissionManager.INSTANCE.hasNotificationPermission(ctx));
+                call.resolve(res);
                 return;
             }
             default:
@@ -775,11 +783,149 @@ public class FaizaAutomationPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void emergencyStop(PluginCall call) {
-        FaizaAccessibilityService svc = FaizaAccessibilityService.getInstance();
-        if (svc != null) {
-            svc.emergencyCancel();
+    public void inspectActiveField(PluginCall call) {
+        executor.execute(() -> call.resolve(jsonToJsObject(FaizaKeyboardController.INSTANCE.inspectActiveField())));
+    }
+
+    @PluginMethod
+    public void keyboardEdit(PluginCall call) {
+        String mode = call.getString("mode", "type");
+        String text = call.getString("text", "");
+        int cursorPos = call.getInt("cursorPosition", -1);
+        boolean submit = Boolean.TRUE.equals(call.getBoolean("submit", false));
+        executor.execute(() -> call.resolve(
+                jsonToJsObject(FaizaKeyboardController.INSTANCE.performEdit(getContext(), mode, text, cursorPos, submit))
+        ));
+    }
+
+    @PluginMethod
+    public void speakNative(PluginCall call) {
+        String text = call.getString("text", "");
+        float rate = call.getFloat("rate", 1.0f);
+        float pitch = call.getFloat("pitch", 1.0f);
+        String lang = call.getString("languageTag", "");
+        if (lang != null && !lang.trim().isEmpty()) {
+            FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
         }
+        FaizaSpeechEngine.INSTANCE.speak(getContext(), text, rate, pitch);
+        JSObject res = new JSObject();
+        res.put("queued", !text.trim().isEmpty());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void stopNativeSpeech(PluginCall call) {
+        FaizaSpeechEngine.INSTANCE.stopSpeaking();
+        JSObject res = new JSObject();
+        res.put("stopped", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void startBackgroundVoice(PluginCall call) {
+        boolean continuous = Boolean.TRUE.equals(call.getBoolean("continuous", true));
+        boolean wakeWord = Boolean.TRUE.equals(call.getBoolean("wakeWord", true));
+        String lang = call.getString("languageTag", FaizaSpeechEngine.INSTANCE.getLanguageTag());
+        if (!FaizaPermissionManager.INSTANCE.hasMicrophonePermission(getContext())) {
+            JSObject res = new JSObject();
+            res.put("started", false);
+            res.put("error", "Microphone permission is required for Background Voice Service.");
+            call.resolve(res);
+            return;
+        }
+        FaizaForegroundVoiceService.Companion.start(getContext(), continuous, wakeWord, lang);
+        JSObject res = new JSObject();
+        res.put("started", true);
+        res.put("continuous", continuous);
+        res.put("wakeWord", wakeWord);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void stopBackgroundVoice(PluginCall call) {
+        FaizaForegroundVoiceService.Companion.stop(getContext());
+        JSObject res = new JSObject();
+        res.put("stopped", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void startSingleVoiceListen(PluginCall call) {
+        String lang = call.getString("languageTag", FaizaSpeechEngine.INSTANCE.getLanguageTag());
+        if (!FaizaPermissionManager.INSTANCE.hasMicrophonePermission(getContext())) {
+            JSObject res = new JSObject();
+            res.put("started", false);
+            res.put("error", "Microphone permission required.");
+            call.resolve(res);
+            return;
+        }
+        FaizaSpeechEngine.INSTANCE.startListening(getContext(), false, false, lang);
+        JSObject res = new JSObject();
+        res.put("started", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getVoiceStatus(PluginCall call) {
+        JSObject res = jsonToJsObject(FaizaSpeechEngine.INSTANCE.getStatusJson());
+        res.put("backgroundServiceRunning", FaizaForegroundVoiceService.Companion.isRunning());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void startFloatingOrb(PluginCall call) {
+        if (!FaizaPermissionManager.INSTANCE.hasOverlayPermission(getContext())) {
+            JSObject res = new JSObject();
+            res.put("started", false);
+            res.put("needsOverlayPermission", true);
+            res.put("error", "Display over other apps permission is required.");
+            call.resolve(res);
+            return;
+        }
+        boolean started = FaizaFloatingOverlayService.Companion.start(getContext());
+        JSObject res = new JSObject();
+        res.put("started", started);
+        res.put("state", FaizaFloatingOverlayService.Companion.getCurrentState());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void stopFloatingOrb(PluginCall call) {
+        FaizaFloatingOverlayService.Companion.stop(getContext());
+        JSObject res = new JSObject();
+        res.put("stopped", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setFloatingOrbState(PluginCall call) {
+        String state = call.getString("state", "IDLE");
+        String detail = call.getString("detail", "");
+        FaizaFloatingOverlayService.Companion.updateOrbState(state, detail);
+        JSObject res = new JSObject();
+        res.put("state", FaizaFloatingOverlayService.Companion.getCurrentState());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openSystemSetting(PluginCall call) {
+        String key = call.getString("settingKey", "main");
+        boolean opened = FaizaAutomationEngine.INSTANCE.openSystemSetting(getContext(), key);
+        JSObject res = new JSObject();
+        res.put("opened", opened);
+        res.put("settingKey", key);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openChromeSearch(PluginCall call) {
+        String query = call.getString("query", "");
+        executor.execute(() -> call.resolve(jsonToJsObject(FaizaAutomationEngine.INSTANCE.openChromeAndSearch(getContext(), query))));
+    }
+
+    @PluginMethod
+    public void emergencyStop(PluginCall call) {
+        FaizaAutomationEngine.INSTANCE.emergencyStopAll(getContext());
         JSObject res = new JSObject();
         res.put("stopped", true);
         call.resolve(res);

@@ -321,6 +321,7 @@ export type AppPage =
   | 'browser'
   | 'vision'
   | 'device'
+  | 'mobile-control'
   | 'designlab'
   | 'tasks'
   | 'memory'
