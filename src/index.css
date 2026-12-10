@@ -199,6 +199,171 @@
   animation: faiza-gem-pulse 2.2s ease-in-out infinite;
 }
 
+/* Floating Robotic Pet Mascot Keyframes (compositor-only: transform & opacity) */
+@keyframes faiza-pet-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1deg);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0) rotate(1.5deg);
+  }
+}
+
+@keyframes faiza-pet-breathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.032);
+  }
+}
+
+@keyframes faiza-pet-blink {
+  0%, 92%, 100% {
+    opacity: 0;
+    transform: scaleY(0.1);
+  }
+  95%, 97% {
+    opacity: 0.88;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes faiza-pet-listen-tilt {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) rotate(-3.5deg) scale(1.02);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(2.5deg) scale(1.05);
+  }
+}
+
+@keyframes faiza-pet-wave-ring {
+  0% {
+    transform: scale(0.84);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+@keyframes faiza-pet-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes faiza-pet-success-hop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  30% {
+    transform: translate3d(0, -11px, 0) scale(1.07) rotate(-3deg);
+  }
+  65% {
+    transform: translate3d(0, -3px, 0) scale(1.02) rotate(3deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes faiza-pet-error-sway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  35% {
+    transform: translate3d(-2px, 1px, 0) rotate(-2.5deg);
+  }
+  70% {
+    transform: translate3d(2px, 1px, 0) rotate(2deg);
+  }
+}
+
+@keyframes faiza-pet-sleep-bob {
+  0%, 100% {
+    transform: translate3d(0, 1px, 0) rotate(-2deg) scale(0.97);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(-1deg) scale(0.99);
+  }
+}
+
+@keyframes faiza-pet-zzz {
+  0% {
+    transform: translate3d(0, 4px, 0) scale(0.7);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(10px, -22px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.animate-faiza-pet-float {
+  animation: faiza-pet-float 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-breathe {
+  animation: faiza-pet-breathe 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-blink {
+  animation: faiza-pet-blink 4.8s ease-in-out infinite;
+}
+
+.animate-faiza-pet-listen {
+  animation: faiza-pet-listen-tilt 1.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-wave {
+  animation: faiza-pet-wave-ring 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-faiza-pet-orbit {
+  animation: faiza-pet-orbit 3.6s linear infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-success {
+  animation: faiza-pet-success-hop 0.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-error {
+  animation: faiza-pet-error-sway 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-sleep {
+  animation: faiza-pet-sleep-bob 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-zzz-1 {
+  animation: faiza-pet-zzz 2.8s ease-out infinite;
+}
+
+.animate-faiza-pet-zzz-2 {
+  animation: faiza-pet-zzz 2.8s ease-out 0.95s infinite;
+}
+
+.animate-faiza-pet-zzz-3 {
+  animation: faiza-pet-zzz 2.8s ease-out 1.9s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-faiza-spin,
   .animate-faiza-spin-fast,
@@ -208,7 +373,19 @@
   .animate-faiza-holo-scan,
   .animate-faiza-emitter-ripple,
   .animate-faiza-genie-float,
-  .animate-faiza-gem-pulse {
+  .animate-faiza-gem-pulse,
+  .animate-faiza-pet-float,
+  .animate-faiza-pet-breathe,
+  .animate-faiza-pet-blink,
+  .animate-faiza-pet-listen,
+  .animate-faiza-pet-wave,
+  .animate-faiza-pet-orbit,
+  .animate-faiza-pet-success,
+  .animate-faiza-pet-error,
+  .animate-faiza-pet-sleep,
+  .animate-faiza-pet-zzz-1,
+  .animate-faiza-pet-zzz-2,
+  .animate-faiza-pet-zzz-3 {
     animation: none !important;
   }
 }

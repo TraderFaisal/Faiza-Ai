@@ -23,7 +23,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -88,13 +90,16 @@ class FaizaFloatingOverlayService : Service() {
 
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
-    private var orbCoreView: View? = null
+    private var orbCoreView: FrameLayout? = null
+    private var petImageView: ImageView? = null
     private var orbLabel: TextView? = null
     private var menuPanel: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var pulseAnimator: ObjectAnimator? = null
+    private var snapAnimator: ValueAnimator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var menuVisible = false
+    private var lastTapMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -166,6 +171,8 @@ class FaizaFloatingOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val screenW = resources.displayMetrics.widthPixels
+        val orbSize = dp(68)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -174,8 +181,8 @@ class FaizaFloatingOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(18)
-            y = dp(180)
+            x = (screenW - orbSize - dp(14)).coerceAtLeast(dp(12))
+            y = dp(200)
         }
         layoutParams = params
 
@@ -184,46 +191,48 @@ class FaizaFloatingOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Holographic Orb Badge
-        val orbSize = dp(58)
+        // Transparent Floating Robotic Pet Stage with Neon Violet Aura
         val orbFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(orbSize, orbSize)
+            setBackgroundColor(Color.TRANSPARENT)
         }
 
-        val glowDrawable = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor("#67DFFF"), Color.parseColor("#9870FF"))
-        ).apply {
+        val glowDrawable = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setStroke(dp(2), Color.parseColor("#CCF4FF"))
+            setColor(Color.parseColor("#1A9870FF"))
+            setStroke(dp(2), Color.parseColor("#B78CFF"))
         }
 
         val core = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(orbSize, orbSize)
             background = glowDrawable
-            elevation = dp(10).toFloat()
+            elevation = dp(8).toFloat()
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         orbCoreView = core
 
-        val glyph = TextView(this).apply {
-            text = "F"
-            textSize = 18f
-            setTextColor(Color.parseColor("#070911"))
-            gravity = Gravity.CENTER
-            paint.isFakeBoldText = true
+        val mascot = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setImageResource(R.drawable.faiza_floating_pet)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "FAIZA Floating Companion"
         }
-        core.addView(glyph)
+        petImageView = mascot
+        core.addView(mascot)
         orbFrame.addView(core)
 
-        // Compact Pill Action Menu (hidden until orb tapped)
+        // Compact Glassmorphic Action Menu (hidden until pet tapped)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60B1020"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#6667DFFF"))
+                setColor(Color.parseColor("#EB0A0E1E"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#779870FF"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -234,9 +243,9 @@ class FaizaFloatingOverlayService : Service() {
         }
 
         val stateHeader = TextView(this).apply {
-            text = "FAIZA · IDLE"
+            text = "FAIZA AI · READY"
             textSize = 11f
-            setTextColor(Color.parseColor("#77DDF7"))
+            setTextColor(Color.parseColor("#C4A5FF"))
             setPadding(dp(4), dp(2), dp(4), dp(6))
             paint.isFakeBoldText = true
         }
@@ -254,7 +263,7 @@ class FaizaFloatingOverlayService : Service() {
                 setTextColor(Color.parseColor(colorHex))
                 setPadding(dp(9), dp(6), dp(9), dp(6))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#22FFFFFF"))
+                    setColor(Color.parseColor("#24FFFFFF"))
                     cornerRadius = dp(10).toFloat()
                 }
                 layoutParams = LinearLayout.LayoutParams(
@@ -271,7 +280,7 @@ class FaizaFloatingOverlayService : Service() {
             row.addView(btn)
         }
 
-        addActionChip("Mic", "#67DFFF") {
+        addActionChip("Mic", "#C4A5FF") {
             if (FaizaSpeechEngine.getState() == FaizaSpeechEngine.VoiceState.LISTENING) {
                 FaizaSpeechEngine.stopListening()
             } else {
@@ -280,7 +289,7 @@ class FaizaFloatingOverlayService : Service() {
             actionListener?.onOverlayAction("toggle_mic")
         }
 
-        addActionChip("Screen", "#C4A5FF") {
+        addActionChip("Screen", "#67DFFF") {
             actionListener?.onOverlayAction("read_screen")
             openMainApp("read_screen")
         }
@@ -304,7 +313,7 @@ class FaizaFloatingOverlayService : Service() {
         container.addView(orbFrame)
         container.addView(panel)
 
-        // Draggable + Tap to expand
+        // Draggable + Magnetic Edge Snap + Double-Tap Mic + Single-Tap Menu
         var initialX = 0
         var initialY = 0
         var touchX = 0f
@@ -315,6 +324,7 @@ class FaizaFloatingOverlayService : Service() {
             val lp = layoutParams ?: return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    snapAnimator?.cancel()
                     initialX = lp.x
                     initialY = lp.y
                     touchX = event.rawX
@@ -335,8 +345,23 @@ class FaizaFloatingOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        toggleMenu(!menuVisible)
+                    if (moved) {
+                        snapOverlayToEdge(wm, container, lp, orbSize)
+                    } else {
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapMs < 260L) {
+                            lastTapMs = 0L
+                            toggleMenu(false)
+                            if (FaizaSpeechEngine.getState() == FaizaSpeechEngine.VoiceState.LISTENING) {
+                                FaizaSpeechEngine.stopListening()
+                            } else {
+                                FaizaSpeechEngine.startListening(this, continuous = false, requireWakeWord = false)
+                            }
+                            actionListener?.onOverlayAction("toggle_mic")
+                        } else {
+                            lastTapMs = now
+                            toggleMenu(!menuVisible)
+                        }
                     }
                     true
                 }
@@ -350,6 +375,31 @@ class FaizaFloatingOverlayService : Service() {
             startPulseAnimation()
         } catch (_: Exception) {
             rootContainer = null
+        }
+    }
+
+    private fun snapOverlayToEdge(
+        wm: WindowManager,
+        container: View,
+        lp: WindowManager.LayoutParams,
+        orbSize: Int
+    ) {
+        val screenW = resources.displayMetrics.widthPixels
+        val margin = dp(12)
+        val targetX = if (lp.x + orbSize / 2 < screenW / 2) margin else (screenW - orbSize - margin).coerceAtLeast(margin)
+        val startX = lp.x
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
+            duration = 260L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                lp.x = anim.animatedValue as Int
+                try {
+                    wm.updateViewLayout(container, lp)
+                } catch (_: Exception) {
+                }
+            }
+            start()
         }
     }
 
@@ -374,10 +424,11 @@ class FaizaFloatingOverlayService : Service() {
         pulseAnimator?.cancel()
         pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
             v,
-            PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 1.08f),
-            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 1.08f)
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, 0f, -dp(5).toFloat()),
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 1.045f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 1.045f)
         ).apply {
-            duration = 950L
+            duration = 1600L
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             start()
@@ -386,28 +437,29 @@ class FaizaFloatingOverlayService : Service() {
 
     private fun applyStateVisual(state: String, detail: String) {
         mainHandler.post {
-            val colors = when (state) {
-                "LISTENING" -> intArrayOf(Color.parseColor("#22D3EE"), Color.parseColor("#0EA5E9"))
-                "THINKING" -> intArrayOf(Color.parseColor("#A78BFA"), Color.parseColor("#7C3AED"))
-                "EXECUTING" -> intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EC4899"))
-                "SPEAKING" -> intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#06B6D4"))
-                "SUCCESS" -> intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#34D399"))
-                "ERROR" -> intArrayOf(Color.parseColor("#F43F5E"), Color.parseColor("#E11D48"))
-                else -> intArrayOf(Color.parseColor("#67DFFF"), Color.parseColor("#9870FF"))
+            val (strokeHex, fillHex) = when (state) {
+                "LISTENING" -> "#C084FC" to "#2E9870FF"
+                "THINKING", "EXECUTING" -> "#A78BFA" to "#2A7C3AED"
+                "SPEAKING" -> "#67DFFF" to "#2A9870FF"
+                "SUCCESS" -> "#34D399" to "#2610B981"
+                "ERROR" -> "#FB7185" to "#26F43F5E"
+                "SLEEPING" -> "#6D28D9" to "#144C1D95"
+                else -> "#B78CFF" to "#1A9870FF"
             }
-            orbCoreView?.background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                colors
-            ).apply {
+            orbCoreView?.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), Color.parseColor("#EEF9FF"))
+                setColor(Color.parseColor(fillHex))
+                setStroke(dp(2), Color.parseColor(strokeHex))
             }
-            orbLabel?.text = if (detail.isNotBlank()) "FAIZA · $state · ${detail.take(26)}" else "FAIZA · $state"
+            petImageView?.alpha = if (state == "SLEEPING") 0.78f else 1.0f
+            orbLabel?.text = if (detail.isNotBlank()) "FAIZA AI · $state · ${detail.take(24)}" else "FAIZA AI · $state"
         }
     }
 
     private fun removeOverlay() {
         mainHandler.post {
+            snapAnimator?.cancel()
+            snapAnimator = null
             pulseAnimator?.cancel()
             pulseAnimator = null
             val v = rootContainer
@@ -419,6 +471,7 @@ class FaizaFloatingOverlayService : Service() {
             }
             rootContainer = null
             orbCoreView = null
+            petImageView = null
             orbLabel = null
             menuPanel = null
         }

@@ -1,12 +1,12 @@
 {
   "filename": "faiza-ai-release.apk",
   "packageName": "com.faiza.ai",
-  "versionName": "3.1",
-  "versionCode": 8,
+  "versionName": "3.2",
+  "versionCode": 9,
   "buildType": "release",
-  "sizeBytes": 15761781,
-  "sha256": "0f7acb8518218dfb9c65a937fd66f29652498ba3ed0a71893537937678de558d",
+  "sizeBytes": 17793579,
+  "sha256": "2a6e7f87fd5abb57e0543a8c5f9334a9801c73c042017acabf8f8f6f59d1f4bf",
   "certSha256": "d2fe9ca9e2f245a51209241fe0ddec8173b895a5a4c237c92481c04edfd780e9",
   "signingSchemes": ["v2", "v3"],
-  "updatedAt": "2026-12-07T19:17:00Z"
+  "updatedAt": "2026-12-10T19:09:00Z"
 }

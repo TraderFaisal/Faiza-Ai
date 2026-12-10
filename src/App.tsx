@@ -27,7 +27,7 @@ import { CompanionPage } from './pages/Companion/CompanionPage.tsx';
 import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
-import { FloatingFaizaOrb } from './components/Automation/FloatingFaizaOrb.tsx';
+import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
 import {
   Camera,
   HeartHandshake,
@@ -322,7 +322,7 @@ const FaizaShell: React.FC = () => {
       )}
 
       <MediaPlayerDock />
-      <FloatingFaizaOrb />
+      <FaizaFloatingPet />
       <CommandPaletteModal />
       <QuickToolModals />
       <GmailModal />
