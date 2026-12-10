@@ -3,24 +3,37 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   EyeOff,
   Layers,
+  Loader2,
   MessageSquare,
   Mic,
   MicOff,
   Minimize2,
   PhoneCall,
   Radio,
+  RotateCcw,
   Send,
   Square,
+  Volume2,
   VolumeX,
 } from 'lucide-react';
 import {
   FAIZA_MASCOT_ASSET_PATH,
   getFaizaCompanionGreeting,
   getPetStatusMeta,
+  type FloatingAssistantState,
   type PetAnimationState,
   type PetSnapSide,
   type PlatformFloatingCapability,
 } from './FaizaFloatingController.ts';
+
+export type FloatingVoiceLanguage = 'Auto' | 'English' | 'Bangla' | 'Banglish';
+
+const LANGUAGE_OPTIONS: Array<{ value: FloatingVoiceLanguage; label: string }> = [
+  { value: 'Auto', label: 'Auto' },
+  { value: 'English', label: 'English' },
+  { value: 'Bangla', label: 'বাংলা' },
+  { value: 'Banglish', label: 'Banglish' },
+];
 
 interface FaizaQuickPanelProps {
   expanded: boolean;
@@ -28,16 +41,21 @@ interface FaizaQuickPanelProps {
   side: PetSnapSide;
   openUpward: boolean;
   petState: PetAnimationState;
+  assistantState: FloatingAssistantState;
   audioLevel: number;
   isListening: boolean;
+  isProcessing: boolean;
   isSpeaking: boolean;
   isStreaming: boolean;
   continuousVoiceActive: boolean;
   singleDictationActive: boolean;
   liveTranscript: string;
   streamingText: string;
+  lastUserText?: string | null;
+  lastReplyText?: string | null;
   chatError: string | null;
   language?: string;
+  quietMode?: boolean;
   platformInfo: PlatformFloatingCapability;
   nativeOverlayActive: boolean;
   reducedMotion: boolean;
@@ -46,6 +64,9 @@ interface FaizaQuickPanelProps {
   onToggleVoiceInput: () => void;
   onToggleContinuousVoice: () => void;
   onStopSpeaking: () => void;
+  onReplayReply: () => void;
+  onChangeLanguage: (lang: FloatingVoiceLanguage) => void;
+  onUnmuteVoice: () => void;
   onSendText: (text: string) => Promise<void>;
   onOpenFullChat: () => void;
   onOpenCallMode: () => void;
@@ -59,16 +80,21 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   side,
   openUpward,
   petState,
+  assistantState,
   audioLevel,
   isListening,
+  isProcessing,
   isSpeaking,
   isStreaming,
   continuousVoiceActive,
   singleDictationActive,
   liveTranscript,
   streamingText,
+  lastUserText,
+  lastReplyText,
   chatError,
   language,
+  quietMode,
   platformInfo,
   nativeOverlayActive,
   reducedMotion,
@@ -77,6 +103,9 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   onToggleVoiceInput,
   onToggleContinuousVoice,
   onStopSpeaking,
+  onReplayReply,
+  onChangeLanguage,
+  onUnmuteVoice,
   onSendText,
   onOpenFullChat,
   onOpenCallMode,
@@ -89,6 +118,8 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   const statusMeta = getPetStatusMeta(petState);
   const greeting = getFaizaCompanionGreeting(language);
   const clampedLevel = Math.max(0, Math.min(1, audioLevel));
+  const activeLanguage: FloatingVoiceLanguage =
+    language === 'English' || language === 'Bangla' || language === 'Banglish' ? language : 'Auto';
 
   const horizontalAnchor = side === 'right' ? 'right-0' : 'left-0';
   const verticalAnchor = openUpward ? 'bottom-[calc(100%+12px)]' : 'top-[calc(100%+12px)]';
@@ -104,7 +135,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!text || sending || isProcessing) return;
     setSending(true);
     setDraft('');
     try {
@@ -115,17 +146,21 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   };
 
   const statusTextColor =
-    petState === 'ERROR'
+    assistantState === 'ERROR'
       ? 'text-rose-300'
-      : petState === 'SUCCESS'
-        ? 'text-emerald-300'
-        : petState === 'SPEAKING'
-          ? 'text-[#67DFFF]'
-          : petState === 'LISTENING'
-            ? 'text-[#D8B4FE]'
-            : petState === 'THINKING'
-              ? 'text-[#C4A5FF]'
-              : 'text-[#A2A8BC]';
+      : assistantState === 'SPEAKING'
+        ? 'text-[#67DFFF]'
+        : assistantState === 'LISTENING'
+          ? 'text-[#D8B4FE]'
+          : assistantState === 'PROCESSING'
+            ? 'text-[#C4A5FF]'
+            : 'text-[#A2A8BC]';
+
+  const displayPrompt = liveTranscript || lastUserText || '';
+  const displayReply = streamingText || lastReplyText || '';
+  const showConversationArea = Boolean(
+    isListening || isProcessing || isSpeaking || displayPrompt || displayReply || chatError || quietMode
+  );
 
   return (
     <>
@@ -152,7 +187,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                 onCloseQuickMenu();
                 onToggleVoiceInput();
               }}
-              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#EAF0FA] hover:bg-[#9870FF]/20 transition-colors whitespace-nowrap"
+              className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#EAF0FA] hover:bg-[#9870FF]/20 transition-colors whitespace-nowrap"
             >
               <Mic className="w-4 h-4 text-[#C4A5FF] shrink-0" />
               <span>{isListening ? 'Stop Listening' : 'Voice Command'}</span>
@@ -164,7 +199,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                 onCloseQuickMenu();
                 onOpenCallMode();
               }}
-              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#EAF0FA] hover:bg-[#67DFFF]/15 transition-colors whitespace-nowrap"
+              className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#EAF0FA] hover:bg-[#67DFFF]/15 transition-colors whitespace-nowrap"
             >
               <PhoneCall className="w-4 h-4 text-[#67DFFF] shrink-0" />
               <span>Full Voice Mode</span>
@@ -176,20 +211,20 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                 onCloseQuickMenu();
                 onOpenFullChat();
               }}
-              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#EAF0FA] hover:bg-white/10 transition-colors whitespace-nowrap"
+              className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#EAF0FA] hover:bg-white/10 transition-colors whitespace-nowrap"
             >
               <MessageSquare className="w-4 h-4 text-[#C4A5FF] shrink-0" />
               <span>Open Full Chat</span>
             </button>
 
-            {(isSpeaking || isStreaming) && (
+            {(isSpeaking || isStreaming || isProcessing) && (
               <button
                 type="button"
                 onClick={() => {
                   onCloseQuickMenu();
                   onStopSpeaking();
                 }}
-                className="w-full min-h-[40px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-rose-200 hover:bg-rose-500/20 transition-colors whitespace-nowrap"
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-rose-200 hover:bg-rose-500/20 transition-colors whitespace-nowrap"
               >
                 <VolumeX className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>Stop Speaking</span>
@@ -202,7 +237,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                 onCloseQuickMenu();
                 onDockHide();
               }}
-              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#A2A8BC] hover:bg-white/5 hover:text-[#EAF0FA] transition-colors whitespace-nowrap"
+              className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs text-[#A2A8BC] hover:bg-white/5 hover:text-[#EAF0FA] transition-colors whitespace-nowrap"
             >
               <EyeOff className="w-4 h-4 shrink-0" />
               <span>Hide Companion</span>
@@ -228,7 +263,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
             }
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             aria-label="FAIZA Floating Companion Panel"
-            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(352px,calc(100vw-24px))] rounded-3xl border border-[#9870FF]/40 bg-[#0A0E1E]/94 backdrop-blur-2xl shadow-[0_24px_64px_rgba(4,6,16,0.85),0_0_32px_rgba(152,112,255,0.22)] p-4 text-[#F4F6FF] space-y-3`}
+            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100dvh)-88px)] overflow-y-auto overscroll-contain rounded-3xl border border-[#9870FF]/40 bg-[#0A0E1E]/95 backdrop-blur-2xl shadow-[0_24px_64px_rgba(4,6,16,0.88),0_0_32px_rgba(152,112,255,0.22)] p-4 text-[#F4F6FF] space-y-3`}
           >
             {/* Header & Minimize */}
             <div className="flex items-start justify-between gap-3">
@@ -259,51 +294,114 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                 type="button"
                 onClick={onMinimize}
                 aria-label="Minimize companion panel"
-                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/10 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9870FF]"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/10 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9870FF]"
               >
                 <Minimize2 className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Real-Time Voice / Speaking / Error Status Strip */}
-            {(isListening || isSpeaking || isStreaming || liveTranscript || streamingText || chatError) && (
-              <div className="p-2.5 rounded-2xl bg-[#11162B]/90 border border-white/10 space-y-1.5 text-xs">
+            {/* Language Selector (Auto / English / Bangla / Banglish) */}
+            <div
+              role="group"
+              aria-label="Voice language preference"
+              className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[#070914] border border-white/10"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const selected = activeLanguage === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onChangeLanguage(opt.value)}
+                    aria-pressed={selected}
+                    className={`min-h-[36px] px-2 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      selected
+                        ? 'bg-[#9870FF]/30 text-[#F4F6FF] shadow-sm'
+                        : 'text-[#8C94AE] hover:text-[#EAF0FA]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Real-Time Status, Transcript & Latest FAIZA Reply */}
+            {showConversationArea && (
+              <div className="pt-2.5 border-t border-white/10 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className={statusTextColor}>
-                    {isListening
+                  <span className={`font-medium flex items-center gap-1.5 ${statusTextColor}`}>
+                    {assistantState === 'PROCESSING' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    )}
+                    {assistantState === 'LISTENING'
                       ? singleDictationActive
-                        ? 'Listening to your voice'
-                        : 'Hands-free mic active'
-                      : isSpeaking
-                        ? 'FAIZA is speaking'
-                        : isStreaming
-                          ? 'FAIZA is thinking'
-                          : chatError
-                            ? 'Notice'
-                            : statusMeta.label}
+                        ? 'Listening — speak now'
+                        : 'Hands-free listening'
+                      : assistantState === 'PROCESSING'
+                        ? 'Processing with FAIZA'
+                        : assistantState === 'SPEAKING'
+                          ? 'FAIZA is speaking'
+                          : assistantState === 'ERROR'
+                            ? 'Voice notice'
+                            : 'Latest exchange'}
                   </span>
-                  {(isListening || isSpeaking) && (
-                    <div className="flex items-center gap-0.5 h-3" aria-hidden="true">
-                      {[0.45, 0.85, 1, 0.7, 0.5].map((w, i) => (
-                        <span
-                          key={i}
-                          className="w-1 rounded-full bg-gradient-to-t from-[#9870FF] to-[#67DFFF] transition-transform duration-75"
-                          style={{
-                            height: '12px',
-                            transform: `scaleY(${Math.max(0.22, Math.min(1, clampedLevel * 1.3 * w + 0.12))})`,
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(isListening || isSpeaking) && (
+                      <div className="flex items-center gap-0.5 h-3" aria-hidden="true">
+                        {[0.45, 0.85, 1, 0.7, 0.5].map((w, i) => (
+                          <span
+                            key={i}
+                            className="w-1 rounded-full bg-gradient-to-t from-[#9870FF] to-[#67DFFF] transition-transform duration-75"
+                            style={{
+                              height: '12px',
+                              transform: `scaleY(${Math.max(0.22, Math.min(1, clampedLevel * 1.3 * w + 0.12))})`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {lastReplyText && !isSpeaking && !isProcessing && (
+                      <button
+                        type="button"
+                        onClick={onReplayReply}
+                        aria-label="Replay FAIZA reply"
+                        className="min-h-[32px] px-2 rounded-lg text-[11px] font-medium text-[#67DFFF] hover:bg-[#67DFFF]/12 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3 shrink-0" />
+                        <span>Replay</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {chatError && <p className="text-rose-300 leading-snug">{chatError}</p>}
-                {!chatError && liveTranscript && (
-                  <p className="text-[#E9D5FF] leading-snug line-clamp-2">&ldquo;{liveTranscript}&rdquo;</p>
+
+                {!chatError && displayPrompt && (
+                  <p className="text-[#E9D5FF] leading-snug line-clamp-2">
+                    &ldquo;{displayPrompt}&rdquo;
+                  </p>
                 )}
-                {!chatError && streamingText && (
-                  <p className="text-[#CBD5EA] leading-snug line-clamp-3">{streamingText}</p>
+
+                {!chatError && displayReply && (
+                  <p className="text-[#CBD5EA] leading-relaxed max-h-24 overflow-y-auto pr-1">
+                    {displayReply}
+                  </p>
+                )}
+
+                {quietMode && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-amber-200/90 pt-1">
+                    <span>Voice output muted (Quiet Mode)</span>
+                    <button
+                      type="button"
+                      onClick={onUnmuteVoice}
+                      className="font-medium text-[#67DFFF] hover:underline whitespace-nowrap"
+                    >
+                      Unmute
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -320,7 +418,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
               />
               <button
                 type="submit"
-                disabled={!draft.trim() || sending}
+                disabled={!draft.trim() || sending || isProcessing}
                 aria-label="Send message"
                 className="min-w-[44px] min-h-[44px] rounded-2xl bg-gradient-to-r from-[#9870FF] to-[#67DFFF] text-[#070810] flex items-center justify-center disabled:opacity-45 hover:brightness-110 transition-[opacity,filter] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#67DFFF]"
               >
@@ -333,7 +431,8 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
               <button
                 type="button"
                 onClick={onToggleVoiceInput}
-                className={`min-h-[44px] px-3 py-2 rounded-2xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                disabled={isProcessing && !isListening}
+                className={`min-h-[44px] px-3 py-2 rounded-2xl border text-xs font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap disabled:opacity-60 ${
                   isListening
                     ? 'border-[#C084FC] bg-[#9870FF]/25 text-[#F4F6FF]'
                     : 'border-white/12 bg-white/5 text-[#EAF0FA] hover:border-[#9870FF]/60 hover:bg-[#9870FF]/12'
@@ -341,20 +440,33 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
               >
                 {isListening ? (
                   <MicOff className="w-4 h-4 text-[#E9D5FF] shrink-0" />
+                ) : isProcessing ? (
+                  <Loader2 className="w-4 h-4 text-[#C4A5FF] animate-spin shrink-0" />
                 ) : (
                   <Mic className="w-4 h-4 text-[#C4A5FF] shrink-0" />
                 )}
-                <span>{isListening ? 'Stop Mic' : 'Voice Input'}</span>
+                <span>
+                  {isListening ? 'Stop Mic' : isProcessing ? 'Processing' : 'Voice Input'}
+                </span>
               </button>
 
-              {isSpeaking || isStreaming ? (
+              {isSpeaking || isStreaming || isProcessing ? (
                 <button
                   type="button"
                   onClick={onStopSpeaking}
                   className="min-h-[44px] px-3 py-2 rounded-2xl border border-rose-500/45 bg-rose-500/20 text-rose-100 text-xs font-medium flex items-center justify-center gap-2 hover:bg-rose-500/30 transition-colors whitespace-nowrap"
                 >
                   <Square className="w-3.5 h-3.5 fill-current text-rose-300 shrink-0" />
-                  <span>Stop Speaking</span>
+                  <span>{isSpeaking ? 'Stop Speaking' : 'Stop'}</span>
+                </button>
+              ) : lastReplyText ? (
+                <button
+                  type="button"
+                  onClick={onReplayReply}
+                  className="min-h-[44px] px-3 py-2 rounded-2xl border border-[#67DFFF]/40 bg-[#67DFFF]/12 text-[#E0F7FF] text-xs font-medium flex items-center justify-center gap-2 hover:bg-[#67DFFF]/22 transition-colors whitespace-nowrap"
+                >
+                  <Volume2 className="w-4 h-4 text-[#67DFFF] shrink-0" />
+                  <span>Replay Reply</span>
                 </button>
               ) : (
                 <button
@@ -372,33 +484,46 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
               )}
             </div>
 
-            {/* Footer Actions & Honest Platform Floating Scope */}
+            {/* Footer Navigation & Hands-Free / Platform Scope */}
             <div className="pt-1 border-t border-white/10 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={onToggleContinuousVoice}
+                  className={`min-h-[40px] px-2 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                    continuousVoiceActive
+                      ? 'text-[#67DFFF] bg-[#67DFFF]/12'
+                      : 'text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5'
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                  <span>{continuousVoiceActive ? 'Live On' : 'Hands-Free'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={onOpenFullChat}
-                  className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  className="min-h-[40px] px-2 py-1.5 rounded-xl text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                 >
-                  <MessageSquare className="w-3.5 h-3.5 text-[#C4A5FF]" />
+                  <MessageSquare className="w-3.5 h-3.5 text-[#C4A5FF] shrink-0" />
                   <span>Full Chat</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={onOpenCallMode}
-                  className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  className="min-h-[40px] px-2 py-1.5 rounded-xl text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                 >
-                  <PhoneCall className="w-3.5 h-3.5 text-[#67DFFF]" />
-                  <span>Call Mode</span>
+                  <PhoneCall className="w-3.5 h-3.5 text-[#67DFFF] shrink-0" />
+                  <span>Call</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={onDockHide}
-                  className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  className="min-h-[40px] px-2 py-1.5 rounded-xl text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/5 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                 >
-                  <EyeOff className="w-3.5 h-3.5" />
+                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
                   <span>Hide</span>
                 </button>
               </div>

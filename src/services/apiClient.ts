@@ -276,10 +276,10 @@ export const apiClient = {
       body: JSON.stringify({ text, voiceId, style, emotion, intensity }),
     }),
 
-  transcribeAudio: (audioBase64: string, mimeType: string) =>
+  transcribeAudio: (audioBase64: string, mimeType: string, language?: string) =>
     apiRequest<{ transcript: string }>('/api/voice/transcribe', {
       method: 'POST',
-      body: JSON.stringify({ audioBase64, mimeType }),
+      body: JSON.stringify({ audioBase64, mimeType, language }),
     }),
 
   clearChatHistory: () =>

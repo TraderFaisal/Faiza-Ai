@@ -28,6 +28,7 @@ import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
+import { useMobileKeyboardViewport } from './hooks/useMobileKeyboardViewport.ts';
 import {
   Camera,
   HeartHandshake,
@@ -75,10 +76,11 @@ const FaizaShell: React.FC = () => {
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
   const [insightOpen, setInsightOpen] = useState(false);
+  const { keyboardOpen } = useMobileKeyboardViewport();
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center gap-4">
+      <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain">
         <FaizaCore state="ANALYZING" size="md" />
         <p className="font-mono text-xs tracking-[0.2em] text-[#77DDF7]">
           INITIALIZING FAIZA CORE...
@@ -94,7 +96,7 @@ const FaizaShell: React.FC = () => {
 
   if (accountBlocked?.status === 'BANNED') {
     return (
-      <div className="min-h-screen bg-[#070911] text-[#EAF0FA] flex items-center justify-center p-6">
+      <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex items-center justify-center p-6 overflow-y-auto overscroll-contain">
         <div className="max-w-md w-full rounded-xl border border-rose-500/40 bg-[#0C1220] p-6 space-y-4">
           <h1 className="font-display text-xl font-semibold text-rose-300">Account Access Restricted</h1>
           <p className="text-sm text-[#CBD5EA] leading-relaxed">{accountBlocked.message}</p>
@@ -124,7 +126,7 @@ const FaizaShell: React.FC = () => {
     (activeUiDesign === 'cinematic' || activeUiDesign === 'sentinel');
 
   return (
-    <div className="h-dvh w-full flex flex-col overflow-hidden bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div className="h-[var(--app-height,100dvh)] w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
       {screenShareStatus !== 'OFF' && (
         <div className="shrink-0 z-40 px-3 sm:px-5 py-1.5 bg-emerald-950/95 border-b border-emerald-400/45 text-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
@@ -232,10 +234,12 @@ const FaizaShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Floating 5-Tab Bottom Navigation Bar */}
+      {/* Mobile Floating 5-Tab Bottom Navigation Bar (hidden automatically while virtual keyboard is open) */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden shrink-0 border-t border-white/10 bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 z-30"
+        className={`${
+          keyboardOpen ? 'hidden' : 'md:hidden grid'
+        } shrink-0 border-t border-white/10 bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid-cols-5 gap-1 z-30`}
       >
         {(
           [
@@ -306,7 +310,11 @@ const FaizaShell: React.FC = () => {
       </nav>
 
       {!callModeOpen && agentSession && agentSession.state !== 'IDLE' && (
-        <div className="fixed bottom-[76px] md:bottom-5 inset-x-3 z-40 pointer-events-none">
+        <div
+          className={`fixed ${
+            keyboardOpen ? 'bottom-3' : 'bottom-[76px]'
+          } md:bottom-5 inset-x-3 z-40 pointer-events-none`}
+        >
           <div className="pointer-events-auto">
             <FaizaAutomationPanel
               session={agentSession}

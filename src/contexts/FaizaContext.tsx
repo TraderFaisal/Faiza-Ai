@@ -309,7 +309,7 @@ interface FaizaContextValue {
   stopGeneration: () => void;
   deleteMessage: (id: string) => Promise<void>;
 
-  speakText: (text: string, emotion?: EmotionSignal | null) => Promise<void>;
+  speakText: (text: string, emotion?: EmotionSignal | null, force?: boolean) => Promise<void>;
   stopSpeaking: () => void;
   isSpeaking: boolean;
 
@@ -1216,16 +1216,22 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const stopSpeaking = useCallback(() => {
     faizaVoicePlayer.stop(setAudioLevel);
+    if (DeviceAutomationBridge.isNativeAndroid()) {
+      void DeviceAutomationBridge.stopNativeSpeech();
+    }
     setIsSpeaking(false);
     setJarvisState((prev) =>
-      prev === 'SPEAKING' ? (preferences.quietMode ? 'QUIET_MODE' : 'READY') : prev
+      prev === 'SPEAKING' ? (prefsRef.current.quietMode ? 'QUIET_MODE' : 'READY') : prev
     );
-  }, [preferences.quietMode]);
+  }, []);
 
   const speakText = useCallback(
-    async (text: string, emotion?: EmotionSignal | null) => {
-      if (!text.trim() || preferences.quietMode) return;
+    async (text: string, emotion?: EmotionSignal | null, force = false) => {
+      if (!text.trim() || (!force && prefsRef.current.quietMode)) return;
       faizaVoicePlayer.unlockAudio();
+      if (DeviceAutomationBridge.isNativeAndroid()) {
+        void DeviceAutomationBridge.stopNativeSpeech();
+      }
       await faizaVoicePlayer.speak({
         text,
         voiceId: preferences.voiceId,
@@ -3095,8 +3101,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
 
         const shouldSpeak =
-          !preferences.quietMode &&
-          (params.speakResponse ?? (params.isVoiceOrCallMode ? true : preferences.autoSpeak));
+          !prefsRef.current.quietMode &&
+          (params.speakResponse ?? (params.isVoiceOrCallMode ? true : prefsRef.current.autoSpeak));
         if (shouldSpeak && finalResponseText) {
           await speakText(finalResponseText, detectedEmotion);
         }

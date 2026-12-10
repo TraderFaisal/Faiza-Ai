@@ -66,14 +66,41 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
     createNewConversation,
   } = useFaiza();
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [expandedApiMsgs, setExpandedApiMsgs] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, streamingText]);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: isStreaming ? 'auto' : 'smooth',
+    });
+  }, [messages.length, streamingText, isStreaming]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let timer: number | null = null;
+    const onKeyboardChange = (ev: Event) => {
+      const open = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
+      if (!open) return;
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const el = scrollContainerRef.current;
+        if (el) {
+          el.scrollTop = el.scrollHeight;
+        }
+      }, 60);
+    };
+    window.addEventListener('faiza-viewport-keyboard', onKeyboardChange);
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      window.removeEventListener('faiza-viewport-keyboard', onKeyboardChange);
+    };
+  }, []);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -116,7 +143,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-5">
+    <div
+      ref={scrollContainerRef}
+      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 space-y-5"
+    >
       {messages.length > 0 && (
         <div className="flex items-center justify-end gap-2">
           <button

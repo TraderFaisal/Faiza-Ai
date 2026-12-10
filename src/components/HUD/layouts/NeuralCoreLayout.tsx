@@ -142,7 +142,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
 
       {/* Main Brain + Context View */}
       {!hasMessages ? (
-        <div className="relative z-10 flex-1 overflow-y-auto flex flex-col items-center justify-center px-4 py-6 text-center">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center px-4 py-6 text-center">
           <FaizaAnimeAvatar
             state={jarvisState}
             emotion={currentEmotion}

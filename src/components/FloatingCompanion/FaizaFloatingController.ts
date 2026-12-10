@@ -12,6 +12,13 @@ export type PetAnimationState =
   | 'ERROR'
   | 'SLEEPING';
 
+export type FloatingAssistantState =
+  | 'IDLE'
+  | 'LISTENING'
+  | 'PROCESSING'
+  | 'SPEAKING'
+  | 'ERROR';
+
 export type PetSnapSide = 'left' | 'right';
 
 export interface PetEdgePosition {
@@ -142,6 +149,7 @@ export interface ResolvePetStateInput {
   jarvisState: JarvisState;
   isSpeaking: boolean;
   isStreaming: boolean;
+  isTranscribing?: boolean;
   continuousVoiceActive: boolean;
   singleDictationActive: boolean;
   chatError: string | null;
@@ -170,6 +178,7 @@ export function resolvePetAnimationState(input: ResolvePetStateInput): PetAnimat
   }
 
   if (
+    input.isTranscribing ||
     input.isStreaming ||
     input.jarvisState === 'TRANSCRIBING' ||
     input.jarvisState === 'ANALYZING' ||
@@ -214,6 +223,24 @@ export function resolvePetAnimationState(input: ResolvePetStateInput): PetAnimat
   return 'IDLE';
 }
 
+export function resolveAssistantLifecycleState(state: PetAnimationState): FloatingAssistantState {
+  switch (state) {
+    case 'LISTENING':
+      return 'LISTENING';
+    case 'THINKING':
+      return 'PROCESSING';
+    case 'SPEAKING':
+      return 'SPEAKING';
+    case 'ERROR':
+      return 'ERROR';
+    case 'IDLE':
+    case 'SUCCESS':
+    case 'SLEEPING':
+    default:
+      return 'IDLE';
+  }
+}
+
 export function toNativeOrbState(state: PetAnimationState): FloatingOrbVisualState {
   switch (state) {
     case 'LISTENING':
@@ -241,18 +268,18 @@ export function getPetStatusMeta(state: PetAnimationState): {
     case 'LISTENING':
       return { label: 'Listening', hint: 'Microphone active — speak naturally' };
     case 'THINKING':
-      return { label: 'Thinking', hint: 'Processing with FAIZA Intelligence' };
+      return { label: 'Processing', hint: 'Understanding & generating response' };
     case 'SPEAKING':
-      return { label: 'Speaking', hint: 'Voice reply active' };
+      return { label: 'Speaking', hint: 'FAIZA voice reply active' };
     case 'SUCCESS':
-      return { label: 'Done', hint: 'Task completed smoothly' };
+      return { label: 'Ready', hint: 'Response completed' };
     case 'ERROR':
-      return { label: 'Needs Attention', hint: 'Check message or retry' };
+      return { label: 'Error', hint: 'Check notice or try again' };
     case 'SLEEPING':
-      return { label: 'Resting', hint: 'Tap to wake FAIZA' };
+      return { label: 'Idle', hint: 'Tap to talk with FAIZA' };
     case 'IDLE':
     default:
-      return { label: 'Ready', hint: 'Tap to talk or ask anything' };
+      return { label: 'Idle', hint: 'Tap mic or type anything' };
   }
 }
 

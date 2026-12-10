@@ -1746,7 +1746,7 @@ ${transcriptSnippet || '(Call just started)'}`,
   app.post('/api/voice/transcribe', requireAuth, async (req: AuthRequest, res: Response) => {
     const startTime = Date.now();
     const userId = req.dbUser!.id;
-    const { audioBase64, mimeType = 'audio/webm' } = req.body || {};
+    const { audioBase64, mimeType = 'audio/webm', language } = req.body || {};
 
     if (typeof audioBase64 !== 'string' || !audioBase64) {
       return res.status(400).json({ error: 'Audio payload is required.' });
@@ -1759,8 +1759,18 @@ ${transcriptSnippet || '(Call just started)'}`,
           ? mimeType.trim()
           : 'audio/webm';
 
+    const langPref = typeof language === 'string' ? language.trim() : 'Auto';
+    const langHint =
+      langPref === 'Bangla'
+        ? 'The speaker is speaking Bengali (বাংলা). Transcribe accurately in Bengali script unless English words are spoken.'
+        : langPref === 'Banglish'
+          ? 'The speaker is speaking Banglish (Romanized Bengali mixed with English) or Bengali/English. Transcribe naturally as spoken.'
+          : langPref === 'English'
+            ? 'The speaker is speaking English.'
+            : 'The speaker may speak English, Bengali (বাংলা), or Banglish (mixed Bengali-English). Preserve the natural script/language spoken.';
+
     const transcribePrompt =
-      'Transcribe the spoken words in this audio accurately in its original language (English, Bengali, or Banglish). Return ONLY the exact transcribed text with no commentary. If there is only background noise or silence, return an empty string.';
+      `Transcribe the spoken words in this audio accurately. ${langHint} Return ONLY the exact transcribed text with no commentary or quotes. If there is only background noise or silence, return an empty string.`;
 
     let usedModel = TRANSCRIBE_MODEL;
 
@@ -1768,6 +1778,7 @@ ${transcriptSnippet || '(Call just started)'}`,
       const transcript = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
         const allCandidates: Array<{ model: string; client: typeof defaultAi }> = [
           { model: TRANSCRIBE_MODEL, client: betaAi },
+          { model: 'gemini-4-hydrogen', client: defaultAi },
           { model: 'gemini-3.1-flash-lite', client: defaultAi },
           { model: DEFAULT_CHAT_MODEL, client: defaultAi },
         ];

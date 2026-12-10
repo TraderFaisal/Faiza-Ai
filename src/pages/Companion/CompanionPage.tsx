@@ -205,6 +205,7 @@ export const CompanionPage: React.FC = () => {
   );
   const [savingCustom, setSavingCustom] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
+  const [controlsFocused, setControlsFocused] = useState(false);
 
   const firstName = useMemo(() => {
     const raw = userProfile?.displayName || firebaseUser?.displayName || 'Friend';
@@ -267,7 +268,17 @@ export const CompanionPage: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#070810] text-[#F4F6FF]">
       {/* Left / Top Companion Controls Rail (Scrollable on Mobile, Side Panel on Desktop) */}
-      <div className="w-full lg:w-[410px] xl:w-[440px] shrink-0 overflow-y-auto border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0A0D16]/90 p-4 sm:p-5 space-y-5 max-h-[52vh] lg:max-h-none">
+      <div
+        onFocusCapture={() => setControlsFocused(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setControlsFocused(false);
+          }
+        }}
+        className={`w-full lg:w-[410px] xl:w-[440px] shrink-0 overflow-y-auto overscroll-contain border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0A0D16]/90 p-4 sm:p-5 space-y-5 max-h-[44dvh] lg:max-h-none ${
+          controlsFocused ? '' : "max-lg:[[data-keyboard-open='true']_&]:hidden"
+        }`}
+      >
         {/* Companion Hero Stage */}
         <section className="rounded-2xl border border-white/10 bg-[#101421]/85 p-4 flex flex-col items-center text-center gap-3">
           <div className="w-full flex items-center justify-between gap-2 text-xs">

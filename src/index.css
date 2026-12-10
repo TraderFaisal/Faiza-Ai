@@ -22,12 +22,28 @@
     --faiza-accent-glow: rgba(103, 223, 255, 0.34);
     --faiza-accent-soft: rgba(152, 112, 255, 0.16);
     --faiza-accent-contrast: #070810;
+    --app-height: 100dvh;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: var(--app-height, 100dvh);
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
   }
 
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  [data-keyboard-open="true"] .keyboard-safe-composer {
+    padding-bottom: 0.625rem !important;
   }
 
   h1, h2, h3, .font-display {

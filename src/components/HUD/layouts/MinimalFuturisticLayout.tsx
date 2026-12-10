@@ -93,7 +93,7 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
 
       {/* Centered Clean Workspace */}
       {!hasMessages ? (
-        <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-4 py-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center px-4 py-6">
           <div className="w-full max-w-xl space-y-4 text-center flex flex-col items-center">
             <FaizaAnimeAvatar
               state={jarvisState}

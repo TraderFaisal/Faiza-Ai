@@ -44,78 +44,37 @@ export function isSpeechRecognitionSupported(): boolean {
 }
 
 /**
- * Single-turn dictation / voice capture used in chat composer.
+ * Single-turn dictation / voice capture used across floating assistant, HUD, and chat composer.
+ * Uses single-stream MediaRecorder + Gemini Transcribe whenever available so Android Chrome
+ * and desktop browsers never suffer dual-mic contention and Bangla/Banglish/English all work reliably.
  */
 export async function startVoiceCapture(options: {
   language?: string;
   onInterim?: (text: string) => void;
+  onTranscribingStart?: () => void;
+  onTranscribingEnd?: () => void;
   onFinal: (text: string) => void;
   onLevel?: (level: number) => void;
   onError: (message: string) => void;
   onEnd?: () => void;
 }): Promise<RecognitionSession> {
-  let mediaStream: MediaStream | null = null;
-  let audioCtx: AudioContext | null = null;
-  let rafId = 0;
-  let stopped = false;
-
-  const cleanupAudioMeter = () => {
-    if (rafId) cancelAnimationFrame(rafId);
-    if (audioCtx && audioCtx.state !== 'closed') {
-      void audioCtx.close().catch(() => {});
-    }
-    if (mediaStream) {
-      mediaStream.getTracks().forEach((t) => t.stop());
-    }
-    options.onLevel?.(0);
-  };
-
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const AudioContextCtor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (AudioContextCtor) {
-      audioCtx = new AudioContextCtor();
-      const source = audioCtx.createMediaStreamSource(mediaStream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-
-      const tick = () => {
-        if (stopped) return;
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length / 128;
-        options.onLevel?.(Math.min(1, avg * 1.6));
-        rafId = requestAnimationFrame(tick);
-      };
-      tick();
-    }
-  } catch (err) {
-    const msg =
-      err instanceof Error && err.name === 'NotAllowedError'
-        ? 'Microphone permission was denied. Please allow microphone access in your browser.'
-        : 'Unable to access microphone. Please check your audio device.';
-    options.onError(msg);
-    cleanupAudioMeter();
-    return { stop: () => {}, abort: () => {} };
-  }
-
+  const canUseMediaRecorder =
+    typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
   const SpeechCtor = getSpeechRecognitionConstructor();
-  const useMultilingualGeminiCapture =
-    typeof MediaRecorder !== 'undefined' &&
-    (!SpeechCtor || options.language === 'Auto' || options.language === 'Banglish');
 
-  if (SpeechCtor && !useMultilingualGeminiCapture) {
+  // Fallback exclusively to Web SpeechRecognition when MediaRecorder is unavailable
+  // (never open getUserMedia concurrently with SpeechRecognition to prevent Android mic conflicts)
+  if (!canUseMediaRecorder && SpeechCtor) {
     const recognition = new SpeechCtor();
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = options.language === 'Bangla' ? 'bn-BD' : 'en-US';
 
+    let stopped = false;
+    let aborted = false;
     let finalTranscript = '';
+    let lastInterim = '';
+    let hadError = false;
 
     recognition.onresult = (event) => {
       let interim = '';
@@ -125,20 +84,33 @@ export async function startVoiceCapture(options: {
         if (result.isFinal) finalTranscript += text + ' ';
         else interim += text;
       }
-      if (interim.trim()) options.onInterim?.((finalTranscript + interim).trim());
+      lastInterim = interim.trim();
+      const preview = (finalTranscript + interim).trim();
+      if (preview) {
+        options.onInterim?.(preview);
+        options.onLevel?.(0.55);
+      }
     };
 
     recognition.onerror = (event) => {
-      if (event.error === 'not-allowed') options.onError('Microphone access denied.');
+      hadError = true;
+      options.onLevel?.(0);
+      if (event.error === 'not-allowed') options.onError('Microphone permission denied. Please allow microphone access.');
       else if (event.error === 'no-speech') options.onError('No speech detected. Please try again.');
       else if (event.error !== 'aborted') options.onError(`Speech recognition error: ${event.error}`);
     };
 
     recognition.onend = () => {
       stopped = true;
-      cleanupAudioMeter();
-      const trimmed = finalTranscript.trim();
-      if (trimmed) options.onFinal(trimmed);
+      options.onLevel?.(0);
+      if (!aborted) {
+        const trimmed = (finalTranscript.trim() || lastInterim).trim();
+        if (trimmed) {
+          options.onFinal(trimmed);
+        } else if (!hadError) {
+          options.onError('No speech detected. Please try again.');
+        }
+      }
       options.onEnd?.();
     };
 
@@ -146,7 +118,7 @@ export async function startVoiceCapture(options: {
       recognition.start();
     } catch {
       stopped = true;
-      cleanupAudioMeter();
+      options.onLevel?.(0);
       options.onError('Could not start speech recognition.');
       options.onEnd?.();
     }
@@ -158,20 +130,103 @@ export async function startVoiceCapture(options: {
           try {
             recognition.stop();
           } catch {
-            cleanupAudioMeter();
+            options.onLevel?.(0);
+            options.onEnd?.();
           }
         }
       },
       abort: () => {
         stopped = true;
+        aborted = true;
         try {
           recognition.abort();
         } catch {
           // ignore
         }
-        cleanupAudioMeter();
+        options.onLevel?.(0);
       },
     };
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    options.onError('Microphone access is not supported in this browser.');
+    options.onEnd?.();
+    return { stop: () => {}, abort: () => {} };
+  }
+
+  let mediaStream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let meterRafId = 0;
+  let silenceMonitorRaf = 0;
+  let stopped = false;
+  let aborted = false;
+  let cleanedUp = false;
+
+  const cleanupAudioMeter = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (meterRafId) {
+      cancelAnimationFrame(meterRafId);
+      meterRafId = 0;
+    }
+    if (silenceMonitorRaf) {
+      cancelAnimationFrame(silenceMonitorRaf);
+      silenceMonitorRaf = 0;
+    }
+    if (audioCtx && audioCtx.state !== 'closed') {
+      void audioCtx.close().catch(() => {});
+    }
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((t) => t.stop());
+    }
+    options.onLevel?.(0);
+  };
+
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    const AudioContextCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (AudioContextCtor) {
+      audioCtx = new AudioContextCtor();
+      if (audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      const tick = () => {
+        if (stopped || aborted || cleanedUp) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const avg = sum / data.length / 128;
+        options.onLevel?.(Math.min(1, avg * 1.8));
+        meterRafId = requestAnimationFrame(tick);
+      };
+      tick();
+    }
+  } catch (err) {
+    const errName = err instanceof Error ? err.name : '';
+    const msg =
+      errName === 'NotAllowedError' || errName === 'PermissionDeniedError'
+        ? 'Microphone permission was denied. Please allow microphone access in your browser or device settings.'
+        : errName === 'NotFoundError' || errName === 'DevicesNotFoundError'
+          ? 'No microphone device found. Please connect a microphone and try again.'
+          : 'Unable to access microphone. Please check your audio device.';
+    options.onError(msg);
+    cleanupAudioMeter();
+    options.onEnd?.();
+    return { stop: () => {}, abort: () => {} };
   }
 
   const pickBestAudioMimeType = (): string => {
@@ -201,23 +256,29 @@ export async function startVoiceCapture(options: {
     });
 
   const mimeType = pickBestAudioMimeType();
-  const recorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+  let recorder: MediaRecorder;
+  try {
+    recorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+  } catch {
+    cleanupAudioMeter();
+    options.onError('Audio recording is not supported in this browser.');
+    options.onEnd?.();
+    return { stop: () => {}, abort: () => {} };
+  }
+
   const resolvedMime = recorder.mimeType || mimeType || 'audio/webm';
   const chunks: BlobPart[] = [];
-  let aborted = false;
-  let silenceMonitorRaf = 0;
 
-  // Auto-stop single-turn capture smoothly after user finishes speaking (~1.05s silence after speech)
+  // Auto-stop single-turn capture smoothly after user finishes speaking (~1.15s silence after speech)
   if (audioCtx) {
-    if (audioCtx.state === 'suspended') {
-      void audioCtx.resume().catch(() => {});
-    }
     const vadSource = audioCtx.createMediaStreamSource(mediaStream);
     const vadAnalyser = audioCtx.createAnalyser();
     vadAnalyser.fftSize = 512;
     vadSource.connect(vadAnalyser);
     const timeData = new Uint8Array(vadAnalyser.fftSize);
     let hasSpoken = false;
+    let voicedFrames = 0;
+    let ambientRms = 0.005;
     let lastSpokeAt = Date.now();
     const startedAt = Date.now();
 
@@ -231,25 +292,35 @@ export async function startVoiceCapture(options: {
       }
       const rms = Math.sqrt(sumSq / timeData.length);
       const now = Date.now();
-      if (rms > 0.015) {
-        hasSpoken = true;
-        lastSpokeAt = now;
-      } else if (hasSpoken && now - lastSpokeAt > 1050 && now - startedAt > 750) {
-        stopped = true;
-        try {
-          recorder.stop();
-        } catch {
-          // ignore
+      const speechThreshold = Math.max(0.009, Math.min(0.025, ambientRms * 2.2));
+      if (rms > speechThreshold) {
+        voicedFrames++;
+        if (voicedFrames >= 2) {
+          hasSpoken = true;
+          lastSpokeAt = now;
         }
-        return;
-      } else if (!hasSpoken && now - startedAt > 8000) {
-        stopped = true;
-        try {
-          recorder.stop();
-        } catch {
-          // ignore
+      } else {
+        if (!hasSpoken) {
+          ambientRms = ambientRms * 0.94 + rms * 0.06;
         }
-        return;
+        if (hasSpoken && now - lastSpokeAt > 1150 && now - startedAt > 700) {
+          stopped = true;
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        if (!hasSpoken && now - startedAt > 9000) {
+          stopped = true;
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+          return;
+        }
       }
       silenceMonitorRaf = requestAnimationFrame(monitorSilence);
     };
@@ -257,51 +328,82 @@ export async function startVoiceCapture(options: {
   }
 
   recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data);
+    if (e.data && e.data.size > 0) chunks.push(e.data);
   };
+
   recorder.onstop = async () => {
-    if (silenceMonitorRaf) cancelAnimationFrame(silenceMonitorRaf);
     cleanupAudioMeter();
-    if (aborted || chunks.length === 0) {
+    if (aborted) {
+      options.onEnd?.();
+      return;
+    }
+    if (chunks.length === 0) {
+      options.onError('No speech detected. Please speak closer to the microphone.');
       options.onEnd?.();
       return;
     }
     try {
-      options.onInterim?.('Transcribing speech...');
       const blob = new Blob(chunks, { type: resolvedMime });
-      if (blob.size < 800) {
-        options.onError('No speech detected. Please speak a bit closer to the mic.');
+      if (blob.size < 450) {
+        options.onError('No speech detected. Please speak a bit longer or closer to the mic.');
         return;
       }
+      options.onTranscribingStart?.();
+      options.onInterim?.('Transcribing speech...');
       const base64 = await blobToBase64(blob);
-      const result = await apiClient.transcribeAudio(base64, resolvedMime);
-      if (result.transcript?.trim()) {
-        options.onFinal(result.transcript.trim());
+      const result = await apiClient.transcribeAudio(base64, resolvedMime, options.language);
+      if (aborted) return;
+      const cleanTranscript = result.transcript?.trim() || '';
+      if (cleanTranscript) {
+        options.onFinal(cleanTranscript);
       } else {
-        options.onError('Could not detect speech in audio. Please try again.');
+        options.onError('Could not catch any words. Please try speaking again.');
       }
     } catch (err) {
-      options.onError(err instanceof Error ? err.message : 'Audio transcription failed.');
+      if (!aborted) {
+        options.onError(err instanceof Error ? err.message : 'Audio transcription failed.');
+      }
     } finally {
+      options.onTranscribingEnd?.();
       options.onEnd?.();
     }
   };
-  recorder.start();
+
+  try {
+    recorder.start(250);
+  } catch {
+    cleanupAudioMeter();
+    options.onError('Could not start audio recording.');
+    options.onEnd?.();
+    return { stop: () => {}, abort: () => {} };
+  }
 
   return {
     stop: () => {
       if (!stopped) {
         stopped = true;
-        if (silenceMonitorRaf) cancelAnimationFrame(silenceMonitorRaf);
-        if (recorder.state !== 'inactive') recorder.stop();
+        if (silenceMonitorRaf) {
+          cancelAnimationFrame(silenceMonitorRaf);
+          silenceMonitorRaf = 0;
+        }
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+          else cleanupAudioMeter();
+        } catch {
+          cleanupAudioMeter();
+          options.onEnd?.();
+        }
       }
     },
     abort: () => {
       stopped = true;
       aborted = true;
-      if (silenceMonitorRaf) cancelAnimationFrame(silenceMonitorRaf);
       chunks.length = 0;
-      if (recorder.state !== 'inactive') recorder.stop();
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+      } catch {
+        // ignore
+      }
       cleanupAudioMeter();
     },
   };

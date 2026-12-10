@@ -5,9 +5,11 @@ import {
   startVoiceCapture,
   type RecognitionSession,
 } from '../../services/voice/speechRecognition.ts';
+import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import { looksLikeDeviceControlCommand } from '../../services/automation/TaskPlanner.ts';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
 import type { FloatingOrbVisualState } from '../../services/automation/types.ts';
+import type { EmotionSignal } from '../../types/faiza.ts';
 import {
   computePetCoords,
   getPetSizeForViewport,
@@ -16,6 +18,7 @@ import {
   loadPetMinimizedPref,
   loadSavedPetPosition,
   PET_INACTIVITY_SLEEP_MS,
+  resolveAssistantLifecycleState,
   resolvePetAnimationState,
   savePetMinimizedPref,
   savePetPosition,
@@ -25,7 +28,7 @@ import {
   type PetScreenCoords,
 } from './FaizaFloatingController.ts';
 import { FaizaPetAnimations } from './FaizaPetAnimations.tsx';
-import { FaizaQuickPanel } from './FaizaQuickPanel.tsx';
+import { FaizaQuickPanel, type FloatingVoiceLanguage } from './FaizaQuickPanel.tsx';
 
 export const FaizaFloatingPet: React.FC = () => {
   const {
@@ -36,14 +39,17 @@ export const FaizaFloatingPet: React.FC = () => {
     isStreaming,
     streamingText,
     liveUserTranscript,
+    messages,
     chatError,
     setChatError,
     continuousVoiceActive,
     toggleContinuousVoice,
     stopContinuousVoice,
     sendMessage,
+    speakText,
     stopSpeaking,
     stopGeneration,
+    updatePreferences,
     setActivePage,
     setHudChatOpen,
     callModeOpen,
@@ -55,8 +61,14 @@ export const FaizaFloatingPet: React.FC = () => {
 
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
-    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+    h:
+      typeof window !== 'undefined'
+        ? Math.round(window.visualViewport?.height ?? window.innerHeight)
+        : 800,
   }));
+  const [keyboardOpen, setKeyboardOpen] = useState(() =>
+    typeof document !== 'undefined' ? document.documentElement.dataset.keyboardOpen === 'true' : false
+  );
 
   const [edgePos, setEdgePos] = useState<PetEdgePosition>(() => loadSavedPetPosition());
   const petSize = getPetSizeForViewport(viewport.w);
@@ -72,7 +84,12 @@ export const FaizaFloatingPet: React.FC = () => {
   const [minimized, setMinimized] = useState(() => loadPetMinimizedPref());
 
   const [singleDictationActive, setSingleDictationActive] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [dictationInterim, setDictationInterim] = useState('');
+  const [lastUserPrompt, setLastUserPrompt] = useState<string | null>(null);
+  const [lastReply, setLastReply] = useState<{ text: string; emotion?: EmotionSignal | null } | null>(
+    null
+  );
   const [nativeOrbState, setNativeOrbState] = useState<FloatingOrbVisualState>('IDLE');
   const [nativeOverlayActive, setNativeOverlayActive] = useState(false);
 
@@ -94,6 +111,7 @@ export const FaizaFloatingPet: React.FC = () => {
   } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const singleTapTimerRef = useRef<number | null>(null);
+  const successTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef(0);
   const lastActivityRef = useRef(Date.now());
   const prevBusyRef = useRef(false);
@@ -103,6 +121,21 @@ export const FaizaFloatingPet: React.FC = () => {
     lastActivityRef.current = Date.now();
     setIsSleeping(false);
   }, []);
+
+  // Keep latest reply synced from active conversation history so Replay always works seamlessly
+  useEffect(() => {
+    const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant' && m.content?.trim());
+    if (latestAssistant) {
+      setLastReply({
+        text: latestAssistant.content,
+        emotion: null,
+      });
+    }
+    const latestUser = [...messages].reverse().find((m) => m.role === 'user' && m.content?.trim());
+    if (latestUser) {
+      setLastUserPrompt(latestUser.content);
+    }
+  }, [messages]);
 
   // Track reduced-motion accessibility preference
   useEffect(() => {
@@ -116,18 +149,30 @@ export const FaizaFloatingPet: React.FC = () => {
 
   const reducedMotion = prefersReducedMotion || preferences.animationIntensity === 'Low';
 
-  // Keep pet responsive & snapped inside viewport bounds on window resize / rotation
+  // Keep pet responsive & snapped inside visualViewport bounds on resize, rotation, or soft keyboard open
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const vv = window.visualViewport;
     const onResize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = Math.round(vv?.width ?? window.innerWidth);
+      const h = Math.round(vv?.height ?? window.innerHeight);
       setViewport({ w, h });
       const nextSize = getPetSizeForViewport(w);
       setCoords(computePetCoords(edgePos, w, h, nextSize));
     };
+    const onKeyboard = (ev: Event) => {
+      const open = Boolean((ev as CustomEvent<{ open?: boolean }>).detail?.open);
+      setKeyboardOpen(open);
+      onResize();
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    vv?.addEventListener('resize', onResize);
+    window.addEventListener('faiza-viewport-keyboard', onKeyboard);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      vv?.removeEventListener('resize', onResize);
+      window.removeEventListener('faiza-viewport-keyboard', onKeyboard);
+    };
   }, [edgePos]);
 
   // Listen to native orb events from TaskExecutor / Android overlay
@@ -158,20 +203,25 @@ export const FaizaFloatingPet: React.FC = () => {
 
   // Wake pet on real voice/AI/error activity & trigger real brief celebration/error pulses
   useEffect(() => {
-    const busy = isStreaming || isSpeaking || jarvisState === 'THINKING' || jarvisState === 'EXECUTING';
+    const busy =
+      isTranscribing ||
+      isStreaming ||
+      isSpeaking ||
+      jarvisState === 'THINKING' ||
+      jarvisState === 'EXECUTING';
     if (busy || continuousVoiceActive || singleDictationActive || expanded) {
       wakePet();
     }
     if (prevBusyRef.current && !busy && !chatError && jarvisState !== 'ERROR') {
       const until = Date.now() + 2200;
       setSuccessUntil(until);
-      const timer = window.setTimeout(() => setSuccessUntil(0), 2250);
-      prevBusyRef.current = busy;
-      return () => window.clearTimeout(timer);
+      if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
+      successTimerRef.current = window.setTimeout(() => setSuccessUntil(0), 2250);
     }
     prevBusyRef.current = busy;
     return undefined;
   }, [
+    isTranscribing,
     isStreaming,
     isSpeaking,
     jarvisState,
@@ -201,6 +251,7 @@ export const FaizaFloatingPet: React.FC = () => {
         !isDragging &&
         !continuousVoiceActive &&
         !singleDictationActive &&
+        !isTranscribing &&
         !isSpeaking &&
         !isStreaming &&
         Date.now() - lastActivityRef.current >= PET_INACTIVITY_SLEEP_MS
@@ -215,16 +266,19 @@ export const FaizaFloatingPet: React.FC = () => {
     isDragging,
     continuousVoiceActive,
     singleDictationActive,
+    isTranscribing,
     isSpeaking,
     isStreaming,
   ]);
 
-  // Cleanup active voice dictation on unmount
+  // Cleanup active voice dictation and timers on unmount
   useEffect(() => {
     return () => {
       dictationRef.current?.abort();
+      dictationRef.current = null;
       if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
       if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
+      if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
     };
   }, []);
 
@@ -232,6 +286,7 @@ export const FaizaFloatingPet: React.FC = () => {
     jarvisState,
     isSpeaking,
     isStreaming,
+    isTranscribing,
     continuousVoiceActive,
     singleDictationActive,
     chatError,
@@ -241,6 +296,8 @@ export const FaizaFloatingPet: React.FC = () => {
     errorUntil,
     isSleeping,
   });
+
+  const assistantState = resolveAssistantLifecycleState(petState);
 
   // Sync visual state to Android system overlay when running natively
   useEffect(() => {
@@ -257,42 +314,106 @@ export const FaizaFloatingPet: React.FC = () => {
     jarvisState === 'LISTENING' ||
     jarvisState === 'USER_SPEAKING';
 
+  const isProcessing =
+    isTranscribing ||
+    isStreaming ||
+    jarvisState === 'TRANSCRIBING' ||
+    jarvisState === 'ANALYZING' ||
+    jarvisState === 'THINKING' ||
+    jarvisState === 'SEARCHING' ||
+    jarvisState === 'EXECUTING' ||
+    jarvisState === 'TOOL_EXECUTING';
+
   const handleStopSpeaking = useCallback(() => {
     wakePet();
+    dictationRef.current?.abort();
+    dictationRef.current = null;
+    setSingleDictationActive(false);
+    setIsTranscribing(false);
     stopSpeaking();
     if (isStreaming) stopGeneration();
-    void DeviceAutomationBridge.stopNativeSpeech();
   }, [isStreaming, stopGeneration, stopSpeaking, wakePet]);
+
+  const handleChangeLanguage = useCallback(
+    (lang: FloatingVoiceLanguage) => {
+      wakePet();
+      void updatePreferences({ language: lang }).catch(() => {
+        setChatError('Could not save language preference.');
+      });
+    },
+    [setChatError, updatePreferences, wakePet]
+  );
+
+  const handleUnmuteVoice = useCallback(() => {
+    faizaVoicePlayer.unlockAudio();
+    wakePet();
+    void updatePreferences({ quietMode: false }).catch(() => {
+      setChatError('Could not update voice mute setting.');
+    });
+  }, [setChatError, updatePreferences, wakePet]);
+
+  const handleReplayReply = useCallback(() => {
+    if (!lastReply?.text) return;
+    // Synchronously unlock audio inside the user click before async TTS fetch
+    faizaVoicePlayer.unlockAudio();
+    wakePet();
+    setChatError(null);
+    setErrorUntil(0);
+    stopSpeaking();
+    if (preferences.quietMode) {
+      void updatePreferences({ quietMode: false });
+    }
+    void speakText(lastReply.text, lastReply.emotion, true);
+  }, [lastReply, preferences.quietMode, setChatError, speakText, stopSpeaking, updatePreferences, wakePet]);
+
+  const dispatchUserTurn = useCallback(
+    async (text: string, isVoice: boolean) => {
+      const clean = text.trim();
+      if (!clean) return;
+      setLastUserPrompt(clean);
+      setChatError(null);
+      setErrorUntil(0);
+
+      if (looksLikeDeviceControlCommand(clean)) {
+        const res = await runDeviceCommand(clean, { speakFeedback: !preferences.quietMode });
+        const summary = res.spokenSummary || res.statusText;
+        if (summary) {
+          setLastReply({ text: summary, emotion: null });
+        }
+        return;
+      }
+
+      const res = await sendMessage({
+        text: clean,
+        isVoiceOrCallMode: isVoice,
+        speakResponse: isVoice ? !preferences.quietMode : !preferences.quietMode && preferences.autoSpeak,
+      });
+
+      if (res?.text) {
+        setLastReply({ text: res.text, emotion: res.emotion ?? null });
+        setSuccessUntil(Date.now() + 2200);
+        if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
+        successTimerRef.current = window.setTimeout(() => setSuccessUntil(0), 2250);
+      }
+    },
+    [preferences.autoSpeak, preferences.quietMode, runDeviceCommand, sendMessage, setChatError]
+  );
 
   const handleSendText = useCallback(
     async (text: string) => {
+      // Unlock Web Audio synchronously before async streaming response arrives
+      if (!preferences.quietMode) {
+        faizaVoicePlayer.unlockAudio();
+      }
       wakePet();
-      setChatError(null);
-      if (looksLikeDeviceControlCommand(text)) {
-        await runDeviceCommand(text, { speakFeedback: true });
-        return;
-      }
-      const res = await sendMessage({
-        text,
-        isVoiceOrCallMode: false,
-        speakResponse: !preferences.quietMode && preferences.autoSpeak,
-      });
-      if (res?.text) {
-        setSuccessUntil(Date.now() + 2200);
-        window.setTimeout(() => setSuccessUntil(0), 2250);
-      }
+      await dispatchUserTurn(text, false);
     },
-    [
-      preferences.autoSpeak,
-      preferences.quietMode,
-      runDeviceCommand,
-      sendMessage,
-      setChatError,
-      wakePet,
-    ]
+    [dispatchUserTurn, preferences.quietMode, wakePet]
   );
 
   const handleToggleVoiceInput = useCallback(async () => {
+    // Synchronously unlock audio inside user tap so spoken reply plays after transcription + LLM
+    faizaVoicePlayer.unlockAudio();
     wakePet();
 
     if (continuousVoiceActive) {
@@ -301,11 +422,14 @@ export const FaizaFloatingPet: React.FC = () => {
     }
 
     if (singleDictationActive) {
+      // Stop recording and allow recorder.onstop -> Gemini transcribe to proceed smoothly
       dictationRef.current?.stop();
-      dictationRef.current = null;
       setSingleDictationActive(false);
-      setDictationInterim('');
       setAudioLevel(0);
+      return;
+    }
+
+    if (isTranscribing) {
       return;
     }
 
@@ -314,8 +438,10 @@ export const FaizaFloatingPet: React.FC = () => {
       return;
     }
 
+    // Prevent overlapping audio streams by cancelling active TTS before opening the mic
     if (isSpeaking) stopSpeaking();
     setChatError(null);
+    setErrorUntil(0);
     setDictationInterim('');
     setSingleDictationActive(true);
 
@@ -324,28 +450,27 @@ export const FaizaFloatingPet: React.FC = () => {
       onInterim: (interim) => {
         setDictationInterim(interim);
       },
+      onTranscribingStart: () => {
+        setSingleDictationActive(false);
+        setIsTranscribing(true);
+      },
+      onTranscribingEnd: () => {
+        setIsTranscribing(false);
+      },
       onLevel: (lvl) => {
         setAudioLevel(lvl);
       },
       onFinal: (finalText) => {
         setSingleDictationActive(false);
+        setIsTranscribing(false);
         setDictationInterim('');
         setAudioLevel(0);
         dictationRef.current = null;
-        const clean = finalText.trim();
-        if (!clean) return;
-        if (looksLikeDeviceControlCommand(clean)) {
-          void runDeviceCommand(clean, { speakFeedback: true });
-        } else {
-          void sendMessage({
-            text: clean,
-            isVoiceOrCallMode: true,
-            speakResponse: !preferences.quietMode,
-          });
-        }
+        void dispatchUserTurn(finalText, true);
       },
       onError: (msg) => {
         setSingleDictationActive(false);
+        setIsTranscribing(false);
         setDictationInterim('');
         setAudioLevel(0);
         dictationRef.current = null;
@@ -353,6 +478,7 @@ export const FaizaFloatingPet: React.FC = () => {
       },
       onEnd: () => {
         setSingleDictationActive(false);
+        setIsTranscribing(false);
         setAudioLevel(0);
         dictationRef.current = null;
       },
@@ -361,11 +487,10 @@ export const FaizaFloatingPet: React.FC = () => {
     dictationRef.current = session;
   }, [
     continuousVoiceActive,
+    dispatchUserTurn,
     isSpeaking,
+    isTranscribing,
     preferences.language,
-    preferences.quietMode,
-    runDeviceCommand,
-    sendMessage,
     setAudioLevel,
     setChatError,
     singleDictationActive,
@@ -373,6 +498,17 @@ export const FaizaFloatingPet: React.FC = () => {
     stopSpeaking,
     wakePet,
   ]);
+
+  const handleToggleContinuousVoice = useCallback(() => {
+    faizaVoicePlayer.unlockAudio();
+    wakePet();
+    if (singleDictationActive) {
+      dictationRef.current?.abort();
+      dictationRef.current = null;
+      setSingleDictationActive(false);
+    }
+    void toggleContinuousVoice();
+  }, [singleDictationActive, toggleContinuousVoice, wakePet]);
 
   const handleToggleNativeOverlay = useCallback(async () => {
     wakePet();
@@ -472,6 +608,9 @@ export const FaizaFloatingPet: React.FC = () => {
       return;
     }
 
+    // Unlock audio context synchronously on tap/double-tap gesture
+    faizaVoicePlayer.unlockAudio();
+
     // Distinguish Double Tap (voice toggle) vs Single Tap (open/toggle panel)
     const now = Date.now();
     if (now - lastTapRef.current < 240) {
@@ -481,6 +620,7 @@ export const FaizaFloatingPet: React.FC = () => {
       }
       lastTapRef.current = 0;
       setQuickMenuOpen(false);
+      setExpanded(true);
       void handleToggleVoiceInput();
       return;
     }
@@ -497,13 +637,14 @@ export const FaizaFloatingPet: React.FC = () => {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+      faizaVoicePlayer.unlockAudio();
       wakePet();
       setQuickMenuOpen(false);
       setExpanded((prev) => !prev);
     }
   };
 
-  if (callModeOpen) {
+  if (callModeOpen || (keyboardOpen && !expanded && viewport.w < 768)) {
     return null;
   }
 
@@ -517,6 +658,7 @@ export const FaizaFloatingPet: React.FC = () => {
       <button
         type="button"
         onClick={() => {
+          faizaVoicePlayer.unlockAudio();
           setMinimized(false);
           savePetMinimizedPref(false);
           wakePet();
@@ -555,24 +697,32 @@ export const FaizaFloatingPet: React.FC = () => {
         side={coords.side}
         openUpward={openUpward}
         petState={petState}
+        assistantState={assistantState}
         audioLevel={audioLevel}
         isListening={isListening}
+        isProcessing={isProcessing}
         isSpeaking={isSpeaking}
         isStreaming={isStreaming}
         continuousVoiceActive={continuousVoiceActive}
         singleDictationActive={singleDictationActive}
         liveTranscript={combinedTranscript}
         streamingText={streamingText}
+        lastUserText={lastUserPrompt}
+        lastReplyText={lastReply?.text || null}
         chatError={chatError}
         language={preferences.language}
+        quietMode={preferences.quietMode}
         platformInfo={platformInfo}
         nativeOverlayActive={nativeOverlayActive}
         reducedMotion={reducedMotion}
         onMinimize={() => setExpanded(false)}
         onCloseQuickMenu={() => setQuickMenuOpen(false)}
         onToggleVoiceInput={() => void handleToggleVoiceInput()}
-        onToggleContinuousVoice={() => void toggleContinuousVoice()}
+        onToggleContinuousVoice={handleToggleContinuousVoice}
         onStopSpeaking={handleStopSpeaking}
+        onReplayReply={handleReplayReply}
+        onChangeLanguage={handleChangeLanguage}
+        onUnmuteVoice={handleUnmuteVoice}
         onSendText={handleSendText}
         onOpenFullChat={() => {
           setExpanded(false);
@@ -600,7 +750,7 @@ export const FaizaFloatingPet: React.FC = () => {
         onPointerCancel={handlePointerUp}
         onKeyDown={handleKeyDown}
         onContextMenu={(e) => e.preventDefault()}
-        aria-label={`FAIZA AI Companion (${petState.toLowerCase()}). Tap to open, double-tap for voice, long-press for quick actions, drag to move.`}
+        aria-label={`FAIZA AI Companion (${assistantState.toLowerCase()}). Tap to open, double-tap for voice, long-press for quick actions, drag to move.`}
         aria-expanded={expanded}
         className="w-full h-full rounded-full bg-transparent border-0 p-0 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC] focus-visible:ring-offset-2 focus-visible:ring-offset-[#070810]"
       >

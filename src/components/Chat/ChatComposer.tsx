@@ -138,7 +138,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   };
 
   return (
-    <div className="shrink-0 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#070810]/95 px-3 sm:px-6 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))]">
+    <div className="shrink-0 keyboard-safe-composer border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#070810]/95 px-3 sm:px-6 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))]">
       {editingMessage && (
         <div className="mb-2 flex items-center justify-between text-xs text-[#67DFFF] bg-[#67DFFF]/10 border border-[#67DFFF]/25 rounded-lg px-3 py-1.5">
           <span>Editing message — sending will regenerate from this point</span>

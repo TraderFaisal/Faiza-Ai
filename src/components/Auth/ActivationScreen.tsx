@@ -58,7 +58,7 @@ export const ActivationScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center p-6 relative overflow-hidden">
+    <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center p-6 relative overflow-y-auto overscroll-contain">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"

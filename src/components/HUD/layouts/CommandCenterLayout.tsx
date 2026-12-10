@@ -54,7 +54,7 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-w-0 min-h-0 bg-white dark:bg-[#060910] text-slate-900 dark:text-[#EAF0FA] overflow-hidden">
       {/* Left Module: Core + Quick Tools & Status */}
-      <aside className="shrink-0 lg:w-72 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B111E] p-3 sm:p-4 flex lg:flex-col items-center lg:items-stretch justify-between lg:justify-start gap-3 overflow-y-auto">
+      <aside className="shrink-0 max-lg:[[data-keyboard-open='true']_&]:hidden lg:w-72 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B111E] p-3 sm:p-4 flex lg:flex-col items-center lg:items-stretch justify-between lg:justify-start gap-3 overflow-y-auto overscroll-contain">
         <div className="flex lg:flex-col items-center gap-3 lg:text-center">
           <FaizaAnimeAvatar
             state={jarvisState}
@@ -173,7 +173,7 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
       {/* Center Module: Active Command Stream */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {!hasMessages ? (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col justify-center items-center">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 flex flex-col justify-center items-center">
             <div className="w-full max-w-2xl space-y-4">
               <div className="space-y-1">
                 <p className="font-mono text-[11px] tracking-[0.2em] text-[#77DDF7]">
