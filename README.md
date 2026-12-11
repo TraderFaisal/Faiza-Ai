@@ -462,7 +462,7 @@ Requirements
 
 Planned Development Setup
 
-git clone https://github.com/YOUR_USERNAME/FAIZA.git
+git clone https://github.com/traderfaisal/FAIZA.git
 cd FAIZA
 
 Development setup, environment variables, backend configuration, and desktop launch instructions will be documented as the project becomes functional.
