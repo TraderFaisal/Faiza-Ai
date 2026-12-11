@@ -24,6 +24,8 @@ import { ScreenVisionPage } from './pages/Vision/ScreenVisionPage.tsx';
 import { DeviceControlPage } from './pages/DeviceControl/DeviceControlPage.tsx';
 import { MobileControlCenter } from './pages/DeviceControl/MobileControlCenter.tsx';
 import { CompanionPage } from './pages/Companion/CompanionPage.tsx';
+import { IslamicGuidePage } from './pages/Islamic/IslamicGuidePage.tsx';
+import { BusinessBrainPage } from './pages/Business/BusinessBrainPage.tsx';
 import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
@@ -71,6 +73,7 @@ const FaizaShell: React.FC = () => {
     selectAgentContact,
     retryAgentPermission,
     dismissAgentPanel,
+    isBusinessModeActive,
   } = useFaiza();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
@@ -126,7 +129,11 @@ const FaizaShell: React.FC = () => {
     (activeUiDesign === 'cinematic' || activeUiDesign === 'sentinel');
 
   return (
-    <div className="h-[var(--app-height,100dvh)] w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div
+      className={`h-[var(--app-height,100dvh)] w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] ${
+        isBusinessModeActive || activePage === 'business' ? 'ring-1 ring-inset ring-amber-400/20' : ''
+      }`}
+    >
       {screenShareStatus !== 'OFF' && (
         <div className="shrink-0 z-40 px-3 sm:px-5 py-1.5 bg-emerald-950/95 border-b border-emerald-400/45 text-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
@@ -218,6 +225,8 @@ const FaizaShell: React.FC = () => {
         <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {activePage === 'hud' && <HudWorkspace showInsightPanel={insightOpen} />}
           {activePage === 'companion' && <CompanionPage />}
+          {activePage === 'islamic' && <IslamicGuidePage />}
+          {activePage === 'business' && <BusinessBrainPage />}
           {activePage === 'tools' && <ToolsCenterPage />}
           {activePage === 'browser' && <BrowserPage />}
           {activePage === 'vision' && <ScreenVisionPage />}

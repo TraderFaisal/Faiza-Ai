@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Brain, Cpu, LayoutTemplate, PhoneCall, Sparkles } from 'lucide-react';
 import { FaizaCore } from '../../AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
+import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
+import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
@@ -19,6 +21,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
     lastRoutingTier,
     audioLevel,
     avatarGesture,
+    avatarMode,
     preferences,
     memories,
     assistantItems,
@@ -143,15 +146,37 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
       {/* Main Brain + Context View */}
       {!hasMessages ? (
         <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center px-4 py-6 text-center">
-          <FaizaAnimeAvatar
-            state={jarvisState}
-            emotion={currentEmotion}
-            audioLevel={audioLevel}
-            gesture={avatarGesture}
-            size={compactPreview ? 'md' : 'lg'}
-            animationIntensity={preferences.animationIntensity}
-            onClick={() => setCallModeOpen(true)}
-          />
+          {avatarMode === 'businessman' ? (
+            <FaizaBusinessmanHologram
+              state={jarvisState}
+              emotion={currentEmotion}
+              audioLevel={audioLevel}
+              sizePx={compactPreview ? 148 : 230}
+              compactPreview={compactPreview}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          ) : avatarMode === 'islamic' ? (
+            <FaizaIslamicHologram
+              state={jarvisState}
+              emotion={currentEmotion}
+              audioLevel={audioLevel}
+              sizePx={compactPreview ? 148 : 230}
+              compactPreview={compactPreview}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          ) : (
+            <FaizaAnimeAvatar
+              state={jarvisState}
+              emotion={currentEmotion}
+              audioLevel={audioLevel}
+              gesture={avatarGesture}
+              size={compactPreview ? 'md' : 'lg'}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          )}
           <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold tracking-[0.18em] text-slate-900 dark:text-[#EAF0FA]">
             FAIZA NEURAL CORE
           </h1>

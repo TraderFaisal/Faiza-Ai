@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellOff,
+  BookOpen,
   Brain,
+  Briefcase,
   Check,
   Command,
   Compass,
@@ -75,6 +77,9 @@ export const CommandPaletteModal: React.FC = () => {
     openPublicApisHub,
     setHudToolModal,
     emergencyStopAll,
+    isBusinessModeActive,
+    activateBusinessMode,
+    deactivateBusinessMode,
   } = useFaiza();
 
   const [query, setQuery] = useState('');
@@ -173,6 +178,26 @@ export const CommandPaletteModal: React.FC = () => {
         isActive: activePage === 'companion',
         icon: HeartHandshake,
         run: closeAndRun(() => setActivePage('companion')),
+      },
+      {
+        id: 'nav-islamic',
+        section: 'Navigation',
+        label: 'FAIZA Islamic Guide',
+        subtitle: 'Quran, Sahih Hadith, Duas, Salah & respectful Fiqh guidance',
+        keywords: 'islamic quran hadith dua salah ramadan zakat guide',
+        isActive: activePage === 'islamic',
+        icon: BookOpen,
+        run: closeAndRun(() => setActivePage('islamic')),
+      },
+      {
+        id: 'nav-business',
+        section: 'Navigation',
+        label: 'FAIZA Business Brain & Hub',
+        subtitle: 'CEO strategy, profit/ROI/break-even calculators & Businessman avatar',
+        keywords: 'business brain ceo profit roi margin breakeven finance startup marketing',
+        isActive: activePage === 'business',
+        icon: Briefcase,
+        run: closeAndRun(() => setActivePage('business')),
       },
       {
         id: 'nav-tools',
@@ -306,13 +331,15 @@ export const CommandPaletteModal: React.FC = () => {
         { id: 'ai_mask', label: 'AI Mask Hologram', sub: 'Cybernetic visor stage' },
         { id: 'anime_hologram', label: 'Anime Rig Hologram', sub: 'Expressive animated avatar' },
         { id: 'ai_orb', label: 'AI Core Orb', sub: 'Luminous neural sphere' },
+        { id: 'islamic', label: 'Islamic Edition Avatar', sub: 'FAIZA Islamic hologram & companion mode' },
+        { id: 'businessman', label: 'Businessman CEO Avatar', sub: 'FAIZA Business Brain & executive mode' },
       ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
     ).map((av) => ({
       id: `avatar-${av.id}`,
       section: 'Avatar Visual',
       label: `Visual: ${av.label}`,
       subtitle: av.sub,
-      keywords: `avatar hologram mask orb anime genie arabian ${av.label}`,
+      keywords: `avatar hologram mask orb anime genie arabian islamic businessman ceo business ${av.label}`,
       isActive: avatarMode === av.id,
       icon: Sparkles,
       run: () => setAvatarMode(av.id),
@@ -414,6 +441,23 @@ export const CommandPaletteModal: React.FC = () => {
         run: () => updatePreferences({ quietMode: !preferences.quietMode }),
       },
       {
+        id: 'act-business-mood',
+        section: 'Quick Actions',
+        label: isBusinessModeActive ? 'Deactivate Business Mood' : 'Activate Business Mood',
+        subtitle: isBusinessModeActive
+          ? 'Return to previous avatar & conversational mode'
+          : 'Switch to CEO Business Brain & Businessman avatar',
+        keywords: 'business mood ceo brain businessman finance activate exit',
+        icon: Briefcase,
+        run: closeAndRun(() => {
+          if (isBusinessModeActive) {
+            deactivateBusinessMode();
+          } else {
+            activateBusinessMode({ switchAvatar: true });
+          }
+        }),
+      },
+      {
         id: 'act-estop',
         section: 'Quick Actions',
         label: 'Emergency Stop Automation',
@@ -434,13 +478,16 @@ export const CommandPaletteModal: React.FC = () => {
       ...themeCommands,
     ];
   }, [
+    activateBusinessMode,
     activePage,
     avatarMode,
     conversations,
     createNewConversation,
+    deactivateBusinessMode,
     emergencyStopAll,
     firebaseUser?.email,
     isAdminUser,
+    isBusinessModeActive,
     openGmailHub,
     openPublicApisHub,
     preferences.accentColor,

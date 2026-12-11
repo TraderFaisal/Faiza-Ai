@@ -30,6 +30,7 @@ import { taskExecutor } from '../services/automation/TaskExecutor.ts';
 import { parseVoiceConfirmation } from '../services/automation/ConfirmationManager.ts';
 import { DeviceAutomationBridge } from '../services/automation/DeviceAutomationBridge.ts';
 import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanner.ts';
+import { detectBusinessVoiceCommand } from '../services/business/businessCalculator.ts';
 import type {
   AgentTaskSession,
   ContactCandidate,
@@ -47,6 +48,7 @@ import type {
   BrowserSearchResult,
   BrowserSettingsData,
   BrowserTabState,
+  BusinessProfileContext,
   ChatAttachment,
   ChatMessage,
   ClientActionCommand,
@@ -59,6 +61,7 @@ import type {
   GmailFolderTab,
   HudToolModal,
   JarvisState,
+  MadhhabPreference,
   ManagedApiKeyInfo,
   MarketDataFeedState,
   MarketDataLatestQuote,
@@ -227,7 +230,9 @@ interface FaizaContextValue {
   activePage: AppPage;
   setActivePage: (page: AppPage) => void;
   avatarMode: AvatarVisualMode;
+  previousAvatarMode: Exclude<AvatarVisualMode, 'islamic' | 'businessman'>;
   setAvatarMode: (mode: AvatarVisualMode) => void;
+  restorePreviousAvatarMode: () => void;
   requestedSettingsTab: string | null;
   setRequestedSettingsTab: (tab: string | null) => void;
   openSettingsTab: (tab: string) => void;
@@ -295,6 +300,29 @@ interface FaizaContextValue {
   setActiveCompanionMood: React.Dispatch<React.SetStateAction<CompanionMoodId | null>>;
   activeCompanionActivity: string | null;
   setActiveCompanionActivity: React.Dispatch<React.SetStateAction<string | null>>;
+  islamicModeGlobal: boolean;
+  setIslamicModeGlobal: (enabled: boolean) => void;
+  isIslamicModeActive: boolean;
+  islamicTopic: string | null;
+  setIslamicTopic: React.Dispatch<React.SetStateAction<string | null>>;
+  madhhabPreference: MadhhabPreference;
+  setMadhhabPreference: (madhhab: MadhhabPreference) => void;
+  islamicIncludeTransliteration: boolean;
+  setIslamicIncludeTransliteration: (enabled: boolean) => void;
+
+  businessModeGlobal: boolean;
+  setBusinessModeGlobal: (enabled: boolean) => void;
+  isBusinessModeActive: boolean;
+  businessTopic: string | null;
+  setBusinessTopic: React.Dispatch<React.SetStateAction<string | null>>;
+  businessProfile: BusinessProfileContext;
+  updateBusinessProfile: (patch: Partial<BusinessProfileContext>) => void;
+  activateBusinessMode: (options?: {
+    switchAvatar?: boolean;
+    navigate?: boolean;
+    topic?: string;
+  }) => void;
+  deactivateBusinessMode: () => void;
 
   sendMessage: (params: {
     text: string;
@@ -518,9 +546,88 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [activePage, setActivePage] = useState<AppPage>('hud');
   const [activeCompanionMood, setActiveCompanionMood] = useState<CompanionMoodId | null>(null);
   const [activeCompanionActivity, setActiveCompanionActivity] = useState<string | null>(null);
+  const [islamicModeGlobal, setIslamicModeGlobalState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('faiza_islamic_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const setIslamicModeGlobal = useCallback((enabled: boolean) => {
+    setIslamicModeGlobalState(enabled);
+    try {
+      localStorage.setItem('faiza_islamic_mode', String(enabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  const [islamicTopic, setIslamicTopic] = useState<string | null>(null);
+  const [madhhabPreference, setMadhhabPreferenceState] = useState<MadhhabPreference>(() => {
+    try {
+      const saved = localStorage.getItem('faiza_islamic_madhhab');
+      if (
+        saved === 'General' ||
+        saved === 'Hanafi' ||
+        saved === 'Maliki' ||
+        saved === "Shafi'i" ||
+        saved === 'Hanbali'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'General';
+  });
+  const setMadhhabPreference = useCallback((madhhab: MadhhabPreference) => {
+    setMadhhabPreferenceState(madhhab);
+    try {
+      localStorage.setItem('faiza_islamic_madhhab', madhhab);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  const [islamicIncludeTransliteration, setIslamicIncludeTransliterationState] = useState<boolean>(
+    () => {
+      try {
+        const saved = localStorage.getItem('faiza_islamic_translit');
+        return saved !== 'false';
+      } catch {
+        return true;
+      }
+    }
+  );
+  const setIslamicIncludeTransliteration = useCallback((enabled: boolean) => {
+    setIslamicIncludeTransliterationState(enabled);
+    try {
+      localStorage.setItem('faiza_islamic_translit', String(enabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [avatarMode, setAvatarModeState] = useState<AvatarVisualMode>(() => {
     try {
       const saved = localStorage.getItem('faiza_avatar_mode');
+      if (
+        saved === 'ai_mask' ||
+        saved === 'human_hologram' ||
+        saved === 'anime_hologram' ||
+        saved === 'ai_orb' ||
+        saved === 'islamic' ||
+        saved === 'businessman'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'human_hologram';
+  });
+  const [previousAvatarMode, setPreviousAvatarModeState] = useState<
+    Exclude<AvatarVisualMode, 'islamic' | 'businessman'>
+  >(() => {
+    try {
+      const saved = localStorage.getItem('faiza_prev_avatar_mode');
       if (
         saved === 'ai_mask' ||
         saved === 'human_hologram' ||
@@ -534,14 +641,176 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     return 'human_hologram';
   });
-  const setAvatarMode = useCallback((mode: AvatarVisualMode) => {
-    setAvatarModeState(mode);
+  const [businessModeGlobal, setBusinessModeGlobalState] = useState<boolean>(() => {
     try {
-      localStorage.setItem('faiza_avatar_mode', mode);
+      return localStorage.getItem('faiza_business_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [businessTopic, setBusinessTopic] = useState<string | null>(null);
+  const [businessProfile, setBusinessProfile] = useState<BusinessProfileContext>(() => {
+    try {
+      const raw = localStorage.getItem('faiza_business_profile_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as BusinessProfileContext;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { currency: 'BDT' };
+  });
+  const updateBusinessProfile = useCallback((patch: Partial<BusinessProfileContext>) => {
+    setBusinessProfile((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem('faiza_business_profile_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const avatarModeRef = useRef(avatarMode);
+  avatarModeRef.current = avatarMode;
+  const previousAvatarModeRef = useRef(previousAvatarMode);
+  previousAvatarModeRef.current = previousAvatarMode;
+  const previousNonBusinessMoodRef = useRef<CompanionMoodId | null>(null);
+
+  const isBusinessModeActive =
+    businessModeGlobal ||
+    activeCompanionMood === 'business' ||
+    activePage === 'business' ||
+    avatarMode === 'businessman';
+
+  const isIslamicModeActive =
+    !isBusinessModeActive &&
+    (avatarMode === 'islamic' || activePage === 'islamic' || islamicModeGlobal);
+
+  const persistBusinessModeFlag = useCallback((enabled: boolean) => {
+    setBusinessModeGlobalState(enabled);
+    try {
+      localStorage.setItem('faiza_business_mode', String(enabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setAvatarMode = useCallback(
+    (mode: AvatarVisualMode) => {
+      const current = avatarModeRef.current;
+      if (mode === 'islamic') {
+        if (current !== 'islamic' && current !== 'businessman') {
+          setPreviousAvatarModeState(current);
+          try {
+            localStorage.setItem('faiza_prev_avatar_mode', current);
+          } catch {
+            // ignore
+          }
+        }
+        persistBusinessModeFlag(false);
+        setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
+      } else if (mode === 'businessman') {
+        if (current !== 'islamic' && current !== 'businessman') {
+          setPreviousAvatarModeState(current);
+          try {
+            localStorage.setItem('faiza_prev_avatar_mode', current);
+          } catch {
+            // ignore
+          }
+        }
+        setIslamicModeGlobal(false);
+      } else {
+        setPreviousAvatarModeState(mode);
+        setIslamicModeGlobal(false);
+        persistBusinessModeFlag(false);
+        setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
+        try {
+          localStorage.setItem('faiza_prev_avatar_mode', mode);
+        } catch {
+          // ignore
+        }
+      }
+      setAvatarModeState(mode);
+      try {
+        localStorage.setItem('faiza_avatar_mode', mode);
+      } catch {
+        // ignore
+      }
+    },
+    [persistBusinessModeFlag, setIslamicModeGlobal]
+  );
+
+  const activateBusinessMode = useCallback(
+    (options?: { switchAvatar?: boolean; navigate?: boolean; topic?: string }) => {
+      const currentMood = activeMoodRef.current;
+      if (currentMood && currentMood !== 'business') {
+        previousNonBusinessMoodRef.current = currentMood;
+      }
+      setIslamicModeGlobal(false);
+      persistBusinessModeFlag(true);
+      setActiveCompanionMood('business');
+      if (options?.topic) {
+        setBusinessTopic(options.topic);
+      }
+      if (options?.switchAvatar !== false) {
+        setAvatarMode('businessman');
+      }
+      if (options?.navigate) {
+        setActivePage('business');
+      }
+    },
+    [persistBusinessModeFlag, setAvatarMode, setIslamicModeGlobal]
+  );
+
+  const deactivateBusinessMode = useCallback(() => {
+    persistBusinessModeFlag(false);
+    setBusinessTopic(null);
+    setActiveCompanionMood(previousNonBusinessMoodRef.current);
+    if (avatarModeRef.current === 'businessman') {
+      const target = previousAvatarModeRef.current || 'human_hologram';
+      setAvatarModeState(target);
+      try {
+        localStorage.setItem('faiza_avatar_mode', target);
+      } catch {
+        // ignore
+      }
+    }
+    if (activePageRef.current === 'business') {
+      setActivePage('hud');
+    }
+  }, [persistBusinessModeFlag]);
+
+  const setBusinessModeGlobal = useCallback(
+    (enabled: boolean) => {
+      if (enabled) {
+        activateBusinessMode({ switchAvatar: true });
+      } else {
+        deactivateBusinessMode();
+      }
+    },
+    [activateBusinessMode, deactivateBusinessMode]
+  );
+
+  const restorePreviousAvatarMode = useCallback(() => {
+    const target = previousAvatarModeRef.current || 'human_hologram';
+    setIslamicModeGlobal(false);
+    persistBusinessModeFlag(false);
+    setActiveCompanionMood((prev) =>
+      prev === 'business' ? previousNonBusinessMoodRef.current : prev
+    );
+    setAvatarModeState(target);
+    try {
+      localStorage.setItem('faiza_avatar_mode', target);
     } catch {
       // ignore
     }
-  }, []);
+    if (activePageRef.current === 'islamic' || activePageRef.current === 'business') {
+      setActivePage('hud');
+    }
+  }, [persistBusinessModeFlag, setIslamicModeGlobal]);
   const [requestedSettingsTab, setRequestedSettingsTab] = useState<string | null>(null);
   const openSettingsTab = useCallback((tab: string) => {
     setRequestedSettingsTab(tab);
@@ -1034,6 +1303,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           [
             'hud',
             'companion',
+            'islamic',
+            'business',
             'tools',
             'browser',
             'vision',
@@ -2914,6 +3185,20 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   activeMoodRef.current = activeCompanionMood;
   const activeActivityRef = useRef(activeCompanionActivity);
   activeActivityRef.current = activeCompanionActivity;
+  const islamicModeGlobalRef = useRef(islamicModeGlobal);
+  islamicModeGlobalRef.current = islamicModeGlobal;
+  const islamicTopicRef = useRef(islamicTopic);
+  islamicTopicRef.current = islamicTopic;
+  const madhhabRef = useRef(madhhabPreference);
+  madhhabRef.current = madhhabPreference;
+  const islamicTranslitRef = useRef(islamicIncludeTransliteration);
+  islamicTranslitRef.current = islamicIncludeTransliteration;
+  const businessModeGlobalRef = useRef(businessModeGlobal);
+  businessModeGlobalRef.current = businessModeGlobal;
+  const businessTopicRef = useRef(businessTopic);
+  businessTopicRef.current = businessTopic;
+  const businessProfileRef = useRef(businessProfile);
+  businessProfileRef.current = businessProfile;
 
   const sendMessage = useCallback(
     async (params: {
@@ -2927,6 +3212,16 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       companionContext?: CompanionContextPayload;
     }): Promise<{ text: string; emotion?: EmotionSignal | null } | null> => {
       if (isStreaming) return null;
+
+      // Detect voice/text Business Mood activation or deactivation commands immediately
+      const businessVoiceCmd = !params.attachments?.length
+        ? detectBusinessVoiceCommand(params.text)
+        : null;
+      if (businessVoiceCmd === 'activate') {
+        activateBusinessMode({ switchAvatar: true });
+      } else if (businessVoiceCmd === 'deactivate') {
+        deactivateBusinessMode();
+      }
 
       // Handle active confirmation state first (touch/text/voice confirmation gate)
       const pendingAgent = agentSessionRef.current;
@@ -3012,17 +3307,45 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
           : undefined;
 
+      const businessEffective =
+        businessVoiceCmd === 'activate' ||
+        (businessVoiceCmd !== 'deactivate' &&
+          (activePageRef.current === 'business' ||
+            businessModeGlobalRef.current ||
+            activeMoodRef.current === 'business' ||
+            avatarModeRef.current === 'businessman'));
+
+      const islamicEffective =
+        !businessEffective &&
+        (activePageRef.current === 'islamic' ||
+          islamicModeGlobalRef.current ||
+          avatarModeRef.current === 'islamic');
+
       const resolvedCompanionContext: CompanionContextPayload | undefined =
         params.companionContext ||
-        (activePageRef.current === 'companion'
+        (businessEffective
           ? {
-              mode: 'companion',
-              personality: prefsRef.current.companionPersonality || 'friendly',
-              customNote: prefsRef.current.companionCustomPrompt || '',
-              mood: activeMoodRef.current || undefined,
-              activity: activeActivityRef.current || undefined,
+              mode: 'business',
+              mood: 'business',
+              businessTopic: businessTopicRef.current || undefined,
+              businessProfile: businessProfileRef.current,
             }
-          : undefined);
+          : islamicEffective
+            ? {
+                mode: 'islamic',
+                islamicTopic: islamicTopicRef.current || undefined,
+                madhhabPreference: madhhabRef.current,
+                includeTransliteration: islamicTranslitRef.current,
+              }
+            : activePageRef.current === 'companion'
+              ? {
+                  mode: 'companion',
+                  personality: prefsRef.current.companionPersonality || 'friendly',
+                  customNote: prefsRef.current.companionCustomPrompt || '',
+                  mood: activeMoodRef.current || undefined,
+                  activity: activeActivityRef.current || undefined,
+                }
+              : undefined);
 
       const activeTradingContext: ActiveTradingContextPayload | null = marketSymbolRef.current
         ? {
@@ -3125,7 +3448,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     },
     [
+      activateBusinessMode,
       activeConversationId,
+      deactivateBusinessMode,
       executeClientAction,
       isStreaming,
       messages,
@@ -3133,6 +3458,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       preferences.quietMode,
       refreshAssistantItems,
       refreshMemories,
+      runDeviceCommand,
       speakText,
       triggerAvatarGesture,
     ]
@@ -3253,9 +3579,22 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setChatError(null);
     setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'LISTENING');
 
+    const liveBusinessActive =
+      activePageRef.current === 'business' ||
+      businessModeGlobalRef.current ||
+      activeMoodRef.current === 'business' ||
+      avatarModeRef.current === 'businessman';
     const liveRes = await connectLiveVoiceSession({
       conversationId: activeConvIdRef.current,
       quietMode: prefsRef.current.quietMode,
+      businessMode: liveBusinessActive,
+      islamicMode:
+        !liveBusinessActive &&
+        (activePageRef.current === 'islamic' ||
+          islamicModeGlobalRef.current ||
+          avatarModeRef.current === 'islamic'),
+      madhhabPreference: madhhabRef.current,
+      includeTransliteration: islamicTranslitRef.current,
       onLevel: setAudioLevel,
       onInputTranscript: (text) => {
         setLiveUserTranscript(text);
@@ -3263,6 +3602,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (/\b(faiza\s*,?\s*stop|stop\s+automation|emergency\s+stop|stop\s+sharing)\b/i.test(text)) {
           void emergencyStopAll('Voice command: Faiza stop');
           return;
+        }
+        const businessCmd = detectBusinessVoiceCommand(text);
+        if (businessCmd === 'activate') {
+          activateBusinessMode({ switchAvatar: true });
+        } else if (businessCmd === 'deactivate') {
+          deactivateBusinessMode();
         }
         if (agentSessionRef.current?.state === 'WAITING_FOR_CONFIRMATION') {
           const verdict = parseVoiceConfirmation(text);
@@ -3343,10 +3688,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Seamless fallback to turn-by-turn VAD + streaming chat + TTS
     await startVadFallbackContinuousVoice();
   }, [
+    activateBusinessMode,
     applyLiveConversation,
     applyLiveVoiceTurn,
     cancelAgentAction,
     confirmAgentAction,
+    deactivateBusinessMode,
     emergencyStopAll,
     executeClientAction,
     refreshAssistantItems,
@@ -3423,7 +3770,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Skip routing duplicate commands if live WebView continuous call is already handling mic audio
       if (continuousActiveRef.current || callModeOpenRef.current) return;
 
-      if (looksLikeDeviceControlCommand(text)) {
+      const businessCmd = detectBusinessVoiceCommand(text);
+      if (businessCmd === 'activate') {
+        activateBusinessMode({ switchAvatar: true });
+      } else if (businessCmd === 'deactivate') {
+        deactivateBusinessMode();
+      }
+
+      if (!businessCmd && looksLikeDeviceControlCommand(text)) {
         void runDeviceCommand(text, { speakFeedback: true });
       } else {
         void sendMessageRef.current({ text, isVoiceOrCallMode: true, speakResponse: true });
@@ -3502,7 +3856,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activePage,
         setActivePage,
         avatarMode,
+        previousAvatarMode,
         setAvatarMode,
+        restorePreviousAvatarMode,
         requestedSettingsTab,
         setRequestedSettingsTab,
         openSettingsTab,
@@ -3564,6 +3920,24 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setActiveCompanionMood,
         activeCompanionActivity,
         setActiveCompanionActivity,
+        islamicModeGlobal,
+        setIslamicModeGlobal,
+        isIslamicModeActive,
+        islamicTopic,
+        setIslamicTopic,
+        madhhabPreference,
+        setMadhhabPreference,
+        islamicIncludeTransliteration,
+        setIslamicIncludeTransliteration,
+        businessModeGlobal,
+        setBusinessModeGlobal,
+        isBusinessModeActive,
+        businessTopic,
+        setBusinessTopic,
+        businessProfile,
+        updateBusinessProfile,
+        activateBusinessMode,
+        deactivateBusinessMode,
         sendMessage,
         stopGeneration,
         deleteMessage,

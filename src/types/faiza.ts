@@ -273,7 +273,13 @@ export type LanguagePreference = 'Auto' | 'Bangla' | 'Banglish' | 'English';
 export type SilenceBehavior = 'Silent' | 'GentlePrompt' | 'Adaptive';
 export type UiDesignId = 'cinematic' | 'minimal' | 'neural' | 'command' | 'sentinel';
 
-export type AvatarVisualMode = 'ai_mask' | 'human_hologram' | 'anime_hologram' | 'ai_orb';
+export type AvatarVisualMode =
+  | 'ai_mask'
+  | 'human_hologram'
+  | 'anime_hologram'
+  | 'ai_orb'
+  | 'islamic'
+  | 'businessman';
 export type AccentColorId =
   | 'violet'
   | 'cyan'
@@ -304,19 +310,44 @@ export type CompanionMoodId =
   | 'stressed'
   | 'sad'
   | 'motivated'
-  | 'unsure';
+  | 'unsure'
+  | 'business';
+
+export type MadhhabPreference = 'General' | 'Hanafi' | 'Maliki' | "Shafi'i" | 'Hanbali';
+
+export type BusinessCurrencyCode = 'BDT' | 'USD' | 'EUR' | 'GBP' | 'INR';
+
+export interface BusinessProfileContext {
+  businessName?: string;
+  productName?: string;
+  targetCustomer?: string;
+  currency?: BusinessCurrencyCode;
+  unitCost?: number;
+  sellingPrice?: number;
+  monthlyFixedCosts?: number;
+  monthlyUnitsGoal?: number;
+  businessGoal?: string;
+  notes?: string;
+}
 
 export interface CompanionContextPayload {
-  mode: 'companion' | 'assistant';
+  mode: 'companion' | 'assistant' | 'islamic' | 'business';
   personality?: CompanionPersonalityId;
   customNote?: string;
   mood?: CompanionMoodId;
   activity?: string;
+  islamicTopic?: string;
+  madhhabPreference?: MadhhabPreference;
+  includeTransliteration?: boolean;
+  businessTopic?: string;
+  businessProfile?: BusinessProfileContext;
 }
 
 export type AppPage =
   | 'hud'
   | 'companion'
+  | 'islamic'
+  | 'business'
   | 'tools'
   | 'browser'
   | 'vision'

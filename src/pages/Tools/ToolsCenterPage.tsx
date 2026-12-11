@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   AudioLines,
+  BookOpen,
   Brain,
+  Briefcase,
   Calculator,
   Camera,
   CandlestickChart,
@@ -142,6 +144,28 @@ export const ToolsCenterPage: React.FC = () => {
         actionLabel: 'Open Companion',
         icon: HeartHandshake,
         onExecute: () => setActivePage('companion'),
+      },
+      {
+        id: 'intel-islamic',
+        category: 'INTELLIGENCE',
+        name: 'FAIZA Islamic Guide',
+        description: 'Authentic Quran, Sahih Hadith, Duas, Salah & respectful Fiqh learning in Bengali & English.',
+        statusLabel: '4 Madhhabs',
+        statusTone: 'cyan',
+        actionLabel: 'Open Guide',
+        icon: BookOpen,
+        onExecute: () => setActivePage('islamic'),
+      },
+      {
+        id: 'intel-business',
+        category: 'INTELLIGENCE',
+        name: 'FAIZA Business Brain & Calculators',
+        description: 'CEO strategy, margin/ROI/break-even calculators, expense tracking, and Businessman mode.',
+        statusLabel: 'Executive',
+        statusTone: 'cyan',
+        actionLabel: 'Open Business Hub',
+        icon: Briefcase,
+        onExecute: () => setActivePage('business'),
       },
       {
         id: 'intel-voice',

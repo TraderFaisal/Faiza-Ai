@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Brain,
+  Briefcase,
   Check,
   CheckSquare,
   Compass,
@@ -274,6 +276,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
         >
           <HeartHandshake className="w-4 h-4 text-[#C4A5FF]" />
           <span>Companion Mode</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('islamic')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'islamic'
+              ? 'bg-emerald-500/15 text-slate-900 dark:text-[#F4F6FF] border border-emerald-400/40'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <BookOpen className="w-4 h-4 text-emerald-400" />
+          <span>Islamic Guide</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('business')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'business'
+              ? 'bg-amber-400/15 text-slate-900 dark:text-[#F4F6FF] border border-amber-400/45'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <Briefcase className="w-4 h-4 text-amber-400" />
+          <span>Business Brain</span>
         </button>
 
         <button

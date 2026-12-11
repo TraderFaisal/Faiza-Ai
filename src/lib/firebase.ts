@@ -5,7 +5,6 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
-  reauthenticateWithPopup,
   signInWithCredential,
   signInWithPopup,
   type User,
@@ -23,20 +22,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { getNativeServerUrl, isCapacitorNative } from '../utils/nativeRuntime.ts';
 
 export const GMAIL_SCOPES: string[] = [
-  'https://mail.google.com/',
-  'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
-  'https://www.googleapis.com/auth/gmail.addons.current.message.action',
-  'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
-  'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
-  'https://www.googleapis.com/auth/gmail.compose',
-  'https://www.googleapis.com/auth/gmail.insert',
-  'https://www.googleapis.com/auth/gmail.labels',
-  'https://www.googleapis.com/auth/gmail.metadata',
-  'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
   'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/gmail.settings.basic',
-  'https://www.googleapis.com/auth/gmail.settings.sharing',
+  'https://www.googleapis.com/auth/gmail.modify',
 ];
 
 const app = initializeApp(firebaseConfig);
@@ -159,16 +148,30 @@ export function formatFirebaseAuthError(err: unknown): string {
       return 'Popup sign-in is not supported in this embedded context. Please open FAIZA in a standard browser tab.';
     case 'auth/account-exists-with-different-credential':
       return 'An account already exists with this email under a different sign-in provider.';
+    case 'auth/user-mismatch':
+      return 'The selected Google account does not match your current session. Please choose the same Google account or sign in again.';
+    case 'auth/requires-recent-login':
+      return 'Your sign-in session needs a fresh Google confirmation. Please click Connect Gmail again.';
+    case 'auth/credential-already-in-use':
+    case 'auth/provider-already-linked':
+      return 'This Google account is already connected. Please retry Gmail authorization.';
     case 'auth/invalid-api-key':
       return 'Firebase API key in firebase-applet-config.json is invalid or restricted.';
     case 'auth/internal-error':
-      return 'Firebase Authentication encountered an internal error. Verify authorized domains and try again.';
+      return 'Firebase Authentication encountered an internal error. Verify authorized domains and Gmail OAuth consent, then try again.';
+    case 'auth/unauthorized-continue-uri':
     case 'auth/bad-request':
     case 'auth/invalid-action-code': {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       return `Firebase rejected the sign-in request ("The requested action is invalid.") for "${host}". Ensure this domain is in Firebase Console > Authentication > Settings > Authorized domains, or re-publish your FAIZA server for mobile Chrome Custom Tab login.`;
     }
     default:
+      if (raw.includes('invalid_scope')) {
+        return 'Google OAuth rejected one or more requested Gmail scopes. Reconnect Gmail and allow the requested permissions.';
+      }
+      if (raw.includes('access_denied')) {
+        return 'Gmail access was denied on the Google consent screen. Please allow Gmail permissions to connect your inbox.';
+      }
       if (raw.includes('The requested action is invalid')) {
         const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
         return `Firebase rejected the sign-in request ("The requested action is invalid.") for "${host}". Ensure your domain is authorized or update the connected FAIZA server for mobile Chrome login.`;
@@ -499,8 +502,11 @@ export async function signInWithGooglePopup(): Promise<{ user: User; accessToken
 
 export async function connectGmailAccount(): Promise<string> {
   const currentUser = auth.currentUser;
+  const loginHint =
+    currentUser?.email && !currentUser.email.endsWith('.local') ? currentUser.email : null;
+
   if (isCapacitorNative()) {
-    const res = await signInViaNativeCustomTab('gmail', currentUser?.email || null);
+    const res = await signInViaNativeCustomTab('gmail', loginHint);
     if (!res.accessToken) {
       throw new Error(
         'Google did not return a Gmail access token. Please allow Gmail permissions and try again.'
@@ -510,23 +516,22 @@ export async function connectGmailAccount(): Promise<string> {
   }
 
   const gmailProvider = new GoogleAuthProvider();
+  gmailProvider.addScope('email');
+  gmailProvider.addScope('profile');
   for (const scope of GMAIL_SCOPES) {
     gmailProvider.addScope(scope);
   }
   gmailProvider.setCustomParameters({
     prompt: 'consent select_account',
-    ...(currentUser?.email ? { login_hint: currentUser.email } : {}),
+    ...(loginHint ? { login_hint: loginHint } : {}),
   });
 
   try {
-    const result = currentUser
-      ? await reauthenticateWithPopup(currentUser, gmailProvider)
-      : await signInWithPopup(auth, gmailProvider);
-
+    const result = await signInWithPopup(auth, gmailProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error(
-        'Google did not return a Gmail access token. Please allow Gmail permissions and try again.'
+        'Google did not return a Gmail access token. Please allow Gmail permissions on the consent screen and try again.'
       );
     }
 
@@ -573,6 +578,12 @@ export async function syncUserAccountToFirestore(user: User): Promise<void> {
         updatedAt: serverTimestamp(),
       });
     } else {
+      const existingData = existingSnap.data();
+      const existingPhoto =
+        typeof existingData.photoUrl === 'string' ? existingData.photoUrl : '';
+      if (existingData.displayName === cleanDisplayName && existingPhoto === cleanPhotoUrl) {
+        return;
+      }
       await updateDoc(userRef, {
         displayName: cleanDisplayName,
         ...(cleanPhotoUrl ? { photoUrl: cleanPhotoUrl } : {}),

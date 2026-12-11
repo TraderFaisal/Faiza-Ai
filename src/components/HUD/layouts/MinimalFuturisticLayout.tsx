@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { ArrowUpRight, LayoutTemplate, PhoneCall } from 'lucide-react';
 import { FaizaCore } from '../../AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
+import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
+import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
@@ -20,6 +22,7 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
     lastRoutingTier,
     audioLevel,
     avatarGesture,
+    avatarMode,
     preferences,
     messages,
     isStreaming,
@@ -95,15 +98,37 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
       {!hasMessages ? (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center px-4 py-6">
           <div className="w-full max-w-xl space-y-4 text-center flex flex-col items-center">
-            <FaizaAnimeAvatar
-              state={jarvisState}
-              emotion={currentEmotion}
-              audioLevel={audioLevel}
-              gesture={avatarGesture}
-              size={compactPreview ? 'sm' : 'md'}
-              animationIntensity={preferences.animationIntensity}
-              onClick={() => setCallModeOpen(true)}
-            />
+            {avatarMode === 'businessman' ? (
+              <FaizaBusinessmanHologram
+                state={jarvisState}
+                emotion={currentEmotion}
+                audioLevel={audioLevel}
+                sizePx={compactPreview ? 132 : 210}
+                compactPreview={compactPreview}
+                animationIntensity={preferences.animationIntensity}
+                onClick={() => setCallModeOpen(true)}
+              />
+            ) : avatarMode === 'islamic' ? (
+              <FaizaIslamicHologram
+                state={jarvisState}
+                emotion={currentEmotion}
+                audioLevel={audioLevel}
+                sizePx={compactPreview ? 132 : 210}
+                compactPreview={compactPreview}
+                animationIntensity={preferences.animationIntensity}
+                onClick={() => setCallModeOpen(true)}
+              />
+            ) : (
+              <FaizaAnimeAvatar
+                state={jarvisState}
+                emotion={currentEmotion}
+                audioLevel={audioLevel}
+                gesture={avatarGesture}
+                size={compactPreview ? 'sm' : 'md'}
+                animationIntensity={preferences.animationIntensity}
+                onClick={() => setCallModeOpen(true)}
+              />
+            )}
             <div className="space-y-1.5">
               <p className="font-mono text-[11px] tracking-[0.22em] text-[#38BDF8]">
                 MINIMAL FUTURISTIC CORE

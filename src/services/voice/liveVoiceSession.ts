@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   ClientActionCommand,
   Conversation,
+  MadhhabPreference,
   ToolExecutionRecord,
 } from '../../types/faiza.ts';
 
@@ -73,6 +74,10 @@ function base64ToFloat32Pcm24k(b64: string): Float32Array {
 export async function connectLiveVoiceSession(options: {
   conversationId?: string | null;
   quietMode?: boolean;
+  islamicMode?: boolean;
+  businessMode?: boolean;
+  madhhabPreference?: MadhhabPreference;
+  includeTransliteration?: boolean;
   onLevel: (level: number) => void;
   onInputTranscript: (text: string) => void;
   onOutputTranscript: (text: string) => void;
@@ -126,6 +131,13 @@ export async function connectLiveVoiceSession(options: {
   if (devCreds.deviceId) params.set('deviceId', devCreds.deviceId);
   if (devCreds.deviceProof) params.set('deviceProof', devCreds.deviceProof);
   if (options.conversationId) params.set('conversationId', options.conversationId);
+  if (options.businessMode) {
+    params.set('businessMode', '1');
+  } else if (options.islamicMode) {
+    params.set('islamicMode', '1');
+    if (options.madhhabPreference) params.set('madhhab', options.madhhabPreference);
+    params.set('translit', options.includeTransliteration === false ? '0' : '1');
+  }
   const wsUrl = resolveWsUrl(`/ws/live?${params.toString()}`);
 
   const AudioContextCtor =

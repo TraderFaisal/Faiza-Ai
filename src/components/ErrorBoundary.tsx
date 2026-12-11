@@ -55,10 +55,10 @@ export class ErrorBoundary extends React.Component<
       return this.props.children;
     }
 
-    const isQuotaError = this.state.errorMessage.includes(
-      "Quota exceeded for quota metric 'Free daily read units per project (free tier database)'"
-    );
-    const upgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+    const isQuotaError =
+      this.state.errorMessage.includes('Quota exceeded') ||
+      this.state.errorMessage.includes('Free daily ');
+    const upgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId || '(default)'}/data?openUpgradeDialog=true`;
 
     return (
       <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex items-center justify-center p-6 overflow-y-auto overscroll-contain">

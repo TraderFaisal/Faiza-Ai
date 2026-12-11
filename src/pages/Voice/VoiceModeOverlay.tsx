@@ -19,6 +19,7 @@ import { FaizaAutomationPanel } from '../../components/Automation/FaizaAutomatio
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 import { parseVoiceConfirmation } from '../../services/automation/ConfirmationManager.ts';
+import { detectBusinessVoiceCommand } from '../../services/business/businessCalculator.ts';
 import {
   startContinuousVadCall,
   type ContinuousCallController,
@@ -84,6 +85,8 @@ export const VoiceModeOverlay: React.FC = () => {
     avatarGesture,
     avatarMode,
     setAvatarMode,
+    restorePreviousAvatarMode,
+    setActivePage,
     preferences,
     updatePreferences,
     activeConversationId,
@@ -107,6 +110,12 @@ export const VoiceModeOverlay: React.FC = () => {
     selectAgentContact,
     retryAgentPermission,
     dismissAgentPanel,
+    isIslamicModeActive,
+    madhhabPreference,
+    islamicIncludeTransliteration,
+    isBusinessModeActive,
+    activateBusinessMode,
+    deactivateBusinessMode,
   } = useFaiza();
 
   const [muted, setMuted] = useState(false);
@@ -117,6 +126,7 @@ export const VoiceModeOverlay: React.FC = () => {
   const [faizaCaption, setFaizaCaption] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [liveSpeaking, setLiveSpeaking] = useState(false);
+  const [liveBrainNonce, setLiveBrainNonce] = useState(0);
 
   const controllerRef = useRef<ContinuousCallController | null>(null);
   const liveCtrlRef = useRef<LiveVoiceController | null>(null);
@@ -133,6 +143,10 @@ export const VoiceModeOverlay: React.FC = () => {
   const isStreamingRef = useRef(isStreaming);
   const liveSpeakingRef = useRef(liveSpeaking);
   const agentSessionRef = useRef(agentSession);
+  const isIslamicModeRef = useRef(isIslamicModeActive);
+  const isBusinessModeRef = useRef(isBusinessModeActive);
+  const madhhabRef = useRef(madhhabPreference);
+  const islamicTranslitRef = useRef(islamicIncludeTransliteration);
 
   callOpenRef.current = callModeOpen;
   prefsRef.current = preferences;
@@ -145,6 +159,10 @@ export const VoiceModeOverlay: React.FC = () => {
   stopGenerationRef.current = stopGeneration;
   isStreamingRef.current = isStreaming;
   agentSessionRef.current = agentSession;
+  isIslamicModeRef.current = isIslamicModeActive;
+  isBusinessModeRef.current = isBusinessModeActive;
+  madhhabRef.current = madhhabPreference;
+  islamicTranslitRef.current = islamicIncludeTransliteration;
 
   const cleanupCall = useCallback(() => {
     liveCtrlRef.current?.destroy();
@@ -328,6 +346,10 @@ export const VoiceModeOverlay: React.FC = () => {
     void connectLiveVoiceSession({
       conversationId: activeConvRef.current,
       quietMode: prefsRef.current.quietMode,
+      businessMode: isBusinessModeRef.current,
+      islamicMode: !isBusinessModeRef.current && isIslamicModeRef.current,
+      madhhabPreference: madhhabRef.current,
+      includeTransliteration: islamicTranslitRef.current,
       onLevel: setAudioLevel,
       onInputTranscript: (text) => {
         setVoiceError(null);
@@ -335,6 +357,19 @@ export const VoiceModeOverlay: React.FC = () => {
         setJarvisState('USER_SPEAKING');
         if (/\b(faiza\s*,?\s*stop|stop\s+automation|emergency\s+stop|stop\s+sharing)\b/i.test(text)) {
           void emergencyStopAll('Voice Call stop command');
+          return;
+        }
+        const businessCmd = detectBusinessVoiceCommand(text);
+        if (businessCmd === 'activate' && !isBusinessModeRef.current) {
+          activateBusinessMode({ switchAvatar: true });
+          liveCtrlRef.current?.interruptOutput();
+          setLiveBrainNonce((n) => n + 1);
+          return;
+        }
+        if (businessCmd === 'deactivate' && isBusinessModeRef.current) {
+          deactivateBusinessMode();
+          liveCtrlRef.current?.interruptOutput();
+          setLiveBrainNonce((n) => n + 1);
           return;
         }
         if (agentSessionRef.current?.state === 'WAITING_FOR_CONFIRMATION') {
@@ -425,9 +460,9 @@ export const VoiceModeOverlay: React.FC = () => {
       controllerRef.current?.destroy();
       controllerRef.current = null;
     };
-    // Intentionally initialize voice call stream only when Call Mode opens/reconnects
+    // Intentionally initialize voice call stream when Call Mode opens/reconnects or Business Brain toggles
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callModeOpen, isDisconnected]);
+  }, [callModeOpen, isDisconnected, liveBrainNonce]);
 
   const togglePauseSpeech = () => {
     if (faizaVoicePlayer.getPaused()) {
@@ -505,6 +540,11 @@ export const VoiceModeOverlay: React.FC = () => {
               ))}
             </select>
             <span className="font-mono text-[11px] text-[#A2A8BC]">
+              {isBusinessModeActive
+                ? 'BUSINESS BRAIN · '
+                : isIslamicModeActive
+                  ? 'ISLAMIC GUIDE · '
+                  : ''}
               {preferences.voiceSpeed}x · {preferences.routingMode.toUpperCase()}
               {currentEmotion && currentEmotion.emotion.toUpperCase() !== 'NEUTRAL'
                 ? ` · ${currentEmotion.emotion.toUpperCase()}`
@@ -568,6 +608,15 @@ export const VoiceModeOverlay: React.FC = () => {
           heightCss="clamp(250px, 42dvh, 360px)"
           showModeSwitcher
           onChangeMode={setAvatarMode}
+          onOpenIslamicGuide={() => {
+            setCallModeOpen(false);
+            setActivePage('islamic');
+          }}
+          onOpenBusinessDashboard={() => {
+            setCallModeOpen(false);
+            setActivePage('business');
+          }}
+          onReturnPreviousMode={restorePreviousAvatarMode}
           onClick={() => {
             if (jarvisState === 'SPEAKING') {
               stopSpeaking();

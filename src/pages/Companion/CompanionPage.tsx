@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
   Brain,
+  Briefcase,
   Coffee,
   Compass,
   Feather,
@@ -83,6 +84,12 @@ const MOODS: Array<{ id: CompanionMoodId; label: string; prompt: string }> = [
     id: 'unsure',
     label: 'Unsure',
     prompt: "I'm feeling a little unsure what I want to focus on today. Help me think aloud.",
+  },
+  {
+    id: 'business',
+    label: 'Business',
+    prompt:
+      'Activate Business Brain mode! Think like my CEO strategist & financial advisor—what revenue, marketing, or unit-economics priority should we work on?',
   },
 ];
 
@@ -184,6 +191,7 @@ export const CompanionPage: React.FC = () => {
     avatarGesture,
     avatarMode,
     setAvatarMode,
+    restorePreviousAvatarMode,
     setCallModeOpen,
     activeCompanionMood,
     setActiveCompanionMood,
@@ -196,6 +204,10 @@ export const CompanionPage: React.FC = () => {
     setActivePage,
     toggleContinuousVoice,
     continuousVoiceActive,
+    isBusinessModeActive,
+    activateBusinessMode,
+    deactivateBusinessMode,
+    businessProfile,
   } = useFaiza();
 
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
@@ -234,6 +246,24 @@ export const CompanionPage: React.FC = () => {
   };
 
   const handleSelectMood = async (moodId: CompanionMoodId, prompt: string) => {
+    if (moodId === 'business') {
+      activateBusinessMode({ switchAvatar: true });
+      if (!isStreaming) {
+        await sendMessage({
+          text: prompt,
+          companionContext: {
+            mode: 'business',
+            mood: 'business',
+            businessProfile,
+          },
+        });
+      }
+      return;
+    }
+
+    if (isBusinessModeActive) {
+      deactivateBusinessMode();
+    }
     setActiveCompanionMood(moodId);
     if (!isStreaming) {
       await sendMessage({
@@ -313,8 +343,15 @@ export const CompanionPage: React.FC = () => {
             showStateBadge
             showModeSwitcher
             onChangeMode={setAvatarMode}
+            onOpenIslamicGuide={() => setActivePage('islamic')}
+            onOpenBusinessDashboard={() => setActivePage('business')}
+            onReturnPreviousMode={restorePreviousAvatarMode}
             onClick={() => setCallModeOpen(true)}
-            subtitle={`Here with you, ${firstName} — ${activePersonality} tone`}
+            subtitle={
+              isBusinessModeActive
+                ? `Business Brain Active — Executive & Financial Mode`
+                : `Here with you, ${firstName} — ${activePersonality} tone`
+            }
           />
 
           <div className="w-full grid grid-cols-2 gap-2 pt-1">
@@ -415,27 +452,35 @@ export const CompanionPage: React.FC = () => {
           )}
         </section>
 
-        {/* 7 Mood Check-ins */}
+        {/* 8 Mood Check-ins (including Business Mood) */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-mono tracking-[0.16em] text-[#A2A8BC] uppercase">
-            How Are You Feeling?
+            How Are You Feeling? &amp; Mood
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
             {MOODS.map((m) => {
-              const active = activeCompanionMood === m.id;
+              const isBusiness = m.id === 'business';
+              const active = isBusiness
+                ? activeCompanionMood === 'business' || isBusinessModeActive
+                : activeCompanionMood === m.id;
               return (
                 <button
                   key={m.id}
                   type="button"
                   disabled={isStreaming}
                   onClick={() => void handleSelectMood(m.id, m.prompt)}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors text-left ${
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors text-left flex items-center gap-1.5 ${
                     active
-                      ? 'border-[#9870FF] bg-[#9870FF]/15 text-[#F4F6FF]'
-                      : 'border-white/10 bg-[#070810]/70 text-[#A2A8BC] hover:text-[#F4F6FF] hover:border-white/25'
+                      ? isBusiness
+                        ? 'border-amber-400 bg-gradient-to-r from-[#0B1220] to-[#0E1E1A] text-amber-200'
+                        : 'border-[#9870FF] bg-[#9870FF]/15 text-[#F4F6FF]'
+                      : isBusiness
+                        ? 'border-amber-400/25 bg-[#090F1D] text-amber-100/85 hover:text-amber-200 hover:border-amber-400/60'
+                        : 'border-white/10 bg-[#070810]/70 text-[#A2A8BC] hover:text-[#F4F6FF] hover:border-white/25'
                   }`}
                 >
-                  {m.label}
+                  {isBusiness && <Briefcase className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                  <span>{m.label}</span>
                 </button>
               );
             })}

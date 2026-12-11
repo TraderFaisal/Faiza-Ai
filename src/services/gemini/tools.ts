@@ -38,6 +38,7 @@ import {
   mapUiTimeframeToTwelveDataInterval,
   MarketDataError,
 } from '../marketData/providerInterface.ts';
+import { calculateBusinessMetrics } from '../business/businessCalculator.ts';
 
 // 5-minute TTL cache for geocoding & weather lookups
 const weatherCache = new Map<string, { data: Record<string, unknown>; expiresAt: number }>();
@@ -99,6 +100,24 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
         },
       },
       required: ['expression'],
+    },
+  },
+  {
+    name: 'calculate_business_metrics',
+    description:
+      'Computes exact business financial metrics: Revenue, COGS, Gross Profit, Gross Margin %, Net Profit, Net Profit Margin %, Markup %, ROI %, and Break-even Units across BDT, USD, EUR, GBP, or INR.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        unitCost: { type: Type.NUMBER, description: 'Cost per unit (COGS per item).' },
+        sellingPrice: { type: Type.NUMBER, description: 'Selling price per unit.' },
+        unitsSold: { type: Type.NUMBER, description: 'Number of units sold (defaults to 1).' },
+        fixedCosts: { type: Type.NUMBER, description: 'Fixed overhead costs (rent, salaries, platform).' },
+        otherExpenses: { type: Type.NUMBER, description: 'Additional marketing, delivery, or operating expenses.' },
+        extraVariableCostPerUnit: { type: Type.NUMBER, description: 'Extra per-unit packaging/delivery/commission cost.' },
+        investmentCapital: { type: Type.NUMBER, description: 'Total capital invested for ROI calculation.' },
+        currency: { type: Type.STRING, description: 'Currency code: BDT, USD, EUR, GBP, or INR.' },
+      },
     },
   },
   {
@@ -1127,6 +1146,22 @@ async function runFaizaToolInternal(
           error: err instanceof Error ? err.message : 'Unable to evaluate expression',
         };
       }
+    }
+
+    case 'calculate_business_metrics': {
+      const metrics = calculateBusinessMetrics({
+        unitCost: typeof args.unitCost === 'number' ? args.unitCost : Number(args.unitCost || 0),
+        sellingPrice: typeof args.sellingPrice === 'number' ? args.sellingPrice : Number(args.sellingPrice || 0),
+        unitsSold: args.unitsSold !== undefined ? Number(args.unitsSold) : 1,
+        fixedCosts: args.fixedCosts !== undefined ? Number(args.fixedCosts) : 0,
+        otherExpenses: args.otherExpenses !== undefined ? Number(args.otherExpenses) : 0,
+        extraVariableCostPerUnit:
+          args.extraVariableCostPerUnit !== undefined ? Number(args.extraVariableCostPerUnit) : 0,
+        investmentCapital:
+          args.investmentCapital !== undefined ? Number(args.investmentCapital) : undefined,
+        currency: typeof args.currency === 'string' ? args.currency : 'BDT',
+      });
+      return { success: true, ...metrics };
     }
 
     case 'create_task': {

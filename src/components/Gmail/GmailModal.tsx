@@ -42,6 +42,7 @@ export const GmailModal: React.FC = () => {
     gmailSearchSeed,
     gmailConnected,
     connectGmail,
+    authError,
   } = useFaiza();
 
   // Compose state
@@ -133,6 +134,12 @@ export const GmailModal: React.FC = () => {
     }
   }, [gmailModalOpen, gmailConnected, gmailTab, loadFolder]);
 
+  useEffect(() => {
+    if (gmailModalOpen && authError) {
+      setNotice({ ok: false, text: authError });
+    }
+  }, [authError, gmailModalOpen]);
+
   if (!gmailModalOpen) return null;
 
   const close = () => {
@@ -152,7 +159,17 @@ export const GmailModal: React.FC = () => {
         if (gmailTab !== 'compose') {
           void loadFolder(gmailTab);
         }
+      } else {
+        setNotice({
+          ok: false,
+          text: 'Could not connect Gmail. Please verify popup permissions and try again.',
+        });
       }
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to connect Gmail right now.',
+      });
     } finally {
       setConnecting(false);
     }
@@ -355,10 +372,20 @@ export const GmailModal: React.FC = () => {
 
           <div className="flex items-center gap-2">
             {gmailConnected ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-mono text-emerald-300">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Gmail Connected</span>
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-mono text-emerald-300">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Gmail Connected</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={connecting}
+                  onClick={() => void handleConnect()}
+                  className="px-2.5 py-1 rounded-lg border border-white/15 text-[11px] text-[#8E9BB2] hover:text-white hover:border-[#77DDF7]/50 disabled:opacity-50"
+                >
+                  {connecting ? 'Switching...' : 'Switch Account'}
+                </button>
+              </div>
             ) : (
               <GoogleSignInButton
                 onClick={() => void handleConnect()}

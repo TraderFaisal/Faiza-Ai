@@ -14,6 +14,8 @@ import {
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { FAIZA_THEME_COLORS } from '../../constants/themes.ts';
 import { HUMAN_HOLOGRAM_IMAGE_SRC } from '../../components/Avatar/FaizaHumanHologram.tsx';
+import { ISLAMIC_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaIslamicHologram.tsx';
+import { BUSINESSMAN_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaBusinessmanHologram.tsx';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import type {
@@ -232,6 +234,8 @@ export const SettingsPage: React.FC = () => {
                   >
                     <option value="hud">Assistant HUD</option>
                     <option value="companion">Companion Mode</option>
+                    <option value="islamic">Islamic Guide</option>
+                    <option value="business">Business Brain</option>
                     <option value="tools">Smart Tools Center</option>
                     <option value="userpanel">User Panel</option>
                     <option value="designlab">UI Design Lab</option>
@@ -880,13 +884,15 @@ export const SettingsPage: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                   {(
                     [
                       { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
                       { id: 'human_hologram', label: 'Arabian Genie', sub: 'Anime Genie Hologram' },
                       { id: 'anime_hologram', label: 'Anime Rig', sub: 'Expressive SVG Rig' },
                       { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
+                      { id: 'islamic', label: 'Islamic', sub: 'FAIZA Islamic Edition' },
+                      { id: 'businessman', label: 'Businessman', sub: 'CEO & Business Brain' },
                     ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
                   ).map((av) => {
                     const active = avatarMode === av.id;
@@ -897,7 +903,11 @@ export const SettingsPage: React.FC = () => {
                         onClick={() => setAvatarMode(av.id)}
                         className={`p-3 rounded-lg text-left border transition-colors flex items-center gap-2.5 ${
                           active
-                            ? 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
+                            ? av.id === 'islamic'
+                              ? 'bg-emerald-950/60 text-emerald-100 border-emerald-400'
+                              : av.id === 'businessman'
+                                ? 'bg-[#0B1220] text-amber-100 border-amber-400'
+                                : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
                             : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
                         }`}
                       >
@@ -907,6 +917,22 @@ export const SettingsPage: React.FC = () => {
                             alt="Arabian Genie Hologram preview"
                             referrerPolicy="no-referrer"
                             className="w-10 h-11 rounded-md object-contain bg-[#070810] shrink-0"
+                          />
+                        )}
+                        {av.id === 'islamic' && (
+                          <img
+                            src={ISLAMIC_AVATAR_IMAGE_SRC}
+                            alt="FAIZA Islamic Edition preview"
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-11 rounded-md object-contain bg-[#060A14] shrink-0"
+                          />
+                        )}
+                        {av.id === 'businessman' && (
+                          <img
+                            src={BUSINESSMAN_AVATAR_IMAGE_SRC}
+                            alt="FAIZA Businessman CEO preview"
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-11 rounded-md object-contain bg-[#06070A] shrink-0"
                           />
                         )}
                         <div className="min-w-0">

@@ -3,6 +3,8 @@ import React, { useState } from 'react';
 interface FaizaPortraitBadgeProps {
   size?: 'xs' | 'sm' | 'md' | 'lg';
   mood?: 'happy' | 'calm' | 'thinking' | 'speaking';
+  isIslamic?: boolean;
+  isBusinessman?: boolean;
   className?: string;
 }
 
@@ -14,33 +16,58 @@ const SIZE_CLASSES: Record<NonNullable<FaizaPortraitBadgeProps['size']>, string>
 };
 
 const REFERENCE_IMAGE_SRC = '/assets/aistudio/file_0000000032288211958b6b600ea82513_338a033e.png';
+const ISLAMIC_PORTRAIT_SRC = '/assets/aistudio/file_0000000077d8821186eaded27c610b3d_50524518.png';
+const BUSINESSMAN_PORTRAIT_SRC = '/assets/aistudio/file_000000007a088211b97bba8cb89c1f07_ac5c38da.png';
 
 export const FaizaPortraitBadge: React.FC<FaizaPortraitBadgeProps> = ({
   size = 'sm',
   mood = 'calm',
+  isIslamic = false,
+  isBusinessman = false,
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
-  const ringColor =
-    mood === 'happy'
-      ? 'border-[#F0A8D5]/75 shadow-[0_0_14px_rgba(240,168,213,0.45)]'
-      : mood === 'speaking'
-        ? 'border-[#77DDF7]/80 shadow-[0_0_14px_rgba(119,221,247,0.45)]'
-        : mood === 'thinking'
-          ? 'border-[#B78CFF]/80 shadow-[0_0_14px_rgba(183,140,255,0.45)]'
-          : 'border-[#77DDF7]/50 shadow-[0_0_10px_rgba(119,221,247,0.28)]';
+  const ringColor = isBusinessman
+    ? 'border-amber-400/80 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+    : isIslamic
+      ? 'border-emerald-400/75 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+      : mood === 'happy'
+        ? 'border-[#F0A8D5]/75 shadow-[0_0_14px_rgba(240,168,213,0.45)]'
+        : mood === 'speaking'
+          ? 'border-[#77DDF7]/80 shadow-[0_0_14px_rgba(119,221,247,0.45)]'
+          : mood === 'thinking'
+            ? 'border-[#B78CFF]/80 shadow-[0_0_14px_rgba(183,140,255,0.45)]'
+            : 'border-[#77DDF7]/50 shadow-[0_0_10px_rgba(119,221,247,0.28)]';
+
+  const portraitSrc = isBusinessman
+    ? BUSINESSMAN_PORTRAIT_SRC
+    : isIslamic
+      ? ISLAMIC_PORTRAIT_SRC
+      : REFERENCE_IMAGE_SRC;
 
   return (
     <div
-      className={`relative rounded-full overflow-hidden border bg-[#17112A] shrink-0 ${SIZE_CLASSES[size]} ${ringColor} ${className}`}
+      className={`relative rounded-full overflow-hidden border ${isBusinessman ? 'bg-[#0B1220]' : 'bg-[#17112A]'} shrink-0 ${SIZE_CLASSES[size]} ${ringColor} ${className}`}
     >
       {!imgFailed ? (
         <img
-          src={REFERENCE_IMAGE_SRC}
-          alt="FAIZA portrait"
+          src={portraitSrc}
+          alt={
+            isBusinessman
+              ? 'FAIZA Business CEO portrait'
+              : isIslamic
+                ? 'FAIZA Islamic portrait'
+                : 'FAIZA portrait'
+          }
           onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover scale-[2.45] object-[52%_17%] select-none pointer-events-none"
+          className={
+            isBusinessman
+              ? 'w-full h-full object-cover object-[50%_12%] scale-[1.35] select-none pointer-events-none'
+              : isIslamic
+                ? 'w-full h-full object-cover object-[50%_10%] scale-[1.15] select-none pointer-events-none'
+                : 'w-full h-full object-cover scale-[2.45] object-[52%_17%] select-none pointer-events-none'
+          }
         />
       ) : (
         <svg viewBox="0 0 64 64" className="w-full h-full" aria-hidden="true">

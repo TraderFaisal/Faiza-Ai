@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BookOpen,
+  Briefcase,
   EyeOff,
   Layers,
   Loader2,
@@ -8,6 +10,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  MoonStar,
   PhoneCall,
   Radio,
   RotateCcw,
@@ -17,7 +20,9 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  BUSINESSMAN_MASCOT_ASSET_PATH,
   FAIZA_MASCOT_ASSET_PATH,
+  ISLAMIC_MASCOT_ASSET_PATH,
   getFaizaCompanionGreeting,
   getPetStatusMeta,
   type FloatingAssistantState,
@@ -70,6 +75,12 @@ interface FaizaQuickPanelProps {
   onSendText: (text: string) => Promise<void>;
   onOpenFullChat: () => void;
   onOpenCallMode: () => void;
+  onOpenIslamicGuide?: () => void;
+  onOpenBusinessDashboard?: () => void;
+  onReturnPreviousMode?: () => void;
+  onExitBusinessMode?: () => void;
+  isIslamicMode?: boolean;
+  isBusinessMode?: boolean;
   onToggleNativeOverlay: () => void;
   onDockHide: () => void;
 }
@@ -109,14 +120,20 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   onSendText,
   onOpenFullChat,
   onOpenCallMode,
+  onOpenIslamicGuide,
+  onOpenBusinessDashboard,
+  onReturnPreviousMode,
+  onExitBusinessMode,
+  isIslamicMode = false,
+  isBusinessMode = false,
   onToggleNativeOverlay,
   onDockHide,
 }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
 
-  const statusMeta = getPetStatusMeta(petState);
-  const greeting = getFaizaCompanionGreeting(language);
+  const statusMeta = getPetStatusMeta(petState, isIslamicMode, isBusinessMode);
+  const greeting = getFaizaCompanionGreeting(language, isIslamicMode, isBusinessMode);
   const clampedLevel = Math.max(0, Math.min(1, audioLevel));
   const activeLanguage: FloatingVoiceLanguage =
     language === 'English' || language === 'Bangla' || language === 'Banglish' ? language : 'Auto';
@@ -263,21 +280,53 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
             }
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             aria-label="FAIZA Floating Companion Panel"
-            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100dvh)-88px)] overflow-y-auto overscroll-contain rounded-3xl border border-[#9870FF]/40 bg-[#0A0E1E]/95 backdrop-blur-2xl shadow-[0_24px_64px_rgba(4,6,16,0.88),0_0_32px_rgba(152,112,255,0.22)] p-4 text-[#F4F6FF] space-y-3`}
+            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100dvh)-88px)] overflow-y-auto overscroll-contain rounded-3xl border backdrop-blur-2xl p-4 text-[#F4F6FF] space-y-3 ${
+              isBusinessMode
+                ? 'border-amber-400/45 bg-[#060912]/96 shadow-[0_24px_64px_rgba(4,7,14,0.92),0_0_32px_rgba(251,191,36,0.2)]'
+                : isIslamicMode
+                  ? 'border-emerald-400/45 bg-[#061216]/96 shadow-[0_24px_64px_rgba(4,12,14,0.9),0_0_32px_rgba(16,185,129,0.22)]'
+                  : 'border-[#9870FF]/40 bg-[#0A0E1E]/95 shadow-[0_24px_64px_rgba(4,6,16,0.88),0_0_32px_rgba(152,112,255,0.22)]'
+            }`}
           >
             {/* Header & Minimize */}
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
-                  src={FAIZA_MASCOT_ASSET_PATH}
-                  alt="FAIZA Mascot"
+                  src={
+                    isBusinessMode
+                      ? BUSINESSMAN_MASCOT_ASSET_PATH
+                      : isIslamicMode
+                        ? ISLAMIC_MASCOT_ASSET_PATH
+                        : FAIZA_MASCOT_ASSET_PATH
+                  }
+                  alt={
+                    isBusinessMode
+                      ? 'FAIZA Businessman CEO'
+                      : isIslamicMode
+                        ? 'FAIZA Islamic Companion'
+                        : 'FAIZA Mascot'
+                  }
                   referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-xl object-contain shrink-0 drop-shadow-[0_0_10px_rgba(152,112,255,0.5)]"
+                  className={
+                    isBusinessMode
+                      ? 'w-11 h-11 rounded-full object-cover object-[50%_10%] border border-amber-400/60 bg-[#0B1220] shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                      : isIslamicMode
+                        ? 'w-11 h-11 rounded-full object-cover object-[50%_10%] border border-emerald-400/50 bg-[#081322] shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+                        : 'w-10 h-10 rounded-xl object-contain shrink-0 drop-shadow-[0_0_10px_rgba(152,112,255,0.5)]'
+                  }
                 />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    {isBusinessMode && <Briefcase className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                    {!isBusinessMode && isIslamicMode && (
+                      <MoonStar className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    )}
                     <span className="font-display font-semibold text-sm tracking-wide text-[#F4F6FF] whitespace-nowrap">
-                      FAIZA AI
+                      {isBusinessMode
+                        ? 'FAIZA Business'
+                        : isIslamicMode
+                          ? 'FAIZA Islamic'
+                          : 'FAIZA AI'}
                     </span>
                     <span aria-hidden="true" className="text-white/25">
                       ·
@@ -527,6 +576,56 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                   <span>Hide</span>
                 </button>
               </div>
+
+              {isBusinessMode && (onOpenBusinessDashboard || onExitBusinessMode || onReturnPreviousMode) && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  {onOpenBusinessDashboard && (
+                    <button
+                      type="button"
+                      onClick={onOpenBusinessDashboard}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-amber-400/45 bg-[#0B1220] text-amber-200 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 hover:border-amber-300/80 transition-colors whitespace-nowrap"
+                    >
+                      <Briefcase className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>Business Hub</span>
+                    </button>
+                  )}
+                  {(onExitBusinessMode || onReturnPreviousMode) && (
+                    <button
+                      type="button"
+                      onClick={onExitBusinessMode ?? onReturnPreviousMode}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-white/15 bg-white/5 text-[#CBD5EA] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Exit Business</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!isBusinessMode && isIslamicMode && (onOpenIslamicGuide || onReturnPreviousMode) && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  {onOpenIslamicGuide && (
+                    <button
+                      type="button"
+                      onClick={onOpenIslamicGuide}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-amber-400/40 bg-emerald-950/60 text-amber-100 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 hover:border-amber-300/70 transition-colors whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>Islamic Knowledge</span>
+                    </button>
+                  )}
+                  {onReturnPreviousMode && (
+                    <button
+                      type="button"
+                      onClick={onReturnPreviousMode}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-white/15 bg-white/5 text-[#CBD5EA] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Previous Mode</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {platformInfo.isNativeAndroid ? (
                 <button

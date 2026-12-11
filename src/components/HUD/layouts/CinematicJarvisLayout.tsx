@@ -3,6 +3,8 @@ import {
   ArrowRight,
   Bell,
   BellOff,
+  BookOpen,
+  Briefcase,
   Calculator,
   Clock,
   Compass,
@@ -40,6 +42,8 @@ import { startVoiceCapture, type RecognitionSession } from '../../../services/vo
 import { faizaVoicePlayer } from '../../../services/voice/speechSynthesis.ts';
 import type { ChatMessage, EmotionSignal } from '../../../types/faiza.ts';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
+import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
+import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { FaizaPortraitBadge } from '../../Avatar/FaizaPortraitBadge.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
@@ -206,6 +210,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     audioLevel,
     setAudioLevel,
     avatarGesture,
+    avatarMode,
     triggerAvatarGesture,
     preferences,
     updatePreferences,
@@ -386,6 +391,20 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
       icon: Mic,
       active: false,
       onClick: () => setCallModeOpen(true),
+    },
+    {
+      id: 'islamic',
+      label: 'Islamic',
+      icon: BookOpen,
+      active: false,
+      onClick: () => setActivePage('islamic'),
+    },
+    {
+      id: 'business',
+      label: 'Business',
+      icon: Briefcase,
+      active: false,
+      onClick: () => setActivePage('business'),
     },
     {
       id: 'browser',
@@ -782,8 +801,19 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 className="absolute top-1 left-1 sm:top-4 sm:left-3 lg:left-6 z-20 max-w-[215px] sm:max-w-[290px] text-left p-2.5 sm:p-3.5 rounded-2xl bg-[#0B1226]/82 backdrop-blur-md border border-[#77DDF7]/50 shadow-[0_0_24px_rgba(119,221,247,0.22)] hover:border-[#77DDF7] transition-all group"
               >
                 <div className="flex items-center gap-2 mb-1.5">
-                  <FaizaPortraitBadge size="xs" mood={moodMeta.badge} />
-                  <span className="font-display text-xs font-semibold text-[#EAF0FA]">FAIZA</span>
+                  <FaizaPortraitBadge
+                    size="xs"
+                    mood={moodMeta.badge}
+                    isIslamic={avatarMode === 'islamic'}
+                    isBusinessman={avatarMode === 'businessman'}
+                  />
+                  <span className="font-display text-xs font-semibold text-[#EAF0FA]">
+                    {avatarMode === 'businessman'
+                      ? 'FAIZA Business'
+                      : avatarMode === 'islamic'
+                        ? 'FAIZA Islamic'
+                        : 'FAIZA'}
+                  </span>
                   {/* Mini animated waveform bars */}
                   <span className="flex items-center gap-0.5 h-3 ml-1" aria-hidden="true">
                     {[0.45, 0.9, 0.65, 1, 0.5].map((mul, idx) => (
@@ -815,25 +845,65 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               </button>
             )}
 
-            {/* Permanent Full-Body Layered Animated Anime Avatar */}
+            {/* Permanent Full-Body Layered Animated Avatar */}
             <div className="relative z-10 h-full w-full flex items-center justify-center py-1">
-              <FaizaAnimeAvatar
-                state={jarvisState}
-                emotion={currentEmotion}
-                audioLevel={audioLevel}
-                gesture={avatarGesture}
-                animationIntensity={preferences.animationIntensity}
-                size={compactPreview ? 'md' : 'hero'}
-                onClick={() => {
-                  faizaVoicePlayer.unlockAudio();
-                  if (jarvisState === 'SPEAKING') {
-                    stopSpeaking();
-                  } else {
-                    triggerAvatarGesture('greeting', 3000);
-                  }
-                }}
-                label="FAIZA Animated AI Companion"
-              />
+              {avatarMode === 'businessman' ? (
+                <FaizaBusinessmanHologram
+                  state={jarvisState}
+                  emotion={currentEmotion}
+                  audioLevel={audioLevel}
+                  animationIntensity={preferences.animationIntensity}
+                  sizePx={compactPreview ? 156 : 360}
+                  heightCss={compactPreview ? '160px' : 'clamp(280px, 54dvh, 480px)'}
+                  compactPreview={compactPreview}
+                  onClick={() => {
+                    faizaVoicePlayer.unlockAudio();
+                    if (jarvisState === 'SPEAKING') {
+                      stopSpeaking();
+                    } else {
+                      setCallModeOpen(true);
+                    }
+                  }}
+                  label="FAIZA Businessman CEO Companion"
+                />
+              ) : avatarMode === 'islamic' ? (
+                <FaizaIslamicHologram
+                  state={jarvisState}
+                  emotion={currentEmotion}
+                  audioLevel={audioLevel}
+                  animationIntensity={preferences.animationIntensity}
+                  sizePx={compactPreview ? 156 : 360}
+                  heightCss={compactPreview ? '160px' : 'clamp(280px, 54dvh, 480px)'}
+                  compactPreview={compactPreview}
+                  onClick={() => {
+                    faizaVoicePlayer.unlockAudio();
+                    if (jarvisState === 'SPEAKING') {
+                      stopSpeaking();
+                    } else {
+                      setCallModeOpen(true);
+                    }
+                  }}
+                  label="FAIZA Islamic AI Companion"
+                />
+              ) : (
+                <FaizaAnimeAvatar
+                  state={jarvisState}
+                  emotion={currentEmotion}
+                  audioLevel={audioLevel}
+                  gesture={avatarGesture}
+                  animationIntensity={preferences.animationIntensity}
+                  size={compactPreview ? 'md' : 'hero'}
+                  onClick={() => {
+                    faizaVoicePlayer.unlockAudio();
+                    if (jarvisState === 'SPEAKING') {
+                      stopSpeaking();
+                    } else {
+                      triggerAvatarGesture('greeting', 3000);
+                    }
+                  }}
+                  label="FAIZA Animated AI Companion"
+                />
+              )}
             </div>
 
             {/* Mobile Quick-Access Top Right Pill (when right column is hidden on small screens) */}
@@ -947,7 +1017,12 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 onClick={() => setActivePage('personality')}
                 className="hidden sm:flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#0B1022]/85 backdrop-blur-md border border-[#B78CFF]/45 shadow-[0_0_20px_rgba(183,140,255,0.2)] hover:border-[#F0A8D5] transition-colors text-left"
               >
-                <FaizaPortraitBadge size="sm" mood={moodMeta.badge} />
+                <FaizaPortraitBadge
+                  size="sm"
+                  mood={moodMeta.badge}
+                  isIslamic={avatarMode === 'islamic'}
+                  isBusinessman={avatarMode === 'businessman'}
+                />
                 <div className="min-w-[118px]">
                   <p className="text-[11px] font-medium text-[#9EB0D1]">FAIZA&apos;s Mood</p>
                   <p className="text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap">
@@ -1253,7 +1328,12 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 )}
 
                 <div className="flex items-start gap-2.5">
-                  <FaizaPortraitBadge size="xs" mood={moodMeta.badge} />
+                  <FaizaPortraitBadge
+                    size="xs"
+                    mood={moodMeta.badge}
+                    isIslamic={avatarMode === 'islamic'}
+                    isBusinessman={avatarMode === 'businessman'}
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[#C4A8FF]">FAIZA</span>
@@ -1309,7 +1389,12 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
         >
           <div className="h-14 shrink-0 px-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#090E1E]">
             <div className="flex items-center gap-2.5 min-w-0">
-              <FaizaPortraitBadge size="sm" mood={moodMeta.badge} />
+              <FaizaPortraitBadge
+                size="sm"
+                mood={moodMeta.badge}
+                isIslamic={avatarMode === 'islamic'}
+                isBusinessman={avatarMode === 'businessman'}
+              />
               <div className="min-w-0">
                 <p className="font-display text-sm font-semibold text-white truncate">
                   Conversation with FAIZA

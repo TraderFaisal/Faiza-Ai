@@ -380,6 +380,90 @@
   animation: faiza-pet-zzz 2.8s ease-out 1.9s infinite;
 }
 
+@keyframes faiza-islamic-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.014);
+  }
+}
+
+@keyframes faiza-islamic-listen {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-1.2deg) scale(1.015);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(0.8deg) scale(1.022);
+  }
+}
+
+@keyframes faiza-islamic-think {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) rotate(0.6deg) scale(1.01);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(-0.8deg) scale(1.018);
+  }
+}
+
+.animate-faiza-islamic-float {
+  animation: faiza-islamic-float 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-islamic-listen {
+  animation: faiza-islamic-listen 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-islamic-think {
+  animation: faiza-islamic-think 4s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes faiza-business-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.012);
+  }
+}
+
+@keyframes faiza-business-listen {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-0.8deg) scale(1.014);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(0.7deg) scale(1.02);
+  }
+}
+
+@keyframes faiza-business-think {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(0.5deg) scale(1.008);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(-0.6deg) scale(1.015);
+  }
+}
+
+.animate-faiza-business-float {
+  animation: faiza-business-float 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-business-listen {
+  animation: faiza-business-listen 2.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-business-think {
+  animation: faiza-business-think 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-faiza-spin,
   .animate-faiza-spin-fast,
@@ -401,7 +485,13 @@
   .animate-faiza-pet-sleep,
   .animate-faiza-pet-zzz-1,
   .animate-faiza-pet-zzz-2,
-  .animate-faiza-pet-zzz-3 {
+  .animate-faiza-pet-zzz-3,
+  .animate-faiza-islamic-float,
+  .animate-faiza-islamic-listen,
+  .animate-faiza-islamic-think,
+  .animate-faiza-business-float,
+  .animate-faiza-business-listen,
+  .animate-faiza-business-think {
     animation: none !important;
   }
 }

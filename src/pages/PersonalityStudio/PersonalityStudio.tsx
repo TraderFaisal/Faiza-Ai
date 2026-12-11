@@ -128,6 +128,46 @@ const PERSONALITY_PRESETS: PersonalityPreset[] = [
         'Verify facts with web grounding when needed, compare pros and cons objectively, and cite clear sources.',
     },
   },
+  {
+    id: 'islamic-guide',
+    label: 'FAIZA Islamic Guide',
+    tagline: 'Humble, source-grounded Islamic learning',
+    patch: {
+      warmth: 'High',
+      friendliness: 'High',
+      empathy: 'High',
+      affectionLevel: 'Low',
+      humor: 'Low',
+      playfulness: 'Low',
+      formality: 'Balanced',
+      proactivity: 'Balanced',
+      followUpFrequency: 'Balanced',
+      responseLength: 'Balanced',
+      emotionalSupport: 'High',
+      customInstructions:
+        '[FAIZA ISLAMIC INTELLIGENCE MODE] Act as FAIZA Islamic Guide — wise, respectful, gentle, humble, honest, and grounded strictly in Quran, Sahih Hadith, and recognized Tafsir with Islamic Adab.',
+    },
+  },
+  {
+    id: 'business-brain',
+    label: 'FAIZA Business Brain',
+    tagline: 'CEO strategy, unit economics & growth clarity',
+    patch: {
+      warmth: 'Balanced',
+      friendliness: 'Balanced',
+      empathy: 'Balanced',
+      affectionLevel: 'Low',
+      humor: 'Low',
+      playfulness: 'Low',
+      formality: 'Formal',
+      proactivity: 'High',
+      followUpFrequency: 'Balanced',
+      responseLength: 'Balanced',
+      emotionalSupport: 'Low',
+      customInstructions:
+        '[FAIZA BUSINESS BRAIN] Think like a seasoned CEO, startup founder, and financial strategist. Prioritize ROI, unit economics, clear market truth without guessing, and concrete 7-day execution steps.',
+    },
+  },
 ];
 
 export const PersonalityStudio: React.FC = () => {
@@ -294,7 +334,7 @@ export const PersonalityStudio: React.FC = () => {
           <p className="text-xs font-semibold tracking-wider text-slate-500 dark:text-[#8E9BB2]">
             ONE-CLICK PERSONALITY PRESETS
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
             {PERSONALITY_PRESETS.map((preset) => (
               <button
                 key={preset.id}

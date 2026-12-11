@@ -10,6 +10,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
+import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
+import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
@@ -29,6 +31,7 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
     activeTools,
     audioLevel,
     avatarGesture,
+    avatarMode,
     preferences,
     health,
     memories,
@@ -56,15 +59,37 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
       {/* Left Module: Core + Quick Tools & Status */}
       <aside className="shrink-0 max-lg:[[data-keyboard-open='true']_&]:hidden lg:w-72 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B111E] p-3 sm:p-4 flex lg:flex-col items-center lg:items-stretch justify-between lg:justify-start gap-3 overflow-y-auto overscroll-contain">
         <div className="flex lg:flex-col items-center gap-3 lg:text-center">
-          <FaizaAnimeAvatar
-            state={jarvisState}
-            emotion={currentEmotion}
-            audioLevel={audioLevel}
-            gesture={avatarGesture}
-            size={compactPreview ? 'sm' : 'md'}
-            animationIntensity={preferences.animationIntensity}
-            onClick={() => setCallModeOpen(true)}
-          />
+          {avatarMode === 'businessman' ? (
+            <FaizaBusinessmanHologram
+              state={jarvisState}
+              emotion={currentEmotion}
+              audioLevel={audioLevel}
+              sizePx={compactPreview ? 120 : 184}
+              compactPreview={compactPreview}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          ) : avatarMode === 'islamic' ? (
+            <FaizaIslamicHologram
+              state={jarvisState}
+              emotion={currentEmotion}
+              audioLevel={audioLevel}
+              sizePx={compactPreview ? 120 : 184}
+              compactPreview={compactPreview}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          ) : (
+            <FaizaAnimeAvatar
+              state={jarvisState}
+              emotion={currentEmotion}
+              audioLevel={audioLevel}
+              gesture={avatarGesture}
+              size={compactPreview ? 'sm' : 'md'}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          )}
           <div>
             <p className="font-mono text-xs tracking-[0.16em] text-[#77DDF7]">
               {getJarvisStatusText(jarvisState)}

@@ -7,6 +7,7 @@ import {
   Bell,
   BookOpen,
   Brain,
+  Briefcase,
   CheckCircle2,
   Circle,
   CloudSun,
@@ -115,6 +116,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
     avatarGesture,
     avatarMode,
     setAvatarMode,
+    restorePreviousAvatarMode,
     assistantItems,
     refreshAssistantItems,
     messages,
@@ -440,6 +442,26 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
       active: activePage === 'companion',
       onClick: () => {
         setActivePage('companion');
+        setMobileMenuOpen(false);
+      },
+    },
+    {
+      id: 'islamic',
+      label: 'Islamic',
+      icon: BookOpen,
+      active: activePage === 'islamic',
+      onClick: () => {
+        setActivePage('islamic');
+        setMobileMenuOpen(false);
+      },
+    },
+    {
+      id: 'business',
+      label: 'Business',
+      icon: Briefcase,
+      active: activePage === 'business',
+      onClick: () => {
+        setActivePage('business');
         setMobileMenuOpen(false);
       },
     },
@@ -918,6 +940,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     showStateBadge
                     showModeSwitcher
                     onChangeMode={setAvatarMode}
+                    onOpenIslamicGuide={() => setActivePage('islamic')}
+                    onOpenBusinessDashboard={() => setActivePage('business')}
+                    onReturnPreviousMode={restorePreviousAvatarMode}
                     onClick={handleHologramTap}
                   />
 
@@ -1302,6 +1327,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   onClick={handleHologramTap}
                   showModeSwitcher={!compactPreview}
                   onChangeMode={setAvatarMode}
+                  onOpenIslamicGuide={() => setActivePage('islamic')}
+                  onOpenBusinessDashboard={() => setActivePage('business')}
+                  onReturnPreviousMode={restorePreviousAvatarMode}
                 />
 
                 <div className="text-center space-y-1">

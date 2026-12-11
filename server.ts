@@ -78,6 +78,7 @@ import type {
   CompanionMoodId,
   CompanionPersonalityId,
   GroundingSource,
+  MadhhabPreference,
   MemoryItem,
   ToolExecutionRecord,
   UserPreferences,
@@ -901,32 +902,115 @@ async function startServer() {
         'sad',
         'motivated',
         'unsure',
+        'business',
       ]);
 
-      const parsedCompanionContext: CompanionContextPayload | undefined =
+      const ALLOWED_MADHHABS = new Set<MadhhabPreference>([
+        'General',
+        'Hanafi',
+        'Maliki',
+        "Shafi'i",
+        'Hanbali',
+      ]);
+
+      const rawCompanionMode =
+        companionContext && typeof companionContext === 'object'
+          ? (companionContext as { mode?: unknown }).mode
+          : undefined;
+
+      const rawBp =
         companionContext &&
         typeof companionContext === 'object' &&
-        (companionContext as { mode?: unknown }).mode === 'companion'
+        (companionContext as { businessProfile?: unknown }).businessProfile &&
+        typeof (companionContext as { businessProfile?: unknown }).businessProfile === 'object'
+          ? ((companionContext as { businessProfile?: Record<string, unknown> }).businessProfile ??
+              null)
+          : null;
+
+      const sanitizedBusinessProfile = rawBp
+        ? {
+            businessName:
+              typeof rawBp.businessName === 'string' ? rawBp.businessName.slice(0, 120) : undefined,
+            productName:
+              typeof rawBp.productName === 'string' ? rawBp.productName.slice(0, 120) : undefined,
+            targetCustomer:
+              typeof rawBp.targetCustomer === 'string' ? rawBp.targetCustomer.slice(0, 160) : undefined,
+            currency:
+              rawBp.currency === 'USD' ||
+              rawBp.currency === 'EUR' ||
+              rawBp.currency === 'GBP' ||
+              rawBp.currency === 'INR'
+                ? (rawBp.currency as 'USD' | 'EUR' | 'GBP' | 'INR')
+                : ('BDT' as const),
+            unitCost: typeof rawBp.unitCost === 'number' && Number.isFinite(rawBp.unitCost) ? rawBp.unitCost : undefined,
+            sellingPrice:
+              typeof rawBp.sellingPrice === 'number' && Number.isFinite(rawBp.sellingPrice)
+                ? rawBp.sellingPrice
+                : undefined,
+            monthlyFixedCosts:
+              typeof rawBp.monthlyFixedCosts === 'number' && Number.isFinite(rawBp.monthlyFixedCosts)
+                ? rawBp.monthlyFixedCosts
+                : undefined,
+            monthlyUnitsGoal:
+              typeof rawBp.monthlyUnitsGoal === 'number' && Number.isFinite(rawBp.monthlyUnitsGoal)
+                ? rawBp.monthlyUnitsGoal
+                : undefined,
+            businessGoal:
+              typeof rawBp.businessGoal === 'string' ? rawBp.businessGoal.slice(0, 200) : undefined,
+          }
+        : undefined;
+
+      const parsedCompanionContext: CompanionContextPayload | undefined =
+        rawCompanionMode === 'business'
           ? {
-              mode: 'companion',
-              personality: ALLOWED_PERSONALITIES.has(
-                (companionContext as { personality?: CompanionPersonalityId }).personality!
-              )
-                ? (companionContext as { personality: CompanionPersonalityId }).personality
-                : undefined,
-              mood: ALLOWED_MOODS.has((companionContext as { mood?: CompanionMoodId }).mood!)
-                ? (companionContext as { mood: CompanionMoodId }).mood
-                : undefined,
-              customNote:
-                typeof (companionContext as { customNote?: unknown }).customNote === 'string'
-                  ? (companionContext as { customNote: string }).customNote.slice(0, 1500)
+              mode: 'business',
+              mood: 'business',
+              businessTopic:
+                typeof (companionContext as { businessTopic?: unknown }).businessTopic === 'string'
+                  ? (companionContext as { businessTopic: string }).businessTopic.slice(0, 120)
                   : undefined,
-              activity:
-                typeof (companionContext as { activity?: unknown }).activity === 'string'
-                  ? (companionContext as { activity: string }).activity.slice(0, 120)
-                  : undefined,
+              businessProfile: sanitizedBusinessProfile,
             }
-          : undefined;
+          : rawCompanionMode === 'companion'
+            ? {
+                mode: 'companion',
+                personality: ALLOWED_PERSONALITIES.has(
+                  (companionContext as { personality?: CompanionPersonalityId }).personality!
+                )
+                  ? (companionContext as { personality: CompanionPersonalityId }).personality
+                  : undefined,
+                mood: ALLOWED_MOODS.has((companionContext as { mood?: CompanionMoodId }).mood!)
+                  ? (companionContext as { mood: CompanionMoodId }).mood
+                  : undefined,
+                customNote:
+                  typeof (companionContext as { customNote?: unknown }).customNote === 'string'
+                    ? (companionContext as { customNote: string }).customNote.slice(0, 1500)
+                    : undefined,
+                activity:
+                  typeof (companionContext as { activity?: unknown }).activity === 'string'
+                    ? (companionContext as { activity: string }).activity.slice(0, 120)
+                    : undefined,
+              }
+            : rawCompanionMode === 'islamic'
+              ? {
+                  mode: 'islamic',
+                  islamicTopic:
+                    typeof (companionContext as { islamicTopic?: unknown }).islamicTopic === 'string'
+                      ? (companionContext as { islamicTopic: string }).islamicTopic.slice(0, 120)
+                      : undefined,
+                  madhhabPreference: ALLOWED_MADHHABS.has(
+                    (companionContext as { madhhabPreference?: MadhhabPreference }).madhhabPreference!
+                  )
+                    ? (companionContext as { madhhabPreference: MadhhabPreference }).madhhabPreference
+                    : 'General',
+                  includeTransliteration:
+                    typeof (companionContext as { includeTransliteration?: unknown })
+                      .includeTransliteration === 'boolean'
+                      ? (companionContext as { includeTransliteration: boolean })
+                          .includeTransliteration
+                      : true,
+                }
+              : undefined;
 
       const allowMemoriesForTurn =
         prefs.memoryEnabled &&
@@ -2302,34 +2386,24 @@ ${transcriptSnippet || '(Call just started)'}`,
     const mode = ${JSON.stringify(mode)};
     const loginHint = ${JSON.stringify(loginHint)};
     const gmailScopes = ${JSON.stringify([
-      'https://mail.google.com/',
-      'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
-      'https://www.googleapis.com/auth/gmail.addons.current.message.action',
-      'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
-      'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
-      'https://www.googleapis.com/auth/gmail.compose',
-      'https://www.googleapis.com/auth/gmail.insert',
-      'https://www.googleapis.com/auth/gmail.labels',
-      'https://www.googleapis.com/auth/gmail.metadata',
-      'https://www.googleapis.com/auth/gmail.modify',
       'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.compose',
       'https://www.googleapis.com/auth/gmail.send',
-      'https://www.googleapis.com/auth/gmail.settings.basic',
-      'https://www.googleapis.com/auth/gmail.settings.sharing',
+      'https://www.googleapis.com/auth/gmail.modify',
     ])};
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const provider = new GoogleAuthProvider();
+    provider.addScope('email');
+    provider.addScope('profile');
     if (mode === 'gmail') {
       for (const s of gmailScopes) provider.addScope(s);
       provider.setCustomParameters({
         prompt: 'consent select_account',
-        ...(loginHint ? { login_hint: loginHint } : {}),
+        ...(loginHint && !loginHint.endsWith('.local') ? { login_hint: loginHint } : {}),
       });
     } else {
-      provider.addScope('email');
-      provider.addScope('profile');
       provider.setCustomParameters({ prompt: 'select_account' });
     }
 
@@ -2491,6 +2565,22 @@ ${transcriptSnippet || '(Call just started)'}`,
         }
       }
       let activeConvId = reqUrl.searchParams.get('conversationId') || '';
+      const liveBusinessMode = reqUrl.searchParams.get('businessMode') === '1';
+      const liveIslamicMode = !liveBusinessMode && reqUrl.searchParams.get('islamicMode') === '1';
+      const liveMadhhabRaw = reqUrl.searchParams.get('madhhab') || 'General';
+      const ALLOWED_LIVE_MADHHABS = new Set<MadhhabPreference>([
+        'General',
+        'Hanafi',
+        'Maliki',
+        "Shafi'i",
+        'Hanbali',
+      ]);
+      const liveMadhhab: MadhhabPreference = ALLOWED_LIVE_MADHHABS.has(
+        liveMadhhabRaw as MadhhabPreference
+      )
+        ? (liveMadhhabRaw as MadhhabPreference)
+        : 'General';
+      const liveTranslit = reqUrl.searchParams.get('translit') !== '0';
 
       if (!token) {
         sendWs({ type: 'error', error: 'Unauthorized live voice session.' });
@@ -2585,6 +2675,18 @@ ${transcriptSnippet || '(Call just started)'}`,
           userName: dbUser.displayName,
           routingTier: 'FAST',
           isVoiceOrCallMode: true,
+          companionContext: liveBusinessMode
+            ? {
+                mode: 'business',
+                mood: 'business',
+              }
+            : liveIslamicMode
+              ? {
+                  mode: 'islamic',
+                  madhhabPreference: liveMadhhab,
+                  includeTransliteration: liveTranslit,
+                }
+              : undefined,
         }) +
         (historySnippet ? `\n\nRECENT CONVERSATION CONTEXT:\n${historySnippet}` : '');
 

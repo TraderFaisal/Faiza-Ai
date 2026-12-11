@@ -1,4 +1,5 @@
 import React from 'react';
+import { BookOpen, Briefcase, Mic, MoonStar, RotateCcw, TrendingUp } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import type {
   AccentColorId,
@@ -11,6 +12,16 @@ import type {
 import { FaizaCore } from '../AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from './FaizaAnimeAvatar.tsx';
 import { FaizaGenieHologram } from './FaizaGenieHologram.tsx';
+import {
+  FaizaIslamicHologram,
+  getIslamicStateMeta,
+  resolveIslamicAvatarState,
+} from './FaizaIslamicHologram.tsx';
+import {
+  FaizaBusinessmanHologram,
+  getBusinessmanStateMeta,
+  resolveBusinessmanAvatarState,
+} from './FaizaBusinessmanHologram.tsx';
 
 export type HologramSixState =
   | 'IDLE'
@@ -84,6 +95,9 @@ interface HologramStageProps {
   onClick?: () => void;
   showModeSwitcher?: boolean;
   onChangeMode?: (mode: AvatarVisualMode) => void;
+  onOpenIslamicGuide?: () => void;
+  onOpenBusinessDashboard?: () => void;
+  onReturnPreviousMode?: () => void;
   showStateBadge?: boolean;
   subtitle?: string;
 }
@@ -93,6 +107,8 @@ const AVATAR_MODES: Array<{ id: AvatarVisualMode; label: string }> = [
   { id: 'ai_mask', label: 'AI Mask' },
   { id: 'anime_hologram', label: 'Anime Rig' },
   { id: 'ai_orb', label: 'Orb' },
+  { id: 'islamic', label: 'Islamic' },
+  { id: 'businessman', label: 'Businessman' },
 ];
 
 export const HologramStage: React.FC<HologramStageProps> = ({
@@ -109,12 +125,19 @@ export const HologramStage: React.FC<HologramStageProps> = ({
   onClick,
   showModeSwitcher = false,
   onChangeMode,
+  onOpenIslamicGuide,
+  onOpenBusinessDashboard,
+  onReturnPreviousMode,
   showStateBadge = false,
   subtitle,
 }) => {
   const themeMeta = getThemeColorMeta(accentColor);
   const sixState = mapJarvisToSixState(state);
   const stateMeta = getHologramStateMeta(sixState);
+  const islamicAnimState = resolveIslamicAvatarState(state, emotion);
+  const islamicMeta = getIslamicStateMeta(islamicAnimState);
+  const businessmanAnimState = resolveBusinessmanAvatarState(state, emotion);
+  const businessmanMeta = getBusinessmanStateMeta(businessmanAnimState);
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
@@ -251,7 +274,35 @@ export const HologramStage: React.FC<HologramStageProps> = ({
 
   return (
     <div className="flex flex-col items-center gap-2.5 select-none w-full">
-      {mode === 'human_hologram' ? (
+      {mode === 'businessman' ? (
+        <div className="relative flex items-center justify-center w-full">
+          <FaizaBusinessmanHologram
+            state={state}
+            emotion={emotion}
+            audioLevel={audioLevel}
+            sizePx={compactPreview ? sizePx : Math.round(sizePx * 1.18)}
+            heightCss={heightCss}
+            compactPreview={compactPreview}
+            animationIntensity={animationIntensity}
+            onClick={onClick}
+            label={onClick ? 'Activate FAIZA Business Voice Interaction' : 'FAIZA Businessman Hologram'}
+          />
+        </div>
+      ) : mode === 'islamic' ? (
+        <div className="relative flex items-center justify-center w-full">
+          <FaizaIslamicHologram
+            state={state}
+            emotion={emotion}
+            audioLevel={audioLevel}
+            sizePx={compactPreview ? sizePx : Math.round(sizePx * 1.18)}
+            heightCss={heightCss}
+            compactPreview={compactPreview}
+            animationIntensity={animationIntensity}
+            onClick={onClick}
+            label={onClick ? 'Activate FAIZA Islamic Voice Interaction' : 'FAIZA Islamic Hologram'}
+          />
+        </div>
+      ) : mode === 'human_hologram' ? (
         <div className="relative flex items-center justify-center w-full">
           <FaizaGenieHologram
             state={state}
@@ -373,37 +424,139 @@ export const HologramStage: React.FC<HologramStageProps> = ({
       )}
 
       {/* State & Subtitle Readout */}
-      {(showStateBadge || subtitle) && (
+      {(showStateBadge || subtitle || mode === 'islamic' || mode === 'businessman') && !compactPreview && (
         <div className="text-center space-y-1">
-          {showStateBadge && (
+          {(showStateBadge || mode === 'islamic' || mode === 'businessman') && (
             <p
-              className="font-mono text-[11px] tracking-[0.24em] uppercase"
-              style={{ color: stateMeta.primaryHex }}
+              className="font-mono text-[11px] tracking-[0.22em] uppercase"
+              style={{
+                color:
+                  mode === 'businessman'
+                    ? businessmanMeta.primaryHex
+                    : mode === 'islamic'
+                      ? islamicMeta.primaryHex
+                      : stateMeta.primaryHex,
+              }}
             >
-              {stateMeta.label}
+              {mode === 'businessman'
+                ? businessmanMeta.label
+                : mode === 'islamic'
+                  ? islamicMeta.label
+                  : stateMeta.label}
             </p>
           )}
-          {subtitle && <p className="text-xs text-[#A2A8BC]">{subtitle}</p>}
+          <p className="text-xs text-[#A2A8BC]">
+            {subtitle ||
+              (mode === 'businessman'
+                ? businessmanMeta.subtitle
+                : mode === 'islamic'
+                  ? islamicMeta.subtitle
+                  : '')}
+          </p>
         </div>
       )}
 
-      {/* Optional Touch-Friendly 4-Mode Switcher */}
+      {/* Islamic Mode Quick Shortcuts (Voice, Islamic Knowledge, Return to Previous Mode) */}
+      {mode === 'islamic' && !compactPreview && (onClick || onOpenIslamicGuide || onReturnPreviousMode) && (
+        <div className="flex items-center justify-center flex-wrap gap-1.5">
+          {onClick && (
+            <button
+              type="button"
+              onClick={onClick}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-400/50 bg-emerald-950/60 text-xs font-medium text-emerald-100 hover:bg-emerald-900/60 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Mic className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span>Voice Ask</span>
+            </button>
+          )}
+          {onOpenIslamicGuide && (
+            <button
+              type="button"
+              onClick={onOpenIslamicGuide}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-400/45 bg-[#0A1320]/90 text-xs font-medium text-amber-100 hover:border-amber-300/70 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Islamic Knowledge</span>
+            </button>
+          )}
+          {onReturnPreviousMode && (
+            <button
+              type="button"
+              onClick={onReturnPreviousMode}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-white/15 bg-[#0A0D16]/85 text-xs font-medium text-[#A2A8BC] hover:text-[#F4F6FF] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Previous Mode</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Businessman Mode Quick Shortcuts (Voice, Business Hub, Return to Previous Mode) */}
+      {mode === 'businessman' && !compactPreview && (onClick || onOpenBusinessDashboard || onReturnPreviousMode) && (
+        <div className="flex items-center justify-center flex-wrap gap-1.5">
+          {onClick && (
+            <button
+              type="button"
+              onClick={onClick}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-400/50 bg-[#0B1220] text-xs font-medium text-amber-100 hover:bg-amber-500/15 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Mic className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Voice Briefing</span>
+            </button>
+          )}
+          {onOpenBusinessDashboard && (
+            <button
+              type="button"
+              onClick={onOpenBusinessDashboard}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-400/45 bg-[#071612] text-xs font-medium text-emerald-100 hover:border-emerald-300/70 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span>Business Hub</span>
+            </button>
+          )}
+          {onReturnPreviousMode && (
+            <button
+              type="button"
+              onClick={onReturnPreviousMode}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-white/15 bg-[#0A0D16]/85 text-xs font-medium text-[#A2A8BC] hover:text-[#F4F6FF] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Previous Mode</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Touch-Friendly 6-Mode Switcher: GENIE | AI MASK | ANIME RIG | ORB | ISLAMIC | BUSINESSMAN */}
       {showModeSwitcher && onChangeMode && !compactPreview && (
         <div className="flex items-center justify-center flex-wrap gap-1.5">
           {AVATAR_MODES.map((m) => {
             const active = mode === m.id;
+            const isIslamicBtn = m.id === 'islamic';
+            const isBusinessmanBtn = m.id === 'businessman';
             return (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => onChangeMode(m.id)}
-                className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1 rounded-lg border text-xs sm:text-[11px] font-mono transition-colors ${
+                className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1 rounded-lg border text-xs sm:text-[11px] font-mono inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'border-[#67DFFF]/65 bg-[#101421] text-[#F4F6FF]'
-                    : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
+                    ? isBusinessmanBtn
+                      ? 'border-amber-400/80 bg-[#0B1220] text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+                      : isIslamicBtn
+                        ? 'border-emerald-400/75 bg-emerald-950/65 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
+                        : 'border-[#67DFFF]/65 bg-[#101421] text-[#F4F6FF]'
+                    : isBusinessmanBtn
+                      ? 'border-amber-400/30 bg-[#090E18]/90 text-amber-200/85 hover:text-amber-100 hover:border-amber-400/60'
+                      : isIslamicBtn
+                        ? 'border-emerald-500/30 bg-[#071112]/80 text-emerald-200/85 hover:text-emerald-100 hover:border-emerald-400/60'
+                        : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
                 }`}
               >
-                {m.label}
+                {isIslamicBtn && <MoonStar className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                {isBusinessmanBtn && <Briefcase className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                <span>{m.label}</span>
               </button>
             );
           })}
@@ -412,3 +565,4 @@ export const HologramStage: React.FC<HologramStageProps> = ({
     </div>
   );
 };
+

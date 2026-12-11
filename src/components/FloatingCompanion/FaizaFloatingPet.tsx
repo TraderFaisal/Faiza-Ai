@@ -57,6 +57,10 @@ export const FaizaFloatingPet: React.FC = () => {
     preferences,
     agentSession,
     runDeviceCommand,
+    isIslamicModeActive,
+    isBusinessModeActive,
+    deactivateBusinessMode,
+    restorePreviousAvatarMode,
   } = useFaiza();
 
   const [viewport, setViewport] = useState(() => ({
@@ -733,6 +737,22 @@ export const FaizaFloatingPet: React.FC = () => {
           setExpanded(false);
           setCallModeOpen(true);
         }}
+        isIslamicMode={isIslamicModeActive}
+        isBusinessMode={isBusinessModeActive}
+        onOpenIslamicGuide={() => {
+          setExpanded(false);
+          setActivePage('islamic');
+        }}
+        onOpenBusinessDashboard={() => {
+          setExpanded(false);
+          setActivePage('business');
+        }}
+        onExitBusinessMode={() => {
+          deactivateBusinessMode();
+        }}
+        onReturnPreviousMode={() => {
+          restorePreviousAvatarMode();
+        }}
         onToggleNativeOverlay={() => void handleToggleNativeOverlay()}
         onDockHide={() => {
           setExpanded(false);
@@ -762,6 +782,8 @@ export const FaizaFloatingPet: React.FC = () => {
           isPressed={isPressed}
           reducedMotion={reducedMotion}
           micActive={isListening}
+          isIslamicMode={isIslamicModeActive}
+          isBusinessMode={isBusinessModeActive}
         />
       </button>
     </div>

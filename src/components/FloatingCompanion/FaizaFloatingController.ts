@@ -43,6 +43,12 @@ export interface PlatformFloatingCapability {
 export const FAIZA_MASCOT_ASSET_PATH =
   '/assets/aistudio/file_000000009c2c8211a2a23cbc282c812b_ca5fd928.png';
 
+export const ISLAMIC_MASCOT_ASSET_PATH =
+  '/assets/aistudio/file_0000000077d8821186eaded27c610b3d_50524518.png';
+
+export const BUSINESSMAN_MASCOT_ASSET_PATH =
+  '/assets/aistudio/file_000000007a088211b97bba8cb89c1f07_ac5c38da.png';
+
 export const PET_INACTIVITY_SLEEP_MS = 45_000;
 const PET_STORAGE_KEY = 'faiza_floating_pet_pos_v1';
 const PET_VISIBILITY_KEY = 'faiza_floating_pet_minimized_v1';
@@ -260,10 +266,54 @@ export function toNativeOrbState(state: PetAnimationState): FloatingOrbVisualSta
   }
 }
 
-export function getPetStatusMeta(state: PetAnimationState): {
+export function getPetStatusMeta(
+  state: PetAnimationState,
+  isIslamicMode = false,
+  isBusinessMode = false
+): {
   label: string;
   hint: string;
 } {
+  if (isBusinessMode) {
+    switch (state) {
+      case 'LISTENING':
+        return { label: 'Listening', hint: 'Ask about margins, ROI, or strategy' };
+      case 'THINKING':
+        return { label: 'Analyzing', hint: 'Evaluating unit economics & CEO strategy' };
+      case 'SPEAKING':
+        return { label: 'Briefing', hint: 'FAIZA Business voice briefing active' };
+      case 'SUCCESS':
+        return { label: 'Ready', hint: 'Executive analysis complete' };
+      case 'ERROR':
+        return { label: 'Notice', hint: 'Check notice or retry briefing' };
+      case 'SLEEPING':
+        return { label: 'Standby', hint: 'Tap for business strategy or finance math' };
+      case 'IDLE':
+      default:
+        return { label: 'Business Brain', hint: 'CEO Strategy, Finance & Growth Mode' };
+    }
+  }
+
+  if (isIslamicMode) {
+    switch (state) {
+      case 'LISTENING':
+        return { label: 'Listening', hint: 'Attentive — ask in Bangla or English' };
+      case 'THINKING':
+        return { label: 'Reflecting', hint: 'Preparing Quran & Sahih Hadith answer' };
+      case 'SPEAKING':
+        return { label: 'Speaking', hint: 'FAIZA Islamic voice reply active' };
+      case 'SUCCESS':
+        return { label: 'Ready', hint: 'Guidance completed' };
+      case 'ERROR':
+        return { label: 'Notice', hint: 'Check notice or try again gently' };
+      case 'SLEEPING':
+        return { label: 'Peaceful', hint: 'Tap to ask an Islamic question' };
+      case 'IDLE':
+      default:
+        return { label: 'Islamic Mode', hint: 'Ask about Quran, Hadith, Dua or Salah' };
+    }
+  }
+
   switch (state) {
     case 'LISTENING':
       return { label: 'Listening', hint: 'Microphone active — speak naturally' };
@@ -283,8 +333,30 @@ export function getPetStatusMeta(state: PetAnimationState): {
   }
 }
 
-export function getFaizaCompanionGreeting(language?: string): string {
+export function getFaizaCompanionGreeting(
+  language?: string,
+  isIslamicMode = false,
+  isBusinessMode = false
+): string {
   const hour = new Date().getHours();
+  if (isBusinessMode) {
+    if (language === 'Bangla') {
+      return 'FAIZA Business Brain — লাভ, মার্জিন, মার্কেটিং বা স্ট্র্যাটেজি নিয়ে কী পরিকল্পনা করবো?';
+    }
+    if (language === 'Banglish') {
+      return 'FAIZA Business Brain — profit, ROI, marketing ba startup strategy niye bolo ki plan korbo?';
+    }
+    return 'FAIZA Business Brain — Share your numbers, idea, or goal for CEO-grade strategy.';
+  }
+  if (isIslamicMode) {
+    if (language === 'Bangla') {
+      return 'আমি ফাইজা (Islamic Mode) — কুরআন, হাদিস বা নামাজ নিয়ে কী জানতে চাও?';
+    }
+    if (language === 'Banglish') {
+      return 'Ami Faiza (Islamic Mode) — Quran, Hadith ba Dua niye ki jante chao?';
+    }
+    return 'FAIZA Islamic Edition — Ask respectfully about Quran, Hadith, or daily Islam.';
+  }
   if (language === 'Bangla') {
     if (hour < 12) return 'সুপ্রভাত! আমি ফাইজা — কী সাহায্য করতে পারি?';
     if (hour < 18) return 'হ্যালো! আমি শুনছি — কিছু বলবে?';
