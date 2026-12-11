@@ -317,15 +317,52 @@ export type MadhhabPreference = 'General' | 'Hanafi' | 'Maliki' | "Shafi'i" | 'H
 
 export type BusinessCurrencyCode = 'BDT' | 'USD' | 'EUR' | 'GBP' | 'INR';
 
+export type BusinessIndustryCategory =
+  | 'retail_traditional'
+  | 'manufacturing'
+  | 'digital_online'
+  | 'services'
+  | 'finance_investment'
+  | 'agriculture'
+  | 'real_estate'
+  | 'media_creative'
+  | 'b2b_industrial'
+  | 'emerging_tech'
+  | 'other';
+
+export type BusinessRevenueModel =
+  | 'one_time'
+  | 'subscription'
+  | 'commission'
+  | 'marketplace'
+  | 'licensing'
+  | 'advertising'
+  | 'freemium'
+  | 'usage_based'
+  | 'retainer'
+  | 'rental'
+  | 'transaction_fee'
+  | 'wholesale'
+  | 'franchise'
+  | 'recurring_service';
+
 export interface BusinessProfileContext {
   businessName?: string;
+  industryCategory?: BusinessIndustryCategory;
+  industrySubType?: string;
+  revenueModel?: BusinessRevenueModel;
+  countryOrMarket?: string;
   productName?: string;
   targetCustomer?: string;
   currency?: BusinessCurrencyCode;
+  startupCapital?: number;
   unitCost?: number;
   sellingPrice?: number;
   monthlyFixedCosts?: number;
+  marketingBudget?: number;
   monthlyUnitsGoal?: number;
+  competitors?: string;
+  currentChallenge?: string;
   businessGoal?: string;
   notes?: string;
 }

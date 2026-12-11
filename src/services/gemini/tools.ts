@@ -105,7 +105,7 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
   {
     name: 'calculate_business_metrics',
     description:
-      'Computes exact business financial metrics: Revenue, COGS, Gross Profit, Gross Margin %, Net Profit, Net Profit Margin %, Markup %, ROI %, and Break-even Units across BDT, USD, EUR, GBP, or INR.',
+      'Computes exact business financial and unit economics metrics: Revenue, COGS, Gross Profit, Gross Margin %, EBITDA, Operating Margin %, Tax-adjusted Net Profit, Markup %, ROI %, ROAS, CAC, LTV, LTV:CAC, Inventory Turnover, and Break-even Units across BDT, USD, EUR, GBP, or INR.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -113,9 +113,18 @@ export const faizaFunctionDeclarations: FunctionDeclaration[] = [
         sellingPrice: { type: Type.NUMBER, description: 'Selling price per unit.' },
         unitsSold: { type: Type.NUMBER, description: 'Number of units sold (defaults to 1).' },
         fixedCosts: { type: Type.NUMBER, description: 'Fixed overhead costs (rent, salaries, platform).' },
-        otherExpenses: { type: Type.NUMBER, description: 'Additional marketing, delivery, or operating expenses.' },
+        otherExpenses: { type: Type.NUMBER, description: 'Additional miscellaneous operating or delivery expenses.' },
         extraVariableCostPerUnit: { type: Type.NUMBER, description: 'Extra per-unit packaging/delivery/commission cost.' },
         investmentCapital: { type: Type.NUMBER, description: 'Total capital invested for ROI calculation.' },
+        operatingExpenses: { type: Type.NUMBER, description: 'Additional OPEX beyond fixed costs.' },
+        depreciationAmortization: { type: Type.NUMBER, description: 'Depreciation and amortization amount for EBITDA.' },
+        taxRatePct: { type: Type.NUMBER, description: 'Effective tax rate percentage (0-100).' },
+        marketingSpend: { type: Type.NUMBER, description: 'Total ad/marketing spend for ROAS and CAC.' },
+        newCustomersAcquired: { type: Type.NUMBER, description: 'Number of new customers acquired from marketing spend.' },
+        avgCustomerOrdersPerYear: { type: Type.NUMBER, description: 'Average repeat orders per customer per year for LTV.' },
+        avgCustomerLifespanYears: { type: Type.NUMBER, description: 'Average customer lifespan in years for LTV.' },
+        beginningInventoryValue: { type: Type.NUMBER, description: 'Beginning inventory value for Inventory Turnover.' },
+        endingInventoryValue: { type: Type.NUMBER, description: 'Ending inventory value for Inventory Turnover.' },
         currency: { type: Type.STRING, description: 'Currency code: BDT, USD, EUR, GBP, or INR.' },
       },
     },
@@ -1149,16 +1158,25 @@ async function runFaizaToolInternal(
     }
 
     case 'calculate_business_metrics': {
+      const optNum = (val: unknown): number | undefined =>
+        val !== undefined && val !== null && Number.isFinite(Number(val)) ? Number(val) : undefined;
       const metrics = calculateBusinessMetrics({
-        unitCost: typeof args.unitCost === 'number' ? args.unitCost : Number(args.unitCost || 0),
-        sellingPrice: typeof args.sellingPrice === 'number' ? args.sellingPrice : Number(args.sellingPrice || 0),
-        unitsSold: args.unitsSold !== undefined ? Number(args.unitsSold) : 1,
-        fixedCosts: args.fixedCosts !== undefined ? Number(args.fixedCosts) : 0,
-        otherExpenses: args.otherExpenses !== undefined ? Number(args.otherExpenses) : 0,
-        extraVariableCostPerUnit:
-          args.extraVariableCostPerUnit !== undefined ? Number(args.extraVariableCostPerUnit) : 0,
-        investmentCapital:
-          args.investmentCapital !== undefined ? Number(args.investmentCapital) : undefined,
+        unitCost: optNum(args.unitCost) ?? 0,
+        sellingPrice: optNum(args.sellingPrice) ?? 0,
+        unitsSold: optNum(args.unitsSold) ?? 1,
+        fixedCosts: optNum(args.fixedCosts) ?? 0,
+        otherExpenses: optNum(args.otherExpenses) ?? 0,
+        extraVariableCostPerUnit: optNum(args.extraVariableCostPerUnit) ?? 0,
+        investmentCapital: optNum(args.investmentCapital),
+        operatingExpenses: optNum(args.operatingExpenses),
+        depreciationAmortization: optNum(args.depreciationAmortization),
+        taxRatePct: optNum(args.taxRatePct),
+        marketingSpend: optNum(args.marketingSpend),
+        newCustomersAcquired: optNum(args.newCustomersAcquired),
+        avgCustomerOrdersPerYear: optNum(args.avgCustomerOrdersPerYear),
+        avgCustomerLifespanYears: optNum(args.avgCustomerLifespanYears),
+        beginningInventoryValue: optNum(args.beginningInventoryValue),
+        endingInventoryValue: optNum(args.endingInventoryValue),
         currency: typeof args.currency === 'string' ? args.currency : 'BDT',
       });
       return { success: true, ...metrics };

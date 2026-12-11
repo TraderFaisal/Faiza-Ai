@@ -73,6 +73,7 @@ import { selectModelRoute } from './src/services/gemini/modelRouter.ts';
 import { searchYouTubeVideos } from './src/services/youtubeSearch.ts';
 import type {
   AssistantItem,
+  BusinessProfileContext,
   ChatAttachment,
   CompanionContextPayload,
   CompanionMoodId,
@@ -927,10 +928,56 @@ async function startServer() {
               null)
           : null;
 
+      const ALLOWED_INDUSTRIES = new Set([
+        'retail_traditional',
+        'manufacturing',
+        'digital_online',
+        'services',
+        'finance_investment',
+        'agriculture',
+        'real_estate',
+        'media_creative',
+        'b2b_industrial',
+        'emerging_tech',
+        'other',
+      ]);
+      const ALLOWED_REVENUE_MODELS = new Set([
+        'one_time',
+        'subscription',
+        'commission',
+        'marketplace',
+        'licensing',
+        'advertising',
+        'freemium',
+        'usage_based',
+        'retainer',
+        'rental',
+        'transaction_fee',
+        'wholesale',
+        'franchise',
+        'recurring_service',
+      ]);
+
       const sanitizedBusinessProfile = rawBp
         ? {
             businessName:
               typeof rawBp.businessName === 'string' ? rawBp.businessName.slice(0, 120) : undefined,
+            industryCategory:
+              typeof rawBp.industryCategory === 'string' && ALLOWED_INDUSTRIES.has(rawBp.industryCategory)
+                ? (rawBp.industryCategory as BusinessProfileContext['industryCategory'])
+                : undefined,
+            industrySubType:
+              typeof rawBp.industrySubType === 'string'
+                ? rawBp.industrySubType.slice(0, 120)
+                : undefined,
+            revenueModel:
+              typeof rawBp.revenueModel === 'string' && ALLOWED_REVENUE_MODELS.has(rawBp.revenueModel)
+                ? (rawBp.revenueModel as BusinessProfileContext['revenueModel'])
+                : undefined,
+            countryOrMarket:
+              typeof rawBp.countryOrMarket === 'string'
+                ? rawBp.countryOrMarket.slice(0, 120)
+                : undefined,
             productName:
               typeof rawBp.productName === 'string' ? rawBp.productName.slice(0, 120) : undefined,
             targetCustomer:
@@ -942,6 +989,10 @@ async function startServer() {
               rawBp.currency === 'INR'
                 ? (rawBp.currency as 'USD' | 'EUR' | 'GBP' | 'INR')
                 : ('BDT' as const),
+            startupCapital:
+              typeof rawBp.startupCapital === 'number' && Number.isFinite(rawBp.startupCapital)
+                ? rawBp.startupCapital
+                : undefined,
             unitCost: typeof rawBp.unitCost === 'number' && Number.isFinite(rawBp.unitCost) ? rawBp.unitCost : undefined,
             sellingPrice:
               typeof rawBp.sellingPrice === 'number' && Number.isFinite(rawBp.sellingPrice)
@@ -951,9 +1002,19 @@ async function startServer() {
               typeof rawBp.monthlyFixedCosts === 'number' && Number.isFinite(rawBp.monthlyFixedCosts)
                 ? rawBp.monthlyFixedCosts
                 : undefined,
+            marketingBudget:
+              typeof rawBp.marketingBudget === 'number' && Number.isFinite(rawBp.marketingBudget)
+                ? rawBp.marketingBudget
+                : undefined,
             monthlyUnitsGoal:
               typeof rawBp.monthlyUnitsGoal === 'number' && Number.isFinite(rawBp.monthlyUnitsGoal)
                 ? rawBp.monthlyUnitsGoal
+                : undefined,
+            competitors:
+              typeof rawBp.competitors === 'string' ? rawBp.competitors.slice(0, 200) : undefined,
+            currentChallenge:
+              typeof rawBp.currentChallenge === 'string'
+                ? rawBp.currentChallenge.slice(0, 220)
                 : undefined,
             businessGoal:
               typeof rawBp.businessGoal === 'string' ? rawBp.businessGoal.slice(0, 200) : undefined,
@@ -967,7 +1028,7 @@ async function startServer() {
               mood: 'business',
               businessTopic:
                 typeof (companionContext as { businessTopic?: unknown }).businessTopic === 'string'
-                  ? (companionContext as { businessTopic: string }).businessTopic.slice(0, 120)
+                  ? (companionContext as { businessTopic: string }).businessTopic.slice(0, 160)
                   : undefined,
               businessProfile: sanitizedBusinessProfile,
             }

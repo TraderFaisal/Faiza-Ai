@@ -9,6 +9,15 @@ export interface BusinessMetricsInput {
   extraVariableCostPerUnit?: number;
   investmentCapital?: number;
   currency?: BusinessCurrencyCode | string;
+  operatingExpenses?: number;
+  depreciationAmortization?: number;
+  taxRatePct?: number;
+  marketingSpend?: number;
+  newCustomersAcquired?: number;
+  avgCustomerOrdersPerYear?: number;
+  avgCustomerLifespanYears?: number;
+  beginningInventoryValue?: number;
+  endingInventoryValue?: number;
 }
 
 export interface BusinessMetricsResult {
@@ -26,11 +35,20 @@ export interface BusinessMetricsResult {
   unitGrossProfit: number;
   grossProfit: number;
   grossMarginPct: number | null;
+  ebitda: number;
+  operatingMarginPct: number | null;
+  estimatedTax: number;
   netProfit: number;
+  netProfitAfterTax: number;
   netProfitMarginPct: number | null;
   markupPct: number | null;
   investmentUsed: number;
   roiPct: number | null;
+  roas: number | null;
+  cac: number | null;
+  ltv: number | null;
+  ltvToCacRatio: number | null;
+  inventoryTurnover: number | null;
   contributionMarginPerUnit: number;
   breakEvenUnits: number | null;
   breakEvenRevenue: number | null;
@@ -97,17 +115,37 @@ export function calculateBusinessMetrics(input: BusinessMetricsInput): BusinessM
   const fixedCosts = cleanNum(input.fixedCosts, 0);
   const otherExpenses = cleanNum(input.otherExpenses, 0);
   const extraVariableCostPerUnit = cleanNum(input.extraVariableCostPerUnit, 0);
+  const operatingExpenses = cleanNum(input.operatingExpenses, 0);
+  const depreciationAmortization = cleanNum(input.depreciationAmortization, 0);
+  const taxRatePct = Math.min(100, cleanNum(input.taxRatePct, 0));
+  const marketingSpend = cleanNum(input.marketingSpend, 0);
+  const newCustomersAcquired = cleanNum(input.newCustomersAcquired, 0);
+  const avgCustomerOrdersPerYear = cleanNum(input.avgCustomerOrdersPerYear, 0);
+  const avgCustomerLifespanYears = cleanNum(input.avgCustomerLifespanYears, 0);
+  const beginningInventoryValue = cleanNum(input.beginningInventoryValue, 0);
+  const endingInventoryValue = cleanNum(input.endingInventoryValue, 0);
 
   const revenue = round2(sellingPrice * unitsSold);
   const costOfGoodsSold = round2((unitCost + extraVariableCostPerUnit) * unitsSold);
-  const totalExpenses = round2(costOfGoodsSold + fixedCosts + otherExpenses);
+  const totalExpenses = round2(
+    costOfGoodsSold +
+      fixedCosts +
+      otherExpenses +
+      operatingExpenses +
+      marketingSpend +
+      depreciationAmortization
+  );
 
   const unitGrossProfit = round2(sellingPrice - unitCost);
   const grossProfit = round2(revenue - costOfGoodsSold);
   const grossMarginPct = revenue > 0 ? round2((grossProfit / revenue) * 100) : null;
 
   const netProfit = round2(revenue - totalExpenses);
-  const netProfitMarginPct = revenue > 0 ? round2((netProfit / revenue) * 100) : null;
+  const ebitda = round2(netProfit + depreciationAmortization);
+  const operatingMarginPct = revenue > 0 ? round2((netProfit / revenue) * 100) : null;
+  const estimatedTax = netProfit > 0 && taxRatePct > 0 ? round2(netProfit * (taxRatePct / 100)) : 0;
+  const netProfitAfterTax = round2(netProfit - estimatedTax);
+  const netProfitMarginPct = revenue > 0 ? round2((netProfitAfterTax / revenue) * 100) : null;
   const markupPct = unitCost > 0 ? round2(((sellingPrice - unitCost) / unitCost) * 100) : null;
 
   const investmentUsed = round2(
@@ -115,7 +153,7 @@ export function calculateBusinessMetrics(input: BusinessMetricsInput): BusinessM
       ? cleanNum(input.investmentCapital, 0)
       : totalExpenses
   );
-  const roiPct = investmentUsed > 0 ? round2((netProfit / investmentUsed) * 100) : null;
+  const roiPct = investmentUsed > 0 ? round2((netProfitAfterTax / investmentUsed) * 100) : null;
 
   const contributionMarginPerUnit = round2(sellingPrice - unitCost - extraVariableCostPerUnit);
   const breakEvenUnits =
@@ -127,11 +165,42 @@ export function calculateBusinessMetrics(input: BusinessMetricsInput): BusinessM
   const breakEvenRevenue =
     breakEvenUnits !== null && sellingPrice > 0 ? round2(breakEvenUnits * sellingPrice) : null;
 
+  const roas = marketingSpend > 0 ? round2(revenue / marketingSpend) : null;
+  const cac =
+    marketingSpend > 0 && newCustomersAcquired > 0
+      ? round2(marketingSpend / newCustomersAcquired)
+      : null;
+  const ltv =
+    avgCustomerOrdersPerYear > 0 && avgCustomerLifespanYears > 0
+      ? round2(contributionMarginPerUnit * avgCustomerOrdersPerYear * avgCustomerLifespanYears)
+      : null;
+  const ltvToCacRatio = ltv !== null && cac !== null && cac > 0 ? round2(ltv / cac) : null;
+
+  const averageInventory =
+    beginningInventoryValue > 0 && endingInventoryValue > 0
+      ? (beginningInventoryValue + endingInventoryValue) / 2
+      : beginningInventoryValue > 0
+        ? beginningInventoryValue
+        : endingInventoryValue > 0
+          ? endingInventoryValue
+          : 0;
+  const inventoryTurnover =
+    averageInventory > 0 && costOfGoodsSold > 0
+      ? round2(costOfGoodsSold / averageInventory)
+      : null;
+
   const notes: string[] = [];
   if (sellingPrice > 0 && unitCost >= sellingPrice) {
     notes.push('Selling price is at or below unit cost — each sale loses money or breaks even on COGS alone.');
   }
-  if (fixedCosts === 0 && otherExpenses === 0 && extraVariableCostPerUnit === 0 && sellingPrice > 0) {
+  if (
+    fixedCosts === 0 &&
+    otherExpenses === 0 &&
+    operatingExpenses === 0 &&
+    marketingSpend === 0 &&
+    extraVariableCostPerUnit === 0 &&
+    sellingPrice > 0
+  ) {
     notes.push(
       'Only product unit cost is included so far. Delivery, packaging, marketing/ads, platform fees, and fixed rent will reduce Net Profit.'
     );
@@ -139,6 +208,16 @@ export function calculateBusinessMetrics(input: BusinessMetricsInput): BusinessM
   if (fixedCosts > 0 && contributionMarginPerUnit <= 0) {
     notes.push(
       'Contribution margin per unit is not positive, so Fixed Costs cannot be recovered until price increases or variable unit cost decreases.'
+    );
+  }
+  if (ltvToCacRatio !== null && ltvToCacRatio < 3) {
+    notes.push(
+      `LTV:CAC ratio is ${ltvToCacRatio}x (below healthy 3.0x benchmark) — optimize retention, AOV, or ad targeting before scaling spend.`
+    );
+  }
+  if (roas !== null && roas < 2) {
+    notes.push(
+      `ROAS is ${roas}x — confirm your gross margin is high enough to cover COGS, delivery, returns, and fixed overhead.`
     );
   }
 
@@ -153,24 +232,58 @@ export function calculateBusinessMetrics(input: BusinessMetricsInput): BusinessM
       `Gross Margin = (${formatMoney(grossProfit, currency)} ÷ ${formatMoney(revenue, currency)}) × 100 = ${grossMarginPct.toFixed(2)}%`
     );
   }
-  if (fixedCosts > 0 || otherExpenses > 0) {
-    steps.push(
-      `Total Expenses = ${formatMoney(costOfGoodsSold, currency)} + ${formatMoney(fixedCosts + otherExpenses, currency)} = ${formatMoney(totalExpenses, currency)}`
+  if (
+    fixedCosts > 0 ||
+    otherExpenses > 0 ||
+    operatingExpenses > 0 ||
+    marketingSpend > 0 ||
+    depreciationAmortization > 0
+  ) {
+    const overhead = round2(
+      fixedCosts + otherExpenses + operatingExpenses + marketingSpend + depreciationAmortization
     );
     steps.push(
-      `Net Profit = ${formatMoney(revenue, currency)} − ${formatMoney(totalExpenses, currency)} = ${formatMoney(netProfit, currency)}${
-        netProfitMarginPct !== null ? ` (${netProfitMarginPct.toFixed(2)}% Net Margin)` : ''
-      }`
+      `Total Expenses = ${formatMoney(costOfGoodsSold, currency)} + ${formatMoney(overhead, currency)} = ${formatMoney(totalExpenses, currency)}`
     );
+    steps.push(
+      `Operating Profit (EBIT) = ${formatMoney(netProfit, currency)} | EBITDA = ${formatMoney(ebitda, currency)}`
+    );
+    if (estimatedTax > 0) {
+      steps.push(
+        `Estimated Tax (${taxRatePct}%) = ${formatMoney(estimatedTax, currency)} -> Net Profit After Tax = ${formatMoney(netProfitAfterTax, currency)}`
+      );
+    } else {
+      steps.push(
+        `Net Profit = ${formatMoney(revenue, currency)} − ${formatMoney(totalExpenses, currency)} = ${formatMoney(netProfit, currency)}${
+          netProfitMarginPct !== null ? ` (${netProfitMarginPct.toFixed(2)}% Net Margin)` : ''
+        }`
+      );
+    }
   }
   if (roiPct !== null && investmentUsed > 0) {
     steps.push(
-      `ROI = (${formatMoney(netProfit, currency)} ÷ ${formatMoney(investmentUsed, currency)}) × 100 = ${roiPct.toFixed(2)}%`
+      `ROI = (${formatMoney(netProfitAfterTax, currency)} ÷ ${formatMoney(investmentUsed, currency)}) × 100 = ${roiPct.toFixed(2)}%`
+    );
+  }
+  if (roas !== null) {
+    steps.push(`ROAS = ${formatMoney(revenue, currency)} ÷ ${formatMoney(marketingSpend, currency)} = ${roas}x`);
+  }
+  if (cac !== null) {
+    steps.push(`CAC = ${formatMoney(marketingSpend, currency)} ÷ ${newCustomersAcquired} customer(s) = ${formatMoney(cac, currency)}`);
+  }
+  if (ltv !== null) {
+    steps.push(
+      `LTV (Gross Contribution) = ${formatMoney(contributionMarginPerUnit, currency)} × ${avgCustomerOrdersPerYear}/yr × ${avgCustomerLifespanYears} yr(s) = ${formatMoney(ltv, currency)}`
     );
   }
   if (breakEvenUnits !== null && fixedCosts > 0) {
     steps.push(
       `Break-even Units = ${formatMoney(fixedCosts, currency)} ÷ ${formatMoney(contributionMarginPerUnit, currency)} = ${breakEvenUnits} unit(s)`
+    );
+  }
+  if (inventoryTurnover !== null) {
+    steps.push(
+      `Inventory Turnover = ${formatMoney(costOfGoodsSold, currency)} ÷ ${formatMoney(averageInventory, currency)} = ${inventoryTurnover}x`
     );
   }
 
@@ -189,11 +302,20 @@ export function calculateBusinessMetrics(input: BusinessMetricsInput): BusinessM
     unitGrossProfit,
     grossProfit,
     grossMarginPct,
+    ebitda,
+    operatingMarginPct,
+    estimatedTax,
     netProfit,
+    netProfitAfterTax,
     netProfitMarginPct,
     markupPct,
     investmentUsed,
     roiPct,
+    roas,
+    cac,
+    ltv,
+    ltvToCacRatio,
+    inventoryTurnover,
     contributionMarginPerUnit,
     breakEvenUnits,
     breakEvenRevenue,
