@@ -9,7 +9,9 @@ import {
   Globe,
   MessageSquarePlus,
   Pencil,
+  PhoneCall,
   RotateCcw,
+  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { normalizeEmotionContext } from '../../services/gemini/emotionAnalyzer.ts';
+import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import type { ChatMessage, PublicApiRecord } from '../../types/faiza.ts';
 
 function extractPublicApisFromMessage(msg: ChatMessage): PublicApiRecord[] {
@@ -64,6 +67,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
     isSpeaking,
     openPublicApisHub,
     createNewConversation,
+    setCallModeOpen,
+    isBusinessModeActive,
+    isIslamicModeActive,
+    preferences,
   } = useFaiza();
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -113,12 +120,13 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
   };
 
   const handleSpeak = async (msg: ChatMessage) => {
+    faizaVoicePlayer.unlockAudio();
     if (isSpeaking && speakingMsgId === msg.id) {
       stopSpeaking();
       setSpeakingMsgId(null);
     } else {
       setSpeakingMsgId(msg.id);
-      await speakText(msg.content, msg.metadata?.emotion);
+      await speakText(msg.content, msg.metadata?.emotion, true);
       setSpeakingMsgId(null);
     }
   };
@@ -177,6 +185,79 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
           >
             Load earlier messages
           </button>
+        </div>
+      )}
+
+      {messages.length === 0 && !isStreaming && (
+        <div className="max-w-2xl mx-auto my-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0B111E]/90 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] text-[#67DFFF] uppercase">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {isBusinessModeActive
+                    ? 'FAIZA Business Brain X'
+                    : isIslamicModeActive
+                      ? 'FAIZA Islamic Edition'
+                      : 'FAIZA AI Ready'}
+                </span>
+              </p>
+              <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-[#F4F6FF]">
+                {isBusinessModeActive
+                  ? 'Strategy, finance & growth analysis on command.'
+                  : isIslamicModeActive
+                    ? 'Authentic Quran, Hadith, Dua & daily Islamic guidance.'
+                    : 'Type or speak naturally in English, Bangla, or Banglish.'}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                setCallModeOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070911] text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-95 transition-opacity"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>Start Voice Call</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {(isBusinessModeActive
+              ? [
+                  'Analyze a SaaS or e-commerce business model with break-even math.',
+                  'Build a 30-day customer acquisition plan with low budget.',
+                  'Find the top financial risks in my pricing and unit economics.',
+                  'Draft a sharp investor or B2B partnership outreach email.',
+                ]
+              : isIslamicModeActive
+                ? [
+                    'Share an authentic morning & evening dua with transliteration.',
+                    'Summarize practical lessons from Surah Al-Kahf for daily life.',
+                    'Explain the Sunnah etiquette and rulings of daily prayer.',
+                    'Remind me of a Quran verse about patience and gratitude.',
+                  ]
+                : [
+                    'Summarize today’s top tech & world news with sources.',
+                    'Help me write, debug, or optimize code step by step.',
+                    'Plan my day, set reminders, or draft a polished Gmail.',
+                    'Open YouTube music or help me practice spoken English.',
+                  ]
+            ).map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => {
+                  if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                  void sendMessage({ text: prompt });
+                }}
+                className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911] hover:border-[#67DFFF]/50 text-left text-xs text-slate-700 dark:text-[#CBD5EA] transition-colors"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

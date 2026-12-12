@@ -303,7 +303,7 @@ export async function startVoiceCapture(options: {
         if (!hasSpoken) {
           ambientRms = ambientRms * 0.94 + rms * 0.06;
         }
-        if (hasSpoken && now - lastSpokeAt > 1150 && now - startedAt > 700) {
+        if (hasSpoken && now - lastSpokeAt > 680 && now - startedAt > 500) {
           stopped = true;
           try {
             recorder.stop();
@@ -495,13 +495,13 @@ export async function startContinuousVadCall(options: {
         chunks = [];
         isCapturingSpeech = false;
 
-        if (destroyed || capturedChunks.length === 0 || durationMs < 420 || capturedVoicedFrames < 5) {
+        if (destroyed || capturedChunks.length === 0 || durationMs < 280 || capturedVoicedFrames < 3) {
           options.onTranscribingEnd?.(false);
           return;
         }
 
         const blob = new Blob(capturedChunks, { type: resolvedMime });
-        if (blob.size < 900) {
+        if (blob.size < 650) {
           options.onTranscribingEnd?.(false);
           return;
         }
@@ -587,7 +587,7 @@ export async function startContinuousVadCall(options: {
 
   const timeData = new Uint8Array(analyser.fftSize);
   const BARGE_IN_THRESHOLD = 0.068;
-  const SILENCE_HANGOVER_MS = 950;
+  const SILENCE_HANGOVER_MS = 600;
   const MAX_UTTERANCE_MS = 22000;
   let ambientRms = 0.006;
   let speechFrames = 0;

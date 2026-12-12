@@ -260,7 +260,7 @@ export async function searchWebWithGemini(
   }
 
   try {
-    const chain = getTextFallbackChain('gemini-3.5-flash');
+    const chain = getTextFallbackChain('gemini-3.5-flash-lite');
     const result = await runWithGeminiFailover(userId, async ({ ai }) => {
       let lastErr: unknown = null;
       for (const model of chain) {
@@ -418,7 +418,7 @@ export async function askAiAboutWebpage(
       }
     }
 
-    const chain = getTextFallbackChain('gemini-3.5-flash');
+    const chain = getTextFallbackChain('gemini-3.5-flash-lite');
     const resp = await runWithGeminiFailover(userId, async ({ ai }) => {
       let lastErr: unknown = null;
       for (const model of chain) {

@@ -20,6 +20,7 @@ import {
   Globe,
   HardDrive,
   HeartHandshake,
+  History,
   Home,
   LayoutGrid,
   Mail,
@@ -42,6 +43,7 @@ import {
 import { getThemeColorMeta } from '../../../constants/themes.ts';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../../services/apiClient.ts';
+import { faizaVoicePlayer } from '../../../services/voice/speechSynthesis.ts';
 import type { ChatMessage, UiDesignId } from '../../../types/faiza.ts';
 import { readNativeDeviceStatus } from '../../../utils/mobileControl.ts';
 import { HologramStage } from '../../Avatar/HologramStage.tsx';
@@ -127,6 +129,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
     setActivePage,
     hudChatOpen,
     setHudChatOpen,
+    setSessionDrawerOpen,
     openSettingsTab,
     setHudToolModal,
     setCallModeOpen,
@@ -134,6 +137,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
     openGmailHub,
     openPublicApisHub,
     continuousVoiceActive,
+    liveUserTranscript,
     toggleContinuousVoice,
     startScreenShare,
     triggerAvatarGesture,
@@ -334,6 +338,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
     e.preventDefault();
     const text = quickPrompt.trim();
     if (!text || isStreaming) return;
+    if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
     setQuickPrompt('');
     setHudChatOpen(true);
     await sendMessage({ text });
@@ -341,6 +346,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
   const handleStarterAction = async (prompt: string, options?: { useWebSearch?: boolean }) => {
     if (compactPreview || isStreaming) return;
+    if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
     setHudChatOpen(true);
     await sendMessage({ text: prompt, useWebSearch: options?.useWebSearch });
   };
@@ -640,13 +646,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
           >
             <div
               className={`${
-                compactPreview ? 'w-6 h-6 text-xs rounded-md' : 'w-9 h-9 text-sm rounded-xl'
-              } flex items-center justify-center font-display font-bold text-[#070810] shrink-0`}
-              style={{
-                background: `linear-gradient(135deg, ${secondaryAccent} 0%, ${primaryAccent} 100%)`,
-              }}
+                compactPreview ? 'w-6 h-6 rounded-md' : 'w-9 h-9 rounded-xl'
+              } overflow-hidden flex items-center justify-center border border-[#B78CFF]/45 shadow-[0_0_12px_rgba(183,140,255,0.3)] shrink-0`}
             >
-              F
+              <img
+                src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
+                alt="FAIZA AI"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div className="min-w-0">
               <p
@@ -689,7 +696,30 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
             <button
               type="button"
-              onClick={() => setCallModeOpen(true)}
+              onClick={() => setSessionDrawerOpen(true)}
+              aria-label="Conversation History"
+              title="Conversations & History"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-[36px] md:min-h-[36px] rounded-xl border border-white/10 bg-[#0A0D16] text-[#A2A8BC] hover:text-[#F4F6FF] hover:border-[#67DFFF]/50 transition-colors"
+            >
+              <History className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openGmailHub('inbox')}
+              aria-label="Open Gmail Hub"
+              title="Gmail Assistant"
+              className="hidden sm:inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-xl border border-white/10 bg-[#0A0D16] text-[#A2A8BC] hover:text-[#67DFFF] hover:border-[#67DFFF]/50 transition-colors"
+            >
+              <Mail className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                setCallModeOpen(true);
+              }}
               className="inline-flex items-center gap-2 min-h-[40px] md:min-h-[36px] px-3 py-1.5 rounded-xl border border-white/15 bg-[#0A0D16] text-left hover:border-[#67DFFF]/60 whitespace-nowrap shrink-0"
             >
               <PhoneCall className="w-3.5 h-3.5 text-[#67DFFF] shrink-0" />
@@ -1003,18 +1033,27 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     </button>
                   </form>
 
-                  {lastAssistantReply && (
+                  {(continuousVoiceActive || liveUserTranscript || lastAssistantReply) && (
                     <button
                       type="button"
                       onClick={() => setHudChatOpen(true)}
-                      className="w-full text-left p-3.5 rounded-2xl border border-white/10 bg-[#0A0D16] space-y-1 hover:border-[#67DFFF]/40 transition-colors"
+                      className="w-full text-left p-3.5 rounded-2xl border border-white/10 bg-[#0A0D16] space-y-1.5 hover:border-[#67DFFF]/40 transition-colors"
                     >
                       <div className="flex items-center justify-between text-[11px] font-mono text-[#67DFFF]">
-                        <span>LATEST REPLY</span>
+                        <span>
+                          {continuousVoiceActive
+                            ? `HANDS-FREE · ${getReadableStateLabel(jarvisState, continuousVoiceActive).toUpperCase()}`
+                            : 'LATEST REPLY'}
+                        </span>
                         <span>Open Chat →</span>
                       </div>
+                      {liveUserTranscript && (
+                        <p className="text-xs text-[#67DFFF]/90 italic truncate">
+                          You: &ldquo;{liveUserTranscript}&rdquo;
+                        </p>
+                      )}
                       <p className="text-sm text-[#A2A8BC] line-clamp-2 leading-relaxed">
-                        {lastAssistantReply}
+                        {lastAssistantReply || 'Speak naturally — FAIZA is listening...'}
                       </p>
                     </button>
                   )}
@@ -1350,10 +1389,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   </p>
                 </div>
 
-                {!compactPreview && lastAssistantReply && (
+                {!compactPreview && (continuousVoiceActive || liveUserTranscript || lastAssistantReply) && (
                   <div className="w-full max-w-lg px-4 py-2.5 rounded-xl border border-white/10 bg-[#0A0D16]/90 space-y-1">
                     <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-mono text-[#67DFFF]">FAIZA RESPONSE</span>
+                      <span className="font-mono text-[#67DFFF]">
+                        {continuousVoiceActive
+                          ? `HANDS-FREE · ${getReadableStateLabel(jarvisState, continuousVoiceActive).toUpperCase()}`
+                          : 'FAIZA RESPONSE'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setHudChatOpen(true)}
@@ -1362,8 +1405,13 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                         Open Chat →
                       </button>
                     </div>
+                    {liveUserTranscript && (
+                      <p className="text-[11px] text-[#67DFFF]/90 italic truncate">
+                        You: &ldquo;{liveUserTranscript}&rdquo;
+                      </p>
+                    )}
                     <p className="text-xs text-[#A2A8BC] line-clamp-2 leading-relaxed">
-                      {lastAssistantReply}
+                      {lastAssistantReply || 'Speak naturally — FAIZA is listening...'}
                     </p>
                   </div>
                 )}

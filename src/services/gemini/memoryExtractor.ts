@@ -71,7 +71,7 @@ export async function extractAndPersistMemories(params: {
       .join('\n');
 
     const response = await runWithGeminiFailover(userId, async ({ ai }) => {
-      const chain = getTextFallbackChain('gemini-3.1-flash-lite');
+      const chain = getTextFallbackChain('gemini-3.5-flash-lite');
       let lastErr: unknown = null;
       for (const candidateModel of chain) {
         try {

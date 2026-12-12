@@ -276,6 +276,98 @@ export const apiClient = {
       body: JSON.stringify({ text, voiceId, style, emotion, intensity }),
     }),
 
+  speakTextStream: async (params: {
+    text: string;
+    voiceId?: string;
+    style?: string;
+    emotion?: string;
+    intensity?: number;
+    signal?: AbortSignal;
+    onPcmChunk: (pcmBase64: string, sampleRate: number) => void;
+  }): Promise<boolean> => {
+    const headers = await getAuthHeaders();
+    const res = await fetch(resolveApiUrl('/api/voice/speak-stream'), {
+      method: 'POST',
+      headers,
+      signal: params.signal,
+      body: JSON.stringify({
+        text: params.text,
+        voiceId: params.voiceId,
+        style: params.style,
+        emotion: params.emotion,
+        intensity: params.intensity,
+      }),
+    });
+
+    if (!res.ok) {
+      let message = `Voice stream failed (${res.status})`;
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson?.error) message = errJson.error;
+      } catch {
+        // ignore parse failure
+      }
+      throw new ApiError(message, res.status);
+    }
+
+    if (!res.body) return false;
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let receivedAny = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line) as {
+            pcm?: string;
+            sampleRate?: number;
+            error?: string;
+          };
+          if (parsed.error) {
+            throw new Error(parsed.error);
+          }
+          if (parsed.pcm) {
+            receivedAny = true;
+            params.onPcmChunk(parsed.pcm, parsed.sampleRate || 24000);
+          }
+        } catch (err) {
+          if (err instanceof Error && !/JSON/.test(err.message)) {
+            throw err;
+          }
+        }
+      }
+    }
+
+    const tail = buffer.trim();
+    if (tail) {
+      try {
+        const parsed = JSON.parse(tail) as { pcm?: string; sampleRate?: number; error?: string };
+        if (parsed.error) throw new Error(parsed.error);
+        if (parsed.pcm) {
+          receivedAny = true;
+          params.onPcmChunk(parsed.pcm, parsed.sampleRate || 24000);
+        }
+      } catch (err) {
+        if (err instanceof Error && !/JSON/.test(err.message)) {
+          throw err;
+        }
+      }
+    }
+
+    return receivedAny;
+  },
+
   transcribeAudio: (audioBase64: string, mimeType: string, language?: string) =>
     apiRequest<{ transcript: string }>('/api/voice/transcribe', {
       method: 'POST',

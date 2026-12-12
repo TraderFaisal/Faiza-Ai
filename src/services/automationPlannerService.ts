@@ -161,7 +161,7 @@ Visible Screen Elements:
 ${visibleSummary || 'None captured yet'}`;
 
   try {
-    const chain = getTextFallbackChain('gemini-3.5-flash');
+    const chain = getTextFallbackChain('gemini-3.5-flash-lite');
     const resp = await runWithGeminiFailover(userId, async ({ ai }) => {
       let lastErr: unknown = null;
       for (const model of chain) {
@@ -365,7 +365,7 @@ Choose the single safest next atomic action:
   });
 
   try {
-    const chain = getTextFallbackChain('gemini-3.5-flash');
+    const chain = getTextFallbackChain('gemini-3.5-flash-lite');
     const resp = await runWithGeminiFailover(userId, async ({ ai }) => {
       let lastErr: unknown = null;
       for (const model of chain) {

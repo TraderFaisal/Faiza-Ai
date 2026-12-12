@@ -150,7 +150,7 @@ async function maybeRefreshConversationSummary(conversationId: string, userId: n
       .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content.slice(0, 350)}`)
       .join('\n');
 
-    const { result: resp } = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
+    const { result: resp } = await runTextModelChain(userId, 'gemini-3.5-flash-lite', (ai, model) =>
       ai.models.generateContent({
         model,
         contents: `Summarize the key topics, decisions, user preferences, and unresolved context from these earlier messages in 3-5 concise bullet points so FAIZA keeps full continuity:\n\n${transcript}`,
@@ -1114,11 +1114,11 @@ async function startServer() {
       const allowedTier = entitlement.limits.allowedModelTier;
       if (allowedTier === 'FAST' && route.tier !== 'FAST') {
         route.tier = 'FAST';
-        route.model = 'gemini-3.5-flash';
+        route.model = 'gemini-3.5-flash-lite';
         route.thinkingLevel = 'MINIMAL';
       } else if (allowedTier === 'SMART' && route.tier === 'DEEP') {
         route.tier = 'SMART';
-        route.model = 'gemini-3.5-flash';
+        route.model = 'gemini-3.5-flash-lite';
         route.thinkingLevel = 'LOW';
       }
       activeModel = route.model;
@@ -1246,7 +1246,9 @@ async function startServer() {
               ...config,
               thinkingConfig: resolveThinkingConfig(
                 modelToUse,
-                modelToUse === 'gemini-3.5-flash' || modelToUse === 'gemini-3.1-flash-lite'
+                modelToUse === 'gemini-3.5-flash-lite' ||
+                  modelToUse === 'gemini-3.5-flash' ||
+                  modelToUse === 'gemini-3.1-flash-lite'
                   ? 'MINIMAL'
                   : route.thinkingLevel
               ),
@@ -1608,7 +1610,7 @@ async function startServer() {
         .map((m) => `${m.role === 'user' ? 'User' : 'FAIZA'}: ${m.content}`)
         .join('\n');
 
-      const { result: response } = await runTextModelChain(userId, 'gemini-3.1-flash-lite', (ai, model) =>
+      const { result: response } = await runTextModelChain(userId, 'gemini-3.5-flash-lite', (ai, model) =>
         ai.models.generateContent({
           model,
           contents: `The user has been silent for ${prefs.silenceTimeoutSec} seconds on an active voice call with FAIZA.
@@ -1618,6 +1620,7 @@ Otherwise return ONE warm, brief sentence (max 14 words) in the user's language 
 
 Recent conversation:
 ${transcriptSnippet || '(Call just started)'}`,
+          config: { thinkingConfig: resolveThinkingConfig(model, 'MINIMAL') },
         })
       );
 
@@ -1771,7 +1774,7 @@ ${transcriptSnippet || '(Call just started)'}`,
       let usedTtsModel = TTS_MODEL;
       const ttsModels = getTtsFallbackChain();
 
-      const inlineAudio = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
+      const inlineAudio = await runWithGeminiFailover(userId, async ({ betaAi }) => {
         let foundAudio: { data?: string; mimeType?: string } | null = null;
         let lastTtsErr: unknown = null;
 
@@ -1790,22 +1793,6 @@ ${transcriptSnippet || '(Call just started)'}`,
                         speechMetadata: { style: styleHint },
                       } as unknown as Part,
                     ],
-                  },
-                ],
-                config: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-                  },
-                },
-              }),
-            () =>
-              defaultAi.models.generateContent({
-                model: ttsModel,
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [{ text: spokenText }],
                   },
                 ],
                 config: {
@@ -1835,7 +1822,7 @@ ${transcriptSnippet || '(Call just started)'}`,
 
           for (const runAttempt of attempts) {
             try {
-              const response = await withRetryAndTimeout(runAttempt, { timeoutMs: 25000, maxRetries: 1 });
+              const response = await withRetryAndTimeout(runAttempt, { timeoutMs: 16000, maxRetries: 0 });
               const found = extractAudioPart(response);
               if (found?.data) {
                 foundAudio = found;
@@ -1843,6 +1830,17 @@ ${transcriptSnippet || '(Call just started)'}`,
               }
             } catch (err) {
               lastTtsErr = err;
+              const status = (err as { status?: number })?.status;
+              const msg = err instanceof Error ? err.message : String(err);
+              if (
+                status === 429 ||
+                status === 403 ||
+                status === 401 ||
+                msg.includes('RESOURCE_EXHAUSTED') ||
+                msg.includes('API_KEY_INVALID')
+              ) {
+                throw err;
+              }
               if (isModelNotFoundError(err)) {
                 markModelUnsupported(ttsModel);
                 break;
@@ -1853,8 +1851,8 @@ ${transcriptSnippet || '(Call just started)'}`,
           if (foundAudio?.data) break;
         }
 
-        if (!foundAudio?.data) {
-          if (lastTtsErr) throw lastTtsErr;
+        if (!foundAudio?.data && lastTtsErr) {
+          throw lastTtsErr;
         }
         return foundAudio;
       });
@@ -1885,6 +1883,199 @@ ${transcriptSnippet || '(Call just started)'}`,
         errorMessage: err instanceof Error ? err.message : String(err),
       });
       res.status(sanitized.status).json({ error: sanitized.message });
+    }
+  });
+
+  app.post('/api/voice/speak-stream', requireAuth, async (req: AuthRequest, res: Response) => {
+    const startTime = Date.now();
+    const userId = req.dbUser!.id;
+
+    const entitlement = await resolveUserEntitlement({
+      userId,
+      verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+      ipAddress: req.clientIp,
+    });
+    if (!entitlement.deviceAuthorized) {
+      return res.status(403).json({ error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+    }
+
+    if (!checkRateLimit(`tts:${userId}`, 60, 60_000)) {
+      return res.status(429).json({ error: 'Voice rate limit reached. Please wait a moment.' });
+    }
+
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return res.status(400).json({ error: 'Text is required for speech generation.' });
+
+    const emotionName = typeof req.body?.emotion === 'string' ? req.body.emotion.trim() : '';
+    const intensityNum =
+      typeof req.body?.intensity === 'number' && Number.isFinite(req.body.intensity)
+        ? Math.min(1, Math.max(0, req.body.intensity))
+        : null;
+    const baseStyle =
+      typeof req.body?.style === 'string' && req.body.style.trim()
+        ? req.body.style.trim()
+        : 'Sweet, soft, warm, calm, gentle, natural and expressive feminine voice';
+    const styleHint =
+      emotionName && emotionName !== 'NEUTRAL'
+        ? `${baseStyle} (${emotionName.toLowerCase()} emotional nuance${intensityNum !== null ? `, intensity ${Math.round(intensityNum * 100)}%` : ''})`
+        : baseStyle;
+
+    const spokenText = text
+      .replace(/```[\s\S]*?```/g, ' code snippet omitted ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/[*_~#>]/g, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/https?:\/\/[^\s]+/g, '')
+      .slice(0, 1200);
+
+    let clientClosed = false;
+    req.on('close', () => {
+      clientClosed = true;
+    });
+
+    let usedTtsModel = TTS_MODEL;
+    let headersFlushed = false;
+
+    try {
+      const prefs = await getUserPreferencesByUserId(userId);
+      const voiceName =
+        typeof req.body?.voiceId === 'string' &&
+        ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'].includes(req.body.voiceId)
+          ? req.body.voiceId
+          : prefs.voiceId || 'Kore';
+
+      const ttsModels = getTtsFallbackChain();
+
+      await runWithGeminiFailover(userId, async ({ betaAi }) => {
+        let emittedChunks = 0;
+        let lastTtsErr: unknown = null;
+
+        for (const ttsModel of ttsModels) {
+          if (clientClosed) return;
+          usedTtsModel = ttsModel;
+
+          const attempts = [
+            () =>
+              betaAi.models.generateContentStream({
+                model: ttsModel,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: spokenText,
+                        speechMetadata: { style: styleHint },
+                      } as unknown as Part,
+                    ],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                  },
+                },
+              }),
+            () =>
+              betaAi.models.generateContentStream({
+                model: ttsModel,
+                contents: [{ role: 'user', parts: [{ text: spokenText }] }],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+                  },
+                },
+              }),
+          ];
+
+          for (const runStreamAttempt of attempts) {
+            try {
+              const stream = await withRetryAndTimeout(runStreamAttempt, { timeoutMs: 12000, maxRetries: 0 });
+              for await (const chunk of stream) {
+                if (clientClosed) break;
+                const parts = chunk.candidates?.[0]?.content?.parts || [];
+                for (const part of parts) {
+                  const data = part.inlineData?.data;
+                  if (!data) continue;
+                  if (!headersFlushed) {
+                    headersFlushed = true;
+                    res.status(200);
+                    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-cache, no-transform');
+                    res.setHeader('X-Accel-Buffering', 'no');
+                    res.flushHeaders?.();
+                  }
+                  emittedChunks++;
+                  res.write(
+                    `${JSON.stringify({
+                      pcm: data,
+                      mimeType: part.inlineData?.mimeType || 'audio/L16;codec=pcm;rate=24000',
+                      sampleRate: 24000,
+                    })}\n`
+                  );
+                }
+              }
+              if (emittedChunks > 0 || clientClosed) break;
+            } catch (err) {
+              lastTtsErr = err;
+              if (emittedChunks > 0) break;
+              const status = (err as { status?: number })?.status;
+              const msg = err instanceof Error ? err.message : String(err);
+              if (
+                status === 429 ||
+                status === 403 ||
+                status === 401 ||
+                msg.includes('RESOURCE_EXHAUSTED') ||
+                msg.includes('API_KEY_INVALID')
+              ) {
+                throw err;
+              }
+              if (isModelNotFoundError(err)) {
+                markModelUnsupported(ttsModel);
+                break;
+              }
+            }
+          }
+
+          if (emittedChunks > 0 || clientClosed) break;
+        }
+
+        if (emittedChunks === 0 && !clientClosed) {
+          throw lastTtsErr || new Error('Streaming voice synthesis returned no audio chunks.');
+        }
+      });
+
+      if (!clientClosed && headersFlushed) {
+        res.write(`${JSON.stringify({ done: true, model: usedTtsModel })}\n`);
+        res.end();
+      } else if (!headersFlushed && !res.writableEnded) {
+        res.end();
+      }
+
+      await logUsage({
+        userId,
+        model: usedTtsModel,
+        endpoint: '/api/voice/speak-stream',
+        status: 'success',
+        latencyMs: Date.now() - startTime,
+      });
+    } catch (err: unknown) {
+      const sanitized = sanitizeGeminiError(err);
+      await logUsage({
+        userId,
+        model: usedTtsModel,
+        endpoint: '/api/voice/speak-stream',
+        status: 'error',
+        latencyMs: Date.now() - startTime,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      if (!headersFlushed) {
+        res.status(sanitized.status).json({ error: sanitized.message });
+      } else if (!res.writableEnded) {
+        res.write(`${JSON.stringify({ error: sanitized.message })}\n`);
+        res.end();
+      }
     }
   });
 
@@ -1921,15 +2112,16 @@ ${transcriptSnippet || '(Call just started)'}`,
 
     try {
       const transcript = await runWithGeminiFailover(userId, async ({ ai: defaultAi, betaAi }) => {
-        const allCandidates: Array<{ model: string; client: typeof defaultAi }> = [
-          { model: TRANSCRIBE_MODEL, client: betaAi },
-          { model: 'gemini-4-hydrogen', client: defaultAi },
-          { model: 'gemini-3.1-flash-lite', client: defaultAi },
-          { model: DEFAULT_CHAT_MODEL, client: defaultAi },
+        const allCandidates: Array<{ model: string; client: typeof defaultAi; useMinimalThinking: boolean }> = [
+          { model: TRANSCRIBE_MODEL, client: betaAi, useMinimalThinking: false },
+          { model: 'gemini-3.5-flash-lite', client: defaultAi, useMinimalThinking: true },
+          { model: 'gemini-3.5-flash', client: defaultAi, useMinimalThinking: true },
         ];
         const filtered = allCandidates.filter((c) => !isModelKnownUnsupported(c.model));
         const candidates =
-          filtered.length > 0 ? filtered : [{ model: DEFAULT_CHAT_MODEL, client: defaultAi }];
+          filtered.length > 0
+            ? filtered
+            : [{ model: 'gemini-3.5-flash-lite', client: defaultAi, useMinimalThinking: true }];
 
         let outText: string | null = null;
         let lastErr: unknown = null;
@@ -1947,8 +2139,11 @@ ${transcriptSnippet || '(Call just started)'}`,
                       { text: transcribePrompt },
                     ],
                   },
+                  ...(candidate.useMinimalThinking
+                    ? { config: { thinkingConfig: resolveThinkingConfig(candidate.model, 'MINIMAL') } }
+                    : {}),
                 }),
-              { timeoutMs: 14000, maxRetries: 0 }
+              { timeoutMs: 10000, maxRetries: 0 }
             );
             const rawText = (response.text || '').trim();
             const cleanedText = rawText
@@ -1958,6 +2153,17 @@ ${transcriptSnippet || '(Call just started)'}`,
             break;
           } catch (err) {
             lastErr = err;
+            const status = (err as { status?: number })?.status;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (
+              status === 429 ||
+              status === 403 ||
+              status === 401 ||
+              msg.includes('RESOURCE_EXHAUSTED') ||
+              msg.includes('API_KEY_INVALID')
+            ) {
+              throw err;
+            }
             if (isModelNotFoundError(err)) {
               markModelUnsupported(candidate.model);
               continue;
@@ -2764,9 +2970,9 @@ ${transcriptSnippet || '(Call just started)'}`,
         clientWs.close();
         return;
       }
-      const primaryLiveKey = keyResolution.candidates[0].apiKey;
-      const betaAi = createGeminiBetaClientForKey(primaryLiveKey);
-      const defaultAi = createGeminiClientForKey(primaryLiveKey);
+      const liveKeyCandidates = keyResolution.autoRotateOnQuota
+        ? keyResolution.candidates
+        : keyResolution.candidates.slice(0, 1);
 
       let pendingUserText = '';
       let pendingAiText = '';
@@ -2851,9 +3057,9 @@ ${transcriptSnippet || '(Call just started)'}`,
       const liveModels = getLiveVoiceFallbackChain();
       let liveConnectErr: unknown = null;
 
-      for (const candidateModel of liveModels) {
-        const clientsToTry = [betaAi, defaultAi];
-        for (const client of clientsToTry) {
+      for (const keyCandidate of liveKeyCandidates) {
+        const betaAi = createGeminiBetaClientForKey(keyCandidate.apiKey);
+        for (const candidateModel of liveModels) {
           try {
             let openedReady = false;
             liveSession = await new Promise<
@@ -2861,9 +3067,9 @@ ${transcriptSnippet || '(Call just started)'}`,
             >((resolve, reject) => {
               const timeout = setTimeout(() => {
                 if (!openedReady) reject(new Error('Live voice handshake timed out.'));
-              }, 7000);
+              }, 4500);
 
-              client.live
+              betaAi.live
                 .connect({
                   model: candidateModel,
                   config: {
@@ -2994,12 +3200,17 @@ ${transcriptSnippet || '(Call just started)'}`,
             });
 
             connectedModel = candidateModel;
+            void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true);
             break;
           } catch (err) {
             liveConnectErr = err;
             const msg = err instanceof Error ? err.message : String(err);
+            void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, false, msg);
             if (/not found|unsupported|not_found|404/i.test(msg)) {
               markModelUnsupported(candidateModel);
+              continue;
+            }
+            if (/quota|resource_exhausted|429|403|401|api_key_invalid|permission_denied/i.test(msg)) {
               break;
             }
           }

@@ -10,6 +10,7 @@ const clientCache = new Map<string, GoogleGenAI>();
 const betaClientCache = new Map<string, GoogleGenAI>();
 
 export const ALLOWED_CHAT_MODELS = [
+  'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
@@ -19,18 +20,17 @@ export const DEFAULT_CHAT_MODEL =
   (process.env.GEMINI_MODEL &&
   (ALLOWED_CHAT_MODELS as readonly string[]).includes(process.env.GEMINI_MODEL)
     ? process.env.GEMINI_MODEL
-    : 'gemini-3.5-flash');
+    : 'gemini-3.5-flash-lite');
 
 export const LIVE_VOICE_MODELS = [
-  'gemini-3.1-flash-live-preview',
+  'gemini-4-live',
   'gemini-3.8-live',
 ] as const;
 
 export const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 export const TTS_FALLBACK_MODELS = [
   'gemini-3.8-flash-lite-tts',
-  'gemini-2.5-flash-preview-tts',
-  'gemini-2.5-pro-preview-tts',
+  'gemini-3.8-flash-tts',
 ] as const;
 export const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 
@@ -74,8 +74,8 @@ export function isTransientModelFallbackError(err: unknown): boolean {
 export function getTextFallbackChain(primaryModel: string): string[] {
   const candidates = [
     primaryModel,
+    'gemini-3.5-flash-lite',
     'gemini-3.5-flash',
-    'gemini-3.1-flash-lite',
     'gemini-4-hydrogen',
   ];
   const unique: string[] = [];
@@ -85,7 +85,7 @@ export function getTextFallbackChain(primaryModel: string): string[] {
     }
   }
   if (unique.length === 0) {
-    return ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+    return ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
   }
   return unique;
 }
@@ -97,7 +97,7 @@ export function getTtsFallbackChain(): string[] {
 
 export function getLiveVoiceFallbackChain(): string[] {
   const filtered = LIVE_VOICE_MODELS.filter((m) => !isModelKnownUnsupported(m));
-  return filtered.length > 0 ? [...filtered] : ['gemini-3.8-live'];
+  return filtered.length > 0 ? [...filtered] : [...LIVE_VOICE_MODELS];
 }
 
 export function isGeminiConfigured(): boolean {

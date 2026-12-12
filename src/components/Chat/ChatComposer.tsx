@@ -43,12 +43,21 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [useWebSearch, setUseWebSearch] = useState(false);
+  const [voiceAutoSend, setVoiceAutoSend] = useState(() => {
+    try {
+      return localStorage.getItem('faiza_voice_auto_send') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [showEmoji, setShowEmoji] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<RecognitionSession | null>(null);
+  const voiceAutoSendRef = useRef(voiceAutoSend);
+  voiceAutoSendRef.current = voiceAutoSend;
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -107,6 +116,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
   const toggleDictation = async () => {
     const idleState = preferences.quietMode ? 'QUIET_MODE' : 'READY';
+    if (!preferences.quietMode) {
+      faizaVoicePlayer.unlockAudio();
+    }
     if (isDictating) {
       recognitionRef.current?.stop();
       setIsDictating(false);
@@ -125,7 +137,23 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         setDraftText(baseText ? `${baseText} ${interim}` : interim);
       },
       onFinal: (finalText) => {
-        setDraftText(baseText ? `${baseText} ${finalText}` : finalText);
+        const combined = (baseText ? `${baseText} ${finalText}` : finalText).trim();
+        if (voiceAutoSendRef.current && combined && !isStreaming) {
+          const currentAttachments = [...attachments];
+          const editId = editingMessage?.id;
+          setDraftText('');
+          setAttachments([]);
+          if (editId) onCancelEdit();
+          void sendMessage({
+            text: combined,
+            attachments: currentAttachments,
+            useWebSearch,
+            editMessageId: editId,
+            isVoiceOrCallMode: true,
+          });
+        } else {
+          setDraftText(combined);
+        }
       },
       onError: (errMsg) => {
         setChatError(errMsg);
@@ -259,6 +287,33 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => {
+                setVoiceAutoSend((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem('faiza_voice_auto_send', String(next));
+                  } catch {
+                    // ignore storage errors
+                  }
+                  return next;
+                });
+              }}
+              title={
+                voiceAutoSend
+                  ? 'Voice Auto-Send ON: mic automatically sends & replies by voice'
+                  : 'Voice Auto-Send OFF: mic puts text in box for editing'
+              }
+              className={`hidden sm:inline-flex items-center px-2 py-1.5 rounded-xl text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                voiceAutoSend
+                  ? 'bg-[#67DFFF]/12 text-[#67DFFF] border-[#67DFFF]/35'
+                  : 'border-transparent text-slate-500 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+              }`}
+            >
+              {voiceAutoSend ? 'Auto-Send' : 'Draft Mic'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => void toggleDictation()}
               aria-label={isDictating ? 'Stop dictation' : 'Voice dictation'}
               title={isDictating ? 'Stop listening' : 'Dictate message'}
@@ -273,7 +328,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
             <button
               type="button"
-              onClick={() => setCallModeOpen(true)}
+              onClick={() => {
+                if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                setCallModeOpen(true);
+              }}
               aria-label="Open live Call Mode"
               title="Live Call Mode"
               className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl text-[#9870FF] hover:bg-[#9870FF]/15 transition-colors"

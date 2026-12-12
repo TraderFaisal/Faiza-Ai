@@ -57,7 +57,7 @@ export function selectModelRoute(params: {
   const mode = (params.userRoutingMode || 'auto').toLowerCase() as RoutingMode;
   const isActionIntent = ACTION_INTENT_REGEX.test(prompt);
 
-  const fastModel = 'gemini-3.5-flash';
+  const fastModel = 'gemini-3.5-flash-lite';
 
   if (mode === 'fast') {
     return {
@@ -82,6 +82,15 @@ export function selectModelRoute(params: {
       tier: 'SMART',
       model: fastModel,
       thinkingLevel: params.userThinkingLevel === 'HIGH' ? 'LOW' : 'MINIMAL',
+      autoSearch,
+    };
+  }
+
+  if (params.isVoiceOrCallMode) {
+    return {
+      tier: autoSearch || isActionIntent ? 'SMART' : 'FAST',
+      model: fastModel,
+      thinkingLevel: 'MINIMAL',
       autoSearch,
     };
   }

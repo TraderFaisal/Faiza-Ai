@@ -546,7 +546,7 @@ export async function pingProviderApiKey(
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
       await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: 'gemini-3.5-flash-lite',
         contents: 'Reply with OK.',
         config: { maxOutputTokens: 4 },
       });

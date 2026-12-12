@@ -235,7 +235,7 @@ export async function analyzeScreenFrame(
     'Analyze what is currently visible on the screen, extract important OCR text, identify active apps or errors, and recommend the clearest next step.';
 
   try {
-    const chain = getTextFallbackChain('gemini-3.5-flash');
+    const chain = getTextFallbackChain('gemini-3.5-flash-lite');
     const resp = await runWithGeminiFailover(userId, async ({ ai }) => {
       let lastErr: unknown = null;
       for (const model of chain) {
@@ -539,7 +539,7 @@ Write \`spokenSummary\` as a crisp 6-beat voice delivery (condition, bias, setup
 ${userContextNote ? `\nUser prompt: "${userContextNote}"` : ''}`;
 
   try {
-    const chain = getTextFallbackChain('gemini-3.5-flash');
+    const chain = getTextFallbackChain('gemini-3.5-flash-lite');
     const resp = await runWithGeminiFailover(userId, async ({ ai }) => {
       let lastErr: unknown = null;
       for (const model of chain) {

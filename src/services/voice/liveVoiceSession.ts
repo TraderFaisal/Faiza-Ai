@@ -236,7 +236,7 @@ export async function connectLiveVoiceSession(options: {
         cleanup();
         resolve({ mode: 'fallback', reason: 'Live voice handshake timed out.' });
       }
-    }, 8500);
+    }, 5000);
 
     try {
       ws = new WebSocket(wsUrl);
@@ -262,7 +262,7 @@ export async function connectLiveVoiceSession(options: {
           clearTimeout(handshakeTimer);
 
           sourceNode = inputAudioCtx.createMediaStreamSource(stream);
-          processor = inputAudioCtx.createScriptProcessor(2048, 1, 1);
+          processor = inputAudioCtx.createScriptProcessor(1024, 1, 1);
           silentGain = inputAudioCtx.createGain();
           silentGain.gain.value = 0;
           sourceNode.connect(processor);
@@ -342,7 +342,7 @@ export async function connectLiveVoiceSession(options: {
           node.connect(outputAudioCtx.destination);
 
           const now = outputAudioCtx.currentTime;
-          const startAt = Math.max(now, nextStartTime);
+          const startAt = Math.max(now + (activeSources.size === 0 ? 0.015 : 0), nextStartTime);
           nextStartTime = startAt + buffer.duration;
 
           activeSources.add(node);

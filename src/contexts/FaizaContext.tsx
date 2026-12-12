@@ -11,7 +11,7 @@ import {
   syncUserAccountToFirestore,
 } from '../lib/firebase.ts';
 import { apiClient, ApiError } from '../services/apiClient.ts';
-import { faizaVoicePlayer } from '../services/voice/speechSynthesis.ts';
+import { faizaVoicePlayer, type SpeechStreamQueue } from '../services/voice/speechSynthesis.ts';
 import {
   startContinuousVadCall,
   type ContinuousCallController,
@@ -171,7 +171,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   accentColor: 'violet',
   animationIntensity: 'Balanced',
   defaultPage: 'hud',
-  model: 'gemini-3.5-flash',
+  model: 'gemini-3.5-flash-lite',
   routingMode: 'auto',
   thinkingLevel: 'LOW',
   customInstructions: '',
@@ -1552,6 +1552,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
+    faizaVoicePlayer.stop(setAudioLevel);
+    setIsSpeaking(false);
     setIsStreaming(false);
     setStreamingText('');
     setJarvisState(preferences.quietMode ? 'QUIET_MODE' : 'READY');
@@ -3358,6 +3360,40 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         : null;
 
+      const shouldStreamSpeak =
+        !prefsRef.current.quietMode &&
+        (params.speakResponse ?? (params.isVoiceOrCallMode ? true : prefsRef.current.autoSpeak));
+
+      let speechQueue: SpeechStreamQueue | null = null;
+      if (shouldStreamSpeak) {
+        if (DeviceAutomationBridge.isNativeAndroid()) {
+          void DeviceAutomationBridge.stopNativeSpeech();
+        }
+        speechQueue = faizaVoicePlayer.createSpeechStreamQueue({
+          voiceId: prefsRef.current.voiceId || 'Kore',
+          speed: Number(prefsRef.current.voiceSpeed) || 0.98,
+          volume: Number(prefsRef.current.voiceVolume) ?? 1.0,
+          getEmotion: () => detectedEmotion,
+          onStart: () => {
+            setIsSpeaking(true);
+            setJarvisState('SPEAKING');
+          },
+          onLevel: setAudioLevel,
+          onEnd: () => {
+            setIsSpeaking(false);
+            if (prefsRef.current.quietMode) {
+              setJarvisState('QUIET_MODE');
+            } else if (continuousActiveRef.current) {
+              setJarvisState('LISTENING');
+            } else if (callModeOpenRef.current) {
+              setJarvisState('WAITING_FOR_USER');
+            } else {
+              setJarvisState('READY');
+            }
+          },
+        });
+      }
+
       try {
         await apiClient.streamChat({
           conversationId: activeConversationId || undefined,
@@ -3389,6 +3425,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           onChunk: (chunkText) => {
             accumulated += chunkText;
             setStreamingText(accumulated);
+            speechQueue?.pushDelta(chunkText);
           },
           onTool: (tool) => {
             setActiveTools((prev) => [...prev, tool]);
@@ -3413,9 +3450,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               );
               setTimeout(() => void refreshMemories(), 2200);
             }
-            setJarvisState(preferences.quietMode ? 'QUIET_MODE' : 'READY');
+            if (!speechQueue) {
+              setJarvisState(preferences.quietMode ? 'QUIET_MODE' : 'READY');
+            }
           },
           onError: (errMsg) => {
+            speechQueue?.cancel();
+            speechQueue = null;
             setIsStreaming(false);
             setStreamingText('');
             setChatError(errMsg);
@@ -3423,17 +3464,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           },
         });
 
-        const shouldSpeak =
-          !prefsRef.current.quietMode &&
-          (params.speakResponse ?? (params.isVoiceOrCallMode ? true : prefsRef.current.autoSpeak));
-        if (shouldSpeak && finalResponseText) {
-          await speakText(finalResponseText, detectedEmotion);
+        if (shouldStreamSpeak && speechQueue && finalResponseText && !controller.signal.aborted) {
+          await speechQueue.flushAndWait();
+        } else {
+          speechQueue?.cancel();
         }
 
         return finalResponseText
           ? { text: finalResponseText, emotion: detectedEmotion }
           : null;
       } catch (err) {
+        speechQueue?.cancel();
         if ((err as Error)?.name !== 'AbortError') {
           setChatError(err instanceof Error ? err.message : 'Message failed.');
           setJarvisState('ERROR');
@@ -3534,19 +3575,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         void (async () => {
           try {
-            const res = await sendMessageRef.current({
+            await sendMessageRef.current({
               text: transcript,
               isVoiceOrCallMode: true,
-              speakResponse: false,
+              speakResponse: !prefsRef.current.quietMode,
             });
-            if (res?.text && continuousActiveRef.current && !prefsRef.current.quietMode) {
-              continuousCtrlRef.current?.setAssistantSpeaking(true);
-              await speakTextRef.current(res.text, res.emotion);
-              continuousCtrlRef.current?.setAssistantSpeaking(false);
-            }
           } finally {
             continuousBusyRef.current = false;
             continuousCtrlRef.current?.setAssistantBusy(false);
+            continuousCtrlRef.current?.setAssistantSpeaking(false);
             if (continuousActiveRef.current) {
               setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'LISTENING');
             }

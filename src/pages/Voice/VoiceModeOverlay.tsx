@@ -98,6 +98,7 @@ export const VoiceModeOverlay: React.FC = () => {
     stopGeneration,
     isSpeaking,
     isStreaming,
+    streamingText,
     executeClientAction,
     applyLiveConversation,
     applyLiveVoiceTurn,
@@ -239,22 +240,18 @@ export const VoiceModeOverlay: React.FC = () => {
         const result = await sendMessageRef.current({
           text: transcript,
           isVoiceOrCallMode: true,
-          speakResponse: false,
+          speakResponse: !prefsRef.current.quietMode,
         });
 
         if (!callOpenRef.current) return;
 
         if (result?.text) {
           setFaizaCaption(result.text);
-          if (!prefsRef.current.quietMode) {
-            controllerRef.current?.setAssistantSpeaking(true);
-            await speakTextRef.current(result.text, result.emotion);
-            controllerRef.current?.setAssistantSpeaking(false);
-          }
         }
       } finally {
         busyRef.current = false;
         controllerRef.current?.setAssistantBusy(false);
+        controllerRef.current?.setAssistantSpeaking(false);
         if (callOpenRef.current) {
           setJarvisState(prefsRef.current.quietMode ? 'QUIET_MODE' : 'WAITING_FOR_USER');
         }
@@ -687,9 +684,9 @@ export const VoiceModeOverlay: React.FC = () => {
             <p className="text-sm text-[#8E9BB2] italic">"{userTranscript}"</p>
           )}
 
-          {showCaptions && faizaCaption && (
+          {showCaptions && (streamingText || faizaCaption) && (
             <p className="text-base sm:text-lg text-[#EAF0FA] leading-relaxed">
-              {faizaCaption}
+              {streamingText || faizaCaption}
             </p>
           )}
 

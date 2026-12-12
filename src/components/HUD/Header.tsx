@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, Check, Command, LayoutGrid, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
+import { Bell, BellOff, Check, ChevronDown, Command, LayoutGrid, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -34,6 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
   const activeTheme = getThemeColorMeta(preferences.accentColor);
   const [now, setNow] = useState(() => new Date());
   const [uiMenuOpen, setUiMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const isAdminUser = Boolean(
     userProfile?.isAdmin ||
@@ -45,27 +46,32 @@ export const Header: React.FC<HeaderProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  const navItems: Array<{ id: AppPage; label: string }> = [
+  const primaryNavItems: Array<{ id: AppPage; label: string }> = [
     { id: 'hud', label: 'HUD' },
     { id: 'companion', label: 'Companion' },
-    { id: 'islamic', label: 'Islamic Guide' },
+    { id: 'islamic', label: 'Islamic' },
     { id: 'business', label: 'Business' },
-    { id: 'tools', label: 'Tools' },
     { id: 'browser', label: 'Browser' },
     { id: 'vision', label: 'Vision' },
-    { id: 'device', label: 'Control' },
-    { id: 'designlab', label: 'Design' },
-    { id: 'tasks', label: 'Tasks' },
-    { id: 'memory', label: 'Memory' },
-    { id: 'personality', label: 'Persona' },
-    { id: 'billing', label: 'Plans' },
-    { id: 'userpanel', label: 'Panel' },
+    { id: 'tools', label: 'Tools' },
     { id: 'settings', label: 'Settings' },
   ];
 
   if (isAdminUser) {
-    navItems.push({ id: 'admin', label: 'Admin' });
+    primaryNavItems.push({ id: 'admin', label: 'Admin' });
   }
+
+  const secondaryNavItems: Array<{ id: AppPage; label: string; hint: string }> = [
+    { id: 'tasks', label: 'Tasks & Reminders', hint: 'Notes, to-dos & alerts' },
+    { id: 'memory', label: 'Memory Vault', hint: 'Saved personal context' },
+    { id: 'device', label: 'Device Control', hint: 'Android & screen bridges' },
+    { id: 'personality', label: 'Persona Studio', hint: 'Tone, empathy & rules' },
+    { id: 'designlab', label: 'Design Lab', hint: 'HUD themes & layouts' },
+    { id: 'billing', label: 'Plans & License', hint: 'Subscription & keys' },
+    { id: 'userpanel', label: 'User Panel', hint: 'BYOK & shortcuts' },
+  ];
+
+  const isSecondaryActive = secondaryNavItems.some((item) => item.id === activePage);
 
   return (
     <header
@@ -101,16 +107,19 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      {/* Zone 2: Clean Single-Line Navigation Links */}
-      <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-3 lg:gap-4 overflow-x-auto no-scrollbar">
-        {navItems.map((item) => {
+      {/* Zone 2: Clean Single-Line Navigation Links + More Popover */}
+      <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-3.5 lg:gap-5">
+        {primaryNavItems.map((item) => {
           const active = activePage === item.id;
           const isBusinessAccent = item.id === 'business' && (active || isBusinessModeActive);
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActivePage(item.id)}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setActivePage(item.id);
+              }}
               className={`relative py-1 text-xs lg:text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B78CFF] rounded ${
                 active
                   ? isBusinessAccent
@@ -135,6 +144,61 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           );
         })}
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setUiMenuOpen(false);
+              setMoreMenuOpen((v) => !v);
+            }}
+            className={`relative inline-flex items-center gap-1 py-1 text-xs lg:text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors rounded ${
+              isSecondaryActive
+                ? 'text-slate-900 dark:text-[#EAF0FA]'
+                : 'text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'
+            }`}
+          >
+            <span>More</span>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
+            {isSecondaryActive && (
+              <span
+                className="absolute left-0 right-0 -bottom-[17px] h-[2px]"
+                style={{
+                  background: `linear-gradient(90deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
+                }}
+              />
+            )}
+          </button>
+
+          {moreMenuOpen && (
+            <div className="absolute left-0 mt-3 w-56 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B0F1A] shadow-2xl p-1.5 z-50 space-y-0.5">
+              {secondaryNavItems.map((item) => {
+                const selected = activePage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setActivePage(item.id);
+                    }}
+                    className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 ${
+                      selected
+                        ? 'bg-[#17112A] text-white border border-[#77DDF7]/40'
+                        : 'text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-100 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">{item.label}</p>
+                      <p className="text-[10px] opacity-65 truncate">{item.hint}</p>
+                    </div>
+                    {selected && <Check className="w-3.5 h-3.5 text-[#77DDF7] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </nav>
 
       {/* Zone 3: Clock, Quiet Toggle, Call Mode */}
