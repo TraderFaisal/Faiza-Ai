@@ -76,6 +76,9 @@ export async function connectLiveVoiceSession(options: {
   quietMode?: boolean;
   islamicMode?: boolean;
   businessMode?: boolean;
+  savageMode?: boolean;
+  savageIntensity?: number;
+  savageStyle?: string;
   madhhabPreference?: MadhhabPreference;
   includeTransliteration?: boolean;
   onLevel: (level: number) => void;
@@ -137,6 +140,10 @@ export async function connectLiveVoiceSession(options: {
     params.set('islamicMode', '1');
     if (options.madhhabPreference) params.set('madhhab', options.madhhabPreference);
     params.set('translit', options.includeTransliteration === false ? '0' : '1');
+  } else if (options.savageMode) {
+    params.set('savageMode', '1');
+    if (options.savageIntensity) params.set('savageIntensity', String(options.savageIntensity));
+    if (options.savageStyle) params.set('savageStyle', options.savageStyle);
   }
   const wsUrl = resolveWsUrl(`/ws/live?${params.toString()}`);
 

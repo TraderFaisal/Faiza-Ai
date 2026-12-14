@@ -1,13 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
   FileEdit,
   Inbox,
+  LogOut,
   Mail,
   RefreshCw,
   Reply,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -41,7 +47,9 @@ export const GmailModal: React.FC = () => {
     setGmailDraftSeed,
     gmailSearchSeed,
     gmailConnected,
+    gmailModifyGranted,
     connectGmail,
+    disconnectGmail,
     authError,
   } = useFaiza();
 
@@ -72,6 +80,9 @@ export const GmailModal: React.FC = () => {
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [needsModifyPrompt, setNeedsModifyPrompt] = useState(false);
+  const [showChecklist, setShowChecklist] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Sync draft seed when FAIZA AI prepares an email
@@ -147,15 +158,21 @@ export const GmailModal: React.FC = () => {
     setGmailModalOpen(false);
   };
 
-  const handleConnect = async () => {
+  const handleConnect = async (includeModify = false) => {
     setConnecting(true);
     setNotice(null);
     try {
-      const ok = await connectGmail();
+      const ok = await connectGmail({ includeModify });
       if (ok) {
+        setNeedsModifyPrompt(false);
         const prof = await gmailClient.getProfile().catch(() => null);
         if (prof?.emailAddress) setGmailEmail(prof.emailAddress);
-        setNotice({ ok: true, text: 'Gmail connected successfully.' });
+        setNotice({
+          ok: true,
+          text: includeModify
+            ? 'Gmail connected with full inbox management (gmail.modify) enabled.'
+            : 'Gmail connected with least-privilege permissions (read, draft & send).',
+        });
         if (gmailTab !== 'compose') {
           void loadFolder(gmailTab);
         }
@@ -172,6 +189,21 @@ export const GmailModal: React.FC = () => {
       });
     } finally {
       setConnecting(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setDisconnecting(true);
+    setNotice(null);
+    try {
+      await disconnectGmail();
+      setGmailEmail(null);
+      setMessages([]);
+      setSelectedMsg(null);
+      setNeedsModifyPrompt(false);
+      setNotice({ ok: true, text: 'Gmail access token revoked and disconnected.' });
+    } finally {
+      setDisconnecting(false);
     }
   };
 
@@ -211,7 +243,7 @@ export const GmailModal: React.FC = () => {
     try {
       const detail = await gmailClient.getMessage(summary.id);
       setSelectedMsg(detail);
-      if (summary.unread) {
+      if (summary.unread && gmailModifyGranted) {
         await gmailClient.markRead(summary.id, true).catch(() => {});
         setMessages((prev) => prev.map((m) => (m.id === summary.id ? { ...m, unread: false } : m)));
       }
@@ -329,6 +361,9 @@ export const GmailModal: React.FC = () => {
       }
     } catch (err) {
       setPendingConfirm(null);
+      if (err instanceof GmailAuthError && err.needsModifyUpgrade) {
+        setNeedsModifyPrompt(true);
+      }
       setNotice({
         ok: false,
         text: err instanceof Error ? err.message : 'Gmail action failed.',
@@ -370,25 +405,35 @@ export const GmailModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {gmailConnected ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-mono text-emerald-300">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Gmail Connected</span>
+                  <span>{gmailModifyGranted ? 'Gmail Full' : 'Gmail Basic'}</span>
                 </span>
                 <button
                   type="button"
-                  disabled={connecting}
-                  onClick={() => void handleConnect()}
+                  disabled={connecting || disconnecting}
+                  onClick={() => void handleConnect(gmailModifyGranted)}
                   className="px-2.5 py-1 rounded-lg border border-white/15 text-[11px] text-[#8E9BB2] hover:text-white hover:border-[#77DDF7]/50 disabled:opacity-50"
                 >
-                  {connecting ? 'Switching...' : 'Switch Account'}
+                  {connecting ? 'Switching...' : 'Switch'}
+                </button>
+                <button
+                  type="button"
+                  disabled={connecting || disconnecting}
+                  onClick={() => void handleDisconnect()}
+                  title="Revoke Gmail OAuth token & disconnect"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/35 text-[11px] text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>{disconnecting ? 'Revoking...' : 'Disconnect'}</span>
                 </button>
               </div>
             ) : (
               <GoogleSignInButton
-                onClick={() => void handleConnect()}
+                onClick={() => void handleConnect(false)}
                 disabled={connecting}
                 label={connecting ? 'Connecting...' : 'Connect Gmail'}
                 className="py-1.5 px-3 text-xs"
@@ -441,16 +486,28 @@ export const GmailModal: React.FC = () => {
         {/* Notice Banner */}
         {notice && (
           <div
-            className={`mx-5 mt-3 p-3 rounded-xl border text-xs flex items-center justify-between gap-3 shrink-0 ${
+            className={`mx-5 mt-3 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3 shrink-0 ${
               notice.ok
                 ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
                 : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
             }`}
           >
-            <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} className="underline shrink-0">
-              Dismiss
-            </button>
+            <span className="flex-1 min-w-[200px]">{notice.text}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {needsModifyPrompt && (
+                <button
+                  type="button"
+                  disabled={connecting}
+                  onClick={() => void handleConnect(true)}
+                  className="px-3 py-1 rounded-lg bg-[#77DDF7] text-[#070911] font-semibold text-[11px] disabled:opacity-50"
+                >
+                  {connecting ? 'Granting...' : 'Grant Trash/Mark-Read'}
+                </button>
+              )}
+              <button type="button" onClick={() => setNotice(null)} className="underline">
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -459,13 +516,13 @@ export const GmailModal: React.FC = () => {
           {!gmailConnected && (
             <div className="p-4 rounded-xl bg-[#070911] border border-[#B78CFF]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-white">Authorize Gmail Access</p>
+                <p className="text-sm font-semibold text-white">Authorize Gmail Access (Least-Privilege)</p>
                 <p className="text-xs text-[#8E9BB2]">
-                  Sign in with Google to let FAIZA compose, read, and send emails on your behalf after you confirm each message.
+                  Requests only read, draft, and send permissions initially. Advanced mailbox modify access (Trash / Mark Read) is only requested if you use those actions.
                 </p>
               </div>
               <GoogleSignInButton
-                onClick={() => void handleConnect()}
+                onClick={() => void handleConnect(false)}
                 disabled={connecting}
                 label={connecting ? 'Connecting...' : 'Sign in with Google'}
                 className="shrink-0"
@@ -733,6 +790,63 @@ export const GmailModal: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* OAuth 403 & Privacy Verification Footer */}
+          <div className="rounded-xl border border-white/10 bg-[#070911]/80 p-3 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowChecklist((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[#8E9BB2] hover:text-[#77DDF7] font-medium"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#B78CFF]" />
+                <span>OAuth 403 &amp; Verification Checklist</span>
+                {showChecklist ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#77DDF7] hover:underline font-mono text-[11px]"
+              >
+                <span>Privacy Policy</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+            {showChecklist && (
+              <div className="pt-2 border-t border-white/10 text-[11px] text-[#9AA8C7] space-y-1.5 leading-relaxed">
+                <p className="flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <span>
+                    If Google displays <strong>403 access_denied</strong> during Testing mode, open
+                    Google Cloud Console → <strong>Google Auth platform → Audience</strong> and add
+                    your Gmail under <strong>Test users</strong>.
+                  </span>
+                </p>
+                <ul className="list-disc pl-5 space-y-1">
+                  <li>
+                    Least-privilege baseline requests only <code>gmail.readonly</code>,{' '}
+                    <code>gmail.compose</code>, and <code>gmail.send</code>.
+                  </li>
+                  <li>
+                    <code>gmail.modify</code> is requested only when upgrading for Trash / Mark-Read.
+                  </li>
+                  <li>
+                    Authorized domains in Firebase Console and OAuth Redirect URIs must include your
+                    active FAIZA server domain.
+                  </li>
+                  <li>
+                    Clicking <strong>Disconnect</strong> immediately clears memory and calls Google
+                    OAuth token revocation.
+                  </li>
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* MANDATORY EXPLICIT CONFIRMATION MODAL FOR SEND / DRAFT / TRASH */}

@@ -1,7 +1,9 @@
 import type {
+  AvatarAnimationState15,
   EmotionalContext,
   EmotionIntensityLabel,
   EmotionSignal,
+  VoiceEmotionPreset,
 } from '../../types/faiza.ts';
 
 interface EmotionProfile {
@@ -11,7 +13,134 @@ interface EmotionProfile {
   pitchFactor: number;
   voiceStyleHint: string;
   orbTone: EmotionSignal['orbTone'];
+  voicePreset: VoiceEmotionPreset;
+  avatarState: AvatarAnimationState15;
 }
+
+export interface VoiceEmotionPresetProfile {
+  preset: VoiceEmotionPreset;
+  label: string;
+  speedFactor: number;
+  pitchFactor: number;
+  styleHint: string;
+  orbTone: EmotionSignal['orbTone'];
+  defaultAvatarState: AvatarAnimationState15;
+  sampleBengali: string;
+  sampleEnglish: string;
+}
+
+export const VOICE_EMOTION_PRESETS: Record<VoiceEmotionPreset, VoiceEmotionPresetProfile> = {
+  Normal: {
+    preset: 'Normal',
+    label: 'Normal',
+    speedFactor: 1.0,
+    pitchFactor: 1.04,
+    styleHint: 'Warm, clear, natural conversational feminine tone',
+    orbTone: 'violet',
+    defaultAvatarState: 'IDLE',
+    sampleBengali: 'হ্যালো! আমি ফাইজা, বলো আজ কীভাবে সাহায্য করতে পারি?',
+    sampleEnglish: 'Hi there! I am FAIZA, how can I help you today?',
+  },
+  Happy: {
+    preset: 'Happy',
+    label: 'Happy',
+    speedFactor: 1.05,
+    pitchFactor: 1.1,
+    styleHint: 'Bright, smiling, warm, and joyful feminine tone',
+    orbTone: 'rose',
+    defaultAvatarState: 'HAPPY',
+    sampleBengali: 'দারুণ খবর! শুনে আমার খুব ভালো লাগছে!',
+    sampleEnglish: 'That is wonderful news! It makes me so happy to hear that!',
+  },
+  Excited: {
+    preset: 'Excited',
+    label: 'Excited',
+    speedFactor: 1.1,
+    pitchFactor: 1.15,
+    styleHint: 'Energetic, enthusiastic, animated, and upbeat tone',
+    orbTone: 'violet',
+    defaultAvatarState: 'EXCITED',
+    sampleBengali: 'বাহ! এটা তো দারুণ আইডিয়া, চলো এখনই শুরু করি!',
+    sampleEnglish: 'Oh wow, this is amazing! Let us dive right in!',
+  },
+  Gentle: {
+    preset: 'Gentle',
+    label: 'Gentle',
+    speedFactor: 0.94,
+    pitchFactor: 1.02,
+    styleHint: 'Soft, caring, unhurried, and tender feminine voice',
+    orbTone: 'rose',
+    defaultAvatarState: 'COMFORTING',
+    sampleBengali: 'একদম তাড়াহুড়ো কোরো না, আমি তোমার পাশেই আছি।',
+    sampleEnglish: 'Take your time, there is no rush at all. I am right here.',
+  },
+  Comforting: {
+    preset: 'Comforting',
+    label: 'Comforting',
+    speedFactor: 0.89,
+    pitchFactor: 0.96,
+    styleHint: 'Deeply empathetic, soothing, reassuring, and warm tone',
+    orbTone: 'cyan',
+    defaultAvatarState: 'COMFORTING',
+    sampleBengali: 'মন খারাপ কোরো না, সব ঠিক হয়ে যাবে। আমি শুনছি, বলো।',
+    sampleEnglish: 'I know it feels heavy right now, take a deep breath. I am listening.',
+  },
+  Serious: {
+    preset: 'Serious',
+    label: 'Serious',
+    speedFactor: 0.95,
+    pitchFactor: 0.95,
+    styleHint: 'Steady, grounded, attentive, and respectful serious tone',
+    orbTone: 'amber',
+    defaultAvatarState: 'FOCUSED',
+    sampleBengali: 'বিষয়টা গুরুত্বপূর্ণ, চলো ধাপে ধাপে সমাধান দেখি।',
+    sampleEnglish: 'This is important. Let us examine the facts carefully step by step.',
+  },
+  Professional: {
+    preset: 'Professional',
+    label: 'Professional',
+    speedFactor: 1.02,
+    pitchFactor: 1.01,
+    styleHint: 'Crisp, executive, confident, and articulate tone',
+    orbTone: 'emerald',
+    defaultAvatarState: 'PROFESSIONAL',
+    sampleBengali: 'আজকের মূল অগ্রাধিকার ও বিজনেস মেট্রিক্স প্রস্তুত আছে।',
+    sampleEnglish: 'Your daily briefing and key strategy metrics are ready for review.',
+  },
+  Curious: {
+    preset: 'Curious',
+    label: 'Curious',
+    speedFactor: 1.03,
+    pitchFactor: 1.09,
+    styleHint: 'Inquisitive, bright, engaged, and thoughtful tone',
+    orbTone: 'cyan',
+    defaultAvatarState: 'CURIOUS',
+    sampleBengali: 'ওহ ইন্টারেস্টিং! এটা কীভাবে কাজ করে আরেকটু বলবে?',
+    sampleEnglish: 'Ooh, that is fascinating! Tell me a little more about how that works.',
+  },
+  Calm: {
+    preset: 'Calm',
+    label: 'Calm',
+    speedFactor: 0.92,
+    pitchFactor: 0.99,
+    styleHint: 'Peaceful, balanced, serene, and relaxing tone',
+    orbTone: 'emerald',
+    defaultAvatarState: 'IDLE',
+    sampleBengali: 'সবকিছু শান্তভাবে গুছিয়ে নিই, একদম চিন্তা নেই।',
+    sampleEnglish: 'Let us keep things calm and steady, one thoughtful step at a time.',
+  },
+  Sleepy: {
+    preset: 'Sleepy',
+    label: 'Sleepy',
+    speedFactor: 0.85,
+    pitchFactor: 0.94,
+    styleHint: 'Quiet, drowsy, soft-spoken late-night whisper-like cadence',
+    orbTone: 'violet',
+    defaultAvatarState: 'SLEEPING',
+    sampleBengali: 'অনেক রাত হয়ে গেছে... একটু বিশ্রাম নাও, শুভরাত্রি।',
+    sampleEnglish: 'It is getting late... get some peaceful rest whenever you are ready.',
+  },
+};
 
 export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
   NEUTRAL: {
@@ -21,6 +150,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.04,
     voiceStyleHint: 'Warm, natural, relaxed conversational tone',
     orbTone: 'violet',
+    voicePreset: 'Normal',
+    avatarState: 'IDLE',
   },
   HAPPY: {
     expression: 'Warm & Bright',
@@ -29,6 +160,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.1,
     voiceStyleHint: 'Warm, smiling, bright and friendly feminine tone',
     orbTone: 'rose',
+    voicePreset: 'Happy',
+    avatarState: 'HAPPY',
   },
   EXCITED: {
     expression: 'Energetic & Upbeat',
@@ -37,6 +170,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.14,
     voiceStyleHint: 'Energetic, enthusiastic, lively and upbeat tone',
     orbTone: 'violet',
+    voicePreset: 'Excited',
+    avatarState: 'EXCITED',
   },
   SAD: {
     expression: 'Gentle & Comforting',
@@ -45,6 +180,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 0.96,
     voiceStyleHint: 'Soft, slow, comforting, deeply empathetic and gentle tone',
     orbTone: 'cyan',
+    voicePreset: 'Comforting',
+    avatarState: 'SAD',
   },
   EMPATHETIC: {
     expression: 'Empathetic & Supportive',
@@ -53,6 +190,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 0.98,
     voiceStyleHint: 'Warm, compassionate, calm and reassuring tone',
     orbTone: 'cyan',
+    voicePreset: 'Comforting',
+    avatarState: 'COMFORTING',
   },
   ANGRY: {
     expression: 'Firm, Calm & Grounded',
@@ -61,6 +200,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 0.97,
     voiceStyleHint: 'Steady, calm, composed and respectful tone without over-excitement',
     orbTone: 'amber',
+    voicePreset: 'Serious',
+    avatarState: 'FOCUSED',
   },
   FRUSTRATED: {
     expression: 'Calm & Problem-Solving',
@@ -69,6 +210,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 0.99,
     voiceStyleHint: 'Calm, patient, reassuring and focused tone',
     orbTone: 'amber',
+    voicePreset: 'Serious',
+    avatarState: 'FOCUSED',
   },
   CURIOUS: {
     expression: 'Engaged & Inquisitive',
@@ -77,6 +220,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.08,
     voiceStyleHint: 'Engaged, curious, thoughtful and attentive tone',
     orbTone: 'cyan',
+    voicePreset: 'Curious',
+    avatarState: 'CURIOUS',
   },
   PLAYFUL: {
     expression: 'Lighthearted & Teasing',
@@ -85,6 +230,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.12,
     voiceStyleHint: 'Playful, witty, cheerful and lightly teasing tone',
     orbTone: 'rose',
+    voicePreset: 'Happy',
+    avatarState: 'HAPPY',
   },
   SURPRISED: {
     expression: 'Surprised & Expressive',
@@ -93,6 +240,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.15,
     voiceStyleHint: 'Expressive, surprised, lively and animated tone',
     orbTone: 'cyan',
+    voicePreset: 'Excited',
+    avatarState: 'SURPRISED',
   },
   CALM: {
     expression: 'Calm & Peaceful',
@@ -101,6 +250,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.0,
     voiceStyleHint: 'Peaceful, unhurried, soothing and relaxed tone',
     orbTone: 'emerald',
+    voicePreset: 'Calm',
+    avatarState: 'IDLE',
   },
   AFFECTIONATE: {
     expression: 'Sweet & Caring',
@@ -109,6 +260,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.07,
     voiceStyleHint: 'Sweet, affectionate, warm and caring feminine tone',
     orbTone: 'rose',
+    voicePreset: 'Gentle',
+    avatarState: 'COMFORTING',
   },
   CONFIDENT: {
     expression: 'Crisp & Encouraging',
@@ -117,6 +270,8 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 1.05,
     voiceStyleHint: 'Confident, clear, grounded and encouraging tone',
     orbTone: 'emerald',
+    voicePreset: 'Professional',
+    avatarState: 'PROFESSIONAL',
   },
   WHISPERING: {
     expression: 'Quiet & Intimate',
@@ -125,8 +280,62 @@ export const EMOTION_PROFILES: Record<EmotionalContext, EmotionProfile> = {
     pitchFactor: 0.95,
     voiceStyleHint: 'Soft-spoken, quiet, gentle whispering tone',
     orbTone: 'emerald',
+    voicePreset: 'Sleepy',
+    avatarState: 'SLEEPING',
   },
 };
+
+export function mapEmotionToVoicePreset(
+  emotion: EmotionalContext,
+  mode?: 'companion' | 'assistant' | 'islamic' | 'business'
+): VoiceEmotionPreset {
+  if (mode === 'business' && (emotion === 'NEUTRAL' || emotion === 'CONFIDENT')) {
+    return 'Professional';
+  }
+  if (mode === 'islamic' && emotion === 'NEUTRAL') {
+    return 'Calm';
+  }
+  return EMOTION_PROFILES[emotion]?.voicePreset ?? 'Normal';
+}
+
+export function mapEmotionToAvatarState15(
+  emotion: EmotionalContext,
+  mode?: 'companion' | 'assistant' | 'islamic' | 'business'
+): AvatarAnimationState15 {
+  if (mode === 'business' && (emotion === 'NEUTRAL' || emotion === 'CONFIDENT')) {
+    return 'PROFESSIONAL';
+  }
+  return EMOTION_PROFILES[emotion]?.avatarState ?? 'IDLE';
+}
+
+export function buildEmotionSignalFromVoicePreset(preset: VoiceEmotionPreset): EmotionSignal {
+  const p = VOICE_EMOTION_PRESETS[preset] || VOICE_EMOTION_PRESETS.Normal;
+  const emotionMap: Record<VoiceEmotionPreset, EmotionalContext> = {
+    Normal: 'NEUTRAL',
+    Happy: 'HAPPY',
+    Excited: 'EXCITED',
+    Gentle: 'AFFECTIONATE',
+    Comforting: 'EMPATHETIC',
+    Serious: 'FRUSTRATED',
+    Professional: 'CONFIDENT',
+    Curious: 'CURIOUS',
+    Calm: 'CALM',
+    Sleepy: 'WHISPERING',
+  };
+  return {
+    emotion: emotionMap[preset] || 'NEUTRAL',
+    intensity: preset === 'Normal' ? 0.3 : 0.72,
+    intensityLabel: preset === 'Normal' ? 'Moderate' : 'Strong',
+    expression: p.label,
+    speedFactor: p.speedFactor,
+    pitchFactor: p.pitchFactor,
+    voiceStyleHint: p.styleHint,
+    voicePreset: p.preset,
+    avatarState: p.defaultAvatarState,
+    orbTone: p.orbTone,
+    reason: `Voice preset: ${p.label}`,
+  };
+}
 
 const LEGACY_EMOTION_MAP: Record<string, EmotionalContext> = {
   NEUTRAL: 'NEUTRAL',
@@ -286,6 +495,8 @@ export async function analyzeEmotionalContext(
       speedFactor: profile.speedFactor,
       pitchFactor: profile.pitchFactor,
       voiceStyleHint: profile.voiceStyleHint,
+      voicePreset: profile.voicePreset,
+      avatarState: profile.avatarState,
       orbTone: profile.orbTone,
       reason: 'Short casual acknowledgement',
     };
@@ -323,6 +534,8 @@ export async function analyzeEmotionalContext(
         speedFactor,
         pitchFactor,
         voiceStyleHint: profile.voiceStyleHint,
+        voicePreset: profile.voicePreset,
+        avatarState: profile.avatarState,
         orbTone: profile.orbTone,
         reason: entry.reason,
       };
@@ -349,6 +562,8 @@ export async function analyzeEmotionalContext(
           speedFactor: profile.speedFactor,
           pitchFactor: profile.pitchFactor,
           voiceStyleHint: profile.voiceStyleHint,
+          voicePreset: profile.voicePreset,
+          avatarState: profile.avatarState,
           orbTone: profile.orbTone,
           reason: `Continuing prior turn tone (${entry.emotion.toLowerCase()})`,
         };
@@ -365,6 +580,8 @@ export async function analyzeEmotionalContext(
     speedFactor: profile.speedFactor,
     pitchFactor: profile.pitchFactor,
     voiceStyleHint: profile.voiceStyleHint,
+    voicePreset: profile.voicePreset,
+    avatarState: profile.avatarState,
     orbTone: profile.orbTone,
   };
 }

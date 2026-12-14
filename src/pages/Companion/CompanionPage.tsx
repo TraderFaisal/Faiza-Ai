@@ -12,6 +12,7 @@ import {
   MessageCircle,
   MessageSquarePlus,
   PhoneCall,
+  RefreshCw,
   Save,
   Sliders,
   Sparkles,
@@ -22,12 +23,32 @@ import {
 import { HologramStage } from '../../components/Avatar/HologramStage.tsx';
 import { ChatComposer } from '../../components/Chat/ChatComposer.tsx';
 import { ChatStream } from '../../components/Chat/ChatStream.tsx';
+import { SavageMoodCard } from '../../components/Savage/SavageMoodCard.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type {
+  AvatarAnimationState15,
   ChatMessage,
   CompanionMoodId,
   CompanionPersonalityId,
 } from '../../types/faiza.ts';
+
+const AVATAR_15_STATES: AvatarAnimationState15[] = [
+  'IDLE',
+  'LISTENING',
+  'THINKING',
+  'SPEAKING',
+  'HAPPY',
+  'EXCITED',
+  'CURIOUS',
+  'SAD',
+  'COMFORTING',
+  'SLEEPING',
+  'WAKING',
+  'BLINKING',
+  'SURPRISED',
+  'FOCUSED',
+  'PROFESSIONAL',
+];
 
 const PERSONALITIES: Array<{
   id: CompanionPersonalityId;
@@ -208,6 +229,12 @@ export const CompanionPage: React.FC = () => {
     activateBusinessMode,
     deactivateBusinessMode,
     businessProfile,
+    isSavageModeActive,
+    activateSavageMode,
+    deactivateSavageMode,
+    proactiveSuggestions,
+    proactiveSuppressedReason,
+    refreshProactive,
   } = useFaiza();
 
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
@@ -218,6 +245,8 @@ export const CompanionPage: React.FC = () => {
   const [savingCustom, setSavingCustom] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [controlsFocused, setControlsFocused] = useState(false);
+  const [overrideAvatarState, setOverrideAvatarState] = useState<AvatarAnimationState15 | null>(null);
+  const [refreshingProactive, setRefreshingProactive] = useState(false);
 
   const firstName = useMemo(() => {
     const raw = userProfile?.displayName || firebaseUser?.displayName || 'Friend';
@@ -263,6 +292,9 @@ export const CompanionPage: React.FC = () => {
 
     if (isBusinessModeActive) {
       deactivateBusinessMode();
+    }
+    if (isSavageModeActive) {
+      deactivateSavageMode();
     }
     setActiveCompanionMood(moodId);
     if (!isStreaming) {
@@ -336,6 +368,8 @@ export const CompanionPage: React.FC = () => {
             emotion={currentEmotion}
             audioLevel={audioLevel}
             gesture={avatarGesture}
+            overrideAvatarState={overrideAvatarState}
+            batterySaver={preferences.batteryOptimizationMode === 'Saver'}
             accentColor={preferences.accentColor}
             animationIntensity={preferences.animationIntensity}
             sizePx={190}
@@ -345,6 +379,7 @@ export const CompanionPage: React.FC = () => {
             onChangeMode={setAvatarMode}
             onOpenIslamicGuide={() => setActivePage('islamic')}
             onOpenBusinessDashboard={() => setActivePage('business')}
+            onOpenSavageStudio={() => setActivePage('savage')}
             onReturnPreviousMode={restorePreviousAvatarMode}
             onClick={() => setCallModeOpen(true)}
             subtitle={
@@ -376,6 +411,109 @@ export const CompanionPage: React.FC = () => {
               <span>{continuousVoiceActive ? 'Stop Mic' : 'Hands-Free'}</span>
             </button>
           </div>
+        </section>
+
+        {/* 15-State Avatar Showcase */}
+        <section className="rounded-2xl border border-white/10 bg-[#101421]/75 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[11px] font-mono tracking-[0.16em] text-[#A2A8BC] uppercase">
+              15-State Avatar Expressions
+            </h2>
+            <button
+              type="button"
+              onClick={() => setOverrideAvatarState(null)}
+              className={`px-2 py-0.5 rounded-md text-[10px] font-mono border ${
+                overrideAvatarState === null
+                  ? 'border-[#67DFFF]/60 bg-[#67DFFF]/15 text-[#67DFFF]'
+                  : 'border-white/15 text-[#A2A8BC] hover:text-white'
+              }`}
+            >
+              Live Auto
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {AVATAR_15_STATES.map((st) => {
+              const selected = overrideAvatarState === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setOverrideAvatarState((prev) => (prev === st ? null : st))}
+                  className={`px-2 py-1 rounded-md text-[10px] font-mono border transition-colors ${
+                    selected
+                      ? 'border-[#67DFFF] bg-[#67DFFF]/20 text-[#67DFFF]'
+                      : 'border-white/10 bg-[#070810] text-[#A2A8BC] hover:border-[#9870FF]/50 hover:text-white'
+                  }`}
+                >
+                  {st}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Proactive Intelligence Feed */}
+        <section className="rounded-2xl border border-[#9870FF]/30 bg-[#101421]/75 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[11px] font-mono tracking-[0.16em] text-[#67DFFF] uppercase">
+              Proactive Intelligence
+            </h2>
+            <button
+              type="button"
+              disabled={refreshingProactive}
+              onClick={() => {
+                setRefreshingProactive(true);
+                void refreshProactive().finally(() => setRefreshingProactive(false));
+              }}
+              aria-label="Refresh proactive suggestions"
+              className="p-1.5 rounded-lg border border-white/10 bg-[#070810] text-[#A2A8BC] hover:text-[#67DFFF]"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingProactive ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          {proactiveSuppressedReason ? (
+            <p className="text-xs text-[#8E9BB2]">{proactiveSuppressedReason}</p>
+          ) : proactiveSuggestions.length === 0 ? (
+            <p className="text-xs text-[#8E9BB2]">
+              No urgent check-ins right now — FAIZA is quietly watching your schedule.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {proactiveSuggestions.map((s) => (
+                <div
+                  key={s.id}
+                  className="p-2.5 rounded-xl bg-[#070810]/85 border border-white/10 space-y-1.5"
+                >
+                  <p className="text-xs font-semibold text-[#F4F6FF]">{s.title}</p>
+                  <p className="text-[11px] text-[#A2A8BC] leading-relaxed">{s.message}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (s.actionType === 'open_page' && s.actionTarget) {
+                        setActivePage(s.actionTarget);
+                      } else if (s.actionType === 'daily_briefing') {
+                        setActivePage('tasks');
+                      } else {
+                        void sendMessage({
+                          text: s.actionPrompt || s.message,
+                          companionContext: {
+                            mode: 'companion',
+                            personality: activePersonality,
+                            customNote: preferences.companionCustomPrompt || '',
+                          },
+                        });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#67DFFF]/15 text-[#67DFFF] border border-[#67DFFF]/35 hover:bg-[#67DFFF]/25"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>{s.actionLabel}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* 8 Functional Companion Personalities */}
@@ -462,7 +600,7 @@ export const CompanionPage: React.FC = () => {
               const isBusiness = m.id === 'business';
               const active = isBusiness
                 ? activeCompanionMood === 'business' || isBusinessModeActive
-                : activeCompanionMood === m.id;
+                : activeCompanionMood === m.id && !isSavageModeActive;
               return (
                 <button
                   key={m.id}
@@ -485,6 +623,28 @@ export const CompanionPage: React.FC = () => {
               );
             })}
           </div>
+
+          <SavageMoodCard
+            active={isSavageModeActive}
+            enabled={preferences.savageModeEnabled !== false}
+            intensity={preferences.savageIntensity ?? 4}
+            onActivateAndOpen={() => {
+              if (preferences.savageModeEnabled === false) {
+                void updatePreferences({ savageModeEnabled: true });
+              }
+              activateSavageMode({ switchAvatar: true, navigate: true });
+            }}
+            onToggleState={() => {
+              if (isSavageModeActive) {
+                deactivateSavageMode();
+              } else {
+                if (preferences.savageModeEnabled === false) {
+                  void updatePreferences({ savageModeEnabled: true });
+                }
+                activateSavageMode({ switchAvatar: true });
+              }
+            }}
+          />
         </section>
 
         {/* 10 Companion Activities */}

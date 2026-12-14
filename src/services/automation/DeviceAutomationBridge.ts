@@ -127,6 +127,65 @@ interface FaizaAutomationPluginApi {
   setFloatingOrbState(opts: { state: FloatingOrbVisualState; detail?: string }): Promise<{ state: string }>;
   openSystemSetting(opts: { settingKey: string }): Promise<{ opened: boolean; settingKey: string }>;
   openChromeSearch(opts: { query: string }): Promise<{ launched: boolean; url?: string; packageName?: string; error?: string }>;
+  syncCompanionContext(opts: {
+    serverOrigin?: string;
+    authToken?: string;
+    conversationId?: string;
+    deviceId?: string;
+    deviceProof?: string;
+    gmailAccessToken?: string;
+    languageTag?: string;
+    voicePreset?: string;
+    voiceRate?: number;
+    sleepTimeoutSec?: number;
+    floatingCompact?: boolean;
+    floatingSide?: 'left' | 'right';
+    floatingYRatio?: number;
+    batterySaver?: boolean;
+    wakeTouch?: boolean;
+    wakeVoice?: boolean;
+    avatarMode?: string;
+    userName?: string;
+  }): Promise<{ synced: boolean; hasAuth?: boolean }>;
+  speakWithPreset(opts: { text: string; preset?: string; languageTag?: string }): Promise<{ queued: boolean; preset?: string }>;
+  scheduleReminderAlarm(opts: {
+    itemId: string;
+    title: string;
+    body?: string;
+    triggerAtMs: number;
+    repeatRule?: string;
+    speakAloud?: boolean;
+  }): Promise<{ scheduled: boolean; canScheduleExact?: boolean }>;
+  cancelReminderAlarm(opts: { itemId: string }): Promise<{ cancelled: boolean }>;
+  getKeyboardImeStatus(): Promise<{
+    installed: boolean;
+    enabled: boolean;
+    selectedAsDefault: boolean;
+    activeImeId?: string;
+    packageName?: string;
+    serviceId?: string;
+  }>;
+  openInputMethodSettings(): Promise<{ opened: boolean }>;
+  openInputMethodPicker(): Promise<{ opened: boolean }>;
+  getNativeDiagnostics(): Promise<{
+    isNativeAndroid?: boolean;
+    microphone?: boolean;
+    overlay?: boolean;
+    notifications?: boolean;
+    screenCapture?: boolean;
+    accessibility?: boolean;
+    accessibilityConnected?: boolean;
+    backgroundVoiceActive?: boolean;
+    floatingOrbActive?: boolean;
+    speechRecognizerAvailable?: boolean;
+    ttsReady?: boolean;
+    exactAlarmsPermitted?: boolean;
+    keyboardInstalled?: boolean;
+    keyboardEnabled?: boolean;
+    keyboardSelected?: boolean;
+    batteryOptimizationIgnored?: boolean;
+    companionAuthSynced?: boolean;
+  }>;
 }
 
 const nativePlugin = registerPlugin<FaizaAutomationPluginApi>('FaizaAutomation');
@@ -558,6 +617,108 @@ export const DeviceAutomationBridge = {
     return {
       launched: false,
       error: 'Native Chrome launch requires the FAIZA Android APK.',
+    };
+  },
+
+  async syncCompanionContext(opts: Parameters<FaizaAutomationPluginApi['syncCompanionContext']>[0]) {
+    if (hasPluginMethod('syncCompanionContext')) {
+      try {
+        return await nativePlugin.syncCompanionContext(opts);
+      } catch {
+        return { synced: false };
+      }
+    }
+    return { synced: false };
+  },
+
+  async speakNativePreset(text: string, preset = 'Normal', languageTag?: string) {
+    if (hasPluginMethod('speakWithPreset')) {
+      try {
+        return await nativePlugin.speakWithPreset({ text, preset, languageTag });
+      } catch {
+        return { queued: false };
+      }
+    }
+    return { queued: false };
+  },
+
+  async scheduleReminderAlarm(opts: Parameters<FaizaAutomationPluginApi['scheduleReminderAlarm']>[0]) {
+    if (hasPluginMethod('scheduleReminderAlarm')) {
+      try {
+        return await nativePlugin.scheduleReminderAlarm(opts);
+      } catch {
+        return { scheduled: false };
+      }
+    }
+    return { scheduled: false };
+  },
+
+  async cancelReminderAlarm(itemId: string) {
+    if (hasPluginMethod('cancelReminderAlarm')) {
+      try {
+        return await nativePlugin.cancelReminderAlarm({ itemId });
+      } catch {
+        return { cancelled: false };
+      }
+    }
+    return { cancelled: false };
+  },
+
+  async getKeyboardImeStatus() {
+    if (hasPluginMethod('getKeyboardImeStatus')) {
+      try {
+        return await nativePlugin.getKeyboardImeStatus();
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      installed: false,
+      enabled: false,
+      selectedAsDefault: false,
+    };
+  },
+
+  async openInputMethodSettings() {
+    if (hasPluginMethod('openInputMethodSettings')) {
+      return nativePlugin.openInputMethodSettings();
+    }
+    return { opened: false };
+  },
+
+  async openInputMethodPicker() {
+    if (hasPluginMethod('openInputMethodPicker')) {
+      return nativePlugin.openInputMethodPicker();
+    }
+    return { opened: false };
+  },
+
+  async getNativeDiagnostics() {
+    if (hasPluginMethod('getNativeDiagnostics')) {
+      try {
+        return await nativePlugin.getNativeDiagnostics();
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      isNativeAndroid: false,
+      microphone: false,
+      overlay: false,
+      notifications: false,
+      screenCapture: false,
+      accessibility: false,
+      accessibilityConnected: false,
+      backgroundVoiceActive: false,
+      floatingOrbActive: false,
+      speechRecognizerAvailable: false,
+      ttsReady: false,
+      exactAlarmsPermitted: false,
+      keyboardInstalled: false,
+      keyboardEnabled: false,
+      keyboardSelected: false,
+      batteryOptimizationIgnored: false,
+      companionAuthSynced: false,
     };
   },
 };

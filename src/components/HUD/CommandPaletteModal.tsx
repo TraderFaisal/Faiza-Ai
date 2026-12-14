@@ -7,6 +7,7 @@ import {
   Check,
   Command,
   Compass,
+  Flame,
   Globe,
   HeartHandshake,
   LayoutTemplate,
@@ -80,6 +81,9 @@ export const CommandPaletteModal: React.FC = () => {
     isBusinessModeActive,
     activateBusinessMode,
     deactivateBusinessMode,
+    isSavageModeActive,
+    activateSavageMode,
+    deactivateSavageMode,
   } = useFaiza();
 
   const [query, setQuery] = useState('');
@@ -179,6 +183,20 @@ export const CommandPaletteModal: React.FC = () => {
         icon: HeartHandshake,
         run: closeAndRun(() => setActivePage('companion')),
       },
+      ...(preferences.savageModeEnabled !== false
+        ? [
+            {
+              id: 'nav-savage',
+              section: 'Navigation' as const,
+              label: 'FAIZA Savage Mode',
+              subtitle: 'No Mercy. Only Smart Roasts, 9 expressions & voice roast studio',
+              keywords: 'savage roast mode fire comedy comeback queen expressions',
+              isActive: activePage === 'savage',
+              icon: Flame,
+              run: closeAndRun(() => setActivePage('savage')),
+            },
+          ]
+        : []),
       {
         id: 'nav-islamic',
         section: 'Navigation',
@@ -333,6 +351,9 @@ export const CommandPaletteModal: React.FC = () => {
         { id: 'ai_orb', label: 'AI Core Orb', sub: 'Luminous neural sphere' },
         { id: 'islamic', label: 'Islamic Edition Avatar', sub: 'FAIZA Islamic hologram & companion mode' },
         { id: 'businessman', label: 'Businessman CEO Avatar', sub: 'FAIZA Business Brain & executive mode' },
+        ...(preferences.savageModeEnabled !== false
+          ? [{ id: 'savage' as AvatarVisualMode, label: 'Savage Mode Avatar', sub: 'Cyberpunk Roast Queen hologram' }]
+          : []),
       ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
     ).map((av) => ({
       id: `avatar-${av.id}`,
@@ -457,6 +478,27 @@ export const CommandPaletteModal: React.FC = () => {
           }
         }),
       },
+      ...(preferences.savageModeEnabled !== false
+        ? [
+            {
+              id: 'act-savage-mood',
+              section: 'Quick Actions' as const,
+              label: isSavageModeActive ? 'Deactivate Savage Mode' : 'Activate Savage Mode',
+              subtitle: isSavageModeActive
+                ? 'Exit Savage Mode & restore previous personality'
+                : 'No Mercy. Only Smart Roasts — activate Savage character & persona',
+              keywords: 'savage roast fire mood activate exit comeback',
+              icon: Flame,
+              run: closeAndRun(() => {
+                if (isSavageModeActive) {
+                  deactivateSavageMode();
+                } else {
+                  activateSavageMode({ switchAvatar: true });
+                }
+              }),
+            },
+          ]
+        : []),
       {
         id: 'act-estop',
         section: 'Quick Actions',
@@ -479,19 +521,23 @@ export const CommandPaletteModal: React.FC = () => {
     ];
   }, [
     activateBusinessMode,
+    activateSavageMode,
     activePage,
     avatarMode,
     conversations,
     createNewConversation,
     deactivateBusinessMode,
+    deactivateSavageMode,
     emergencyStopAll,
     firebaseUser?.email,
     isAdminUser,
     isBusinessModeActive,
+    isSavageModeActive,
     openGmailHub,
     openPublicApisHub,
     preferences.accentColor,
     preferences.quietMode,
+    preferences.savageModeEnabled,
     preferences.theme,
     preferences.uiDesign,
     query,

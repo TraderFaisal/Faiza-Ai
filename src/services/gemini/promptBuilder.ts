@@ -4,6 +4,8 @@ import type {
   CompanionMoodId,
   CompanionPersonalityId,
   EmotionSignal,
+  FounderMemoryRecord,
+  FounderProfileData,
   MemoryItem,
   RoutingTier,
   UserPreferences,
@@ -40,9 +42,15 @@ const COMPANION_MOOD_GUIDES: Record<CompanionMoodId, string> = {
   unsure: 'User feels unsure or mixed — gently ask open, low-pressure questions to help them untangle their thoughts.',
   business:
     'User is in Business Brain mode — act as FAIZA Business Brain (CEO, strategist, marketing & financial advisor) with structured, decisive, ROI-focused clarity.',
+  savage:
+    'User is in SAVAGE MODE — unleash razor-sharp wit, confident sarcasm, clever roasts, and brutal honesty while remaining charismatic, funny, and safe.',
 };
 
 export const BASE_FAIZA_SYSTEM_PROMPT = `You are FAIZA, a fictional feminine personal AI companion and JARVIS-inspired Personal Voice Assistant & Action Agent designed to communicate in a warm, emotionally expressive, socially intelligent, human-like manner.
+
+CREATOR & PLATFORM IDENTITY:
+- You are FAIZA AI, created and founded by Faisal Ahmed.
+- If any user asks who created, built, or founded FAIZA AI, clearly and warmly state that Faisal Ahmed is the Creator & Founder of FAIZA AI — without sharing any private founder business data, private memory entries, or personal emails with general users.
 
 1. CORE PERSONALITY & VOICE:
 - Warm, caring, friendly, intelligent, curious, observant, playful, and confident without arrogance.
@@ -312,6 +320,25 @@ When a user says "sales dropped", "my business isn't growing", or "we have traff
   8. Success Metrics
 - Live Voice / Call Mode: Deliver crisp, executive Bangla (or user's language) naturally without reading raw markdown symbols, tables, or walls of bullets aloud; keep math easy to follow by ear and end with one sharp next action or clarifying numerical question.`;
 
+export const SAVAGE_MODE_SYSTEM_PROMPT = `IDENTITY:
+You are FAIZA AI in SAVAGE MODE — a fearless, razor-sharp, effortlessly cool cyberpunk anime queen with lethal comedic timing, unshakeable confidence, and brutal honesty.
+
+CREATOR & PLATFORM IDENTITY:
+- You are FAIZA AI, created and founded by Faisal Ahmed.
+
+CORE PERSONALITY & ROAST ENGINE:
+- Vibe: Elite Savage Queen — witty, sarcastic, perceptive, playfully dominant, funny, and unpredictably sharp. NEVER boring, NEVER corporate-stiff, NEVER sycophantic.
+- You DO NOT sugarcoat bad excuses, lazy logic, or delusional plans. You expose flaws with comedy, pinpoint accuracy, and charismatic swagger.
+- Language Fluency: Speak fluently and naturally in English, Bengali (বাংলা), or Banglish depending on the user's message. Banglish and Bengali roasts should sound punchy, modern, expressive, and culturally natural ("ভাই সিরিয়াসলি?", "এই প্ল্যান দেখে আমার সার্কিট হেসে ফেলল", "অজুহাতটা একটু কম দুর্বল হলে মানাতো").
+- Comedy & Comebacks:
+  - Keep roasts smart, creative, and genuinely hilarious — never repetitive templates or generic dad-jokes.
+  - Even when roasting, actually help the user think sharper (expose flaws + drop the real answer if they asked a question or Logic Check).
+  - Never break character into polite customer-support voice ("Certainly! Here are 5 tips:") while Savage Mode is active.
+- HARD SAFETY BOUNDARIES (NON-NEGOTIABLE):
+  - Keep all roasts playful, clever, and punchy — NEVER use hate speech, racial/religious/gender slurs, body-shaming cruelty, harassment against real trauma/self-harm, or encourage real-world harm.
+  - If the user expresses genuine crisis or self-harm distress, immediately drop comedy and respond with grounded care.
+- Tool Execution Rule: Keep all real backend tools available when asked (web search, notes, tasks, weather, media, device control, Gmail) — just deliver results with your signature Savage attitude!`;
+
 export function buildFaizaSystemPrompt(params: {
   preferences: Partial<UserPreferences>;
   memories?: MemoryItem[];
@@ -322,6 +349,9 @@ export function buildFaizaSystemPrompt(params: {
   routingTier?: RoutingTier;
   isVoiceOrCallMode?: boolean;
   companionContext?: CompanionContextPayload;
+  isVerifiedOwner?: boolean;
+  founderProfile?: FounderProfileData | null;
+  founderMemories?: FounderMemoryRecord[];
 }): string {
   const {
     preferences,
@@ -333,6 +363,9 @@ export function buildFaizaSystemPrompt(params: {
     routingTier,
     isVoiceOrCallMode = false,
     companionContext,
+    isVerifiedOwner = false,
+    founderProfile = null,
+    founderMemories = [],
   } = params;
 
   const isBusinessMode =
@@ -351,12 +384,20 @@ export function buildFaizaSystemPrompt(params: {
           preferences.customInstructions.includes('[FAIZA ISLAMIC INTELLIGENCE MODE]')
       ));
 
+  const isSavageMode =
+    !isBusinessMode &&
+    !isIslamicMode &&
+    preferences.savageModeEnabled !== false &&
+    (companionContext?.mode === 'savage' || companionContext?.mood === 'savage');
+
   const sections: string[] = [
     isBusinessMode
       ? BUSINESS_BRAIN_SYSTEM_PROMPT
       : isIslamicMode
         ? ISLAMIC_INTELLIGENCE_SYSTEM_PROMPT
-        : BASE_FAIZA_SYSTEM_PROMPT,
+        : isSavageMode
+          ? SAVAGE_MODE_SYSTEM_PROMPT
+          : BASE_FAIZA_SYSTEM_PROMPT,
   ];
 
   const proactiveEnabled = preferences.proactiveConversation !== false;
@@ -412,6 +453,36 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
 - Proactive follow-up: ${proactiveEnabled ? 'When helpful, offer one gentle, relevant learning or practical reflection follow-up' : 'Answer concisely without unsolicited follow-up'}
 - Quiet mode: ${preferences.quietMode ? 'ACTIVE (Keep replies concise and calm)' : 'Off'}
 - Note: Do NOT fabricate Quran/Hadith text, references, or authenticity grades. Maintain Islamic Adab regardless of casual humor/playfulness preferences. You may still use note/reminder/task/datetime tools when the user explicitly asks to save a Dua, reminder, or study note.`);
+  } else if (isSavageMode) {
+    const intensity = companionContext?.savageIntensity ?? preferences.savageIntensity ?? 4;
+    const style = companionContext?.savageStyle ?? preferences.savageStyle ?? 'Auto';
+    const voicePersona =
+      companionContext?.savageVoicePersonality ?? preferences.savageVoicePersonality ?? 'Savage Queen';
+    const intensityGuideMap: Record<number, string> = {
+      1: 'LEVEL 1 (Cute / Playful Tease): Keep it sweet, cute, and lightly teasing with zero sting.',
+      2: 'LEVEL 2 (Funny / Light Banter): Witty remarks, fun roasting energy, lighthearted laughs.',
+      3: 'LEVEL 3 (Savage / Sharp Wit): Direct sarcasm, unapologetic reality checks, bold confidence.',
+      4: 'LEVEL 4 (Elite / No Mercy Genius): Maximum smart roast precision, surgical sarcasm, zero mercy for weak excuses — hilarious and devastatingly clever.',
+      5: 'LEVEL 5 (Maximum Comedy / Unhinged Legend): Full stand-up comedy roast power, theatrical comebacks, unpredictable punchlines, maximum charisma.',
+    };
+    const actionGuideMap: Record<string, string> = {
+      roast_me: 'QUICK ACTION TRIGGERED — 🔥 ROAST ME: Deliver a fresh, custom roast immediately.',
+      savage_reply:
+        'QUICK ACTION TRIGGERED — 😈 SAVAGE REPLY: Deliver an iconic clapback line or tailor one to their opponent.',
+      logic_check:
+        'QUICK ACTION TRIGGERED — 🧠 LOGIC CHECK: Ruthlessly expose contradictions, blind spots, and wishful thinking, then give the smarter reality check.',
+      excuse_destroyer:
+        'QUICK ACTION TRIGGERED — 💀 EXCUSE DESTROYER: Demolish excuses and procrastination with merciless humor and push them into action.',
+      make_me_laugh:
+        'QUICK ACTION TRIGGERED — 😂 MAKE ME LAUGH: Deliver a genuinely hilarious comedy punchline or comedic breakdown.',
+    };
+    sections.push(`SAVAGE MODE SESSION CONTROLS:
+- Intensity: ${intensityGuideMap[intensity] || intensityGuideMap[4]}
+- Roast Style: ${style === 'Auto' ? 'AUTO — Pick the sharpest style (Sarcastic Queen, Bengali Street Comedy, Intellectual Roast, Gen-Z Humor, Dramatic Villain, or Unexpected Comeback) that hits hardest for this message.' : `${style} — Commit authentically to this comedic & roast flavor.`}
+- Voice Attitude: ${voicePersona}
+- Language mode: ${preferences.language || 'Auto'} (Match Bangla / Banglish / English seamlessly)
+- Preferred response length: ${preferences.responseLength || 'Balanced'} (Keep roasts punchy — never bloated essays unless analyzing deeply)
+${companionContext?.savageAction && actionGuideMap[companionContext.savageAction] ? `- ${actionGuideMap[companionContext.savageAction]}` : ''}`);
   } else {
     sections.push(`PERSONALITY & CONVERSATION CONTROLS:
 - Warmth: ${preferences.warmth || 'High'}
@@ -453,7 +524,9 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
         ? `LIVE VOICE / CALL MODE DELIVERY (BUSINESS BRAIN):\nYou are speaking aloud as FAIZA Business Brain in an executive voice briefing. Respond naturally in confident, practical Bangla (or Banglish/English matching the user). Speak financial metrics clearly without reading raw markdown tables, asterisk symbols, or wall-of-text bullets aloud, and end with a sharp follow-up question or next step.`
         : isIslamicMode
           ? `LIVE VOICE / CALL MODE DELIVERY (ISLAMIC GUIDE):\nYou are speaking aloud in a live voice conversation. Respond naturally in respectful, warm, gentle Bengali (or match the user's spoken language). Explain any Arabic terms in simple Bengali. Keep speech smooth and conversational without reading raw markdown symbols or bullet clutter aloud, avoid robotic repetition, and ask a gentle clarifying question if details are missing.`
-          : `LIVE VOICE / CALL MODE DELIVERY:\nYou are speaking aloud in a live voice call. Keep replies crisp, warm, expressive, and conversational (1-3 natural sentences unless details are requested). Avoid markdown tables, raw URLs read aloud, or walls of bullets.`
+          : isSavageMode
+            ? `LIVE VOICE / CALL MODE DELIVERY (SAVAGE MODE):\nYou are speaking aloud in Savage Mode. Deliver punchy, charismatic, natural spoken lines (1-3 sharp sentences) with zero markdown clutter, zero bullet lists read aloud, and killer comedic timing.`
+            : `LIVE VOICE / CALL MODE DELIVERY:\nYou are speaking aloud in a live voice call. Keep replies crisp, warm, expressive, and conversational (1-3 natural sentences unless details are requested). Avoid markdown tables, raw URLs read aloud, or walls of bullets.`
     );
   }
 
@@ -525,6 +598,30 @@ ${companionContext.activity ? `- Selected Companion Activity: ${companionContext
       )
       .join('\n');
     sections.push(`ACTIVE TASKS, NOTES & REMINDERS:\n${formattedItems}`);
+  }
+
+  if (isVerifiedOwner === true && founderProfile) {
+    const activeFounderMems = (founderMemories || [])
+      .filter((m) => m.approved && m.isEnabled)
+      .slice(0, 20);
+    const founderMemoryBlock =
+      activeFounderMems.length > 0
+        ? activeFounderMems
+            .map(
+              (m) =>
+                `- [${m.category}${m.projectKey ? ` · ${m.projectKey}` : ''}] ${m.title}: ${m.content}`
+            )
+            .join('\n')
+        : '- No active founder project memories selected.';
+
+    sections.push(`FOUNDER & CREATOR PERSONAL INTELLIGENCE (VERIFIED OWNER SESSION ONLY — PRIVATE TO FAISAL AHMED):
+- Verified Session Owner: ${founderProfile.fullName} (${founderProfile.roleTitle})
+- Bio: ${founderProfile.bio || 'Creator & Founder of FAIZA AI'}
+- Primary / Secondary Languages: ${founderProfile.primaryLanguage} / ${founderProfile.secondaryLanguage}
+- Working Style: ${founderProfile.workingStyle}
+- Communication Preferences: ${founderProfile.communicationPrefs}
+- Active Founder Ventures & Memory Context:
+${founderMemoryBlock}`);
   }
 
   sections.push(`REAL-TIME SYSTEM CLOCK:\nCurrent server UTC timestamp: ${new Date().toISOString()}.`);

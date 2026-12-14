@@ -14,22 +14,43 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { getNativeServerUrl, isCapacitorNative } from '../utils/nativeRuntime.ts';
 
-export const GMAIL_SCOPES: string[] = [
+export const GMAIL_BASELINE_SCOPES: string[] = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.compose',
   'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/gmail.modify',
 ];
 
+export const GMAIL_MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+
+export const GMAIL_SCOPES: string[] = [...GMAIL_BASELINE_SCOPES, GMAIL_MODIFY_SCOPE];
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance();
 export const auth = getAuth(app);
 
 // Keep initial Google Sign-In scoped to identity only so restricted Gmail scopes
@@ -92,12 +113,32 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+
+  const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
+
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await probe();
     return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration (Firestore client is offline).');
+  } catch (firstError) {
+    const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
+    if (firstMsg.includes('client is offline') || firstMsg.includes('unavailable')) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await probe();
+        return true;
+      } catch (retryError) {
+        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
+        if (
+          (retryMsg.includes('the client is offline') || retryMsg.includes('client is offline')) &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          console.error('Please check your Firebase configuration (Firestore client is offline).');
+        }
+        return false;
+      }
     }
     return false;
   }
@@ -107,6 +148,9 @@ void testConnection();
 
 // In-memory only cache for Google OAuth access token (never persisted in localStorage/sessionStorage)
 let cachedGmailAccessToken: string | null = null;
+let cachedGmailExpiresAt: number | null = null;
+let cachedGmailHasModifyScope = false;
+const DEFAULT_GMAIL_TOKEN_TTL_MS = 55 * 60 * 1000;
 const tokenListeners = new Set<(connected: boolean) => void>();
 let lastRedirectErrorMessage: string | null = null;
 const redirectErrorListeners = new Set<(msg: string | null) => void>();
@@ -116,6 +160,26 @@ function notifyTokenListeners() {
   for (const cb of tokenListeners) {
     cb(connected);
   }
+}
+
+function setGmailTokenCache(
+  token: string | null,
+  options?: { expiresInSec?: number; hasModifyScope?: boolean }
+) {
+  if (!token) {
+    cachedGmailAccessToken = null;
+    cachedGmailExpiresAt = null;
+    cachedGmailHasModifyScope = false;
+  } else {
+    cachedGmailAccessToken = token;
+    const ttlMs =
+      options?.expiresInSec && options.expiresInSec > 60
+        ? (options.expiresInSec - 60) * 1000
+        : DEFAULT_GMAIL_TOKEN_TTL_MS;
+    cachedGmailExpiresAt = Date.now() + ttlMs;
+    cachedGmailHasModifyScope = Boolean(options?.hasModifyScope);
+  }
+  notifyTokenListeners();
 }
 
 function notifyRedirectError(msg: string | null) {
@@ -166,11 +230,17 @@ export function formatFirebaseAuthError(err: unknown): string {
       return `Firebase rejected the sign-in request ("The requested action is invalid.") for "${host}". Ensure this domain is in Firebase Console > Authentication > Settings > Authorized domains, or re-publish your FAIZA server for mobile Chrome Custom Tab login.`;
     }
     default:
+      if (raw.includes('admin_policy_enforced')) {
+        return 'Your Google Workspace administrator restricts third-party access to Gmail scopes (admin_policy_enforced). Use a personal Gmail account or allowlist FAIZA in Google Workspace Admin.';
+      }
+      if (raw.includes('org_internal')) {
+        return 'Google OAuth client is restricted to internal organization users (org_internal). Switch OAuth User Type to External in Google Cloud Console.';
+      }
       if (raw.includes('invalid_scope')) {
         return 'Google OAuth rejected one or more requested Gmail scopes. Reconnect Gmail and allow the requested permissions.';
       }
-      if (raw.includes('access_denied')) {
-        return 'Gmail access was denied on the Google consent screen. Please allow Gmail permissions to connect your inbox.';
+      if (raw.includes('access_denied') || raw.includes('403')) {
+        return 'Google blocked Gmail authorization (403 / access_denied). Ensure your Google account is listed under Test Users in Google Cloud Console > OAuth consent screen while in Testing mode, or complete consent permissions.';
       }
       if (raw.includes('The requested action is invalid')) {
         const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
@@ -186,8 +256,7 @@ void getRedirectResult(auth)
     if (!result) return;
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (credential?.accessToken) {
-      cachedGmailAccessToken = credential.accessToken;
-      notifyTokenListeners();
+      setGmailTokenCache(credential.accessToken, { hasModifyScope: false });
     }
     notifyRedirectError(null);
   })
@@ -201,14 +270,13 @@ void getRedirectResult(auth)
 
 onAuthStateChanged(auth, (user: User | null) => {
   if (!user) {
-    cachedGmailAccessToken = null;
-    notifyTokenListeners();
+    setGmailTokenCache(null);
   }
 });
 
 export function subscribeGmailTokenState(listener: (connected: boolean) => void): () => void {
   tokenListeners.add(listener);
-  listener(Boolean(cachedGmailAccessToken));
+  listener(Boolean(getGmailAccessToken()));
   return () => {
     tokenListeners.delete(listener);
   };
@@ -223,12 +291,32 @@ export function subscribeAuthRedirectError(listener: (msg: string | null) => voi
 }
 
 export function getGmailAccessToken(): string | null {
+  if (cachedGmailAccessToken && cachedGmailExpiresAt && Date.now() > cachedGmailExpiresAt) {
+    setGmailTokenCache(null);
+    return null;
+  }
   return cachedGmailAccessToken;
 }
 
+export function hasGmailModifyScope(): boolean {
+  return Boolean(getGmailAccessToken() && cachedGmailHasModifyScope);
+}
+
+export function getGmailConnectionInfo(): {
+  connected: boolean;
+  expiresAt: number | null;
+  hasModifyScope: boolean;
+} {
+  const token = getGmailAccessToken();
+  return {
+    connected: Boolean(token),
+    expiresAt: token ? cachedGmailExpiresAt : null,
+    hasModifyScope: Boolean(token && cachedGmailHasModifyScope),
+  };
+}
+
 export function clearGmailAccessToken(): void {
-  cachedGmailAccessToken = null;
-  notifyTokenListeners();
+  setGmailTokenCache(null);
 }
 
 interface FaizaNativeAuthBridge {
@@ -245,6 +333,8 @@ function getNativeAuthBridge(): FaizaNativeAuthBridge | null {
 function parseNativeAuthUrl(rawUrl: string): {
   idToken: string | null;
   accessToken: string | null;
+  expiresInSec: number | undefined;
+  scope: string | null;
   error: string | null;
 } {
   try {
@@ -257,21 +347,33 @@ function parseNativeAuthUrl(rawUrl: string): {
           ? rawUrl.slice(queryIdx + 1)
           : '';
     const params = new URLSearchParams(paramStr);
+    const expiresRaw = Number(params.get('expires_in'));
     return {
       idToken: params.get('id_token') || null,
       accessToken: params.get('access_token') || null,
+      expiresInSec: Number.isFinite(expiresRaw) && expiresRaw > 0 ? expiresRaw : undefined,
+      scope: params.get('scope') || null,
       error: params.get('error') || null,
     };
   } catch {
-    return { idToken: null, accessToken: null, error: 'Invalid mobile auth callback payload.' };
+    return {
+      idToken: null,
+      accessToken: null,
+      expiresInSec: undefined,
+      scope: null,
+      error: 'Invalid mobile auth callback payload.',
+    };
   }
 }
 
-async function applyNativeAuthCallbackUrl(rawUrl: string): Promise<{
+async function applyNativeAuthCallbackUrl(
+  rawUrl: string,
+  includeModify = false
+): Promise<{
   user: User;
   accessToken: string | null;
 }> {
-  const { idToken, accessToken, error } = parseNativeAuthUrl(rawUrl);
+  const { idToken, accessToken, expiresInSec, scope, error } = parseNativeAuthUrl(rawUrl);
   if (error) {
     throw new Error(error);
   }
@@ -286,8 +388,10 @@ async function applyNativeAuthCallbackUrl(rawUrl: string): Promise<{
     : await signInWithCredential(auth, credential);
 
   if (accessToken) {
-    cachedGmailAccessToken = accessToken;
-    notifyTokenListeners();
+    setGmailTokenCache(accessToken, {
+      expiresInSec,
+      hasModifyScope: Boolean(includeModify || scope?.includes('gmail.modify')),
+    });
   }
   return { user: result.user, accessToken: accessToken ?? null };
 }
@@ -385,7 +489,8 @@ export async function checkMobileBridgeAvailable(serverOrigin: string): Promise<
 
 async function signInViaNativeCustomTab(
   mode: 'signin' | 'gmail',
-  loginHint?: string | null
+  loginHint?: string | null,
+  includeModify = false
 ): Promise<{ user: User; accessToken: string | null }> {
   const bridge = getNativeAuthBridge();
   const serverOrigin = getNativeServerUrl();
@@ -405,6 +510,9 @@ async function signInViaNativeCustomTab(
 
   const authUrl = new URL(`${serverOrigin}/auth/mobile-google`);
   authUrl.searchParams.set('mode', mode);
+  if (mode === 'gmail' && includeModify) {
+    authUrl.searchParams.set('elevated', '1');
+  }
   if (loginHint) authUrl.searchParams.set('login_hint', loginHint);
 
   return new Promise<{ user: User; accessToken: string | null }>((resolve, reject) => {
@@ -422,7 +530,7 @@ async function signInViaNativeCustomTab(
       if (settled || !rawUrl) return;
       settled = true;
       cleanup();
-      void applyNativeAuthCallbackUrl(rawUrl).then(resolve).catch((err) => {
+      void applyNativeAuthCallbackUrl(rawUrl, includeModify).then(resolve).catch((err) => {
         reject(new Error(formatFirebaseAuthError(err)));
       });
     };
@@ -491,8 +599,7 @@ export async function signInWithGooglePopup(): Promise<{ user: User; accessToken
     const result = await signInWithPopup(auth, googleAuthProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (credential?.accessToken) {
-      cachedGmailAccessToken = credential.accessToken;
-      notifyTokenListeners();
+      setGmailTokenCache(credential.accessToken, { hasModifyScope: false });
     }
     return { user: result.user, accessToken: credential?.accessToken ?? null };
   } catch (err) {
@@ -500,13 +607,16 @@ export async function signInWithGooglePopup(): Promise<{ user: User; accessToken
   }
 }
 
-export async function connectGmailAccount(): Promise<string> {
+export async function connectGmailAccount(options?: {
+  includeModify?: boolean;
+}): Promise<string> {
+  const includeModify = Boolean(options?.includeModify);
   const currentUser = auth.currentUser;
   const loginHint =
     currentUser?.email && !currentUser.email.endsWith('.local') ? currentUser.email : null;
 
   if (isCapacitorNative()) {
-    const res = await signInViaNativeCustomTab('gmail', loginHint);
+    const res = await signInViaNativeCustomTab('gmail', loginHint, includeModify);
     if (!res.accessToken) {
       throw new Error(
         'Google did not return a Gmail access token. Please allow Gmail permissions and try again.'
@@ -518,11 +628,15 @@ export async function connectGmailAccount(): Promise<string> {
   const gmailProvider = new GoogleAuthProvider();
   gmailProvider.addScope('email');
   gmailProvider.addScope('profile');
-  for (const scope of GMAIL_SCOPES) {
+  for (const scope of GMAIL_BASELINE_SCOPES) {
     gmailProvider.addScope(scope);
+  }
+  if (includeModify) {
+    gmailProvider.addScope(GMAIL_MODIFY_SCOPE);
   }
   gmailProvider.setCustomParameters({
     prompt: 'consent select_account',
+    include_granted_scopes: 'true',
     ...(loginHint ? { login_hint: loginHint } : {}),
   });
 
@@ -535,8 +649,9 @@ export async function connectGmailAccount(): Promise<string> {
       );
     }
 
-    cachedGmailAccessToken = credential.accessToken;
-    notifyTokenListeners();
+    setGmailTokenCache(credential.accessToken, {
+      hasModifyScope: includeModify || cachedGmailHasModifyScope,
+    });
     return credential.accessToken;
   } catch (err) {
     throw new Error(formatFirebaseAuthError(err));

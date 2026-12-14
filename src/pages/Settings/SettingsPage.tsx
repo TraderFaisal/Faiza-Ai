@@ -1,33 +1,57 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Download,
+  ExternalLink,
+  Flame,
   KeyRound,
   LayoutTemplate,
   LogOut,
+  Mail,
   Mic,
+  RefreshCw,
   Shield,
+  Sliders,
+  Sparkles,
   Trash2,
   User,
   Volume2,
+  Wrench,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { FAIZA_THEME_COLORS } from '../../constants/themes.ts';
+import {
+  SAVAGE_AVATAR_FALLBACK_SRC,
+  SAVAGE_AVATAR_IMAGE_SRC,
+  SAVAGE_INTENSITY_LEVELS,
+  SAVAGE_ROAST_STYLES,
+  SAVAGE_VOICE_PERSONALITIES,
+} from '../../constants/savageConfig.ts';
 import { HUMAN_HOLOGRAM_IMAGE_SRC } from '../../components/Avatar/FaizaHumanHologram.tsx';
 import { ISLAMIC_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaIslamicHologram.tsx';
 import { BUSINESSMAN_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaBusinessmanHologram.tsx';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
+import { VOICE_EMOTION_PRESETS } from '../../services/gemini/emotionAnalyzer.ts';
+import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
+import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
+import { getGmailConnectionInfo } from '../../lib/firebase.ts';
+import { FounderBrainTab } from '../../components/Settings/FounderBrainTab.tsx';
 import type {
   AppPage,
   AvatarVisualMode,
   CompanionPersonalityId,
+  DiagnosticsSubsystemReport,
   LanguagePreference,
   MarketDataProviderStatus,
   RoutingMode,
+  SavageRoastIntensity,
+  SavageRoastStyle,
+  SavageVoicePersonality,
   ScaleLevel,
   SilenceBehavior,
   UiDesignId,
+  VoiceEmotionPreset,
 } from '../../types/faiza.ts';
 
 type SettingsTab =
@@ -38,7 +62,8 @@ type SettingsTab =
   | 'APPEARANCE'
   | 'PRIVACY'
   | 'ACCOUNT'
-  | 'SYSTEM';
+  | 'SYSTEM'
+  | 'FOUNDER';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'GENERAL', label: 'General' },
@@ -77,44 +102,326 @@ export const SettingsPage: React.FC = () => {
     setAvatarMode,
     requestedSettingsTab,
     setRequestedSettingsTab,
+    gmailConnected,
+    gmailModifyGranted,
+    connectGmail,
+    disconnectGmail,
+    openGmailHub,
+    isSavageModeActive,
+    activateSavageMode,
+    deactivateSavageMode,
   } = useFaiza();
   const isAdminUser = Boolean(
     userProfile?.isAdmin ||
       firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
   );
+  const isVerifiedFounder =
+    userProfile?.email?.toLowerCase() === 'faisal.sokal55@gmail.com' &&
+    Boolean(userProfile?.isAdmin);
+  const visibleTabs = isVerifiedFounder
+    ? [...TABS, { id: 'FOUNDER' as SettingsTab, label: 'Founder Brain' }]
+    : TABS;
 
   const [tab, setTab] = useState<SettingsTab>('GENERAL');
   const [micPermission, setMicPermission] = useState<string>('Checking...');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [marketStatusDiag, setMarketStatusDiag] = useState<MarketDataProviderStatus | null>(null);
+  const [subsystems, setSubsystems] = useState<DiagnosticsSubsystemReport[]>([]);
+  const [diagCheckedAt, setDiagCheckedAt] = useState<string | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [activeVoiceSample, setActiveVoiceSample] = useState<VoiceEmotionPreset | null>(null);
 
-  const loadMarketDiag = async () => {
+  const loadMarketDiag = useCallback(async () => {
     try {
       const res = await apiClient.getMarketDataStatus(false);
       setMarketStatusDiag(res.status);
     } catch {
       setMarketStatusDiag(null);
     }
-  };
+  }, []);
+
+  const runFullDiagnostics = useCallback(async () => {
+    setDiagLoading(true);
+    try {
+      const isNative = DeviceAutomationBridge.isNativeAndroid();
+      const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
+      let micState: 'granted' | 'denied' | 'prompt' | 'unknown' = 'unknown';
+      try {
+        if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+          const perm = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+          micState = perm.state;
+        }
+      } catch {
+        micState = 'unknown';
+      }
+
+      const [nativeDiag, imeStatus, serverDiag] = await Promise.all([
+        isNative ? DeviceAutomationBridge.getNativeDiagnostics() : Promise.resolve(null),
+        isNative ? DeviceAutomationBridge.getKeyboardImeStatus() : Promise.resolve(null),
+        apiClient.getServerDiagnostics().catch(() => null),
+      ]);
+
+      const gmailInfo = getGmailConnectionInfo();
+      const speechRecOk = isNative
+        ? Boolean(nativeDiag?.speechRecognizerAvailable)
+        : typeof window !== 'undefined' &&
+          Boolean(
+            (window as unknown as Record<string, unknown>).SpeechRecognition ||
+              (window as unknown as Record<string, unknown>).webkitSpeechRecognition
+          );
+      const ttsOk = isNative
+        ? Boolean(nativeDiag?.ttsReady)
+        : typeof window !== 'undefined' &&
+          ('speechSynthesis' in window ||
+            Boolean((window as unknown as { AudioContext?: unknown }).AudioContext));
+      const screenCapBrowser =
+        typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+      const webNotifPerm =
+        typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default';
+
+      const reports: DiagnosticsSubsystemReport[] = [
+        {
+          id: 'microphone',
+          label: '1. Microphone',
+          status:
+            (isNative ? nativeDiag?.microphone : micState === 'granted')
+              ? 'Connected'
+              : micState === 'denied'
+                ? 'Error'
+                : 'Permission required',
+          detail: isNative
+            ? nativeDiag?.microphone
+              ? 'Android RECORD_AUDIO granted'
+              : 'Android microphone permission needed'
+            : `Browser permission: ${micState}`,
+          fixActionLabel:
+            (isNative ? !nativeDiag?.microphone : micState !== 'granted') ? 'Grant Mic' : undefined,
+          fixActionKey: 'fix_mic',
+        },
+        {
+          id: 'overlay',
+          label: '2. Overlay Permission',
+          status: !isNative
+            ? 'Not supported'
+            : nativeDiag?.overlay
+              ? 'Connected'
+              : 'Permission required',
+          detail: !isNative
+            ? 'Android SYSTEM_ALERT_WINDOW applies only in Android APK'
+            : nativeDiag?.overlay
+              ? 'Floating overlay permitted'
+              : 'Display over other apps permission required',
+          fixActionLabel: isNative && !nativeDiag?.overlay ? 'Grant Overlay' : undefined,
+          fixActionKey: 'fix_overlay',
+        },
+        {
+          id: 'foreground_service',
+          label: '3. Foreground Service',
+          status: !isNative
+            ? 'Not supported'
+            : nativeDiag?.backgroundVoiceActive || nativeDiag?.floatingOrbActive
+              ? 'Connected'
+              : 'Disconnected',
+          detail: !isNative
+            ? 'Native Android foreground assistant service (APK only)'
+            : nativeDiag?.floatingOrbActive
+              ? 'Floating Companion service active'
+              : nativeDiag?.backgroundVoiceActive
+                ? 'Background Voice service active'
+                : 'Foreground assistant service idle',
+          fixActionLabel:
+            isNative && !nativeDiag?.floatingOrbActive && !nativeDiag?.backgroundVoiceActive
+              ? 'Open Mobile Control'
+              : undefined,
+          fixActionKey: 'open_mobile_control',
+        },
+        {
+          id: 'speech_recognition',
+          label: '4. Speech Recognition',
+          status: speechRecOk ? 'Connected' : isNative ? 'Error' : 'Not supported',
+          detail: isNative
+            ? nativeDiag?.speechRecognizerAvailable
+              ? 'Android SpeechRecognizer available'
+              : 'No speech recognition service found'
+            : speechRecOk
+              ? 'Web Speech API / Audio recorder ready'
+              : 'Web Speech API unsupported in this browser (server transcription still available)',
+        },
+        {
+          id: 'tts',
+          label: '5. Text-to-Speech',
+          status: ttsOk ? 'Connected' : 'Error',
+          detail: isNative
+            ? nativeDiag?.ttsReady
+              ? 'Android TTS + Gemini PCM voice ready'
+              : 'Android TTS initializing'
+            : 'Gemini streaming PCM + Web Speech fallback ready',
+        },
+        {
+          id: 'gemini_api',
+          label: '6. Gemini API',
+          status: serverDiag ? serverDiag.geminiApi.status : online ? 'Error' : 'Disconnected',
+          detail: serverDiag
+            ? serverDiag.geminiApi.detail
+            : online
+              ? 'Could not reach /api/diagnostics'
+              : 'Offline',
+          fixActionLabel: serverDiag?.geminiApi.status !== 'Connected' ? 'Check Keys' : undefined,
+          fixActionKey: 'open_userpanel',
+        },
+        {
+          id: 'internet',
+          label: '7. Internet Connection',
+          status: !online ? 'Disconnected' : serverDiag ? 'Connected' : 'Error',
+          detail: !online
+            ? 'Device offline'
+            : serverDiag
+              ? 'Online · Backend API reachable'
+              : 'Browser online but backend health probe failed',
+        },
+        {
+          id: 'gmail_oauth',
+          label: '8. Gmail OAuth',
+          status: gmailInfo.connected ? 'Connected' : 'Disconnected',
+          detail: gmailInfo.connected
+            ? `Active session token (${gmailInfo.hasModifyScope ? 'Read + Compose + Send + Modify' : 'Baseline: Read + Compose + Send'})`
+            : 'Not connected — connect in Gmail Hub when needed',
+          fixActionLabel: !gmailInfo.connected ? 'Connect Gmail' : 'Open Gmail',
+          fixActionKey: !gmailInfo.connected ? 'connect_gmail' : 'open_gmail',
+        },
+        {
+          id: 'gmail_api',
+          label: '9. Gmail API',
+          status: serverDiag ? serverDiag.gmailApi.status : 'Disconnected',
+          detail: serverDiag ? serverDiag.gmailApi.detail : 'Waiting for Gmail probe',
+          fixActionLabel: serverDiag?.gmailApi.status !== 'Connected' ? 'Reconnect Gmail' : undefined,
+          fixActionKey: 'connect_gmail',
+        },
+        {
+          id: 'faiza_keyboard',
+          label: '10. FAIZA Keyboard',
+          status: !isNative
+            ? 'Not supported'
+            : imeStatus?.selectedAsDefault
+              ? 'Connected'
+              : imeStatus?.installed
+                ? 'Permission required'
+                : 'Error',
+          detail: !isNative
+            ? 'Android InputMethodService applies only in Android APK'
+            : imeStatus?.selectedAsDefault
+              ? 'FAIZA Keyboard active as default IME'
+              : imeStatus?.enabled
+                ? 'Enabled — switch active keyboard to FAIZA Keyboard'
+                : 'Bundled — enable in Android Keyboard settings',
+          fixActionLabel: isNative && !imeStatus?.selectedAsDefault ? 'Setup Keyboard' : undefined,
+          fixActionKey: 'fix_keyboard',
+        },
+        {
+          id: 'screen_capture',
+          label: '11. Screen Capture',
+          status: isNative
+            ? nativeDiag?.screenCapture
+              ? 'Connected'
+              : 'Permission required'
+            : screenCapBrowser
+              ? 'Connected'
+              : 'Not supported',
+          detail: isNative
+            ? nativeDiag?.screenCapture
+              ? 'MediaProjection active'
+              : 'Start Screen Vision capture when needed'
+            : screenCapBrowser
+              ? 'DisplayMedia screen capture supported'
+              : 'Screen capture unavailable in this browser view',
+          fixActionLabel: 'Open Vision',
+          fixActionKey: 'open_vision',
+        },
+        {
+          id: 'memory_service',
+          label: '12. Memory Service',
+          status: !preferences.memoryEnabled
+            ? 'Disconnected'
+            : serverDiag
+              ? serverDiag.memoryService.status
+              : 'Error',
+          detail: !preferences.memoryEnabled
+            ? 'Paused by user preference'
+            : serverDiag
+              ? serverDiag.memoryService.detail
+              : 'Database unreachable',
+          fixActionLabel: 'Open Memory',
+          fixActionKey: 'open_memory',
+        },
+        {
+          id: 'notification_service',
+          label: '13. Notification Service',
+          status: isNative
+            ? nativeDiag?.notifications
+              ? 'Connected'
+              : 'Permission required'
+            : webNotifPerm === 'granted'
+              ? 'Connected'
+              : webNotifPerm === 'denied'
+                ? 'Error'
+                : 'Permission required',
+          detail: isNative
+            ? `${nativeDiag?.notifications ? 'POST_NOTIFICATIONS granted' : 'Notification permission required'} · ${nativeDiag?.exactAlarmsPermitted ? 'Exact alarms allowed' : 'Inexact alarm fallback'}`
+            : `Browser notification permission: ${webNotifPerm} · ${serverDiag?.notificationService.detail || ''}`,
+          fixActionLabel:
+            (isNative ? !nativeDiag?.notifications : webNotifPerm === 'default')
+              ? 'Grant Notifications'
+              : undefined,
+          fixActionKey: 'fix_notifications',
+        },
+        {
+          id: 'automation_service',
+          label: '14. Automation Service',
+          status: !isNative
+            ? 'Not supported'
+            : nativeDiag?.accessibilityConnected
+              ? 'Connected'
+              : 'Permission required',
+          detail: !isNative
+            ? 'Android AccessibilityService applies only in Android APK'
+            : nativeDiag?.accessibilityConnected
+              ? 'Accessibility automation service connected'
+              : 'Enable FAIZA Accessibility Service in Android Settings',
+          fixActionLabel: isNative && !nativeDiag?.accessibilityConnected ? 'Enable Service' : undefined,
+          fixActionKey: 'fix_accessibility',
+        },
+      ];
+
+      setSubsystems(reports);
+      setDiagCheckedAt(serverDiag?.checkedAt || new Date().toISOString());
+    } finally {
+      setDiagLoading(false);
+    }
+  }, [preferences.memoryEnabled]);
 
   useEffect(() => {
     if (tab === 'SYSTEM') {
       void loadMarketDiag();
+      void runFullDiagnostics();
     }
-  }, [tab]);
+  }, [tab, loadMarketDiag, runFullDiagnostics]);
 
   useEffect(() => {
     if (
       requestedSettingsTab &&
-      ['GENERAL', 'COMPANION', 'AI_MODEL', 'VOICE', 'APPEARANCE', 'PRIVACY', 'ACCOUNT', 'SYSTEM'].includes(
-        requestedSettingsTab
+      (
+        ['GENERAL', 'COMPANION', 'AI_MODEL', 'VOICE', 'APPEARANCE', 'PRIVACY', 'ACCOUNT', 'SYSTEM'].includes(
+          requestedSettingsTab
+        ) ||
+        (requestedSettingsTab === 'FOUNDER' && isVerifiedFounder)
       )
     ) {
       setTab(requestedSettingsTab as SettingsTab);
       setRequestedSettingsTab(null);
     }
-  }, [requestedSettingsTab, setRequestedSettingsTab]);
+  }, [requestedSettingsTab, setRequestedSettingsTab, isVerifiedFounder]);
 
   useEffect(() => {
     if (navigator.permissions?.query) {
@@ -173,7 +480,7 @@ export const SettingsPage: React.FC = () => {
 
         {/* Category Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -234,6 +541,7 @@ export const SettingsPage: React.FC = () => {
                   >
                     <option value="hud">Assistant HUD</option>
                     <option value="companion">Companion Mode</option>
+                    <option value="savage">Savage Mode</option>
                     <option value="islamic">Islamic Guide</option>
                     <option value="business">Business Brain</option>
                     <option value="tools">Smart Tools Center</option>
@@ -244,6 +552,66 @@ export const SettingsPage: React.FC = () => {
                     <option value="personality">Personality Studio</option>
                     <option value="settings">Settings</option>
                   </select>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-3">
+                <h3 className="text-xs font-semibold text-slate-700 dark:text-[#EAF0FA]">
+                  Interaction &amp; Notifications
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 cursor-pointer">
+                    <div>
+                      <p className="text-xs font-medium text-slate-800 dark:text-[#EAF0FA]">
+                        Haptic Feedback
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                        Gentle touch vibration
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={preferences.hapticFeedback !== false}
+                      onChange={(e) => void updatePreferences({ hapticFeedback: e.target.checked })}
+                      className="accent-[#77DDF7]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 cursor-pointer">
+                    <div>
+                      <p className="text-xs font-medium text-slate-800 dark:text-[#EAF0FA]">
+                        In-App Notifications
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                        Alerts &amp; announcements
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={preferences.notificationsEnabled !== false}
+                      onChange={(e) =>
+                        void updatePreferences({ notificationsEnabled: e.target.checked })
+                      }
+                      className="accent-[#77DDF7]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 cursor-pointer">
+                    <div>
+                      <p className="text-xs font-medium text-slate-800 dark:text-[#EAF0FA]">
+                        Reduced Motion
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                        Minimize UI animations
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(preferences.reducedMotion)}
+                      onChange={(e) => void updatePreferences({ reducedMotion: e.target.checked })}
+                      className="accent-[#B78CFF]"
+                    />
+                  </label>
                 </div>
               </div>
 
@@ -264,6 +632,13 @@ export const SettingsPage: React.FC = () => {
                   className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs border border-[#67DFFF]/40 text-[#67DFFF] hover:border-[#67DFFF]"
                 >
                   Open Companion Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('savage')}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs border border-fuchsia-400/45 text-fuchsia-300 hover:border-rose-400"
+                >
+                  Open Savage Mode
                 </button>
                 <button
                   type="button"
@@ -373,6 +748,488 @@ export const SettingsPage: React.FC = () => {
                 >
                   {preferences.companionMemoryEnabled !== false ? 'Enabled' : 'Paused'}
                 </button>
+              </div>
+
+              {/* Savage Mode Settings */}
+              <div className="pt-5 border-t border-fuchsia-500/25 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl border border-fuchsia-500/40 bg-[#090412] overflow-hidden flex items-center justify-center shrink-0">
+                      <img
+                        src={SAVAGE_AVATAR_IMAGE_SRC}
+                        alt="Savage Mode FAIZA"
+                        onError={(e) => {
+                          e.currentTarget.src = SAVAGE_AVATAR_FALLBACK_SRC;
+                        }}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <Flame className="w-4 h-4 text-rose-400" />
+                        <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                          Savage Mode Settings
+                        </h3>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                        Customize FAIZA&apos;s smart roast intensity, comedy style, animations, expressions, and voice persona.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('savage')}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-fuchsia-600/80 to-rose-600/80 text-white border border-fuchsia-400/50 hover:from-fuchsia-500 hover:to-rose-500 shrink-0"
+                  >
+                    Open Savage Studio
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {[
+                    {
+                      label: 'Enable Savage Mode',
+                      desc: 'Allow Savage Mode card, avatar & prompts',
+                      active: preferences.savageModeEnabled !== false,
+                      onToggle: () => {
+                        const nextEnabled = !(preferences.savageModeEnabled !== false);
+                        void updatePreferences({ savageModeEnabled: nextEnabled });
+                        if (!nextEnabled && isSavageModeActive) {
+                          deactivateSavageMode();
+                        }
+                      },
+                    },
+                    {
+                      label: 'Character Animation',
+                      desc: 'Floating, embers & reactive glow transforms',
+                      active: preferences.savageAnimationEnabled !== false,
+                      onToggle: () =>
+                        void updatePreferences({
+                          savageAnimationEnabled: !(preferences.savageAnimationEnabled !== false),
+                        }),
+                    },
+                    {
+                      label: 'Auto Expression Switching',
+                      desc: 'Sync 9 facial moods with AI state & reply',
+                      active: preferences.savageAutoExpression !== false,
+                      onToggle: () =>
+                        void updatePreferences({
+                          savageAutoExpression: !(preferences.savageAutoExpression !== false),
+                        }),
+                    },
+                    {
+                      label: 'Savage Comedy Memory',
+                      desc: 'Use inside jokes & personal context in roasts',
+                      active: preferences.savageComedyMemory !== false,
+                      onToggle: () =>
+                        void updatePreferences({
+                          savageComedyMemory: !(preferences.savageComedyMemory !== false),
+                        }),
+                    },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.onToggle}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        item.active
+                          ? 'bg-[#12071F] border-fuchsia-400/55 text-[#F6ECFF]'
+                          : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">{item.label}</span>
+                        <span
+                          className={`text-[10px] font-mono ${
+                            item.active ? 'text-rose-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.active ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-75 mt-1">{item.desc}</p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                    Default Roast Intensity
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {SAVAGE_INTENSITY_LEVELS.map((lvl) => {
+                      const active = (preferences.savageIntensity ?? 4) === lvl.level;
+                      return (
+                        <button
+                          key={lvl.level}
+                          type="button"
+                          onClick={() =>
+                            void updatePreferences({
+                              savageIntensity: lvl.level as SavageRoastIntensity,
+                            })
+                          }
+                          className={`min-h-[44px] px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                            active
+                              ? 'bg-gradient-to-r from-fuchsia-600/35 to-rose-600/35 border-fuchsia-400 text-white'
+                              : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#A2A8BC]'
+                          }`}
+                        >
+                          <p className="font-mono text-[10px] text-rose-300">Level {lvl.level}</p>
+                          <p className="text-xs font-semibold truncate">{lvl.label}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                      Default Roast Style
+                    </label>
+                    <select
+                      value={preferences.savageStyle || 'Auto'}
+                      onChange={(e) =>
+                        void updatePreferences({
+                          savageStyle: e.target.value as SavageRoastStyle,
+                        })
+                      }
+                      className="w-full px-3 py-2.5 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+                    >
+                      {SAVAGE_ROAST_STYLES.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.label} — {st.hint}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                      Savage Voice Personality
+                    </label>
+                    <select
+                      value={preferences.savageVoicePersonality || 'Savage Queen'}
+                      onChange={(e) =>
+                        void updatePreferences({
+                          savageVoicePersonality: e.target.value as SavageVoicePersonality,
+                        })
+                      }
+                      className="w-full px-3 py-2.5 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+                    >
+                      {SAVAGE_VOICE_PERSONALITIES.map((vp) => (
+                        <option key={vp.id} value={vp.id}>
+                          {vp.label} — {vp.tagline}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                    Quick Mood Status:{' '}
+                    <strong className={isSavageModeActive ? 'text-rose-400' : 'text-slate-400'}>
+                      {isSavageModeActive ? 'SAVAGE MODE ACTIVE' : 'STANDBY'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={preferences.savageModeEnabled === false}
+                    onClick={() => {
+                      if (isSavageModeActive) deactivateSavageMode();
+                      else activateSavageMode({ switchAvatar: true });
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium border border-fuchsia-400/45 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-40"
+                  >
+                    {isSavageModeActive ? 'Deactivate Savage Mode' : 'Activate Savage Mode Now'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Companion Control Center */}
+              <div className="pt-5 border-t border-slate-200 dark:border-white/10 space-y-5">
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-[#77DDF7]" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                    Companion Control Center
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-medium">Overlay Idle Sleep Timeout</span>
+                      <span className="font-mono text-[#77DDF7]">
+                        {preferences.sleepTimeoutSec ?? 45}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={15}
+                      max={300}
+                      step={5}
+                      value={preferences.sleepTimeoutSec ?? 45}
+                      onChange={(e) =>
+                        void updatePreferences({ sleepTimeoutSec: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#77DDF7]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                      Floating Companion Edge
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['left', 'right'] as const).map((side) => (
+                        <button
+                          key={side}
+                          type="button"
+                          onClick={() => void updatePreferences({ floatingSide: side })}
+                          className={`py-2 rounded-lg text-xs font-medium capitalize border ${
+                            (preferences.floatingSide || 'right') === side
+                              ? 'bg-[#77DDF7]/20 text-[#77DDF7] border-[#77DDF7]/50'
+                              : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-500'
+                          }`}
+                        >
+                          {side} Edge
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {[
+                    {
+                      label: 'Touch to Wake',
+                      desc: 'Tap sleeping avatar to wake',
+                      active: preferences.wakeTouchEnabled !== false,
+                      onToggle: () =>
+                        void updatePreferences({
+                          wakeTouchEnabled: !(preferences.wakeTouchEnabled !== false),
+                        }),
+                    },
+                    {
+                      label: 'Voice Wake',
+                      desc: 'Wake overlay on voice trigger',
+                      active: preferences.wakeVoiceEnabled !== false,
+                      onToggle: () =>
+                        void updatePreferences({
+                          wakeVoiceEnabled: !(preferences.wakeVoiceEnabled !== false),
+                        }),
+                    },
+                    {
+                      label: 'Compact Overlay',
+                      desc: 'Minimal orb footprint',
+                      active: Boolean(preferences.floatingCompactMode),
+                      onToggle: () =>
+                        void updatePreferences({
+                          floatingCompactMode: !preferences.floatingCompactMode,
+                        }),
+                    },
+                    {
+                      label: 'Focus Mode',
+                      desc: 'Mute proactive nudges',
+                      active: Boolean(preferences.focusMode),
+                      onToggle: () =>
+                        void updatePreferences({ focusMode: !preferences.focusMode }),
+                    },
+                    {
+                      label: 'Emotion Engine',
+                      desc: 'Dynamic tone & facial expressions',
+                      active: preferences.emotionEngineEnabled !== false,
+                      onToggle: () =>
+                        void updatePreferences({
+                          emotionEngineEnabled: !(preferences.emotionEngineEnabled !== false),
+                        }),
+                    },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.onToggle}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        item.active
+                          ? 'bg-[#17112A] border-[#77DDF7]/50 text-[#EAF0FA]'
+                          : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">{item.label}</span>
+                        <span
+                          className={`text-[10px] font-mono ${
+                            item.active ? 'text-[#77DDF7]' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.active ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-75 mt-1">{item.desc}</p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium">Proactive Frequency</label>
+                    <select
+                      value={preferences.proactiveFrequency || 'Balanced'}
+                      onChange={(e) =>
+                        void updatePreferences({
+                          proactiveFrequency: e.target.value as ScaleLevel,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+                    >
+                      <option value="Low">Low (Gentle)</option>
+                      <option value="Balanced">Balanced</option>
+                      <option value="High">High (Frequent)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium">Quiet Hours Start</label>
+                    <input
+                      type="time"
+                      value={preferences.proactiveQuietStart || '23:00'}
+                      onChange={(e) =>
+                        void updatePreferences({ proactiveQuietStart: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium">Quiet Hours End</label>
+                    <input
+                      type="time"
+                      value={preferences.proactiveQuietEnd || '07:00'}
+                      onChange={(e) =>
+                        void updatePreferences({ proactiveQuietEnd: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium">
+                    Battery &amp; Animation Performance Mode
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['Auto', 'Performance', 'Saver'] as const).map((bm) => (
+                      <button
+                        key={bm}
+                        type="button"
+                        onClick={() => void updatePreferences({ batteryOptimizationMode: bm })}
+                        className={`py-2 rounded-lg text-xs font-medium border transition-colors ${
+                          (preferences.batteryOptimizationMode || 'Auto') === bm
+                            ? 'bg-[#B78CFF] text-[#070911] border-[#B78CFF]'
+                            : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
+                        }`}
+                      >
+                        {bm === 'Saver' ? 'Battery Saver' : bm}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 10-State Emotional Voice Tester */}
+              <div className="pt-5 border-t border-slate-200 dark:border-white/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA] flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-[#B78CFF]" />
+                      <span>10-State Emotional Voice Studio</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      Preview FAIZA’s expressive tone presets in Bengali or English.
+                    </p>
+                  </div>
+                  {isSpeaking && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopSpeaking();
+                        setActiveVoiceSample(null);
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-xs bg-rose-500/20 text-rose-300 border border-rose-500/35"
+                    >
+                      Stop Playback
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {Object.values(VOICE_EMOTION_PRESETS).map((vp) => {
+                    const playing = activeVoiceSample === vp.preset && isSpeaking;
+                    return (
+                      <div
+                        key={vp.preset}
+                        className={`p-3 rounded-xl border space-y-2 ${
+                          playing
+                            ? 'border-[#77DDF7] bg-[#17112A]'
+                            : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                            {vp.label}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#77DDF7]">
+                            {vp.speedFactor.toFixed(2)}x · p{vp.pitchFactor.toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2] line-clamp-1">
+                          {vp.styleHint}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveVoiceSample(vp.preset);
+                              faizaVoicePlayer.unlockAudio();
+                              void faizaVoicePlayer.speakWithPreset({
+                                preset: vp.preset,
+                                text: vp.sampleBengali,
+                                voiceId: preferences.voiceId,
+                                speed: Number(preferences.voiceSpeed) || 0.92,
+                                volume: Number(preferences.voiceVolume) || 1.0,
+                                onEnd: () => setActiveVoiceSample(null),
+                                onError: () => setActiveVoiceSample(null),
+                              });
+                            }}
+                            className="flex-1 py-1.5 rounded-lg text-[11px] font-medium bg-[#B78CFF]/15 text-[#B78CFF] border border-[#B78CFF]/35 hover:bg-[#B78CFF]/25"
+                          >
+                            Test বাংলা
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveVoiceSample(vp.preset);
+                              faizaVoicePlayer.unlockAudio();
+                              void faizaVoicePlayer.speakWithPreset({
+                                preset: vp.preset,
+                                text: vp.sampleEnglish,
+                                voiceId: preferences.voiceId,
+                                speed: Number(preferences.voiceSpeed) || 0.92,
+                                volume: Number(preferences.voiceVolume) || 1.0,
+                                onEnd: () => setActiveVoiceSample(null),
+                                onError: () => setActiveVoiceSample(null),
+                              });
+                            }}
+                            className="flex-1 py-1.5 rounded-lg text-[11px] font-medium bg-[#77DDF7]/15 text-[#77DDF7] border border-[#77DDF7]/35 hover:bg-[#77DDF7]/25"
+                          >
+                            Test English
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -808,6 +1665,33 @@ export const SettingsPage: React.FC = () => {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                    Font Size
+                  </label>
+                  <span className="text-[11px] text-slate-400 dark:text-[#8E9BB2] capitalize">
+                    {preferences.fontSize || 'medium'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['small', 'medium', 'large'] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => void updatePreferences({ fontSize: sz })}
+                      className={`py-2 rounded-lg text-xs font-medium capitalize border transition-colors ${
+                        (preferences.fontSize || 'medium') === sz
+                          ? 'bg-[#B78CFF] text-[#070911] border-[#B78CFF]'
+                          : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
                     Animation Intensity &amp; Reduced Motion
                   </label>
                   <span className="text-[11px] text-slate-400 dark:text-[#8E9BB2]">
@@ -887,7 +1771,7 @@ export const SettingsPage: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2">
                   {(
                     [
                       { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
@@ -896,6 +1780,7 @@ export const SettingsPage: React.FC = () => {
                       { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
                       { id: 'islamic', label: 'Islamic', sub: 'FAIZA Islamic Edition' },
                       { id: 'businessman', label: 'Businessman', sub: 'CEO & Business Brain' },
+                      { id: 'savage', label: 'Savage', sub: 'No Mercy Roasts' },
                     ] as Array<{ id: AvatarVisualMode; label: string; sub: string }>
                   ).map((av) => {
                     const active = avatarMode === av.id;
@@ -910,7 +1795,9 @@ export const SettingsPage: React.FC = () => {
                               ? 'bg-emerald-950/60 text-emerald-100 border-emerald-400'
                               : av.id === 'businessman'
                                 ? 'bg-[#0B1220] text-amber-100 border-amber-400'
-                                : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
+                                : av.id === 'savage'
+                                  ? 'bg-[#12061E] text-fuchsia-100 border-fuchsia-400'
+                                  : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
                             : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
                         }`}
                       >
@@ -936,6 +1823,16 @@ export const SettingsPage: React.FC = () => {
                             alt="FAIZA Businessman CEO preview"
                             referrerPolicy="no-referrer"
                             className="w-10 h-11 rounded-md object-contain bg-[#06070A] shrink-0"
+                          />
+                        )}
+                        {av.id === 'savage' && (
+                          <img
+                            src={SAVAGE_AVATAR_IMAGE_SRC}
+                            alt="FAIZA Savage Mode preview"
+                            onError={(e) => {
+                              e.currentTarget.src = SAVAGE_AVATAR_FALLBACK_SRC;
+                            }}
+                            className="w-10 h-11 rounded-md object-contain bg-[#090412] shrink-0"
                           />
                         )}
                         <div className="min-w-0">
@@ -1006,8 +1903,73 @@ export const SettingsPage: React.FC = () => {
                   </button>
                 )}
               </div>
-            </div>
-          )}
+                <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                      Gmail OAuth Integration
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      {gmailConnected
+                        ? `Connected (${gmailModifyGranted ? 'Read, Compose, Send & Trash/Modify' : 'Least-privilege Baseline: Read, Compose & Send'})`
+                        : 'Not connected — Gmail is optional and requested only when needed.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {gmailConnected ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openGmailHub('inbox')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[#77DDF7]/40 text-[#77DDF7]"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>Open Gmail</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void disconnectGmail();
+                            setStatusNotice('Gmail OAuth token revoked and cleared.');
+                          }}
+                          className="px-3 py-2 rounded-lg text-xs font-medium border border-rose-500/35 text-rose-400 hover:bg-rose-500/10"
+                        >
+                          Disconnect Gmail
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void connectGmail()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#77DDF7]/15 text-[#77DDF7] border border-[#77DDF7]/40"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Connect Gmail</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">
+                      Privacy Policy &amp; Data Disclosure
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      Review how FAIZA handles voice, screen vision, memory, and Google OAuth permissions.
+                    </p>
+                  </div>
+                  <a
+                    href="/privacy"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60 shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[#77DDF7]" />
+                    <span>Open Privacy Policy</span>
+                  </a>
+                </div>
+              </div>
+            )}
 
           {tab === 'ACCOUNT' && (
             <div className="space-y-4">
@@ -1079,27 +2041,121 @@ export const SettingsPage: React.FC = () => {
 
           {tab === 'SYSTEM' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA]">
-                  Live Subsystem Diagnostics
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA] flex items-center gap-1.5">
+                    <Activity className="w-4 h-4 text-[#77DDF7]" />
+                    <span>14-Subsystem Live Diagnostics Center</span>
+                  </h3>
+                  {diagCheckedAt && (
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
+                      Last verified: {new Date(diagCheckedAt).toLocaleTimeString()}
+                    </p>
+                  )}
+                </div>
                 <button
                   type="button"
+                  disabled={diagLoading}
                   onClick={() => {
                     void refreshHealth();
                     void loadMarketDiag();
+                    void runFullDiagnostics();
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#77DDF7] hover:underline"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[#77DDF7]/40 text-[#77DDF7] hover:bg-[#77DDF7]/10 disabled:opacity-50"
                 >
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>Refresh</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`} />
+                  <span>{diagLoading ? 'Probing...' : 'Run All Probes'}</span>
                 </button>
               </div>
 
               <div className="divide-y divide-slate-200 dark:divide-white/10 text-xs">
+                {subsystems.map((sub) => {
+                  const badgeStyle =
+                    sub.status === 'Connected'
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+                      : sub.status === 'Permission required'
+                        ? 'bg-amber-500/15 text-amber-400 border-amber-500/35'
+                        : sub.status === 'Error'
+                          ? 'bg-rose-500/15 text-rose-400 border-rose-500/35'
+                          : sub.status === 'Not supported'
+                            ? 'bg-slate-500/15 text-slate-400 border-slate-500/30'
+                            : 'bg-slate-500/15 text-slate-300 border-white/15';
+
+                  return (
+                    <div
+                      key={sub.id}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono font-semibold text-slate-900 dark:text-[#EAF0FA]">
+                          {sub.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate">
+                          {sub.detail}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-mono border ${badgeStyle}`}
+                        >
+                          {sub.status}
+                        </span>
+                        {sub.fixActionLabel && sub.fixActionKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const k = sub.fixActionKey;
+                              if (k === 'fix_mic') {
+                                void (DeviceAutomationBridge.isNativeAndroid()
+                                  ? DeviceAutomationBridge.requestPermission('microphone')
+                                  : requestMicPermission()
+                                ).finally(() => void runFullDiagnostics());
+                              } else if (k === 'fix_overlay') {
+                                void DeviceAutomationBridge.requestPermission('overlay').finally(() =>
+                                  void runFullDiagnostics()
+                                );
+                              } else if (k === 'fix_accessibility') {
+                                void DeviceAutomationBridge.requestPermission('accessibility').finally(
+                                  () => void runFullDiagnostics()
+                                );
+                              } else if (k === 'fix_keyboard') {
+                                void DeviceAutomationBridge.openInputMethodSettings();
+                              } else if (k === 'fix_notifications') {
+                                if (typeof window !== 'undefined' && 'Notification' in window) {
+                                  void Notification.requestPermission().finally(() =>
+                                    void runFullDiagnostics()
+                                  );
+                                } else {
+                                  setActivePage('tasks');
+                                }
+                              } else if (k === 'connect_gmail') {
+                                void connectGmail().finally(() => void runFullDiagnostics());
+                              } else if (k === 'open_gmail') {
+                                openGmailHub('inbox');
+                              } else if (k === 'open_mobile_control') {
+                                setActivePage('mobile-control');
+                              } else if (k === 'open_vision') {
+                                setActivePage('vision');
+                              } else if (k === 'open_memory') {
+                                setActivePage('memory');
+                              } else if (k === 'open_userpanel') {
+                                setActivePage('userpanel');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-medium border border-[#77DDF7]/40 text-[#77DDF7] hover:bg-[#77DDF7]/10"
+                          >
+                            <Wrench className="w-3 h-3" />
+                            <span>{sub.fixActionLabel}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-white/10 divide-y divide-slate-200 dark:divide-white/10 text-xs">
                 {[
-                  { label: 'AI CORE', value: health?.aiCore || 'ACTIVE' },
-                  { label: 'GEMINI API', value: health?.geminiApi || 'CHECKING' },
                   {
                     label: 'TWELVE DATA FEED',
                     value: marketStatusDiag
@@ -1109,22 +2165,10 @@ export const SettingsPage: React.FC = () => {
                       : 'CHECKING',
                   },
                   { label: 'DATABASE (CLOUD SQL)', value: health?.database || 'CHECKING' },
-                  { label: 'VOICE ENGINE', value: health?.voiceEngine || 'READY' },
-                  { label: 'MICROPHONE', value: micPermission },
-                  { label: 'MEMORY SYSTEM', value: preferences.memoryEnabled ? 'ACTIVE' : 'PAUSED' },
                 ].map((row) => (
-                  <div key={row.label} className="py-3 flex items-center justify-between gap-2">
+                  <div key={row.label} className="py-2.5 flex items-center justify-between gap-2">
                     <span className="font-mono text-slate-500 dark:text-[#8E9BB2]">{row.label}</span>
-                    <span
-                      className={`font-mono font-medium text-right ${
-                        row.value === 'ERROR' ||
-                        row.value === 'DISCONNECTED' ||
-                        row.value === 'DENIED' ||
-                        row.value === 'NOT CONFIGURED'
-                          ? 'text-rose-400'
-                          : 'text-emerald-600 dark:text-[#77DDF7]'
-                      }`}
-                    >
+                    <span className="font-mono font-medium text-right text-emerald-600 dark:text-[#77DDF7]">
                       {row.value}
                     </span>
                   </div>
@@ -1132,6 +2176,8 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {tab === 'FOUNDER' && isVerifiedFounder && <FounderBrainTab />}
         </div>
       </div>
     </div>

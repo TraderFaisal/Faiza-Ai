@@ -11,7 +11,9 @@ import {
   LayoutDashboard,
   Menu,
   RefreshCw,
+  Server,
   ShieldCheck,
+  Sliders,
   Users,
   X,
 } from 'lucide-react';
@@ -28,6 +30,11 @@ import {
   AdminNotificationsTab,
   AdminPaymentsTab,
 } from '../../components/Admin/AdminOpsTabs.tsx';
+import {
+  AdminAnnouncementsTab,
+  AdminFeaturesTab,
+  AdminMonitoringTab,
+} from '../../components/Admin/AdminV3OpsTabs.tsx';
 import type { SubscriptionPlan } from '../../types/faiza.ts';
 
 type AdminTab =
@@ -38,6 +45,8 @@ type AdminTab =
   | 'licenses'
   | 'payments'
   | 'apiKeys'
+  | 'features'
+  | 'monitoring'
   | 'notifications'
   | 'logs'
   | 'diagnostics';
@@ -49,14 +58,16 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: React.ComponentType<
   { id: 'codes', label: 'Redeem Codes', icon: KeyRound },
   { id: 'licenses', label: 'Licenses', icon: Award },
   { id: 'payments', label: 'Payments', icon: CreditCard },
-  { id: 'apiKeys', label: 'API Keys', icon: Key },
+  { id: 'apiKeys', label: 'API Keys & AI', icon: Key },
+  { id: 'features', label: 'Feature Management', icon: Sliders },
+  { id: 'monitoring', label: 'System Monitoring', icon: Server },
   { id: 'notifications', label: 'Announcements', icon: Bell },
   { id: 'logs', label: 'Activity Logs', icon: FileSpreadsheet },
   { id: 'diagnostics', label: 'Diagnostics', icon: Activity },
 ];
 
 export const AdminPanel: React.FC = () => {
-  const { userProfile, refreshEntitlement } = useFaiza();
+  const { userProfile, refreshEntitlement, refreshFeatureFlags } = useFaiza();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -94,7 +105,7 @@ export const AdminPanel: React.FC = () => {
   }, [loadCore]);
 
   const handleDataChanged = async () => {
-    await Promise.all([loadCore(), refreshEntitlement()]);
+    await Promise.all([loadCore(), refreshEntitlement(), refreshFeatureFlags()]);
   };
 
   const activeNav = NAV_ITEMS.find((i) => i.id === activeTab)!;
@@ -257,7 +268,18 @@ export const AdminPanel: React.FC = () => {
             <AdminApiKeysTab onChanged={() => void handleDataChanged()} />
           )}
 
-          {activeTab === 'notifications' && <AdminNotificationsTab plans={plans} />}
+          {activeTab === 'features' && (
+            <AdminFeaturesTab onChanged={() => void handleDataChanged()} />
+          )}
+
+          {activeTab === 'monitoring' && <AdminMonitoringTab />}
+
+          {activeTab === 'notifications' && (
+            <div className="space-y-6">
+              <AdminAnnouncementsTab plans={plans} />
+              <AdminNotificationsTab plans={plans} />
+            </div>
+          )}
 
           {activeTab === 'logs' && <AdminLogsTab />}
 

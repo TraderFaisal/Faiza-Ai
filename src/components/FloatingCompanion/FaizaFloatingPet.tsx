@@ -61,6 +61,7 @@ export const FaizaFloatingPet: React.FC = () => {
     isBusinessModeActive,
     deactivateBusinessMode,
     restorePreviousAvatarMode,
+    featureFlags,
   } = useFaiza();
 
   const [viewport, setViewport] = useState(() => ({
@@ -98,6 +99,8 @@ export const FaizaFloatingPet: React.FC = () => {
   const [nativeOverlayActive, setNativeOverlayActive] = useState(false);
 
   const [isSleeping, setIsSleeping] = useState(false);
+  const [wakingUntil, setWakingUntil] = useState(0);
+  const [curiousUntil, setCuriousUntil] = useState(0);
   const [successUntil, setSuccessUntil] = useState(0);
   const [errorUntil, setErrorUntil] = useState(0);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -116,15 +119,43 @@ export const FaizaFloatingPet: React.FC = () => {
   const longPressTimerRef = useRef<number | null>(null);
   const singleTapTimerRef = useRef<number | null>(null);
   const successTimerRef = useRef<number | null>(null);
+  const wakeTimerRef = useRef<number | null>(null);
+  const curiousTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef(0);
   const lastActivityRef = useRef(Date.now());
   const prevBusyRef = useRef(false);
   const lastNativeSyncRef = useRef<FloatingOrbVisualState | null>(null);
 
-  const wakePet = useCallback(() => {
-    lastActivityRef.current = Date.now();
-    setIsSleeping(false);
-  }, []);
+  const sleepTimeoutMs = Math.max(
+    10_000,
+    (preferences.sleepTimeoutSec ?? Math.round(PET_INACTIVITY_SLEEP_MS / 1000)) * 1000
+  );
+
+  const wakePet = useCallback(
+    (source: 'touch' | 'voice' | 'system' = 'system') => {
+      if (source === 'touch' && preferences.wakeTouchEnabled === false) return;
+      if (source === 'voice' && preferences.wakeVoiceEnabled === false) return;
+      lastActivityRef.current = Date.now();
+      setIsSleeping((wasSleeping) => {
+        if (wasSleeping) {
+          const until = Date.now() + 1250;
+          setWakingUntil(until);
+          if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+          wakeTimerRef.current = window.setTimeout(() => setWakingUntil(0), 1300);
+        }
+        return false;
+      });
+    },
+    [preferences.wakeTouchEnabled, preferences.wakeVoiceEnabled]
+  );
+
+  const triggerCuriosity = useCallback(() => {
+    if (isSleeping || preferences.batteryOptimizationMode === 'Saver') return;
+    const until = Date.now() + 2400;
+    setCuriousUntil(until);
+    if (curiousTimerRef.current) window.clearTimeout(curiousTimerRef.current);
+    curiousTimerRef.current = window.setTimeout(() => setCuriousUntil(0), 2450);
+  }, [isSleeping, preferences.batteryOptimizationMode]);
 
   // Keep latest reply synced from active conversation history so Replay always works seamlessly
   useEffect(() => {
@@ -151,7 +182,10 @@ export const FaizaFloatingPet: React.FC = () => {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const reducedMotion = prefersReducedMotion || preferences.animationIntensity === 'Low';
+  const reducedMotion =
+    prefersReducedMotion ||
+    preferences.animationIntensity === 'Low' ||
+    preferences.batteryOptimizationMode === 'Saver';
 
   // Keep pet responsive & snapped inside visualViewport bounds on resize, rotation, or soft keyboard open
   useEffect(() => {
@@ -246,9 +280,10 @@ export const FaizaFloatingPet: React.FC = () => {
     return undefined;
   }, [chatError, wakePet]);
 
-  // Inactivity timer -> SLEEPING after 45s idle
+  // Inactivity timer -> SLEEPING after configurable sleepTimeoutSec
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (
         !expanded &&
         !quickMenuOpen &&
@@ -258,11 +293,11 @@ export const FaizaFloatingPet: React.FC = () => {
         !isTranscribing &&
         !isSpeaking &&
         !isStreaming &&
-        Date.now() - lastActivityRef.current >= PET_INACTIVITY_SLEEP_MS
+        Date.now() - lastActivityRef.current >= sleepTimeoutMs
       ) {
         setIsSleeping(true);
       }
-    }, 5000);
+    }, 4000);
     return () => window.clearInterval(timer);
   }, [
     expanded,
@@ -273,6 +308,7 @@ export const FaizaFloatingPet: React.FC = () => {
     isTranscribing,
     isSpeaking,
     isStreaming,
+    sleepTimeoutMs,
   ]);
 
   // Cleanup active voice dictation and timers on unmount
@@ -283,6 +319,8 @@ export const FaizaFloatingPet: React.FC = () => {
       if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
       if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
       if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
+      if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+      if (curiousTimerRef.current) window.clearTimeout(curiousTimerRef.current);
     };
   }, []);
 
@@ -299,6 +337,11 @@ export const FaizaFloatingPet: React.FC = () => {
     successUntil,
     errorUntil,
     isSleeping,
+    wakingUntil,
+    curiousUntil,
+    isFocused: preferences.focusMode,
+    isBusinessMode: isBusinessModeActive,
+    emotionSignal: lastReply?.emotion ?? null,
   });
 
   const assistantState = resolveAssistantLifecycleState(petState);
@@ -543,7 +586,7 @@ export const FaizaFloatingPet: React.FC = () => {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    wakePet();
+    wakePet('touch');
     e.currentTarget.setPointerCapture(e.pointerId);
     setIsPressed(true);
 
@@ -605,6 +648,10 @@ export const FaizaFloatingPet: React.FC = () => {
       const nextEdge: PetEdgePosition = { side: snapped.side, yRatio: snapped.yRatio };
       setEdgePos(nextEdge);
       savePetPosition(nextEdge);
+      void updatePreferences({
+        floatingSide: snapped.side,
+        floatingYRatio: Number(snapped.yRatio.toFixed(2)),
+      }).catch(() => {});
       return;
     }
 
@@ -648,7 +695,11 @@ export const FaizaFloatingPet: React.FC = () => {
     }
   };
 
-  if (callModeOpen || (keyboardOpen && !expanded && viewport.w < 768)) {
+  if (
+    !featureFlags.floatingCompanion ||
+    callModeOpen ||
+    (keyboardOpen && !expanded && viewport.w < 768)
+  ) {
     return null;
   }
 
@@ -768,6 +819,8 @@ export const FaizaFloatingPet: React.FC = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onMouseEnter={triggerCuriosity}
+        onFocus={triggerCuriosity}
         onKeyDown={handleKeyDown}
         onContextMenu={(e) => e.preventDefault()}
         aria-label={`FAIZA AI Companion (${assistantState.toLowerCase()}). Tap to open, double-tap for voice, long-press for quick actions, drag to move.`}

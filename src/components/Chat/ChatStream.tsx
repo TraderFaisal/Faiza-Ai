@@ -6,12 +6,15 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Flag,
   Globe,
   MessageSquarePlus,
   Pencil,
   PhoneCall,
   RotateCcw,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Volume2,
   VolumeX,
@@ -49,9 +52,15 @@ function extractPublicApisFromMessage(msg: ChatMessage): PublicApiRecord[] {
 
 interface ChatStreamProps {
   onStartEdit: (msg: ChatMessage) => void;
+  themeVariant?: 'default' | 'savage';
+  savageReactionLabel?: string;
 }
 
-export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
+export const ChatStream: React.FC<ChatStreamProps> = ({
+  onStartEdit,
+  themeVariant = 'default',
+  savageReactionLabel,
+}) => {
   const {
     messages,
     hasMoreMessages,
@@ -70,14 +79,25 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
     setCallModeOpen,
     isBusinessModeActive,
     isIslamicModeActive,
+    isSavageModeActive,
     preferences,
+    feedbackMap,
+    submitMessageFeedback,
+    hapticTap,
+    featureFlags,
   } = useFaiza();
+
+  const useSavageStyle = themeVariant === 'savage' || (isSavageModeActive && !isBusinessModeActive && !isIslamicModeActive);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [expandedApiMsgs, setExpandedApiMsgs] = useState<Record<string, boolean>>({});
+  const [reportingMsgId, setReportingMsgId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState<string>('Inaccurate');
+  const [reportCustomNote, setReportCustomNote] = useState<string>('');
+  const [submittingFeedbackId, setSubmittingFeedbackId] = useState<string | null>(null);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -120,6 +140,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
   };
 
   const handleSpeak = async (msg: ChatMessage) => {
+    if (!featureFlags.voiceAssistant) return;
     faizaVoicePlayer.unlockAudio();
     if (isSpeaking && speakingMsgId === msg.id) {
       stopSpeaking();
@@ -128,6 +149,25 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
       setSpeakingMsgId(msg.id);
       await speakText(msg.content, msg.metadata?.emotion, true);
       setSpeakingMsgId(null);
+    }
+  };
+
+  const handleFeedback = async (
+    msgId: string,
+    rating: 'HELPFUL' | 'NOT_HELPFUL' | 'REPORT',
+    reason?: string | null
+  ) => {
+    setSubmittingFeedbackId(msgId);
+    try {
+      await submitMessageFeedback(msgId, rating, reason);
+      if (rating === 'REPORT') {
+        setReportingMsgId(null);
+        setReportCustomNote('');
+      }
+    } catch {
+      // handled silently to keep chat fluid
+    } finally {
+      setSubmittingFeedbackId(null);
     }
   };
 
@@ -189,17 +229,29 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
       )}
 
       {messages.length === 0 && !isStreaming && (
-        <div className="max-w-2xl mx-auto my-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0B111E]/90 p-5 sm:p-6 space-y-4">
+        <div
+          className={`max-w-2xl mx-auto my-6 rounded-2xl border p-5 sm:p-6 space-y-4 ${
+            useSavageStyle
+              ? 'border-fuchsia-500/35 bg-gradient-to-br from-[#0A0513] via-[#130720] to-[#170614] shadow-[0_0_28px_rgba(217,70,239,0.16)]'
+              : 'border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0B111E]/90'
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
-              <p className="inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] text-[#67DFFF] uppercase">
+              <p
+                className={`inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] uppercase ${
+                  useSavageStyle ? 'text-fuchsia-300' : 'text-[#67DFFF]'
+                }`}
+              >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>
                   {isBusinessModeActive
                     ? 'FAIZA Business Brain X'
                     : isIslamicModeActive
                       ? 'FAIZA Islamic Edition'
-                      : 'FAIZA AI Ready'}
+                      : useSavageStyle
+                        ? 'FAIZA Savage Mode Active'
+                        : 'FAIZA AI Ready'}
                 </span>
               </p>
               <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-[#F4F6FF]">
@@ -207,20 +259,29 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
                   ? 'Strategy, finance & growth analysis on command.'
                   : isIslamicModeActive
                     ? 'Authentic Quran, Hadith, Dua & daily Islamic guidance.'
-                    : 'Type or speak naturally in English, Bangla, or Banglish.'}
+                    : useSavageStyle
+                      ? 'No mercy. Only smart roasts, sharp comebacks & ruthless logic.'
+                      : 'Type or speak naturally in English, Bangla, or Banglish.'}
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
-                setCallModeOpen(true);
-              }}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070911] text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-95 transition-opacity"
-            >
-              <PhoneCall className="w-3.5 h-3.5" />
-              <span>Start Voice Call</span>
-            </button>
+            {featureFlags.voiceAssistant && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap(10);
+                  if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                  setCallModeOpen(true);
+                }}
+                className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-95 transition-opacity ${
+                  useSavageStyle
+                    ? 'bg-gradient-to-r from-fuchsia-500 via-purple-500 to-rose-500 text-white shadow-[0_0_16px_rgba(232,121,249,0.4)]'
+                    : 'bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070911]'
+                }`}
+              >
+                <PhoneCall className="w-3.5 h-3.5" />
+                <span>{useSavageStyle ? 'Voice Roast Call' : 'Start Voice Call'}</span>
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -238,12 +299,19 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
                     'Explain the Sunnah etiquette and rulings of daily prayer.',
                     'Remind me of a Quran verse about patience and gratitude.',
                   ]
-                : [
-                    'Summarize today’s top tech & world news with sources.',
-                    'Help me write, debug, or optimize code step by step.',
-                    'Plan my day, set reminders, or draft a polished Gmail.',
-                    'Open YouTube music or help me practice spoken English.',
-                  ]
+                : useSavageStyle
+                  ? [
+                      'Roast my daily routine and destroy my favorite excuse.',
+                      'Give me a savage comeback for someone who underestimated me.',
+                      'Logic-check my latest idea without any sugarcoating.',
+                      'Make me laugh in Bengali or Banglish right now.',
+                    ]
+                  : [
+                      'Summarize today’s top tech & world news with sources.',
+                      'Help me write, debug, or optimize code step by step.',
+                      'Plan my day, set reminders, or draft a polished Gmail.',
+                      'Open YouTube music or help me practice spoken English.',
+                    ]
             ).map((prompt) => (
               <button
                 key={prompt}
@@ -252,7 +320,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
                   if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
                   void sendMessage({ text: prompt });
                 }}
-                className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911] hover:border-[#67DFFF]/50 text-left text-xs text-slate-700 dark:text-[#CBD5EA] transition-colors"
+                className={`p-3 rounded-xl border text-left text-xs transition-colors ${
+                  useSavageStyle
+                    ? 'border-fuchsia-500/25 bg-[#08040E]/90 hover:border-rose-400/60 text-fuchsia-100/90'
+                    : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911] hover:border-[#67DFFF]/50 text-slate-700 dark:text-[#CBD5EA]'
+                }`}
               >
                 {prompt}
               </button>
@@ -276,8 +348,12 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
             <div
               className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed ${
                 isUser
-                  ? 'bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA]'
-                  : 'bg-white dark:bg-[#0C1220] border border-slate-200 dark:border-[#B78CFF]/20 text-slate-900 dark:text-[#EAF0FA]'
+                  ? useSavageStyle
+                    ? 'bg-[#170924] border border-fuchsia-400/30 text-[#F8F3FF]'
+                    : 'bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA]'
+                  : useSavageStyle
+                    ? 'bg-gradient-to-br from-[#0B0514] to-[#16071E] border border-rose-400/30 text-[#F4F0FF] shadow-[0_0_20px_rgba(217,70,239,0.08)]'
+                    : 'bg-white dark:bg-[#0C1220] border border-slate-200 dark:border-[#B78CFF]/20 text-slate-900 dark:text-[#EAF0FA]'
               }`}
             >
               {/* Attachments metadata */}
@@ -416,6 +492,9 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
             {/* Metadata + Message Actions */}
             <div className="mt-1.5 px-1 flex items-center gap-3 text-[11px] text-slate-400 dark:text-[#8E9BB2]">
               <span className="font-mono">{timeStr}</span>
+              {!isUser && useSavageStyle && savageReactionLabel && (
+                <span className="font-mono text-fuchsia-300/90">· {savageReactionLabel}</span>
+              )}
               {!isUser &&
                 msg.metadata?.emotion &&
                 normalizeEmotionContext(msg.metadata.emotion.emotion) !== 'NEUTRAL' && (
@@ -443,17 +522,67 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
 
                 {!isUser && (
                   <>
+                    {featureFlags.voiceAssistant && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSpeak(msg)}
+                        aria-label={isSpeaking && speakingMsgId === msg.id ? 'Stop voice' : 'Listen to FAIZA'}
+                        className="p-1 hover:text-[#F0A8D5]"
+                      >
+                        {isSpeaking && speakingMsgId === msg.id ? (
+                          <VolumeX className="w-3.5 h-3.5 text-[#F0A8D5]" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => void handleSpeak(msg)}
-                      aria-label={isSpeaking && speakingMsgId === msg.id ? 'Stop voice' : 'Listen to FAIZA'}
-                      className="p-1 hover:text-[#F0A8D5]"
+                      disabled={submittingFeedbackId === msg.id}
+                      onClick={() => void handleFeedback(msg.id, 'HELPFUL')}
+                      aria-label="Helpful response"
+                      title="Helpful"
+                      className={`p-1 transition-colors ${
+                        feedbackMap[msg.id]?.rating === 'HELPFUL'
+                          ? 'text-emerald-400'
+                          : 'hover:text-emerald-400'
+                      }`}
                     >
-                      {isSpeaking && speakingMsgId === msg.id ? (
-                        <VolumeX className="w-3.5 h-3.5 text-[#F0A8D5]" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" />
-                      )}
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={submittingFeedbackId === msg.id}
+                      onClick={() => void handleFeedback(msg.id, 'NOT_HELPFUL')}
+                      aria-label="Not helpful response"
+                      title="Not Helpful"
+                      className={`p-1 transition-colors ${
+                        feedbackMap[msg.id]?.rating === 'NOT_HELPFUL'
+                          ? 'text-amber-400'
+                          : 'hover:text-amber-400'
+                      }`}
+                    >
+                      <ThumbsDown className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReportingMsgId((prev) => (prev === msg.id ? null : msg.id));
+                        setReportReason('Inaccurate');
+                        setReportCustomNote('');
+                      }}
+                      aria-label="Report response"
+                      title="Report issue"
+                      className={`p-1 transition-colors ${
+                        feedbackMap[msg.id]?.rating === 'REPORT' || reportingMsgId === msg.id
+                          ? 'text-rose-400'
+                          : 'hover:text-rose-400'
+                      }`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
                     </button>
 
                     <button
@@ -490,6 +619,61 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
                 </button>
               </div>
             </div>
+
+            {!isUser && reportingMsgId === msg.id && (
+              <div className="mt-2 w-full max-w-[92%] sm:max-w-[80%] rounded-xl border border-rose-500/35 bg-slate-50 dark:bg-[#0A0E1B] p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-rose-400">
+                    REPORT ISSUE WITH RESPONSE
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setReportingMsgId(null)}
+                    className="text-[11px] text-slate-400 hover:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['Inaccurate', 'Incomplete', 'Harmful / Off-topic'] as const).map((reasonOpt) => (
+                    <button
+                      key={reasonOpt}
+                      type="button"
+                      onClick={() => setReportReason(reasonOpt)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] transition-colors ${
+                        reportReason === reasonOpt
+                          ? 'bg-rose-500/20 border-rose-400 text-rose-300'
+                          : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      {reasonOpt}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={reportCustomNote}
+                    onChange={(e) => setReportCustomNote(e.target.value)}
+                    placeholder="Optional note (what went wrong?)..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-[#EAF0FA] focus:outline-none focus:border-rose-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={submittingFeedbackId === msg.id}
+                    onClick={() => {
+                      const combined = reportCustomNote.trim()
+                        ? `${reportReason}: ${reportCustomNote.trim()}`
+                        : reportReason;
+                      void handleFeedback(msg.id, 'REPORT', combined);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500 text-white font-semibold text-[11px] hover:bg-rose-400 disabled:opacity-50 shrink-0"
+                  >
+                    Submit
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
@@ -497,13 +681,25 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ onStartEdit }) => {
       {/* Live Streaming Bubble */}
       {isStreaming && (
         <div className="flex flex-col items-start">
-          <div className="max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed bg-white dark:bg-[#0C1220] border border-[#B78CFF]/35 text-slate-900 dark:text-[#EAF0FA]">
+          <div
+            className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed ${
+              useSavageStyle
+                ? 'bg-gradient-to-br from-[#0B0514] to-[#16071E] border border-fuchsia-400/45 text-[#F4F0FF]'
+                : 'bg-white dark:bg-[#0C1220] border border-[#B78CFF]/35 text-slate-900 dark:text-[#EAF0FA]'
+            }`}
+          >
             {streamingText ? (
               <div className="prose prose-sm dark:prose-invert max-w-none prose-pre:bg-[#070911] prose-pre:border prose-pre:border-white/10 prose-code:text-[#77DDF7]">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
               </div>
             ) : (
-              <span className="text-xs font-mono text-[#B78CFF]">FAIZA is thinking...</span>
+              <span
+                className={`text-xs font-mono ${
+                  useSavageStyle ? 'text-fuchsia-300' : 'text-[#B78CFF]'
+                }`}
+              >
+                {useSavageStyle ? 'FAIZA is cooking up a roast...' : 'FAIZA is thinking...'}
+              </span>
             )}
           </div>
         </div>

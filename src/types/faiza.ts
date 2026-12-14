@@ -34,6 +34,35 @@ export type EmotionalContext =
 
 export type EmotionIntensityLabel = 'Subtle' | 'Moderate' | 'Strong' | 'Expressive';
 
+export type AvatarAnimationState15 =
+  | 'IDLE'
+  | 'LISTENING'
+  | 'THINKING'
+  | 'SPEAKING'
+  | 'HAPPY'
+  | 'EXCITED'
+  | 'CURIOUS'
+  | 'SAD'
+  | 'COMFORTING'
+  | 'SLEEPING'
+  | 'WAKING'
+  | 'BLINKING'
+  | 'SURPRISED'
+  | 'FOCUSED'
+  | 'PROFESSIONAL';
+
+export type VoiceEmotionPreset =
+  | 'Normal'
+  | 'Happy'
+  | 'Excited'
+  | 'Gentle'
+  | 'Comforting'
+  | 'Serious'
+  | 'Professional'
+  | 'Curious'
+  | 'Calm'
+  | 'Sleepy';
+
 export interface EmotionSignal {
   emotion: EmotionalContext;
   intensity: number; // 0.0 to 1.0
@@ -42,6 +71,8 @@ export interface EmotionSignal {
   speedFactor: number;
   pitchFactor: number;
   voiceStyleHint: string;
+  voicePreset?: VoiceEmotionPreset;
+  avatarState?: AvatarAnimationState15;
   orbTone: 'cyan' | 'violet' | 'rose' | 'amber' | 'emerald';
   reason?: string;
 }
@@ -279,7 +310,8 @@ export type AvatarVisualMode =
   | 'anime_hologram'
   | 'ai_orb'
   | 'islamic'
-  | 'businessman';
+  | 'businessman'
+  | 'savage';
 export type AccentColorId =
   | 'violet'
   | 'cyan'
@@ -311,7 +343,45 @@ export type CompanionMoodId =
   | 'sad'
   | 'motivated'
   | 'unsure'
-  | 'business';
+  | 'business'
+  | 'savage';
+
+export type SavageRoastIntensity = 1 | 2 | 3 | 4 | 5;
+
+export type SavageRoastStyle =
+  | 'Auto'
+  | 'Sarcastic Queen'
+  | 'Bengali Street Comedy'
+  | 'Intellectual Roast'
+  | 'Dark Comedy'
+  | 'Gen-Z Humor'
+  | 'Friendly Bullying'
+  | 'Dramatic Villain'
+  | 'Unexpected Comeback';
+
+export type SavageExpression =
+  | 'Evil Smile'
+  | 'Laughing'
+  | 'Side Eye'
+  | 'Facepalm'
+  | 'Angry but Funny'
+  | 'Confident Smirk'
+  | 'Shocked'
+  | 'Thinking'
+  | 'Idle';
+
+export type SavageQuickActionId =
+  | 'roast_me'
+  | 'savage_reply'
+  | 'logic_check'
+  | 'excuse_destroyer'
+  | 'make_me_laugh';
+
+export type SavageVoicePersonality =
+  | 'Savage Queen'
+  | 'Playful Menace'
+  | 'Deadpan Sarcastic'
+  | 'Velvet Villain';
 
 export type MadhhabPreference = 'General' | 'Hanafi' | 'Maliki' | "Shafi'i" | 'Hanbali';
 
@@ -368,7 +438,7 @@ export interface BusinessProfileContext {
 }
 
 export interface CompanionContextPayload {
-  mode: 'companion' | 'assistant' | 'islamic' | 'business';
+  mode: 'companion' | 'assistant' | 'islamic' | 'business' | 'savage';
   personality?: CompanionPersonalityId;
   customNote?: string;
   mood?: CompanionMoodId;
@@ -378,6 +448,11 @@ export interface CompanionContextPayload {
   includeTransliteration?: boolean;
   businessTopic?: string;
   businessProfile?: BusinessProfileContext;
+  savageIntensity?: SavageRoastIntensity;
+  savageStyle?: SavageRoastStyle;
+  savageAction?: SavageQuickActionId;
+  savageVoicePersonality?: SavageVoicePersonality;
+  savageComedyMemory?: boolean;
 }
 
 export type AppPage =
@@ -385,6 +460,7 @@ export type AppPage =
   | 'companion'
   | 'islamic'
   | 'business'
+  | 'savage'
   | 'tools'
   | 'browser'
   | 'vision'
@@ -590,6 +666,29 @@ export interface UserPreferences {
   companionPersonality?: CompanionPersonalityId;
   companionCustomPrompt?: string;
   companionMemoryEnabled?: boolean;
+  sleepTimeoutSec?: number;
+  wakeTouchEnabled?: boolean;
+  wakeVoiceEnabled?: boolean;
+  floatingSide?: 'left' | 'right';
+  floatingYRatio?: number;
+  floatingCompactMode?: boolean;
+  focusMode?: boolean;
+  proactiveFrequency?: ScaleLevel;
+  proactiveQuietStart?: string;
+  proactiveQuietEnd?: string;
+  emotionEngineEnabled?: boolean;
+  batteryOptimizationMode?: 'Auto' | 'Performance' | 'Saver';
+  fontSize?: 'small' | 'medium' | 'large';
+  reducedMotion?: boolean;
+  hapticFeedback?: boolean;
+  notificationsEnabled?: boolean;
+  savageModeEnabled?: boolean;
+  savageIntensity?: SavageRoastIntensity;
+  savageStyle?: SavageRoastStyle;
+  savageVoicePersonality?: SavageVoicePersonality;
+  savageAnimationEnabled?: boolean;
+  savageAutoExpression?: boolean;
+  savageComedyMemory?: boolean;
 }
 
 export interface Conversation {
@@ -597,6 +696,7 @@ export interface Conversation {
   title: string;
   summary?: string | null;
   isPinned: boolean;
+  isArchived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -649,6 +749,8 @@ export interface MemoryItem {
   updatedAt: string;
 }
 
+export type AssistantRepeatRule = 'none' | 'daily' | 'weekdays' | 'weekly';
+
 export interface AssistantItem {
   id: string;
   itemType: 'task' | 'note' | 'reminder';
@@ -657,9 +759,58 @@ export interface AssistantItem {
   priority: TaskPriority;
   category: string;
   dueAt: string | null;
+  repeatRule?: AssistantRepeatRule;
+  snoozedUntil?: string | null;
   completed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProactiveSuggestion {
+  id: string;
+  kind: 'reminder_due' | 'unfinished_task' | 'workflow_followup' | 'daily_checkin';
+  title: string;
+  message: string;
+  actionLabel: string;
+  actionType: 'open_page' | 'prompt' | 'daily_briefing';
+  actionTarget?: AppPage;
+  actionPrompt?: string;
+  itemId?: string;
+  emotionHint?: VoiceEmotionPreset;
+}
+
+export interface DailyBriefingData {
+  greeting: string;
+  openTasksCount: number;
+  openRemindersCount: number;
+  dueSoonCount: number;
+  completedCount: number;
+  topPriorities: Array<{
+    id: string;
+    title: string;
+    itemType: 'task' | 'note' | 'reminder';
+    priority: TaskPriority;
+    dueAt: string | null;
+    repeatRule?: string | null;
+  }>;
+  spokenSummary: string;
+  generatedAt: string;
+}
+
+export type DiagnosticsStatus =
+  | 'Connected'
+  | 'Disconnected'
+  | 'Permission required'
+  | 'Error'
+  | 'Not supported';
+
+export interface DiagnosticsSubsystemReport {
+  id: string;
+  label: string;
+  status: DiagnosticsStatus;
+  detail: string;
+  fixActionLabel?: string;
+  fixActionKey?: string;
 }
 
 export interface SystemHealthStatus {
@@ -673,6 +824,21 @@ export interface SystemHealthStatus {
 
 export type ApiKeyProvider = 'GEMINI' | 'TWELVE_DATA' | 'YOUTUBE' | 'CUSTOM';
 
+export type ApiRotationStrategy =
+  | 'HEALTH_BASED_PRIORITY'
+  | 'PRIORITY'
+  | 'ROUND_ROBIN'
+  | 'LRU'
+  | 'HEALTH_BASED'
+  | 'LOWEST_FAILURE_RATE';
+
+export type ApiKeyHealthStatus =
+  | 'HEALTHY'
+  | 'COOLDOWN'
+  | 'RATE_LIMITED'
+  | 'INVALID'
+  | 'DISABLED';
+
 export interface ManagedApiKeyInfo {
   id: string;
   label: string;
@@ -685,7 +851,16 @@ export interface ManagedApiKeyInfo {
   requestsToday: number;
   quotaDate: string;
   totalRequests: number;
+  successCount?: number;
   errorCount: number;
+  failoverCount?: number;
+  maxRetries?: number;
+  avgLatencyMs?: number;
+  healthStatus?: ApiKeyHealthStatus;
+  cooldownUntil?: string | null;
+  lastSuccessAt?: string | null;
+  lastFailureAt?: string | null;
+  lastHttpStatus?: number | null;
   lastUsedAt: string | null;
   lastTestStatus: 'UNTESTED' | 'VALID' | 'INVALID' | 'RATE_LIMITED';
   lastTestedAt: string | null;
@@ -701,6 +876,8 @@ export interface ApiKeyControlsSettings {
   autoRotateOnQuota: boolean;
   allowUserBringOwnKey: boolean;
   maintenanceMode: boolean;
+  rotationStrategy?: ApiRotationStrategy;
+  cooldownSeconds?: number;
 }
 
 export interface UserApiKeyStatus {
@@ -1478,6 +1655,192 @@ export interface ActionLogEntry {
   details: Record<string, unknown> | null;
   createdAt: string;
 }
+
+// ---------------- V3 Platform Infrastructure, Feedback, Analytics, & Founder Brain ----------------
+
+export type MessageFeedbackRating = 'HELPFUL' | 'NOT_HELPFUL' | 'REPORT';
+
+export interface MessageFeedbackRecord {
+  id: string;
+  messageId: string;
+  conversationId: string;
+  rating: MessageFeedbackRating;
+  reason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModelInfrastructureConfig {
+  defaultChatModel: string;
+  fastModel: string;
+  deepModel: string;
+  conversationModel: string;
+  ttsModel: string;
+  ttsFallbackModel: string;
+  liveVoiceModel: string;
+  liveVoiceFallbackModel: string;
+  transcribeModel: string;
+  fallbackChain: string[];
+  disabledModels: string[];
+}
+
+export interface ApiFailoverLogItem {
+  id: string;
+  userId: number | null;
+  fromKeyId: string | null;
+  fromKeyLabel: string | null;
+  toKeyId: string | null;
+  toKeyLabel: string | null;
+  model: string;
+  endpoint: string;
+  httpStatus: number | null;
+  reason: string;
+  latencyMs: number;
+  createdAt: string;
+}
+
+export interface AiAnalyticsDashboard {
+  rangeDays: number;
+  summary: {
+    totalRequests: number;
+    successCount: number;
+    errorCount: number;
+    successRatePct: number;
+    avgLatencyMs: number;
+    failoverEventsCount: number;
+  };
+  dailyUsage: Array<{
+    date: string;
+    label: string;
+    total: number;
+    success: number;
+    error: number;
+    avgLatencyMs: number;
+  }>;
+  modelBreakdown: Array<{
+    model: string;
+    total: number;
+    success: number;
+    error: number;
+    avgLatencyMs: number;
+  }>;
+  keyBreakdown: Array<{
+    keyId: string | null;
+    keyLabel: string;
+    totalRequests: number;
+    requestsToday: number;
+    dailyQuotaLimit: number | null;
+    successCount: number;
+    errorCount: number;
+    failoverCount: number;
+    avgLatencyMs: number;
+    healthStatus: ApiKeyHealthStatus;
+  }>;
+  recentErrors: Array<{
+    id: number;
+    model: string;
+    endpoint: string;
+    latencyMs: number;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
+}
+
+export interface FeatureFlagsConfig {
+  voiceAssistant: boolean;
+  floatingCompanion: boolean;
+  proactiveIntelligence: boolean;
+  businessmanMode: boolean;
+  islamicMode: boolean;
+  tradingVision: boolean;
+  screenVision: boolean;
+  gmailIntegration: boolean;
+  companionBehaviors: boolean;
+}
+
+export interface SystemAnnouncementRecord {
+  id: string;
+  title: string;
+  message: string;
+  category: 'ANNOUNCEMENT' | 'SYSTEM' | 'SECURITY' | 'PLAN';
+  scope: 'ALL' | 'PLAN';
+  targetPlanCode: string | null;
+  status: 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'ARCHIVED';
+  scheduledAt: string | null;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SystemMonitoringSnapshot {
+  timestamp: string;
+  uptimeSeconds: number;
+  services: {
+    backendApi: { status: 'HEALTHY' | 'DEGRADED'; version: string };
+    postgresDb: { status: 'CONNECTED' | 'ERROR'; latencyMs: number };
+    geminiPool: {
+      status: 'READY' | 'DEGRADED' | 'OFFLINE';
+      totalManagedKeys: number;
+      healthyKeys: number;
+      cooldownKeys: number;
+      invalidKeys: number;
+      envFallbackConfigured: boolean;
+      maintenanceMode: boolean;
+    };
+    firebaseAuth: { status: 'CONFIGURED' | 'UNCONFIGURED' };
+  };
+  resources: {
+    rssMb: number;
+    heapUsedMb: number;
+    heapTotalMb: number;
+    systemTotalMb: number;
+    systemFreeMb: number;
+    loadAvg1m: number;
+  };
+  recentErrors: Array<{
+    id: number;
+    endpoint: string;
+    model: string;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
+  recentFailovers: ApiFailoverLogItem[];
+}
+
+export interface FounderProfileData {
+  ownerEmail: string;
+  fullName: string;
+  roleTitle: string;
+  bio: string;
+  primaryLanguage: string;
+  secondaryLanguage: string;
+  workingStyle: string;
+  communicationPrefs: string;
+  updatedAt: string;
+}
+
+export type FounderMemoryCategory =
+  | 'PROJECT'
+  | 'GOAL'
+  | 'PREFERENCE'
+  | 'STYLE'
+  | 'KNOWLEDGE'
+  | 'DECISION';
+
+export interface FounderMemoryRecord {
+  id: string;
+  category: FounderMemoryCategory;
+  title: string;
+  content: string;
+  projectKey: string | null;
+  source: string;
+  confidence: number;
+  approved: boolean;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 
 
 

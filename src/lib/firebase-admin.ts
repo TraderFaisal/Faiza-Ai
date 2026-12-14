@@ -20,3 +20,8 @@ const app = getApps().length
   : initializeApp(projectId ? { projectId } : undefined);
 
 export const adminAuth = getAuth(app);
+
+export function isAdminFirebaseReady(): boolean {
+  return Boolean(projectId && adminAuth);
+}
+

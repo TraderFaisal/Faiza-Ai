@@ -1,19 +1,27 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Bot,
+  CheckCircle2,
+  Compass,
   Keyboard,
+  MessageSquare,
   OctagonAlert,
   Radio,
+  RefreshCw,
   Send,
+  Settings,
   ShieldCheck,
   Smartphone,
+  Sparkles,
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { PermissionStatus } from '../../components/Automation/PermissionStatus.tsx';
 import { KeyboardControlPanel } from '../../components/Automation/KeyboardControlPanel.tsx';
 import { VoiceControlSettings } from '../../components/Automation/VoiceControlSettings.tsx';
 import { AutomationMonitor } from '../../components/Automation/AutomationMonitor.tsx';
+import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
+import { apiClient } from '../../services/apiClient.ts';
 
 type ControlTab = 'permissions' | 'voice' | 'keyboard' | 'monitor';
 
@@ -22,11 +30,67 @@ export const MobileControlCenter: React.FC = () => {
   const [tab, setTab] = useState<ControlTab>('permissions');
   const [command, setCommand] = useState('');
 
+  // Quick workflow states (require explicit confirmation, never auto-send)
+  const [waContact, setWaContact] = useState('');
+  const [waMessage, setWaMessage] = useState('');
+  const [researchTopic, setResearchTopic] = useState('');
+
+  // FAIZA Keyboard IME setup & preview state
+  const [imeStatus, setImeStatus] = useState<{
+    installed: boolean;
+    enabled: boolean;
+    selectedAsDefault: boolean;
+  } | null>(null);
+  const [imeDraft, setImeDraft] = useState('');
+  const [imePreview, setImePreview] = useState<string | null>(null);
+  const [imeBusy, setImeBusy] = useState(false);
+
+  const loadImeStatus = useCallback(async () => {
+    const st = await DeviceAutomationBridge.getKeyboardImeStatus();
+    setImeStatus({
+      installed: Boolean(st.installed),
+      enabled: Boolean(st.enabled),
+      selectedAsDefault: Boolean(st.selectedAsDefault),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'keyboard') {
+      void loadImeStatus();
+    }
+  }, [tab, loadImeStatus]);
+
   const handleRun = async (text?: string) => {
     const cmd = (text || command).trim();
     if (!cmd) return;
     if (!text) setCommand('');
     await runDeviceCommand(cmd, { speakFeedback: true });
+  };
+
+  const handleRunControlledWhatsApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!waContact.trim() || !waMessage.trim()) return;
+    const cmd = `Open WhatsApp and prepare a message for "${waContact.trim()}" saying "${waMessage.trim()}". Wait for my final confirmation before sending.`;
+    await runDeviceCommand(cmd, { speakFeedback: true });
+  };
+
+  const handleRunWebResearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = researchTopic.trim() || 'AI productivity trends 2026';
+    await runDeviceCommand(`Open Chrome and search Google for "${q}"`, { speakFeedback: true });
+  };
+
+  const handleTestKeyboardAssist = async (
+    action: 'grammar' | 'rewrite_friendly' | 'rewrite_formal' | 'translate_bn' | 'translate_en' | 'reply_suggestion'
+  ) => {
+    if (!imeDraft.trim() || imeBusy) return;
+    setImeBusy(true);
+    try {
+      const res = await apiClient.assistKeyboardText({ text: imeDraft.trim(), action });
+      setImePreview(res.suggestion);
+    } finally {
+      setImeBusy(false);
+    }
   };
 
   return (
@@ -40,7 +104,7 @@ export const MobileControlCenter: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs text-slate-600 dark:text-[#9AA8C7]">
-            Autonomous Android Control, Bangla/Banglish Keyboard Engine, Foreground Voice Intelligence, and Floating Holographic Orb.
+            Autonomous Android Control, Bangla/Banglish Keyboard IME, Foreground Voice Intelligence, and Floating Companion.
           </p>
         </div>
 
@@ -115,6 +179,75 @@ export const MobileControlCenter: React.FC = () => {
         </div>
       </section>
 
+      {/* Quick Workflows Strip */}
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <form
+          onSubmit={(e) => void handleRunControlledWhatsApp(e)}
+          className="p-4 rounded-2xl border border-emerald-500/30 bg-white dark:bg-[#0C1220] space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold flex items-center gap-1.5 text-emerald-500">
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Controlled WhatsApp Flow</span>
+            </h3>
+            <span className="text-[10px] font-mono text-slate-500 dark:text-[#8E9BB2]">
+              Confirm before send
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={waContact}
+              onChange={(e) => setWaContact(e.target.value)}
+              placeholder="Contact name..."
+              className="px-3 py-2 rounded-lg text-xs bg-slate-100 dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+            />
+            <input
+              type="text"
+              value={waMessage}
+              onChange={(e) => setWaMessage(e.target.value)}
+              placeholder="Message draft..."
+              className="px-3 py-2 rounded-lg text-xs bg-slate-100 dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!waContact.trim() || !waMessage.trim()}
+            className="w-full py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500/30 disabled:opacity-45"
+          >
+            Prepare WhatsApp Draft (Requires Approval)
+          </button>
+        </form>
+
+        <form
+          onSubmit={(e) => void handleRunWebResearch(e)}
+          className="p-4 rounded-2xl border border-[#B78CFF]/30 bg-white dark:bg-[#0C1220] space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold flex items-center gap-1.5 text-[#B78CFF]">
+              <Compass className="w-3.5 h-3.5" />
+              <span>Cross-App Web Research</span>
+            </h3>
+            <span className="text-[10px] font-mono text-slate-500 dark:text-[#8E9BB2]">
+              Chrome + AI
+            </span>
+          </div>
+          <input
+            type="text"
+            value={researchTopic}
+            onChange={(e) => setResearchTopic(e.target.value)}
+            placeholder="Topic to search in Chrome..."
+            className="w-full px-3 py-2 rounded-lg text-xs bg-slate-100 dark:bg-[#070911] border border-slate-200 dark:border-white/10"
+          />
+          <button
+            type="submit"
+            className="w-full py-2 rounded-lg text-xs font-semibold bg-[#B78CFF]/20 text-[#B78CFF] border border-[#B78CFF]/40 hover:bg-[#B78CFF]/30"
+          >
+            Launch Chrome Research
+          </button>
+        </form>
+      </section>
+
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap gap-2">
         {(
@@ -145,10 +278,123 @@ export const MobileControlCenter: React.FC = () => {
         })}
       </div>
 
-      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220]">
+      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] space-y-5">
         {tab === 'permissions' && <PermissionStatus />}
         {tab === 'voice' && <VoiceControlSettings />}
-        {tab === 'keyboard' && <KeyboardControlPanel />}
+        {tab === 'keyboard' && (
+          <div className="space-y-5">
+            {/* FAIZA Keyboard IME Setup & Safe Preview */}
+            <div className="p-4 rounded-xl border border-[#77DDF7]/35 bg-slate-50 dark:bg-[#070911] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-semibold flex items-center gap-1.5 text-[#77DDF7]">
+                    <Keyboard className="w-4 h-4" />
+                    <span>FAIZA System Keyboard (Android IME Setup)</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                    Type across any app with English / বাংলা / Banglish layouts, voice dictation, and manual AI rewrite previews.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadImeStatus()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] border border-white/15 hover:border-[#77DDF7]"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Check Status</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                {[
+                  { label: 'IME Service Bundled', ok: Boolean(imeStatus?.installed) },
+                  { label: 'Enabled in Settings', ok: Boolean(imeStatus?.enabled) },
+                  { label: 'Active Default IME', ok: Boolean(imeStatus?.selectedAsDefault) },
+                ].map((s) => (
+                  <div
+                    key={s.label}
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] flex items-center justify-between"
+                  >
+                    <span className="text-slate-600 dark:text-[#9AA8C7]">{s.label}</span>
+                    <span className={`font-mono font-semibold flex items-center gap-1 ${s.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {s.ok && <CheckCircle2 className="w-3.5 h-3.5" />}
+                      {s.ok ? 'YES' : DeviceAutomationBridge.isNativeAndroid() ? 'NO' : 'APK ONLY'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void DeviceAutomationBridge.openInputMethodSettings()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#77DDF7] text-[#070911]"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>Enable FAIZA Keyboard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void DeviceAutomationBridge.openInputMethodPicker()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[#B78CFF]/50 text-[#B78CFF] hover:bg-[#B78CFF]/10"
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  <span>Switch Active Keyboard</span>
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-white/10 space-y-2">
+                <p className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#B78CFF]" />
+                  <span>Test FAIZA Keyboard AI Assist (Preview Only)</span>
+                </p>
+                <textarea
+                  rows={2}
+                  value={imeDraft}
+                  onChange={(e) => setImeDraft(e.target.value)}
+                  placeholder="Enter text in English, বাংলা, or Banglish to test grammar, rewrite, or translation..."
+                  className="w-full px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#0C1220] border border-slate-200 dark:border-white/10"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'grammar', label: 'Grammar' },
+                      { id: 'rewrite_friendly', label: 'Friendly' },
+                      { id: 'rewrite_formal', label: 'Formal' },
+                      { id: 'translate_bn', label: '→ বাংলা' },
+                      { id: 'translate_en', label: '→ English' },
+                      { id: 'reply_suggestion', label: 'Reply Idea' },
+                    ] as const
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      disabled={imeBusy || !imeDraft.trim()}
+                      onClick={() => void handleTestKeyboardAssist(btn.id)}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-[#77DDF7]/35 bg-[#77DDF7]/10 text-[#0284C7] dark:text-[#77DDF7] disabled:opacity-45"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+                {imePreview && (
+                  <div className="p-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-xs text-slate-800 dark:text-emerald-100 flex items-start justify-between gap-2">
+                    <p className="whitespace-pre-wrap">{imePreview}</p>
+                    <button
+                      type="button"
+                      onClick={() => setImePreview(null)}
+                      className="text-[10px] font-mono text-slate-400 hover:text-white shrink-0"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <KeyboardControlPanel />
+          </div>
+        )}
         {tab === 'monitor' && <AutomationMonitor />}
       </section>
     </div>

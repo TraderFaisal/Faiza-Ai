@@ -34,6 +34,12 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
   const voiceBoost = state === 'SPEAKING' || state === 'LISTENING' ? clampedLevel : 0;
   const isCharacterPortrait = isBusinessMode || isIslamicMode;
 
+  const isCalmRest = state === 'SLEEPING' || state === 'SAD';
+  const isWarmComfort = state === 'COMFORTING' || state === 'SAD';
+  const isEnergetic = state === 'EXCITED' || state === 'SURPRISED' || state === 'WAKING';
+  const isHappyMood = state === 'HAPPY' || state === 'SUCCESS' || state === 'EXCITED';
+  const isFocusedMood = state === 'FOCUSED' || state === 'PROFESSIONAL';
+
   const auraBackground = isBusinessMode
     ? state === 'ERROR'
       ? 'radial-gradient(circle, rgba(244,63,94,0.45) 0%, rgba(11,18,32,0.28) 52%, transparent 74%)'
@@ -41,9 +47,9 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
         ? 'radial-gradient(circle, rgba(251,191,36,0.5) 0%, rgba(16,185,129,0.34) 54%, transparent 76%)'
         : state === 'LISTENING'
           ? 'radial-gradient(circle, rgba(16,185,129,0.48) 0%, rgba(251,191,36,0.3) 54%, transparent 76%)'
-          : state === 'THINKING'
+          : state === 'THINKING' || isFocusedMood
             ? 'radial-gradient(circle, rgba(251,191,36,0.45) 0%, rgba(15,23,42,0.34) 54%, transparent 76%)'
-            : state === 'SLEEPING'
+            : isCalmRest
               ? 'radial-gradient(circle, rgba(251,191,36,0.18) 0%, rgba(11,18,32,0.18) 55%, transparent 74%)'
               : 'radial-gradient(circle, rgba(251,191,36,0.38) 0%, rgba(16,185,129,0.2) 55%, transparent 74%)'
     : isIslamicMode
@@ -55,22 +61,26 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
             ? 'radial-gradient(circle, rgba(103,223,255,0.48) 0%, rgba(16,185,129,0.32) 54%, transparent 76%)'
             : state === 'THINKING'
               ? 'radial-gradient(circle, rgba(52,211,153,0.48) 0%, rgba(251,191,36,0.28) 54%, transparent 76%)'
-              : state === 'SLEEPING'
+              : isCalmRest
                 ? 'radial-gradient(circle, rgba(16,185,129,0.2) 0%, rgba(15,23,42,0.16) 55%, transparent 74%)'
                 : 'radial-gradient(circle, rgba(16,185,129,0.42) 0%, rgba(251,191,36,0.22) 55%, transparent 74%)'
       : state === 'ERROR'
         ? 'radial-gradient(circle, rgba(244,63,94,0.48) 0%, rgba(152,112,255,0.28) 52%, transparent 74%)'
-        : state === 'SUCCESS'
-          ? 'radial-gradient(circle, rgba(52,211,153,0.46) 0%, rgba(152,112,255,0.34) 52%, transparent 74%)'
-          : state === 'SPEAKING'
-            ? 'radial-gradient(circle, rgba(168,85,247,0.58) 0%, rgba(103,223,255,0.34) 55%, transparent 76%)'
-            : state === 'THINKING'
-              ? 'radial-gradient(circle, rgba(168,85,247,0.56) 0%, rgba(139,92,246,0.32) 55%, transparent 76%)'
-              : state === 'LISTENING'
-                ? 'radial-gradient(circle, rgba(168,85,247,0.6) 0%, rgba(192,132,252,0.34) 55%, transparent 76%)'
-                : state === 'SLEEPING'
-                  ? 'radial-gradient(circle, rgba(139,92,246,0.24) 0%, rgba(91,33,182,0.12) 55%, transparent 74%)'
-                  : 'radial-gradient(circle, rgba(152,112,255,0.45) 0%, rgba(103,223,255,0.2) 55%, transparent 74%)';
+        : isHappyMood
+          ? 'radial-gradient(circle, rgba(52,211,153,0.44) 0%, rgba(232,121,249,0.36) 52%, transparent 74%)'
+          : isWarmComfort
+            ? 'radial-gradient(circle, rgba(103,223,255,0.46) 0%, rgba(244,114,182,0.28) 54%, transparent 76%)'
+            : state === 'CURIOUS' || state === 'SURPRISED'
+              ? 'radial-gradient(circle, rgba(103,223,255,0.54) 0%, rgba(152,112,255,0.34) 54%, transparent 76%)'
+              : state === 'SPEAKING'
+                ? 'radial-gradient(circle, rgba(168,85,247,0.58) 0%, rgba(103,223,255,0.34) 55%, transparent 76%)'
+                : state === 'THINKING' || isFocusedMood
+                  ? 'radial-gradient(circle, rgba(168,85,247,0.56) 0%, rgba(139,92,246,0.32) 55%, transparent 76%)'
+                  : state === 'LISTENING'
+                    ? 'radial-gradient(circle, rgba(168,85,247,0.6) 0%, rgba(192,132,252,0.34) 55%, transparent 76%)'
+                    : state === 'SLEEPING'
+                      ? 'radial-gradient(circle, rgba(139,92,246,0.24) 0%, rgba(91,33,182,0.12) 55%, transparent 74%)'
+                      : 'radial-gradient(circle, rgba(152,112,255,0.45) 0%, rgba(103,223,255,0.2) 55%, transparent 74%)';
 
   const ringBorderColor = isBusinessMode
     ? state === 'ERROR'
@@ -90,40 +100,56 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
             : 'rgba(52, 211, 153, 0.65)'
       : state === 'ERROR'
         ? 'rgba(251, 113, 133, 0.72)'
-        : state === 'SUCCESS'
-          ? 'rgba(52, 211, 153, 0.75)'
-          : state === 'SPEAKING'
-            ? 'rgba(192, 132, 252, 0.85)'
-            : state === 'LISTENING'
-              ? 'rgba(168, 85, 247, 0.85)'
-              : state === 'THINKING'
-                ? 'rgba(196, 165, 255, 0.82)'
-                : 'rgba(152, 112, 255, 0.48)';
+        : isHappyMood
+          ? 'rgba(52, 211, 153, 0.78)'
+          : isWarmComfort
+            ? 'rgba(244, 114, 182, 0.78)'
+            : state === 'CURIOUS' || state === 'SURPRISED'
+              ? 'rgba(103, 223, 255, 0.85)'
+              : state === 'SPEAKING'
+                ? 'rgba(192, 132, 252, 0.85)'
+                : state === 'LISTENING'
+                  ? 'rgba(168, 85, 247, 0.85)'
+                  : state === 'THINKING' || isFocusedMood
+                    ? 'rgba(196, 165, 255, 0.82)'
+                    : 'rgba(152, 112, 255, 0.48)';
 
   const motionClass =
     reducedMotion || isDragging
       ? ''
       : state === 'LISTENING'
         ? 'animate-faiza-pet-listen'
-        : state === 'SUCCESS'
-          ? 'animate-faiza-pet-success'
-          : state === 'ERROR'
-            ? 'animate-faiza-pet-error'
-            : state === 'SLEEPING'
-              ? 'animate-faiza-pet-sleep'
-              : 'animate-faiza-pet-float';
+        : state === 'WAKING'
+          ? 'animate-faiza-pet-wake'
+          : state === 'EXCITED' || state === 'SURPRISED'
+            ? 'animate-faiza-pet-excited'
+            : state === 'CURIOUS'
+              ? 'animate-faiza-pet-curious'
+              : isWarmComfort
+                ? 'animate-faiza-pet-comfort'
+                : state === 'HAPPY' || state === 'SUCCESS'
+                  ? 'animate-faiza-pet-success'
+                  : state === 'ERROR'
+                    ? 'animate-faiza-pet-error'
+                    : state === 'SLEEPING'
+                      ? 'animate-faiza-pet-sleep'
+                      : 'animate-faiza-pet-float';
 
   const speakScale =
     state === 'SPEAKING'
       ? 1 + voiceBoost * 0.08
       : state === 'LISTENING'
         ? 1 + voiceBoost * 0.05
-        : 1;
+        : isEnergetic
+          ? 1.04
+          : 1;
 
   const speakTilt =
     state === 'SPEAKING' && !reducedMotion && !isCharacterPortrait
       ? Math.sin(voiceBoost * Math.PI) * 2.5
-      : 0;
+      : state === 'CURIOUS' && !reducedMotion && !isCharacterPortrait
+        ? 4
+        : 0;
 
   return (
     <div
@@ -243,19 +269,28 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
         </div>
       )}
 
-      {/* Celebratory Spark Accents for Success */}
-      {state === 'SUCCESS' && !reducedMotion && (
-        <div aria-hidden="true" className="absolute -inset-2 pointer-events-none">
-          <span className="absolute -top-1 right-1 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#34D399]" />
-          <span
-            className={`absolute top-2 -left-1 w-1.5 h-1.5 rounded-full ${
-              isCharacterPortrait
-                ? 'bg-amber-300 shadow-[0_0_8px_#FBBF24]'
-                : 'bg-[#C4A5FF] shadow-[0_0_8px_#C4A5FF]'
-            }`}
-          />
-        </div>
-      )}
+      {/* Celebratory & Curious Spark Accents */}
+      {(isHappyMood || state === 'CURIOUS' || state === 'SURPRISED' || state === 'COMFORTING') &&
+        !reducedMotion && (
+          <div aria-hidden="true" className="absolute -inset-2 pointer-events-none">
+            <span
+              className={`absolute -top-1 right-1 w-2 h-2 rounded-full ${
+                state === 'CURIOUS' || state === 'SURPRISED'
+                  ? 'bg-[#67DFFF] shadow-[0_0_10px_#67DFFF]'
+                  : state === 'COMFORTING'
+                    ? 'bg-pink-400 shadow-[0_0_10px_#F472B6]'
+                    : 'bg-emerald-400 shadow-[0_0_10px_#34D399]'
+              }`}
+            />
+            <span
+              className={`absolute top-2 -left-1 w-1.5 h-1.5 rounded-full ${
+                isCharacterPortrait
+                  ? 'bg-amber-300 shadow-[0_0_8px_#FBBF24]'
+                  : 'bg-[#C4A5FF] shadow-[0_0_8px_#C4A5FF]'
+              }`}
+            />
+          </div>
+        )}
 
       {/* Floating Companion Body (Businessman / Islamic Character / Original Mascot) */}
       <div

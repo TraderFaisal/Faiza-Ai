@@ -6,9 +6,12 @@ import type {
   ActionLogEntry,
   ActiveTradingContextPayload,
   AdminRoleType,
+  AiAnalyticsDashboard,
+  ApiFailoverLogItem,
   ApiKeyControlsSettings,
   ApiKeyProvider,
   AssistantItem,
+  AssistantRepeatRule,
   AutomationTaskRecord,
   BrowserBookmark,
   BrowserHistoryEntry,
@@ -20,8 +23,14 @@ import type {
   ClientActionCommand,
   CompanionContextPayload,
   Conversation,
+  DailyBriefingData,
   DeviceConnectionRecord,
+  DiagnosticsStatus,
   EmotionSignal,
+  FeatureFlagsConfig,
+  FounderMemoryCategory,
+  FounderMemoryRecord,
+  FounderProfileData,
   JarvisState,
   LicenseRecord,
   ManagedApiKeyInfo,
@@ -31,6 +40,9 @@ import type {
   MarketDataSeriesResult,
   MarketSymbolSearchResult,
   MemoryItem,
+  MessageFeedbackRating,
+  MessageFeedbackRecord,
+  ModelInfrastructureConfig,
   NotificationItem,
   PaymentMethodInfo,
   PaymentRecord,
@@ -38,6 +50,7 @@ import type {
   PermissionKey,
   PermissionRecordItem,
   PlanLimits,
+  ProactiveSuggestion,
   PublicApiIntegrationGuide,
   PublicApiRecord,
   PublicApiSyncState,
@@ -48,7 +61,9 @@ import type {
   ScreenShareSessionRecord,
   ScreenVisionAnalysis,
   SubscriptionPlan,
+  SystemAnnouncementRecord,
   SystemHealthStatus,
+  SystemMonitoringSnapshot,
   TaskPriority,
   ToolExecutionRecord,
   OhlcvCandle,
@@ -143,10 +158,14 @@ export const apiClient = {
       body: JSON.stringify(patch),
     }),
 
-  listConversations: (query = '') =>
-    apiRequest<Conversation[]>(
-      query ? `/api/conversations?q=${encodeURIComponent(query)}` : '/api/conversations'
-    ),
+  listConversations: (query = '', archived: 'false' | 'true' | 'all' = 'false') => {
+    const qs = new URLSearchParams();
+    if (query) qs.set('q', query);
+    if (archived && archived !== 'false') qs.set('archived', archived);
+    return apiRequest<Conversation[]>(
+      `/api/conversations${qs.toString() ? `?${qs.toString()}` : ''}`
+    );
+  },
 
   createConversation: (title = 'New Conversation') =>
     apiRequest<Conversation>('/api/conversations', {
@@ -154,7 +173,10 @@ export const apiClient = {
       body: JSON.stringify({ title }),
     }),
 
-  updateConversation: (id: string, patch: { title?: string; isPinned?: boolean }) =>
+  updateConversation: (
+    id: string,
+    patch: { title?: string; isPinned?: boolean; isArchived?: boolean }
+  ) =>
     apiRequest<Conversation>(`/api/conversations/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -228,6 +250,8 @@ export const apiClient = {
     priority?: TaskPriority;
     category?: string;
     dueAt?: string | null;
+    repeatRule?: AssistantRepeatRule;
+    snoozedUntil?: string | null;
   }) =>
     apiRequest<AssistantItem>('/api/assistant-items', {
       method: 'POST',
@@ -243,11 +267,19 @@ export const apiClient = {
       priority?: TaskPriority;
       category?: string;
       dueAt?: string | null;
+      repeatRule?: AssistantRepeatRule;
+      snoozedUntil?: string | null;
     }
   ) =>
     apiRequest<AssistantItem>(`/api/assistant-items/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    }),
+
+  snoozeAssistantItem: (id: string, minutes = 15) =>
+    apiRequest<AssistantItem>(`/api/assistant-items/${id}/snooze`, {
+      method: 'POST',
+      body: JSON.stringify({ minutes }),
     }),
 
   deleteAssistantItem: (id: string) =>
@@ -867,6 +899,7 @@ export const apiClient = {
     apiKey: string;
     priority?: number;
     isActive?: boolean;
+    maxRetries?: number;
     modelOverride?: string | null;
     dailyQuotaLimit?: number | null;
     notes?: string;
@@ -884,6 +917,7 @@ export const apiClient = {
       apiKey?: string;
       isActive?: boolean;
       priority?: number;
+      maxRetries?: number;
       modelOverride?: string | null;
       dailyQuotaLimit?: number | null;
       notes?: string;
@@ -1643,5 +1677,230 @@ export const apiClient = {
       condition: string;
     }>(`/api/weather/current${qs.toString() ? `?${qs.toString()}` : ''}`);
   },
+
+  runOverlayTurn: (payload: {
+    message: string;
+    conversationId?: string;
+    source?: string;
+    screenSummary?: string;
+    companionContext?: CompanionContextPayload;
+  }) =>
+    apiRequest<{
+      conversationId: string;
+      userMessageId: string;
+      assistantMessageId: string;
+      reply: string;
+      emotion: EmotionSignal;
+      model: string;
+      toolCalls: ToolExecutionRecord[];
+      clientActions: ClientActionCommand[];
+    }>('/api/companion/overlay-turn', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  assistKeyboardText: (payload: {
+    text: string;
+    action: 'grammar' | 'rewrite_friendly' | 'rewrite_formal' | 'translate_bn' | 'translate_en' | 'reply_suggestion' | 'custom';
+    instruction?: string;
+  }) =>
+    apiRequest<{ suggestion: string; action: string }>('/api/companion/keyboard-assist', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getProactiveSuggestions: () =>
+    apiRequest<{
+      suppressed: boolean;
+      reason?: string;
+      suggestions: ProactiveSuggestion[];
+    }>('/api/companion/proactive'),
+
+  getDailyBriefing: () =>
+    apiRequest<DailyBriefingData>('/api/companion/daily-briefing'),
+
+  getServerDiagnostics: () => {
+    const gmailToken = getGmailAccessToken();
+    return apiRequest<{
+      checkedAt: string;
+      database: { status: DiagnosticsStatus; detail: string };
+      geminiApi: { status: DiagnosticsStatus; detail: string };
+      memoryService: { status: DiagnosticsStatus; detail: string };
+      gmailApi: { status: DiagnosticsStatus; detail: string };
+      notificationService: { status: DiagnosticsStatus; detail: string };
+    }>('/api/diagnostics', {
+      headers: gmailToken ? { 'X-Gmail-Access-Token': gmailToken } : undefined,
+    });
+  },
+
+  revokeGmailToken: (token: string) =>
+    apiRequest<{ revoked: boolean; status?: number }>('/api/auth/revoke-gmail', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+
+  // ---------------- V3 INFRASTRUCTURE, FEEDBACK, SEARCH, MONITORING & FOUNDER BRAIN ----------------
+  searchConversationsAndMessages: (query: string, archived = false) => {
+    const qs = new URLSearchParams({ q: query });
+    if (archived) qs.set('archived', 'true');
+    return apiRequest<{
+      results: Array<{
+        conversation: Conversation;
+        snippet: string | null;
+        matchCount: number;
+      }>;
+    }>(`/api/conversations/search?${qs.toString()}`);
+  },
+
+  listConversationFeedback: (conversationId: string) =>
+    apiRequest<{ feedback: MessageFeedbackRecord[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/feedback`
+    ),
+
+  submitMessageFeedback: (
+    messageId: string,
+    rating: MessageFeedbackRating,
+    reason?: string | null
+  ) =>
+    apiRequest<MessageFeedbackRecord>(`/api/messages/${encodeURIComponent(messageId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, reason: reason ?? null }),
+    }),
+
+  reorderAdminApiKeys: (orderedIds: string[]) =>
+    apiRequest<{ keys: ManagedApiKeyInfo[] }>('/api/admin/api-keys/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds }),
+    }),
+
+  getAdminModelConfig: () =>
+    apiRequest<{ config: ModelInfrastructureConfig }>('/api/admin/ai-models'),
+
+  updateAdminModelConfig: (patch: Partial<ModelInfrastructureConfig>) =>
+    apiRequest<{ config: ModelInfrastructureConfig }>('/api/admin/ai-models', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getAdminAiAnalytics: (days = 7, keyId?: string | null) => {
+    const qs = new URLSearchParams({ days: String(days) });
+    if (keyId) qs.set('keyId', keyId);
+    return apiRequest<AiAnalyticsDashboard>(`/api/admin/ai-analytics?${qs.toString()}`);
+  },
+
+  listAdminFailoverLogs: (limit = 50) =>
+    apiRequest<{ logs: ApiFailoverLogItem[] }>(`/api/admin/api-failover-logs?limit=${limit}`),
+
+  getFeatureFlags: () => apiRequest<FeatureFlagsConfig>('/api/features'),
+
+  getAdminFeatureFlags: () =>
+    apiRequest<{ flags: FeatureFlagsConfig }>('/api/admin/features'),
+
+  updateAdminFeatureFlags: (patch: Partial<FeatureFlagsConfig>) =>
+    apiRequest<{ flags: FeatureFlagsConfig }>('/api/admin/features', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getAdminMonitoring: () =>
+    apiRequest<SystemMonitoringSnapshot>('/api/admin/monitoring'),
+
+  listAdminAnnouncements: () =>
+    apiRequest<{ announcements: SystemAnnouncementRecord[] }>('/api/admin/announcements'),
+
+  createAdminAnnouncement: (payload: {
+    title: string;
+    message: string;
+    category?: 'ANNOUNCEMENT' | 'SYSTEM' | 'SECURITY' | 'PLAN';
+    scope?: 'ALL' | 'PLAN';
+    targetPlanCode?: string | null;
+    scheduledAt?: string | null;
+    publishNow?: boolean;
+  }) =>
+    apiRequest<{ announcement: SystemAnnouncementRecord }>('/api/admin/announcements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminAnnouncement: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      message: string;
+      category: 'ANNOUNCEMENT' | 'SYSTEM' | 'SECURITY' | 'PLAN';
+      scope: 'ALL' | 'PLAN';
+      targetPlanCode: string | null;
+      status: 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'ARCHIVED';
+      scheduledAt: string | null;
+    }>
+  ) =>
+    apiRequest<{ announcement: SystemAnnouncementRecord }>(
+      `/api/admin/announcements/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  publishAdminAnnouncement: (id: string) =>
+    apiRequest<{ announcement: SystemAnnouncementRecord }>(
+      `/api/admin/announcements/${encodeURIComponent(id)}/publish`,
+      { method: 'POST' }
+    ),
+
+  deleteAdminAnnouncement: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  getFounderBrain: () =>
+    apiRequest<{ profile: FounderProfileData; memories: FounderMemoryRecord[] }>(
+      '/api/founder/profile'
+    ),
+
+  updateFounderProfile: (patch: Partial<FounderProfileData>) =>
+    apiRequest<{ profile: FounderProfileData }>('/api/founder/profile', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  createFounderMemory: (payload: {
+    category: FounderMemoryCategory;
+    title: string;
+    content: string;
+    projectKey?: string | null;
+    approved?: boolean;
+    isEnabled?: boolean;
+  }) =>
+    apiRequest<{ memory: FounderMemoryRecord }>('/api/founder/memories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateFounderMemory: (
+    id: string,
+    patch: Partial<{
+      category: FounderMemoryCategory;
+      title: string;
+      content: string;
+      projectKey: string | null;
+      approved: boolean;
+      isEnabled: boolean;
+      confidence: number;
+    }>
+  ) =>
+    apiRequest<{ memory: FounderMemoryRecord }>(
+      `/api/founder/memories/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  deleteFounderMemory: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/founder/memories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
+
 

@@ -1,5 +1,9 @@
 import { apiClient } from '../apiClient.ts';
-import type { EmotionSignal } from '../../types/faiza.ts';
+import {
+  buildEmotionSignalFromVoicePreset,
+  VOICE_EMOTION_PRESETS,
+} from '../gemini/emotionAnalyzer.ts';
+import type { EmotionSignal, VoiceEmotionPreset } from '../../types/faiza.ts';
 
 function pcmBase64ToFloat32(b64: string): Float32Array {
   const binary = atob(b64);
@@ -23,6 +27,8 @@ function cleanTextForSpeech(raw: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/https?:\/\/[^\s]+/g, '')
     .replace(/[*_~#>]/g, '')
+    .replace(/\.{3,}/g, ', ')
+    .replace(/\s*[—–]\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -202,9 +208,38 @@ class FaizaVoicePlayer {
   }
 
   private buildStyleHint(emotion?: EmotionSignal | null): string {
-    return emotion
-      ? `Sweet, soft, feminine, ${emotion.voiceStyleHint || emotion.expression.toLowerCase()} (${emotion.intensityLabel.toLowerCase()} intensity)`
-      : 'Sweet, soft, warm, calm, gentle, natural and expressive feminine voice';
+    if (!emotion) {
+      return 'Sweet, soft, warm, calm, gentle, natural and expressive feminine voice';
+    }
+    const presetProfile = emotion.voicePreset ? VOICE_EMOTION_PRESETS[emotion.voicePreset] : null;
+    const baseStyle = presetProfile?.styleHint || emotion.voiceStyleHint || emotion.expression.toLowerCase();
+    const presetTag = emotion.voicePreset ? `Preset=${emotion.voicePreset}; ` : '';
+    return `${presetTag}Natural expressive feminine voice: ${baseStyle} (${emotion.intensityLabel.toLowerCase()} intensity)`;
+  }
+
+  public async speakWithPreset(params: {
+    preset: VoiceEmotionPreset;
+    text: string;
+    voiceId?: string;
+    speed?: number;
+    volume?: number;
+    onStart?: () => void;
+    onLevel?: (level: number) => void;
+    onEnd?: () => void;
+    onError?: (err: string) => void;
+  }) {
+    const signal = buildEmotionSignalFromVoicePreset(params.preset);
+    return this.speak({
+      text: params.text,
+      voiceId: params.voiceId,
+      speed: params.speed,
+      volume: params.volume,
+      emotion: signal,
+      onStart: params.onStart,
+      onLevel: params.onLevel,
+      onEnd: params.onEnd,
+      onError: params.onError,
+    });
   }
 
   private async playBrowserSpeechFallback(params: {

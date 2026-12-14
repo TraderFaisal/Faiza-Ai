@@ -23,6 +23,7 @@
     --faiza-accent-soft: rgba(152, 112, 255, 0.16);
     --faiza-accent-contrast: #070810;
     --app-height: 100dvh;
+    --faiza-font-scale: 1;
   }
 
   html,
@@ -40,6 +41,28 @@
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    font-size: calc(16px * var(--faiza-font-scale, 1));
+  }
+
+  html[data-font-size='small'] {
+    --faiza-font-scale: 0.92;
+  }
+
+  html[data-font-size='medium'] {
+    --faiza-font-scale: 1;
+  }
+
+  html[data-font-size='large'] {
+    --faiza-font-scale: 1.09;
+  }
+
+  html[data-reduced-motion='true'] *,
+  html[data-reduced-motion='true'] *::before,
+  html[data-reduced-motion='true'] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 
   [data-keyboard-open="true"] .keyboard-safe-composer {
@@ -368,6 +391,65 @@
   will-change: transform;
 }
 
+@keyframes faiza-pet-wake {
+  0% {
+    transform: translate3d(0, 4px, 0) scale(0.92);
+  }
+  45% {
+    transform: translate3d(0, -10px, 0) scale(1.08) rotate(-3deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes faiza-pet-curious {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) rotate(5deg) scale(1.02);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(8deg) scale(1.04);
+  }
+}
+
+@keyframes faiza-pet-excited {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(-2deg);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.06) rotate(2.5deg);
+  }
+}
+
+@keyframes faiza-pet-comfort {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.03) rotate(1deg);
+  }
+}
+
+.animate-faiza-pet-wake {
+  animation: faiza-pet-wake 0.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-curious {
+  animation: faiza-pet-curious 2.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-excited {
+  animation: faiza-pet-excited 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-pet-comfort {
+  animation: faiza-pet-comfort 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
 .animate-faiza-pet-zzz-1 {
   animation: faiza-pet-zzz 2.8s ease-out infinite;
 }
@@ -464,6 +546,127 @@
   will-change: transform;
 }
 
+@keyframes faiza-savage-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) scale(1.015);
+  }
+}
+
+@keyframes faiza-savage-smirk {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-0.8deg) scale(1.012);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(1.1deg) scale(1.022);
+  }
+}
+
+@keyframes faiza-savage-laugh {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.4deg) scale(1.01);
+  }
+  25% {
+    transform: translate3d(0, -7px, 0) rotate(1.2deg) scale(1.03);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(-1deg) scale(1.015);
+  }
+  75% {
+    transform: translate3d(0, -6px, 0) rotate(1.4deg) scale(1.028);
+  }
+}
+
+@keyframes faiza-savage-sideeye {
+  0%, 100% {
+    transform: translate3d(-2px, -2px, 0) rotate(-1.8deg) scale(1.015);
+  }
+  50% {
+    transform: translate3d(2px, -4px, 0) rotate(-0.6deg) scale(1.02);
+  }
+}
+
+@keyframes faiza-savage-facepalm {
+  0%, 100% {
+    transform: translate3d(0, 2px, 0) rotate(-1.5deg) scale(0.992);
+  }
+  50% {
+    transform: translate3d(0, -1px, 0) rotate(1deg) scale(1);
+  }
+}
+
+@keyframes faiza-savage-angry {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) rotate(0deg) scale(1.025);
+  }
+  30% {
+    transform: translate3d(-2px, -5px, 0) rotate(-1.2deg) scale(1.032);
+  }
+  70% {
+    transform: translate3d(2px, -4px, 0) rotate(1.2deg) scale(1.03);
+  }
+}
+
+@keyframes faiza-savage-shocked {
+  0%, 100% {
+    transform: translate3d(0, -4px, 0) scale(1.035);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.045);
+  }
+}
+
+@keyframes faiza-savage-think {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) rotate(0.9deg) scale(1.01);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(-0.9deg) scale(1.02);
+  }
+}
+
+.animate-faiza-savage-float {
+  animation: faiza-savage-float 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-smirk {
+  animation: faiza-savage-smirk 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-laugh {
+  animation: faiza-savage-laugh 1.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-sideeye {
+  animation: faiza-savage-sideeye 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-facepalm {
+  animation: faiza-savage-facepalm 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-angry {
+  animation: faiza-savage-angry 1.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-shocked {
+  animation: faiza-savage-shocked 1.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-think {
+  animation: faiza-savage-think 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-faiza-spin,
   .animate-faiza-spin-fast,
@@ -491,7 +694,15 @@
   .animate-faiza-islamic-think,
   .animate-faiza-business-float,
   .animate-faiza-business-listen,
-  .animate-faiza-business-think {
+  .animate-faiza-business-think,
+  .animate-faiza-savage-float,
+  .animate-faiza-savage-smirk,
+  .animate-faiza-savage-laugh,
+  .animate-faiza-savage-sideeye,
+  .animate-faiza-savage-facepalm,
+  .animate-faiza-savage-angry,
+  .animate-faiza-savage-shocked,
+  .animate-faiza-savage-think {
     animation: none !important;
   }
 }

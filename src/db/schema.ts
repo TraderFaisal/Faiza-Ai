@@ -361,6 +361,7 @@ export const conversations = pgTable(
     title: text('title').notNull().default('New Conversation'),
     summary: text('summary'),
     isPinned: boolean('is_pinned').default(false).notNull(),
+    isArchived: boolean('is_archived').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -454,6 +455,29 @@ export const userPreferences = pgTable('user_preferences', {
   companionPersonality: text('companion_personality').default('friendly').notNull(),
   companionCustomPrompt: text('companion_custom_prompt').default('').notNull(),
   companionMemoryEnabled: boolean('companion_memory_enabled').default(true).notNull(),
+  sleepTimeoutSec: integer('sleep_timeout_sec').default(45).notNull(),
+  wakeTouchEnabled: boolean('wake_touch_enabled').default(true).notNull(),
+  wakeVoiceEnabled: boolean('wake_voice_enabled').default(true).notNull(),
+  floatingSide: text('floating_side').default('right').notNull(),
+  floatingYRatio: text('floating_y_ratio').default('0.78').notNull(),
+  floatingCompactMode: boolean('floating_compact_mode').default(false).notNull(),
+  focusMode: boolean('focus_mode').default(false).notNull(),
+  proactiveFrequency: text('proactive_frequency').default('Balanced').notNull(),
+  proactiveQuietStart: text('proactive_quiet_start').default('23:00').notNull(),
+  proactiveQuietEnd: text('proactive_quiet_end').default('07:00').notNull(),
+  emotionEngineEnabled: boolean('emotion_engine_enabled').default(true).notNull(),
+  batteryOptimizationMode: text('battery_optimization_mode').default('Auto').notNull(),
+  fontSize: text('font_size').default('medium').notNull(),
+  reducedMotion: boolean('reduced_motion').default(false).notNull(),
+  hapticFeedback: boolean('haptic_feedback').default(true).notNull(),
+  notificationsEnabled: boolean('notifications_enabled').default(true).notNull(),
+  savageModeEnabled: boolean('savage_mode_enabled').default(true).notNull(),
+  savageIntensity: integer('savage_intensity').default(4).notNull(),
+  savageStyle: text('savage_style').default('Auto').notNull(),
+  savageVoicePersonality: text('savage_voice_personality').default('Savage Queen').notNull(),
+  savageAnimationEnabled: boolean('savage_animation_enabled').default(true).notNull(),
+  savageAutoExpression: boolean('savage_auto_expression').default(true).notNull(),
+  savageComedyMemory: boolean('savage_comedy_memory').default(true).notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -470,6 +494,8 @@ export const assistantItems = pgTable(
     priority: text('priority').notNull().default('medium'),
     category: text('category').notNull().default('General'),
     dueAt: text('due_at'),
+    repeatRule: text('repeat_rule').default('none').notNull(),
+    snoozedUntil: text('snoozed_until'),
     completed: boolean('completed').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -482,6 +508,8 @@ export const usageLogs = pgTable(
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    keyId: uuid('key_id'),
+    keyLabel: text('key_label'),
     model: text('model').notNull(),
     endpoint: text('endpoint').notNull(),
     status: text('status').notNull(),
@@ -489,7 +517,10 @@ export const usageLogs = pgTable(
     errorMessage: text('error_message'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [index('usage_logs_created_at_idx').on(table.createdAt)]
+  (table) => [
+    index('usage_logs_created_at_idx').on(table.createdAt),
+    index('usage_logs_key_id_idx').on(table.keyId),
+  ]
 );
 
 export const managedApiKeys = pgTable(
@@ -497,7 +528,7 @@ export const managedApiKeys = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     label: text('label').notNull(),
-    provider: text('provider').notNull().default('GEMINI'), // GEMINI | YOUTUBE | CUSTOM
+    provider: text('provider').notNull().default('GEMINI'), // GEMINI | TWELVE_DATA | YOUTUBE | CUSTOM
     keyMasked: text('key_masked').notNull(),
     keyEncrypted: text('key_encrypted').notNull(),
     isActive: boolean('is_active').default(true).notNull(),
@@ -507,7 +538,16 @@ export const managedApiKeys = pgTable(
     requestsToday: integer('requests_today').default(0).notNull(),
     quotaDate: text('quota_date').default('').notNull(),
     totalRequests: integer('total_requests').default(0).notNull(),
+    successCount: integer('success_count').default(0).notNull(),
     errorCount: integer('error_count').default(0).notNull(),
+    failoverCount: integer('failover_count').default(0).notNull(),
+    maxRetries: integer('max_retries').default(2).notNull(),
+    avgLatencyMs: integer('avg_latency_ms').default(0).notNull(),
+    healthStatus: text('health_status').default('HEALTHY').notNull(), // HEALTHY | COOLDOWN | RATE_LIMITED | INVALID | DISABLED
+    cooldownUntil: timestamp('cooldown_until'),
+    lastSuccessAt: timestamp('last_success_at'),
+    lastFailureAt: timestamp('last_failure_at'),
+    lastHttpStatus: integer('last_http_status'),
     lastUsedAt: timestamp('last_used_at'),
     lastTestStatus: text('last_test_status').default('UNTESTED').notNull(), // UNTESTED | VALID | INVALID | RATE_LIMITED
     lastTestedAt: timestamp('last_tested_at'),
@@ -956,11 +996,118 @@ export const automationTasksRelations = relations(automationTasks, ({ one, many 
   steps: many(automationSteps),
 }));
 
+// ---------------- V3 Platform Tables: Feedback, Failover Logs, Announcements & Founder Brain ----------------
+
+export const messageFeedback = pgTable(
+  'message_feedback',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    messageId: uuid('message_id')
+      .references(() => messages.id, { onDelete: 'cascade' })
+      .notNull(),
+    conversationId: uuid('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    rating: text('rating').notNull(), // HELPFUL | NOT_HELPFUL | REPORT
+    reason: text('reason'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('message_feedback_msg_user_uidx').on(table.messageId, table.userId),
+    index('message_feedback_conv_idx').on(table.conversationId),
+  ]
+);
+
+export const apiFailoverLogs = pgTable(
+  'api_failover_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    fromKeyId: uuid('from_key_id'),
+    fromKeyLabel: text('from_key_label'),
+    toKeyId: uuid('to_key_id'),
+    toKeyLabel: text('to_key_label'),
+    model: text('model').notNull().default(''),
+    endpoint: text('endpoint').notNull().default(''),
+    httpStatus: integer('http_status'),
+    reason: text('reason').notNull().default(''),
+    latencyMs: integer('latency_ms').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('api_failover_logs_created_at_idx').on(table.createdAt),
+    index('api_failover_logs_from_key_idx').on(table.fromKeyId),
+  ]
+);
+
+export const systemAnnouncements = pgTable(
+  'system_announcements',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    message: text('message').notNull(),
+    category: text('category').notNull().default('ANNOUNCEMENT'), // ANNOUNCEMENT | SYSTEM | SECURITY | PLAN
+    scope: text('scope').notNull().default('ALL'), // ALL | PLAN
+    targetPlanCode: text('target_plan_code'),
+    status: text('status').notNull().default('DRAFT'), // DRAFT | SCHEDULED | PUBLISHED | ARCHIVED
+    scheduledAt: timestamp('scheduled_at'),
+    publishedAt: timestamp('published_at'),
+    createdByAdminId: integer('created_by_admin_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('system_announcements_status_idx').on(table.status),
+    index('system_announcements_created_at_idx').on(table.createdAt),
+  ]
+);
+
+export const founderProfiles = pgTable('founder_profiles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  ownerEmail: text('owner_email').notNull().unique(),
+  fullName: text('full_name').notNull().default('Faisal Ahmed'),
+  roleTitle: text('role_title').notNull().default('Creator & Founder of FAIZA AI'),
+  bio: text('bio').notNull().default(''),
+  primaryLanguage: text('primary_language').notNull().default('Bengali'),
+  secondaryLanguage: text('secondary_language').notNull().default('English & Banglish'),
+  workingStyle: text('working_style').notNull().default(''),
+  communicationPrefs: text('communication_prefs').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const founderMemories = pgTable(
+  'founder_memories',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    category: text('category').notNull().default('PROJECT'), // PROJECT | GOAL | PREFERENCE | STYLE | KNOWLEDGE | DECISION
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    projectKey: text('project_key'),
+    source: text('source').notNull().default('MANUAL'),
+    confidence: integer('confidence').notNull().default(100),
+    approved: boolean('approved').notNull().default(true),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('founder_memories_category_idx').on(table.category),
+    index('founder_memories_enabled_idx').on(table.isEnabled),
+  ]
+);
+
 export const automationStepsRelations = relations(automationSteps, ({ one }) => ({
   task: one(automationTasks, {
     fields: [automationSteps.taskId],
     references: [automationTasks.id],
   }),
 }));
+
 
 

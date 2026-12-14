@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { FaizaProvider, useFaiza } from './contexts/FaizaContext.tsx';
 import { Header } from './components/HUD/Header.tsx';
 import { CommandPaletteModal } from './components/HUD/CommandPaletteModal.tsx';
@@ -10,23 +10,6 @@ import { MediaPlayerDock } from './components/Media/MediaPlayerDock.tsx';
 import { Sidebar } from './components/Sidebar/Sidebar.tsx';
 import { ActivationScreen } from './components/Auth/ActivationScreen.tsx';
 import { HudWorkspace } from './pages/Dashboard/HudWorkspace.tsx';
-import { DesignLabPage } from './pages/DesignLab/DesignLabPage.tsx';
-import { TaskCenter } from './pages/Tasks/TaskCenter.tsx';
-import { MemoryCenter } from './pages/Memory/MemoryCenter.tsx';
-import { PersonalityStudio } from './pages/PersonalityStudio/PersonalityStudio.tsx';
-import { SettingsPage } from './pages/Settings/SettingsPage.tsx';
-import { AdminPanel } from './pages/Admin/AdminPanel.tsx';
-import { BillingDashboard } from './pages/Billing/BillingDashboard.tsx';
-import { UserPanelPage } from './pages/UserPanel/UserPanelPage.tsx';
-import { VoiceModeOverlay } from './pages/Voice/VoiceModeOverlay.tsx';
-import { BrowserPage } from './pages/Browser/BrowserPage.tsx';
-import { ScreenVisionPage } from './pages/Vision/ScreenVisionPage.tsx';
-import { DeviceControlPage } from './pages/DeviceControl/DeviceControlPage.tsx';
-import { MobileControlCenter } from './pages/DeviceControl/MobileControlCenter.tsx';
-import { CompanionPage } from './pages/Companion/CompanionPage.tsx';
-import { IslamicGuidePage } from './pages/Islamic/IslamicGuidePage.tsx';
-import { BusinessBrainPage } from './pages/Business/BusinessBrainPage.tsx';
-import { ToolsCenterPage } from './pages/Tools/ToolsCenterPage.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
@@ -40,10 +23,105 @@ import {
   OctagonAlert,
   Pause,
   Play,
+  RefreshCw,
   Square,
   User,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
+
+const DesignLabPage = React.lazy(() =>
+  import('./pages/DesignLab/DesignLabPage.tsx').then((m) => ({ default: m.DesignLabPage }))
+);
+const TaskCenter = React.lazy(() =>
+  import('./pages/Tasks/TaskCenter.tsx').then((m) => ({ default: m.TaskCenter }))
+);
+const MemoryCenter = React.lazy(() =>
+  import('./pages/Memory/MemoryCenter.tsx').then((m) => ({ default: m.MemoryCenter }))
+);
+const PersonalityStudio = React.lazy(() =>
+  import('./pages/PersonalityStudio/PersonalityStudio.tsx').then((m) => ({
+    default: m.PersonalityStudio,
+  }))
+);
+const SettingsPage = React.lazy(() =>
+  import('./pages/Settings/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
+);
+const AdminPanel = React.lazy(() =>
+  import('./pages/Admin/AdminPanel.tsx').then((m) => ({ default: m.AdminPanel }))
+);
+const BillingDashboard = React.lazy(() =>
+  import('./pages/Billing/BillingDashboard.tsx').then((m) => ({ default: m.BillingDashboard }))
+);
+const UserPanelPage = React.lazy(() =>
+  import('./pages/UserPanel/UserPanelPage.tsx').then((m) => ({ default: m.UserPanelPage }))
+);
+const VoiceModeOverlay = React.lazy(() =>
+  import('./pages/Voice/VoiceModeOverlay.tsx').then((m) => ({ default: m.VoiceModeOverlay }))
+);
+const BrowserPage = React.lazy(() =>
+  import('./pages/Browser/BrowserPage.tsx').then((m) => ({ default: m.BrowserPage }))
+);
+const ScreenVisionPage = React.lazy(() =>
+  import('./pages/Vision/ScreenVisionPage.tsx').then((m) => ({ default: m.ScreenVisionPage }))
+);
+const DeviceControlPage = React.lazy(() =>
+  import('./pages/DeviceControl/DeviceControlPage.tsx').then((m) => ({
+    default: m.DeviceControlPage,
+  }))
+);
+const MobileControlCenter = React.lazy(() =>
+  import('./pages/DeviceControl/MobileControlCenter.tsx').then((m) => ({
+    default: m.MobileControlCenter,
+  }))
+);
+const CompanionPage = React.lazy(() =>
+  import('./pages/Companion/CompanionPage.tsx').then((m) => ({ default: m.CompanionPage }))
+);
+const IslamicGuidePage = React.lazy(() =>
+  import('./pages/Islamic/IslamicGuidePage.tsx').then((m) => ({ default: m.IslamicGuidePage }))
+);
+const BusinessBrainPage = React.lazy(() =>
+  import('./pages/Business/BusinessBrainPage.tsx').then((m) => ({ default: m.BusinessBrainPage }))
+);
+const ToolsCenterPage = React.lazy(() =>
+  import('./pages/Tools/ToolsCenterPage.tsx').then((m) => ({ default: m.ToolsCenterPage }))
+);
+const SavagePage = React.lazy(() =>
+  import('./pages/Savage/SavagePage.tsx').then((m) => ({ default: m.SavagePage }))
+);
+
+const PageLoader: React.FC = () => (
+  <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-white dark:bg-[#070911]">
+    <div className="w-7 h-7 rounded-full border-2 border-[#77DDF7]/30 border-t-[#77DDF7] animate-spin" />
+    <span className="font-mono text-[11px] tracking-[0.16em] text-slate-500 dark:text-[#8E9BB2]">
+      LOADING MODULE...
+    </span>
+  </div>
+);
+
+const FeaturePausedNotice: React.FC<{ title: string; onReturn: () => void }> = ({
+  title,
+  onReturn,
+}) => (
+  <div className="flex-1 flex items-center justify-center p-6 bg-white dark:bg-[#070911]">
+    <div className="max-w-md w-full rounded-xl border border-amber-400/35 bg-slate-50 dark:bg-[#0C1220] p-6 space-y-3 text-center">
+      <h2 className="font-display text-base font-semibold text-slate-900 dark:text-[#EAF0FA]">
+        {title} Temporarily Paused
+      </h2>
+      <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+        This module is currently paused in Feature Management by the platform administrator.
+      </p>
+      <button
+        type="button"
+        onClick={onReturn}
+        className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#17112A] border border-[#B78CFF]/40 text-[#EAF0FA] hover:border-[#77DDF7]"
+      >
+        Return to Assistant HUD
+      </button>
+    </div>
+  </div>
+);
 
 const FaizaShell: React.FC = () => {
   const {
@@ -56,6 +134,11 @@ const FaizaShell: React.FC = () => {
     setHudChatOpen,
     userProfile,
     preferences,
+    featureFlags,
+    hapticTap,
+    health,
+    refreshHealth,
+    jarvisState,
     accountBlocked,
     logout,
     screenShareStatus,
@@ -74,12 +157,29 @@ const FaizaShell: React.FC = () => {
     retryAgentPermission,
     dismissAgentPanel,
     isBusinessModeActive,
+    isSavageModeActive,
   } = useFaiza();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
   const [insightOpen, setInsightOpen] = useState(false);
+  const [browserOnline, setBrowserOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [retryingHealth, setRetryingHealth] = useState(false);
   const { keyboardOpen } = useMobileKeyboardViewport();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => setBrowserOnline(true);
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   if (authLoading) {
     return (
@@ -128,12 +228,111 @@ const FaizaShell: React.FC = () => {
     activePage === 'hud' &&
     (activeUiDesign === 'cinematic' || activeUiDesign === 'sentinel');
 
+  const isConnectionIssue =
+    !browserOnline ||
+    jarvisState === 'OFFLINE' ||
+    Boolean(health && health.database === 'ERROR');
+
+  const mobileTabs = [
+    {
+      id: 'home',
+      label: 'Home',
+      icon: Home,
+      active: activePage === 'hud' && !hudChatOpen,
+      onClick: () => {
+        hapticTap(8);
+        setActivePage('hud');
+        setHudChatOpen(false);
+      },
+    },
+    {
+      id: 'chat',
+      label: 'Chat',
+      icon: MessageSquare,
+      active: activePage === 'hud' && hudChatOpen,
+      onClick: () => {
+        hapticTap(8);
+        setActivePage('hud');
+        setHudChatOpen(true);
+      },
+    },
+    ...(featureFlags.companionBehaviors
+      ? [
+          {
+            id: 'companion',
+            label: 'Companion',
+            icon: HeartHandshake,
+            active: activePage === 'companion',
+            onClick: () => {
+              hapticTap(8);
+              setActivePage('companion');
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'tools',
+      label: 'Tools',
+      icon: Wrench,
+      active: activePage === 'tools',
+      onClick: () => {
+        hapticTap(8);
+        setActivePage('tools');
+      },
+    },
+    {
+      id: 'profile',
+      label: 'Profile',
+      icon: User,
+      active:
+        activePage === 'userpanel' ||
+        activePage === 'settings' ||
+        activePage === 'billing' ||
+        activePage === 'admin',
+      onClick: () => {
+        hapticTap(8);
+        setActivePage('userpanel');
+      },
+    },
+  ];
+
   return (
     <div
       className={`h-[var(--app-height,100dvh)] w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] ${
-        isBusinessModeActive || activePage === 'business' ? 'ring-1 ring-inset ring-amber-400/20' : ''
+        isBusinessModeActive || activePage === 'business'
+          ? 'ring-1 ring-inset ring-amber-400/20'
+          : isSavageModeActive || activePage === 'savage'
+            ? 'ring-1 ring-inset ring-fuchsia-500/25'
+            : ''
       }`}
     >
+      {isConnectionIssue && (
+        <div className="shrink-0 z-40 px-3 sm:px-5 py-1.5 bg-amber-950/90 border-b border-amber-400/40 text-amber-100 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="truncate">
+              {!browserOnline
+                ? 'You appear to be offline. Waiting for internet connection...'
+                : health?.database === 'ERROR'
+                  ? 'Backend database health degraded. Some sync features may retry automatically.'
+                  : 'FAIZA backend connection interrupted. Check your network and retry.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={retryingHealth}
+            onClick={() => {
+              setRetryingHealth(true);
+              void refreshHealth().finally(() => setRetryingHealth(false));
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 font-medium shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${retryingHealth ? 'animate-spin' : ''}`} />
+            <span>{retryingHealth ? 'Checking...' : 'Retry'}</span>
+          </button>
+        </div>
+      )}
+
       {screenShareStatus !== 'OFF' && (
         <div className="shrink-0 z-40 px-3 sm:px-5 py-1.5 bg-emerald-950/95 border-b border-emerald-400/45 text-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
@@ -224,81 +423,70 @@ const FaizaShell: React.FC = () => {
 
         <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {activePage === 'hud' && <HudWorkspace showInsightPanel={insightOpen} />}
-          {activePage === 'companion' && <CompanionPage />}
-          {activePage === 'islamic' && <IslamicGuidePage />}
-          {activePage === 'business' && <BusinessBrainPage />}
-          {activePage === 'tools' && <ToolsCenterPage />}
-          {activePage === 'browser' && <BrowserPage />}
-          {activePage === 'vision' && <ScreenVisionPage />}
-          {activePage === 'device' && <DeviceControlPage />}
-          {activePage === 'mobile-control' && <MobileControlCenter />}
-          {activePage === 'designlab' && <DesignLabPage />}
-          {activePage === 'tasks' && <TaskCenter />}
-          {activePage === 'memory' && <MemoryCenter />}
-          {activePage === 'personality' && <PersonalityStudio />}
-          {activePage === 'billing' && <BillingDashboard />}
-          {activePage === 'userpanel' && <UserPanelPage />}
-          {activePage === 'settings' && <SettingsPage />}
-          {activePage === 'admin' && isAdminUser && <AdminPanel />}
+          <Suspense fallback={<PageLoader />}>
+            {activePage === 'companion' &&
+              (featureFlags.companionBehaviors ? (
+                <CompanionPage />
+              ) : (
+                <FeaturePausedNotice
+                  title="Companion Mode"
+                  onReturn={() => setActivePage('hud')}
+                />
+              ))}
+            {activePage === 'islamic' &&
+              (featureFlags.islamicMode ? (
+                <IslamicGuidePage />
+              ) : (
+                <FeaturePausedNotice
+                  title="Islamic Guide"
+                  onReturn={() => setActivePage('hud')}
+                />
+              ))}
+            {activePage === 'business' &&
+              (featureFlags.businessmanMode ? (
+                <BusinessBrainPage />
+              ) : (
+                <FeaturePausedNotice
+                  title="Business Brain"
+                  onReturn={() => setActivePage('hud')}
+                />
+              ))}
+            {activePage === 'savage' && <SavagePage />}
+            {activePage === 'tools' && <ToolsCenterPage />}
+            {activePage === 'browser' && <BrowserPage />}
+            {activePage === 'vision' &&
+              (featureFlags.screenVision ? (
+                <ScreenVisionPage />
+              ) : (
+                <FeaturePausedNotice
+                  title="Screen Vision"
+                  onReturn={() => setActivePage('hud')}
+                />
+              ))}
+            {activePage === 'device' && <DeviceControlPage />}
+            {activePage === 'mobile-control' && <MobileControlCenter />}
+            {activePage === 'designlab' && <DesignLabPage />}
+            {activePage === 'tasks' && <TaskCenter />}
+            {activePage === 'memory' && <MemoryCenter />}
+            {activePage === 'personality' && <PersonalityStudio />}
+            {activePage === 'billing' && <BillingDashboard />}
+            {activePage === 'userpanel' && <UserPanelPage />}
+            {activePage === 'settings' && <SettingsPage />}
+            {activePage === 'admin' && isAdminUser && <AdminPanel />}
+          </Suspense>
         </main>
       </div>
 
-      {/* Mobile Floating 5-Tab Bottom Navigation Bar (hidden automatically while virtual keyboard is open) */}
+      {/* Mobile Floating Bottom Navigation Bar (hidden automatically while virtual keyboard is open) */}
       <nav
         aria-label="Mobile Navigation"
         className={`${
           keyboardOpen ? 'hidden' : 'md:hidden grid'
-        } shrink-0 border-t border-white/10 bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid-cols-5 gap-1 z-30`}
+        } shrink-0 border-t border-white/10 bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
+          mobileTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-5'
+        } gap-1 z-30`}
       >
-        {(
-          [
-            {
-              id: 'home',
-              label: 'Home',
-              icon: Home,
-              active: activePage === 'hud' && !hudChatOpen,
-              onClick: () => {
-                setActivePage('hud');
-                setHudChatOpen(false);
-              },
-            },
-            {
-              id: 'chat',
-              label: 'Chat',
-              icon: MessageSquare,
-              active: activePage === 'hud' && hudChatOpen,
-              onClick: () => {
-                setActivePage('hud');
-                setHudChatOpen(true);
-              },
-            },
-            {
-              id: 'companion',
-              label: 'Companion',
-              icon: HeartHandshake,
-              active: activePage === 'companion',
-              onClick: () => setActivePage('companion'),
-            },
-            {
-              id: 'tools',
-              label: 'Tools',
-              icon: Wrench,
-              active: activePage === 'tools',
-              onClick: () => setActivePage('tools'),
-            },
-            {
-              id: 'profile',
-              label: 'Profile',
-              icon: User,
-              active:
-                activePage === 'userpanel' ||
-                activePage === 'settings' ||
-                activePage === 'billing' ||
-                activePage === 'admin',
-              onClick: () => setActivePage('userpanel'),
-            },
-          ] as const
-        ).map((tab) => {
+        {mobileTabs.map((tab) => {
           const Icon = tab.icon;
           return (
             <button
@@ -339,13 +527,17 @@ const FaizaShell: React.FC = () => {
       )}
 
       <MediaPlayerDock />
-      <FaizaFloatingPet />
+      {featureFlags.floatingCompanion && <FaizaFloatingPet />}
       <CommandPaletteModal />
       <QuickToolModals />
-      <GmailModal />
+      {featureFlags.gmailIntegration && <GmailModal />}
       <PublicApisModal />
       <SessionHistoryDrawer />
-      <VoiceModeOverlay />
+      {callModeOpen && (
+        <Suspense fallback={null}>
+          <VoiceModeOverlay />
+        </Suspense>
+      )}
     </div>
   );
 };
@@ -357,3 +549,4 @@ export default function App() {
     </FaizaProvider>
   );
 }
+

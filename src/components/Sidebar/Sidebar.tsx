@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Compass,
   Download,
+  Flame,
   Globe,
   HeartHandshake,
   LayoutTemplate,
@@ -55,6 +56,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
     openGmailHub,
     gmailConnected,
     openPublicApisHub,
+    featureFlags,
+    preferences,
+    isSavageModeActive,
   } = useFaiza();
 
   const isAdminUser = Boolean(
@@ -265,44 +269,72 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
       </div>
 
       <div className="p-3 border-t border-slate-200 dark:border-white/10 space-y-1">
-        <button
-          type="button"
-          onClick={() => navigate('companion')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'companion'
-              ? 'bg-[#9870FF]/20 text-slate-900 dark:text-[#F4F6FF] border border-[#9870FF]/35'
-              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <HeartHandshake className="w-4 h-4 text-[#C4A5FF]" />
-          <span>Companion Mode</span>
-        </button>
+        {featureFlags.companionBehaviors && (
+          <button
+            type="button"
+            onClick={() => navigate('companion')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+              activePage === 'companion'
+                ? 'bg-[#9870FF]/20 text-slate-900 dark:text-[#F4F6FF] border border-[#9870FF]/35'
+                : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+            }`}
+          >
+            <HeartHandshake className="w-4 h-4 text-[#C4A5FF]" />
+            <span>Companion Mode</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => navigate('islamic')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'islamic'
-              ? 'bg-emerald-500/15 text-slate-900 dark:text-[#F4F6FF] border border-emerald-400/40'
-              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <BookOpen className="w-4 h-4 text-emerald-400" />
-          <span>Islamic Guide</span>
-        </button>
+        {preferences.savageModeEnabled !== false && (
+          <button
+            type="button"
+            onClick={() => navigate('savage')}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+              activePage === 'savage' || isSavageModeActive
+                ? 'bg-gradient-to-r from-fuchsia-600/20 to-rose-600/20 text-slate-900 dark:text-fuchsia-100 border border-fuchsia-400/45'
+                : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Flame className="w-4 h-4 text-rose-400" />
+              <span>Savage Mode</span>
+            </span>
+            {isSavageModeActive && (
+              <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
+                ON
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => navigate('business')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'business'
-              ? 'bg-amber-400/15 text-slate-900 dark:text-[#F4F6FF] border border-amber-400/45'
-              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Briefcase className="w-4 h-4 text-amber-400" />
-          <span>Business Brain</span>
-        </button>
+        {featureFlags.islamicMode && (
+          <button
+            type="button"
+            onClick={() => navigate('islamic')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+              activePage === 'islamic'
+                ? 'bg-emerald-500/15 text-slate-900 dark:text-[#F4F6FF] border border-emerald-400/40'
+                : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+            }`}
+          >
+            <BookOpen className="w-4 h-4 text-emerald-400" />
+            <span>Islamic Guide</span>
+          </button>
+        )}
+
+        {featureFlags.businessmanMode && (
+          <button
+            type="button"
+            onClick={() => navigate('business')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+              activePage === 'business'
+                ? 'bg-amber-400/15 text-slate-900 dark:text-[#F4F6FF] border border-amber-400/45'
+                : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+            }`}
+          >
+            <Briefcase className="w-4 h-4 text-amber-400" />
+            <span>Business Brain</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -317,22 +349,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           <span>Smart Tools Center</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            openGmailHub('compose');
-            onCloseMobile();
-          }}
-          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
-        >
-          <span className="flex items-center gap-2.5">
-            <Mail className="w-4 h-4 text-[#77DDF7]" />
-            <span>Gmail &amp; AI Mail</span>
-          </span>
-          {gmailConnected && (
-            <span className="w-2 h-2 rounded-full bg-emerald-400" title="Connected" />
-          )}
-        </button>
+        {featureFlags.gmailIntegration && (
+          <button
+            type="button"
+            onClick={() => {
+              openGmailHub('compose');
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+          >
+            <span className="flex items-center gap-2.5">
+              <Mail className="w-4 h-4 text-[#77DDF7]" />
+              <span>Gmail &amp; AI Mail</span>
+            </span>
+            {gmailConnected && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400" title="Connected" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"
@@ -359,18 +393,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           <span>Inbuilt AI Browser</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => navigate('vision')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'vision'
-              ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Monitor className="w-4 h-4 text-[#77DDF7]" />
-          <span>Screen Vision</span>
-        </button>
+        {featureFlags.screenVision && (
+          <button
+            type="button"
+            onClick={() => navigate('vision')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+              activePage === 'vision'
+                ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
+                : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+            }`}
+          >
+            <Monitor className="w-4 h-4 text-[#77DDF7]" />
+            <span>Screen Vision</span>
+          </button>
+        )}
 
         <button
           type="button"

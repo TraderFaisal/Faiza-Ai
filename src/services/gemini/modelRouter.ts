@@ -1,4 +1,5 @@
-import type { RoutingMode, RoutingTier } from '../../types/faiza.ts';
+import type { ModelInfrastructureConfig, RoutingMode, RoutingTier } from '../../types/faiza.ts';
+import { getCachedModelConfigSync } from './apiKeyManager.ts';
 
 export interface ModelRouteDecision {
   tier: RoutingTier;
@@ -37,7 +38,6 @@ export function shouldAutoEnableSearch(text: string): boolean {
   }
   if (EXPLICIT_SEARCH_REGEX.test(trimmed)) return true;
 
-  // Catch explicit factual comparison / live lookup questions without firing on emotional phrases like "you're the best"
   return /\b(compare\s+.+\s+(and|vs)|vs\.?|price of|who is the current|what happened today|latest version of)\b/i.test(
     trimmed
   );
@@ -51,13 +51,21 @@ export function selectModelRoute(params: {
   userThinkingLevel?: string | null;
   useWebSearch?: boolean;
   isVoiceOrCallMode?: boolean;
+  modelConfig?: Partial<ModelInfrastructureConfig>;
 }): ModelRouteDecision {
   const prompt = params.prompt.trim();
   const autoSearch = Boolean(params.useWebSearch) || shouldAutoEnableSearch(prompt);
   const mode = (params.userRoutingMode || 'auto').toLowerCase() as RoutingMode;
   const isActionIntent = ACTION_INTENT_REGEX.test(prompt);
 
-  const fastModel = 'gemini-3.5-flash-lite';
+  const cfg = params.modelConfig || getCachedModelConfigSync();
+  const disabled = new Set(cfg.disabledModels || []);
+  const pickEnabled = (preferred: string | undefined, fallback: string) =>
+    preferred && !disabled.has(preferred) ? preferred : fallback;
+
+  const fastModel = pickEnabled(cfg.fastModel, 'gemini-3.5-flash-lite');
+  const smartModel = pickEnabled(cfg.conversationModel || cfg.fastModel, fastModel);
+  const deepModel = pickEnabled(cfg.deepModel, 'gemini-4-hydrogen');
 
   if (mode === 'fast') {
     return {
@@ -71,7 +79,7 @@ export function selectModelRoute(params: {
   if (mode === 'deep') {
     return {
       tier: 'DEEP',
-      model: 'gemini-4-hydrogen',
+      model: deepModel,
       thinkingLevel: 'HIGH',
       autoSearch,
     };
@@ -80,7 +88,7 @@ export function selectModelRoute(params: {
   if (mode === 'smart') {
     return {
       tier: 'SMART',
-      model: fastModel,
+      model: smartModel,
       thinkingLevel: params.userThinkingLevel === 'HIGH' ? 'LOW' : 'MINIMAL',
       autoSearch,
     };
@@ -95,7 +103,6 @@ export function selectModelRoute(params: {
     };
   }
 
-  // AUTO INTELLIGENT JARVIS ROUTER: instant zero-thinking response for voice & casual/action turns
   if (
     DEEP_REASONING_REGEX.test(prompt) ||
     (params.hasAttachments && prompt.length > 260) ||
@@ -103,7 +110,7 @@ export function selectModelRoute(params: {
   ) {
     return {
       tier: 'DEEP',
-      model: 'gemini-4-hydrogen',
+      model: deepModel,
       thinkingLevel: 'LOW',
       autoSearch,
     };
@@ -118,7 +125,7 @@ export function selectModelRoute(params: {
   ) {
     return {
       tier: 'SMART',
-      model: fastModel,
+      model: smartModel,
       thinkingLevel: 'MINIMAL',
       autoSearch,
     };

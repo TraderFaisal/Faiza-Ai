@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { normalizeEmotionContext } from '../../services/gemini/emotionAnalyzer.ts';
-import type { AvatarGesture, EmotionSignal, JarvisState, ScaleLevel } from '../../types/faiza.ts';
+import type {
+  AvatarAnimationState15,
+  AvatarGesture,
+  EmotionSignal,
+  JarvisState,
+  ScaleLevel,
+} from '../../types/faiza.ts';
 
 export type AvatarMoodMode =
   | 'idle'
@@ -8,6 +14,16 @@ export type AvatarMoodMode =
   | 'listening'
   | 'thinking'
   | 'happy'
+  | 'excited'
+  | 'curious'
+  | 'sad'
+  | 'comforting'
+  | 'sleeping'
+  | 'waking'
+  | 'blinking'
+  | 'surprised'
+  | 'focused'
+  | 'professional'
   | 'playful'
   | 'caring'
   | 'firm'
@@ -23,6 +39,8 @@ interface FaizaAnimeAvatarProps {
   audioLevel?: number;
   gesture?: AvatarGesture;
   animationIntensity?: ScaleLevel;
+  overrideAvatarState?: AvatarAnimationState15 | null;
+  batterySaver?: boolean;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'hero';
   onClick?: () => void;
   className?: string;
@@ -37,11 +55,49 @@ const SIZE_CLASSES: Record<NonNullable<FaizaAnimeAvatarProps['size']>, string> =
   hero: 'h-[clamp(300px,62vh,590px)] w-auto aspect-[360/660]',
 };
 
+function map15ToMoodMode(s: AvatarAnimationState15): AvatarMoodMode {
+  switch (s) {
+    case 'LISTENING':
+      return 'listening';
+    case 'THINKING':
+      return 'thinking';
+    case 'SPEAKING':
+      return 'speaking';
+    case 'HAPPY':
+      return 'happy';
+    case 'EXCITED':
+      return 'excited';
+    case 'CURIOUS':
+      return 'curious';
+    case 'SAD':
+      return 'sad';
+    case 'COMFORTING':
+      return 'comforting';
+    case 'SLEEPING':
+      return 'sleeping';
+    case 'WAKING':
+      return 'waking';
+    case 'BLINKING':
+      return 'blinking';
+    case 'SURPRISED':
+      return 'surprised';
+    case 'FOCUSED':
+      return 'focused';
+    case 'PROFESSIONAL':
+      return 'professional';
+    case 'IDLE':
+    default:
+      return 'idle';
+  }
+}
+
 function resolveMoodMode(
   state: JarvisState,
   emotion: EmotionSignal | null | undefined,
-  gesture: AvatarGesture
+  gesture: AvatarGesture,
+  overrideAvatarState?: AvatarAnimationState15 | null
 ): AvatarMoodMode {
+  if (overrideAvatarState) return map15ToMoodMode(overrideAvatarState);
   if (state === 'OFFLINE' || state === 'QUIET_MODE') return 'offline';
   if (state === 'ERROR') return 'error';
   if (gesture === 'greeting') return 'greeting';
@@ -64,14 +120,20 @@ function resolveMoodMode(
   ) {
     return 'thinking';
   }
-  const normEmotion = normalizeEmotionContext(emotion?.emotion);
-  if (normEmotion === 'CURIOUS' || normEmotion === 'SURPRISED') return 'confused';
-  if (normEmotion === 'SAD' || normEmotion === 'EMPATHETIC') return 'caring';
-  if (normEmotion === 'ANGRY' || normEmotion === 'FRUSTRATED') return 'firm';
-  if (normEmotion === 'PLAYFUL' || normEmotion === 'AFFECTIONATE') return 'playful';
-  if (normEmotion === 'HAPPY' || normEmotion === 'EXCITED' || normEmotion === 'CONFIDENT') {
-    return 'happy';
+  if (emotion?.avatarState && emotion.avatarState !== 'IDLE') {
+    return map15ToMoodMode(emotion.avatarState);
   }
+  const normEmotion = normalizeEmotionContext(emotion?.emotion);
+  if (normEmotion === 'CURIOUS') return 'curious';
+  if (normEmotion === 'SURPRISED') return 'surprised';
+  if (normEmotion === 'SAD') return 'sad';
+  if (normEmotion === 'EMPATHETIC' || normEmotion === 'AFFECTIONATE') return 'comforting';
+  if (normEmotion === 'ANGRY' || normEmotion === 'FRUSTRATED') return 'focused';
+  if (normEmotion === 'PLAYFUL') return 'playful';
+  if (normEmotion === 'EXCITED') return 'excited';
+  if (normEmotion === 'CONFIDENT') return 'professional';
+  if (normEmotion === 'WHISPERING') return 'sleeping';
+  if (normEmotion === 'HAPPY') return 'happy';
   return 'idle';
 }
 
@@ -85,24 +147,31 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
   audioLevel = 0,
   gesture = null,
   animationIntensity = 'Balanced',
+  overrideAvatarState = null,
+  batterySaver = false,
   size = 'hero',
   onClick,
   className = '',
   label = 'FAIZA AI Companion Avatar',
 }) => {
-  const mode = useMemo(() => resolveMoodMode(state, emotion, gesture), [state, emotion, gesture]);
+  const mode = useMemo(
+    () => resolveMoodMode(state, emotion, gesture, overrideAvatarState),
+    [state, emotion, gesture, overrideAvatarState]
+  );
 
   // Live props read inside RAF without restarting animation loop
   const liveRef = useRef({
     mode,
     audioLevel,
     intensity: animationIntensity,
+    batterySaver,
     emotionIntensity: emotion?.intensity ?? 0.5,
   });
   liveRef.current = {
     mode,
     audioLevel,
     intensity: animationIntensity,
+    batterySaver,
     emotionIntensity: emotion?.intensity ?? 0.5,
   };
 
@@ -172,8 +241,14 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
     };
 
     const applyFrame = (t: number, dt: number) => {
-      const { mode: curMode, audioLevel: lvl, intensity, emotionIntensity } = liveRef.current;
-      const reduced = prefersReduced || intensity === 'Low';
+      const {
+        mode: curMode,
+        audioLevel: lvl,
+        intensity,
+        batterySaver: isSaver,
+        emotionIntensity,
+      } = liveRef.current;
+      const reduced = prefersReduced || intensity === 'Low' || isSaver;
       const emotionScale = 0.8 + Math.min(1, Math.max(0, emotionIntensity)) * 0.4;
       const amp = (intensity === 'High' ? 1.2 : reduced ? 0.15 : 1.0) * (reduced ? 1 : emotionScale);
 
@@ -186,7 +261,10 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
           blinkTimer = curMode === 'listening' ? 3.8 : 2.3 + Math.random() * 2.5;
         }
       }
-      const isBlinking = !reduced && blinkTimer <= 0 && Math.sin(blinkProgress * Math.PI) > 0.35;
+      const isBlinking =
+        curMode === 'sleeping' ||
+        curMode === 'blinking' ||
+        (!reduced && blinkTimer <= 0 && Math.sin(blinkProgress * Math.PI) > 0.35);
 
       // Target pose per FAIZA state
       const breathPhase = Math.sin(t * 1.85);
@@ -239,43 +317,64 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
         targetLShoulder = -26;
         targetLElbow = 92 + Math.sin(t * 1.8) * 3 * amp;
         targetAura = 1.06 + Math.sin(t * 3) * 0.04;
-      } else if (curMode === 'happy' || curMode === 'playful') {
-        const bounce = curMode === 'playful' ? 4.0 : 3.4;
-        targetBobY = Math.abs(Math.sin(t * bounce)) * -4.2 * amp;
-        targetHeadTilt = Math.sin(t * 2.8) * (curMode === 'playful' ? 6.2 : 4.5) * amp;
-        targetRShoulder = 26 + Math.sin(t * 3.4) * 6 * amp;
+      } else if (curMode === 'happy' || curMode === 'playful' || curMode === 'excited') {
+        const bounce = curMode === 'excited' ? 5.2 : curMode === 'playful' ? 4.0 : 3.4;
+        targetBobY = Math.abs(Math.sin(t * bounce)) * (curMode === 'excited' ? -6.0 : -4.2) * amp;
+        targetHeadTilt = Math.sin(t * 2.8) * (curMode === 'playful' || curMode === 'excited' ? 6.5 : 4.5) * amp;
+        targetRShoulder = curMode === 'excited' ? 38 + Math.sin(t * 4.5) * 10 * amp : 26 + Math.sin(t * 3.4) * 6 * amp;
         targetRElbow = -36;
-        targetLShoulder = -24 - Math.sin(t * 3.4) * 6 * amp;
+        targetLShoulder = curMode === 'excited' ? -36 - Math.sin(t * 4.5) * 10 * amp : -24 - Math.sin(t * 3.4) * 6 * amp;
         targetLElbow = 42;
-        targetAura = 1.08;
-      } else if (curMode === 'caring') {
+        targetAura = curMode === 'excited' ? 1.12 : 1.08;
+      } else if (curMode === 'caring' || curMode === 'comforting' || curMode === 'sad') {
         targetBobY = breathPhase * 1.4 * amp;
-        targetHeadTilt = -4.5;
-        targetHeadNod = 2.0;
-        targetEyeY = 0.6;
+        targetHeadTilt = curMode === 'sad' ? -6.5 : -4.5;
+        targetHeadNod = curMode === 'sad' ? 4.2 : 2.0;
+        targetEyeY = curMode === 'sad' ? 1.3 : 0.6;
         targetRShoulder = 14;
         targetRElbow = -20;
         targetLShoulder = -18;
         targetLElbow = 46;
-        targetAura = 1.03;
-      } else if (curMode === 'firm') {
-        targetHeadTilt = 0;
+        targetAura = curMode === 'sad' ? 0.98 : 1.04;
+      } else if (curMode === 'firm' || curMode === 'focused' || curMode === 'professional') {
+        targetHeadTilt = curMode === 'professional' ? 1.5 : 0;
         targetHeadNod = -1.0;
         targetEyeX = 0;
-        targetRShoulder = 9;
-        targetRElbow = -18;
+        targetRShoulder = curMode === 'professional' ? 16 : 9;
+        targetRElbow = curMode === 'professional' ? -24 : -18;
         targetLShoulder = -14;
-        targetLElbow = 28;
-        targetAura = 1.04;
-      } else if (curMode === 'confused') {
-        targetHeadTilt = 10.5;
-        targetHeadNod = 1.5;
-        targetEyeX = -1.6;
-        targetEyeY = -0.7;
-        targetRShoulder = 18;
+        targetLElbow = 32;
+        targetAura = 1.05;
+      } else if (curMode === 'confused' || curMode === 'curious' || curMode === 'surprised') {
+        targetHeadTilt = curMode === 'surprised' ? -3.0 : 10.5;
+        targetHeadNod = curMode === 'surprised' ? -3.5 : 1.5;
+        targetBobY = curMode === 'surprised' ? -4.5 * amp : breathPhase * 2 * amp;
+        targetEyeX = curMode === 'surprised' ? 0 : -1.6;
+        targetEyeY = curMode === 'surprised' ? -1.4 : -0.7;
+        targetRShoulder = curMode === 'surprised' ? 32 : 18;
         targetRElbow = -38;
-        targetLShoulder = -8;
-        targetLElbow = 16;
+        targetLShoulder = curMode === 'surprised' ? -28 : -8;
+        targetLElbow = 20;
+        targetAura = 1.08;
+      } else if (curMode === 'sleeping') {
+        targetBobY = Math.sin(t * 1.1) * 1.6 * amp;
+        targetHeadTilt = -5.5;
+        targetHeadNod = 6.5;
+        targetEyeY = 1.6;
+        targetRShoulder = 4;
+        targetRElbow = -4;
+        targetLShoulder = -4;
+        targetLElbow = 10;
+        targetAura = 0.9;
+      } else if (curMode === 'waking') {
+        targetBobY = -5.0 * amp;
+        targetHeadTilt = 3.5;
+        targetHeadNod = -2.5;
+        targetRShoulder = 42;
+        targetRElbow = -28;
+        targetLShoulder = -40;
+        targetLElbow = 28;
+        targetAura = 1.08;
       } else if (curMode === 'greeting') {
         // Right arm lifted high in a joyful wave!
         const wave = reduced ? 0 : Math.sin(t * 9.5) * 18;
@@ -398,7 +497,9 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
       const useHappyEyes =
         !isBlinking &&
         (curMode === 'happy' ||
+          curMode === 'excited' ||
           curMode === 'playful' ||
+          curMode === 'waking' ||
           (curMode === 'greeting' && Math.sin(t * 1.5) > 0.2));
       if (eyelidsOpenRef.current && eyelidsClosedRef.current && eyelidsHappyRef.current) {
         eyelidsOpenRef.current.style.opacity = isBlinking || useHappyEyes ? '0' : '1';
@@ -408,16 +509,29 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
 
       // Eyebrows expression
       if (browLeftRef.current && browRightRef.current) {
-        if (curMode === 'confused') {
+        if (curMode === 'confused' || curMode === 'curious') {
           browLeftRef.current.setAttribute('transform', 'translate(0, -2.5) rotate(-8 160 116)');
           browRightRef.current.setAttribute('transform', 'translate(0, 1.5) rotate(6 200 116)');
-        } else if (curMode === 'error' || curMode === 'caring') {
+        } else if (curMode === 'surprised') {
+          browLeftRef.current.setAttribute('transform', 'translate(0, -4.5)');
+          browRightRef.current.setAttribute('transform', 'translate(0, -4.5)');
+        } else if (
+          curMode === 'error' ||
+          curMode === 'caring' ||
+          curMode === 'comforting' ||
+          curMode === 'sad'
+        ) {
           browLeftRef.current.setAttribute('transform', 'translate(0, 1) rotate(-10 160 116)');
           browRightRef.current.setAttribute('transform', 'translate(0, 1) rotate(10 200 116)');
-        } else if (curMode === 'firm') {
-          browLeftRef.current.setAttribute('transform', 'translate(0, 1.5) rotate(9 160 116)');
-          browRightRef.current.setAttribute('transform', 'translate(0, 1.5) rotate(-9 200 116)');
-        } else if (curMode === 'happy' || curMode === 'playful' || curMode === 'greeting') {
+        } else if (curMode === 'firm' || curMode === 'focused' || curMode === 'professional') {
+          browLeftRef.current.setAttribute('transform', 'translate(0, 1.5) rotate(7 160 116)');
+          browRightRef.current.setAttribute('transform', 'translate(0, 1.5) rotate(-7 200 116)');
+        } else if (
+          curMode === 'happy' ||
+          curMode === 'excited' ||
+          curMode === 'playful' ||
+          curMode === 'greeting'
+        ) {
           browLeftRef.current.setAttribute('transform', 'translate(0, -2)');
           browRightRef.current.setAttribute('transform', 'translate(0, -2)');
         } else if (curMode === 'thinking') {
@@ -432,12 +546,15 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
       // Blush opacity boost when happy/playful/caring/greeting
       if (blushRef.current) {
         blushRef.current.style.opacity =
-          curMode === 'happy' || curMode === 'playful' || curMode === 'greeting'
+          curMode === 'happy' ||
+          curMode === 'excited' ||
+          curMode === 'playful' ||
+          curMode === 'greeting'
             ? '0.94'
-            : curMode === 'caring'
-              ? '0.78'
-              : curMode === 'offline'
-                ? '0.3'
+            : curMode === 'caring' || curMode === 'comforting'
+              ? '0.82'
+              : curMode === 'offline' || curMode === 'sleeping'
+                ? '0.28'
                 : '0.62';
       }
 
@@ -449,9 +566,21 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
         mouthConcernRef.current
       ) {
         const showOpenSpeech = curMode === 'speaking' && rig.mouthOpen > 0.14;
-        const showHappyOpen = curMode === 'happy' || curMode === 'playful' || curMode === 'greeting';
-        const showCurious = curMode === 'confused' || curMode === 'thinking';
-        const showConcern = curMode === 'error' || curMode === 'caring' || curMode === 'firm';
+        const showHappyOpen =
+          curMode === 'happy' ||
+          curMode === 'excited' ||
+          curMode === 'playful' ||
+          curMode === 'greeting';
+        const showCurious =
+          curMode === 'confused' ||
+          curMode === 'curious' ||
+          curMode === 'surprised' ||
+          curMode === 'thinking';
+        const showConcern =
+          curMode === 'error' ||
+          curMode === 'caring' ||
+          curMode === 'sad' ||
+          curMode === 'firm';
 
         mouthSmileRef.current.style.opacity =
           !showOpenSpeech && !showHappyOpen && !showCurious && !showConcern ? '1' : '0';
@@ -462,7 +591,9 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
           mouthOpenRef.current.style.opacity = '1';
           const scaleY = showOpenSpeech
             ? 0.45 + rig.mouthOpen * 0.95
-            : 0.72;
+            : curMode === 'excited'
+              ? 0.92
+              : 0.72;
           const scaleX = showOpenSpeech ? 0.92 + Math.sin(t * 14) * 0.08 : 1.05;
           mouthOpenRef.current.setAttribute(
             'transform',
@@ -497,7 +628,12 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
         rafId = requestAnimationFrame(tick);
         return;
       }
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      const elapsedSinceLast = (now - lastTime) / 1000;
+      if (liveRef.current.batterySaver && elapsedSinceLast < 0.066) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(0.05, elapsedSinceLast);
       lastTime = now;
       elapsed += dt;
       applyFrame(elapsed, dt);
@@ -519,19 +655,21 @@ export const FaizaAnimeAvatar: React.FC<FaizaAnimeAvatarProps> = ({
   }, []);
 
   const auraPrimary =
-    mode === 'listening' || mode === 'caring'
+    mode === 'listening' || mode === 'caring' || mode === 'comforting' || mode === 'curious'
       ? '#77DDF7'
-      : mode === 'thinking'
+      : mode === 'thinking' || mode === 'focused'
         ? '#38BDF8'
-        : mode === 'happy' || mode === 'playful' || mode === 'greeting'
+        : mode === 'happy' || mode === 'excited' || mode === 'playful' || mode === 'greeting' || mode === 'waking'
           ? '#F0A8D5'
-          : mode === 'firm'
+          : mode === 'firm' || mode === 'surprised'
             ? '#FBBF24'
-            : mode === 'error'
-              ? '#FB7185'
-              : mode === 'offline'
-                ? '#64748B'
-                : '#B78CFF';
+            : mode === 'professional'
+              ? '#34D399'
+              : mode === 'error'
+                ? '#FB7185'
+                : mode === 'offline' || mode === 'sleeping'
+                  ? '#64748B'
+                  : '#B78CFF';
 
   const ContainerTag = onClick ? 'button' : 'div';
 

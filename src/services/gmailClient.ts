@@ -8,9 +8,19 @@ import type {
 const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 export class GmailAuthError extends Error {
-  constructor(message = 'Please connect your Google account with Gmail permissions to continue.') {
+  status?: number;
+  needsModifyUpgrade?: boolean;
+  isPolicy403?: boolean;
+
+  constructor(
+    message = 'Please connect your Google account with Gmail permissions to continue.',
+    meta?: { status?: number; needsModifyUpgrade?: boolean; isPolicy403?: boolean }
+  ) {
     super(message);
     this.name = 'GmailAuthError';
+    this.status = meta?.status;
+    this.needsModifyUpgrade = meta?.needsModifyUpgrade;
+    this.isPolicy403 = meta?.isPolicy403;
   }
 }
 
@@ -33,16 +43,43 @@ async function gmailFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     },
   });
 
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
     clearGmailAccessToken();
-    let msg = 'Gmail authorization expired or missing permissions. Please reconnect Gmail.';
+    let msg = 'Gmail authorization expired. Please reconnect Gmail.';
     try {
       const errData = await res.json();
       if (errData?.error?.message) msg = errData.error.message;
     } catch {
       // ignore
     }
-    throw new GmailAuthError(msg);
+    throw new GmailAuthError(msg, { status: 401 });
+  }
+
+  if (res.status === 403) {
+    let rawMsg = '';
+    try {
+      const errData = await res.json();
+      if (errData?.error?.message) rawMsg = String(errData.error.message);
+    } catch {
+      // ignore
+    }
+    const lower = rawMsg.toLowerCase();
+    const isScopeInsufficient =
+      lower.includes('insufficient') ||
+      lower.includes('scope') ||
+      path.includes('/modify') ||
+      path.includes('/trash');
+    if (isScopeInsufficient) {
+      throw new GmailAuthError(
+        'Additional permission (gmail.modify) is needed for Trash or Mark-Read. Click "Upgrade Permission" to enable it.',
+        { status: 403, needsModifyUpgrade: true }
+      );
+    }
+    throw new GmailAuthError(
+      rawMsg ||
+        'Gmail returned 403 Forbidden. Check Google Cloud OAuth Consent Screen Test Users and authorized domains.',
+      { status: 403, isPolicy403: true }
+    );
   }
 
   if (!res.ok) {

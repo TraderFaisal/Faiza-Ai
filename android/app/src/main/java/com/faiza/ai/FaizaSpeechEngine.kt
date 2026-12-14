@@ -2,6 +2,10 @@ package com.faiza.ai
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +31,8 @@ object FaizaSpeechEngine {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var appContextRef: Context? = null
 
     @Volatile
     private var currentState: VoiceState = VoiceState.IDLE
@@ -47,6 +53,7 @@ object FaizaSpeechEngine {
     private var lastTranscriptAtMs = 0L
 
     private var listener: SpeechEventListener? = null
+    private var overlayTranscriptHandler: ((String) -> Boolean)? = null
 
     interface SpeechEventListener {
         fun onVoiceStateChanged(state: VoiceState, detail: String)
@@ -54,19 +61,45 @@ object FaizaSpeechEngine {
         fun onSpeechError(code: Int, message: String)
     }
 
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (currentState == VoiceState.SPEAKING) {
+                    stopSpeaking()
+                }
+            }
+        }
+    }
+
     fun setListener(l: SpeechEventListener?) {
         listener = l
+    }
+
+    fun setOverlayTranscriptHandler(handler: ((String) -> Boolean)?) {
+        overlayTranscriptHandler = handler
     }
 
     fun getState(): VoiceState = currentState
 
     fun isContinuous(): Boolean = continuousMode
 
+    fun isTtsReady(): Boolean = ttsReady
+
+    fun isSpeechRecognitionAvailable(context: Context): Boolean =
+        SpeechRecognizer.isRecognitionAvailable(context.applicationContext)
+
     fun getLanguageTag(): String = languageTag
 
     fun setLanguageTag(tag: String) {
         if (tag.isNotBlank()) {
-            languageTag = tag.trim()
+            val normalized = when (tag.trim().lowercase(Locale.ROOT)) {
+                "auto", "bengali", "bn" -> "bn-BD"
+                "english", "en" -> "en-US"
+                "banglish" -> "bn-BD"
+                else -> tag.trim()
+            }
+            languageTag = normalized
             mainHandler.post {
                 applyTtsLanguage()
             }
@@ -77,19 +110,73 @@ object FaizaSpeechEngine {
         wakeWordRequired = required
     }
 
-    fun updateState(state: VoiceState, detail: String = "") {
+    fun updateState(state: VoiceState, detail: String = "", customOrbState: String? = null) {
         currentState = state
         listener?.onVoiceStateChanged(state, detail)
-        FaizaFloatingOverlayService.updateOrbState(
-            when (state) {
-                VoiceState.IDLE -> "IDLE"
-                VoiceState.LISTENING -> "LISTENING"
-                VoiceState.PROCESSING -> "THINKING"
-                VoiceState.EXECUTING -> "EXECUTING"
-                VoiceState.SPEAKING -> "SPEAKING"
-            },
-            detail
-        )
+        val orbState = customOrbState ?: when (state) {
+            VoiceState.IDLE -> "IDLE"
+            VoiceState.LISTENING -> "LISTENING"
+            VoiceState.PROCESSING -> "THINKING"
+            VoiceState.EXECUTING -> "EXECUTING"
+            VoiceState.SPEAKING -> "SPEAKING"
+        }
+        FaizaFloatingOverlayService.updateOrbState(orbState, detail)
+    }
+
+    fun resolveEmotionPresetParams(preset: String, baseRate: Float = 0.94f): Pair<Float, Float> {
+        val (rateMul, pitch) = when (preset.trim().lowercase(Locale.ROOT)) {
+            "happy" -> 1.06f to 1.09f
+            "excited" -> 1.14f to 1.16f
+            "gentle" -> 0.90f to 0.98f
+            "comforting" -> 0.86f to 0.95f
+            "serious" -> 0.94f to 0.90f
+            "professional" -> 1.00f to 0.97f
+            "curious" -> 1.04f to 1.10f
+            "calm" -> 0.88f to 0.94f
+            "sleepy" -> 0.80f to 0.88f
+            else -> 1.00f to 1.03f // Normal
+        }
+        return (baseRate * rateMul).coerceIn(0.65f, 1.55f) to pitch.coerceIn(0.70f, 1.40f)
+    }
+
+    private fun requestAudioFocus(ctx: Context) {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                    .build().also { audioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonAudioFocus(ctx: Context?) {
+        val safeCtx = ctx ?: appContextRef ?: return
+        val am = safeCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusChangeListener)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun applyTtsLanguage() {
@@ -103,6 +190,7 @@ object FaizaSpeechEngine {
     }
 
     fun ensureTts(context: Context, onReady: (() -> Unit)? = null) {
+        appContextRef = context.applicationContext
         mainHandler.post {
             if (tts != null && ttsReady) {
                 onReady?.invoke()
@@ -119,16 +207,19 @@ object FaizaSpeechEngine {
                     applyTtsLanguage()
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
-                            updateState(VoiceState.SPEAKING, "Speaking")
+                            if (currentState != VoiceState.SPEAKING) {
+                                updateState(VoiceState.SPEAKING, "Speaking")
+                            }
                         }
 
                         override fun onDone(utteranceId: String?) {
+                            abandonAudioFocus(appCtx)
                             if (continuousMode) {
                                 mainHandler.postDelayed({
                                     if (continuousMode) {
                                         startListeningInternal(appCtx, continuousMode, wakeWordRequired, languageTag)
                                     }
-                                }, 260L)
+                                }, 280L)
                             } else {
                                 updateState(VoiceState.IDLE, "")
                             }
@@ -136,6 +227,7 @@ object FaizaSpeechEngine {
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
+                            abandonAudioFocus(appCtx)
                             updateState(VoiceState.IDLE, "")
                         }
                     })
@@ -145,25 +237,54 @@ object FaizaSpeechEngine {
         }
     }
 
-    fun speak(context: Context, text: String, rate: Float = 1.0f, pitch: Float = 1.0f) {
+    fun speak(
+        context: Context,
+        text: String,
+        rate: Float = 0.94f,
+        pitch: Float = 1.02f,
+        customOrbState: String? = null
+    ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        ensureTts(context) {
+        val appCtx = context.applicationContext
+        appContextRef = appCtx
+        ensureTts(appCtx) {
             mainHandler.post {
                 try {
                     val engine = tts ?: return@post
-                    // Pause recognizer briefly while speaking to avoid echo loop
                     speechRecognizer?.cancel()
+                    requestAudioFocus(appCtx)
                     applyTtsLanguage()
                     engine.setSpeechRate(rate.coerceIn(0.6f, 1.8f))
                     engine.setPitch(pitch.coerceIn(0.6f, 1.5f))
+                    updateState(VoiceState.SPEAKING, clean.take(28), customOrbState ?: "SPEAKING")
                     val id = "faiza_${UUID.randomUUID()}"
                     engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
                 } catch (_: Exception) {
+                    abandonAudioFocus(appCtx)
                     updateState(VoiceState.IDLE, "")
                 }
             }
         }
+    }
+
+    fun speakWithPreset(
+        context: Context,
+        text: String,
+        preset: String = "Normal",
+        customOrbState: String? = null
+    ) {
+        val baseRate = FaizaCompanionStore.getVoiceRate(context)
+        val (rate, pitch) = resolveEmotionPresetParams(preset, baseRate)
+        val orb = customOrbState ?: when (preset.trim().lowercase(Locale.ROOT)) {
+            "happy" -> "HAPPY"
+            "excited" -> "EXCITED"
+            "curious" -> "CURIOUS"
+            "comforting", "gentle" -> "COMFORTING"
+            "professional" -> "PROFESSIONAL"
+            else -> "SPEAKING"
+        }
+        speak(context, text, rate, pitch, orb)
     }
 
     fun stopSpeaking() {
@@ -172,6 +293,7 @@ object FaizaSpeechEngine {
                 tts?.stop()
             } catch (_: Exception) {
             }
+            abandonAudioFocus(appContextRef)
             if (!continuousMode && currentState == VoiceState.SPEAKING) {
                 updateState(VoiceState.IDLE, "")
             }
@@ -185,11 +307,12 @@ object FaizaSpeechEngine {
         lang: String? = null
     ) {
         if (!lang.isNullOrBlank()) {
-            languageTag = lang.trim()
+            setLanguageTag(lang)
         }
         continuousMode = continuous
         wakeWordRequired = requireWakeWord
         val appCtx = context.applicationContext
+        appContextRef = appCtx
         mainHandler.post {
             startListeningInternal(appCtx, continuous, requireWakeWord, languageTag)
         }
@@ -213,6 +336,13 @@ object FaizaSpeechEngine {
             listener?.onSpeechError(-2, "Android SpeechRecognizer service is unavailable on this device.")
             return
         }
+
+        // Barge-in: stop TTS when starting mic
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        abandonAudioFocus(appCtx)
 
         try {
             speechRecognizer?.destroy()
@@ -311,7 +441,6 @@ object FaizaSpeechEngine {
         val now = System.currentTimeMillis()
         val norm = raw.lowercase(Locale.ROOT).trim()
 
-        // Duplicate command prevention within 1.8 seconds
         if (norm == lastTranscript && (now - lastTranscriptAtMs) < 1800L) {
             if (continuousMode) {
                 mainHandler.postDelayed({
@@ -330,7 +459,6 @@ object FaizaSpeechEngine {
         val hasWakeWord = match != null
 
         if (wakeWordRequired && !hasWakeWord) {
-            // Wake word required and not heard: keep listening silently
             if (continuousMode) {
                 mainHandler.postDelayed({
                     if (continuousMode) startListeningInternal(appCtx, true, true, languageTag)
@@ -348,15 +476,23 @@ object FaizaSpeechEngine {
         }
 
         if (hasWakeWord && cleanedCommand.isEmpty()) {
-            // Pure wake-word greeting!
-            updateState(VoiceState.SPEAKING, "হ্যাঁ জান, বলো। আমি শুনছি।")
+            updateState(VoiceState.SPEAKING, "হ্যাঁ জান, বলো। আমি শুনছি।", "WAKING")
             listener?.onTranscript(raw, false, true)
-            speak(appCtx, "হ্যাঁ জান, বলো। আমি শুনছি।")
+            speakWithPreset(appCtx, "হ্যাঁ জান, বলো। আমি শুনছি।", "Gentle", "HAPPY")
             return
         }
 
-        updateState(VoiceState.EXECUTING, cleanedCommand.ifEmpty { raw })
-        listener?.onTranscript(cleanedCommand.ifEmpty { raw }, false, hasWakeWord)
+        val finalUtterance = cleanedCommand.ifEmpty { raw }
+
+        // If the Floating Overlay initiated this mic/talk session, handle orchestration directly even in background
+        val handledByOverlay = overlayTranscriptHandler?.invoke(finalUtterance) == true
+        if (handledByOverlay) {
+            listener?.onTranscript(finalUtterance, false, hasWakeWord)
+            return
+        }
+
+        updateState(VoiceState.EXECUTING, finalUtterance)
+        listener?.onTranscript(finalUtterance, false, hasWakeWord)
 
         if (continuousMode && currentState != VoiceState.SPEAKING) {
             mainHandler.postDelayed({
@@ -393,6 +529,7 @@ object FaizaSpeechEngine {
                 tts?.shutdown()
             } catch (_: Exception) {
             }
+            abandonAudioFocus(appContextRef)
             tts = null
             ttsReady = false
         }

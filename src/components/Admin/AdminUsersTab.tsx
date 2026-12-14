@@ -171,6 +171,33 @@ export const AdminUsersTab: React.FC<{
         </div>
       )}
 
+      {/* Compact User KPI Summary Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220]">
+          <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">Matching Accounts</p>
+          <p className="mt-0.5 text-lg font-mono font-semibold tabular-nums">{total}</p>
+        </div>
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220]">
+          <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">Active (Page)</p>
+          <p className="mt-0.5 text-lg font-mono font-semibold tabular-nums text-emerald-400">
+            {rows.filter((r) => r.account_status === 'ACTIVE').length}
+          </p>
+        </div>
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220]">
+          <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">Suspended / Banned</p>
+          <p className="mt-0.5 text-lg font-mono font-semibold tabular-nums text-amber-300">
+            {rows.filter((r) => r.account_status !== 'ACTIVE').length}
+          </p>
+        </div>
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220]">
+          <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">Paid / Free (Page)</p>
+          <p className="mt-0.5 text-lg font-mono font-semibold tabular-nums text-[#77DDF7]">
+            {rows.filter((r) => r.plan_code !== 'FREE').length} /{' '}
+            {rows.filter((r) => r.plan_code === 'FREE').length}
+          </p>
+        </div>
+      </div>
+
       {/* Users Table */}
       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220] overflow-x-auto">
         <table className="w-full text-left text-xs">

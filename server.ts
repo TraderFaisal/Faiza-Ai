@@ -19,12 +19,13 @@ import {
 } from './src/db/schema.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import { getOrCreateUser, getUserPreferencesByUserId } from './src/db/users.ts';
-import { isAdminEmail, requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { isAdminEmail, isVerifiedOwnerAccount, requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { createLicensingRouter } from './src/routes/licensingRoutes.ts';
 import { createAdminApiKeyAndUserRouter } from './src/routes/adminApiKeyAndUserRoutes.ts';
 import { createPublicApisRouter } from './src/routes/publicApisRoutes.ts';
 import { createBrowserRouter } from './src/routes/browserRoutes.ts';
 import { createVisionDeviceRouter } from './src/routes/visionDeviceRoutes.ts';
+import { createV3InfraAndFounderRouter, publishDueScheduledAnnouncements } from './src/routes/v3InfraAndFounderRoutes.ts';
 import {
   authenticateAgentToken,
   registerAgentSocket,
@@ -61,15 +62,21 @@ import {
   withRetryAndTimeout,
 } from './src/services/gemini/serverClient.ts';
 import {
+  classifyGeminiError,
+  getFeatureFlagsConfig,
+  getModelInfrastructureConfig,
+  recordFailoverEvent,
   recordManagedKeyUsage,
   refreshApiKeyCache,
   resolveGeminiKeyCandidates,
 } from './src/services/gemini/apiKeyManager.ts';
 import { buildFaizaSystemPrompt } from './src/services/gemini/promptBuilder.ts';
+import { ensureFounderBrainSeeded, getActiveFounderBrainContext } from './src/services/founder/founderBrainService.ts';
 import { executeFaizaTool, faizaFunctionDeclarations } from './src/services/gemini/tools.ts';
 import { extractAndPersistMemories, selectRelevantMemories } from './src/services/gemini/memoryExtractor.ts';
 import { analyzeEmotionalContext } from './src/services/gemini/emotionAnalyzer.ts';
 import { selectModelRoute } from './src/services/gemini/modelRouter.ts';
+import { buildDailyBriefing, generateProactiveSuggestions } from './src/services/gemini/proactiveEngine.ts';
 import { searchYouTubeVideos } from './src/services/youtubeSearch.ts';
 import type {
   AssistantItem,
@@ -171,6 +178,8 @@ async function maybeRefreshConversationSummary(conversationId: string, userId: n
 
 async function logUsage(params: {
   userId?: number | null;
+  keyId?: string | null;
+  keyLabel?: string | null;
   model: string;
   endpoint: string;
   status: 'success' | 'error';
@@ -180,6 +189,8 @@ async function logUsage(params: {
   try {
     await db.insert(usageLogs).values({
       userId: params.userId ?? null,
+      keyId: params.keyId ?? null,
+      keyLabel: params.keyLabel ?? null,
       model: params.model,
       endpoint: params.endpoint,
       status: params.status,
@@ -219,8 +230,133 @@ async function startServer() {
     next();
   });
   app.use(express.json({ limit: '15mb' }));
+
+  const ensureSchemaColumns = async () => {
+    const ddl = [
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS sleep_timeout_sec INTEGER NOT NULL DEFAULT 45`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS wake_touch_enabled BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS wake_voice_enabled BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_side TEXT NOT NULL DEFAULT 'right'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_y_ratio TEXT NOT NULL DEFAULT '0.78'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_compact_mode BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS focus_mode BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_frequency TEXT NOT NULL DEFAULT 'Balanced'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_quiet_start TEXT NOT NULL DEFAULT '23:00'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_quiet_end TEXT NOT NULL DEFAULT '07:00'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS emotion_engine_enabled BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS battery_optimization_mode TEXT NOT NULL DEFAULT 'Auto'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS font_size TEXT NOT NULL DEFAULT 'medium'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS reduced_motion BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS haptic_feedback BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_mode_enabled BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_intensity INTEGER NOT NULL DEFAULT 4`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_style TEXT NOT NULL DEFAULT 'Auto'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_voice_personality TEXT NOT NULL DEFAULT 'Savage Queen'`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_animation_enabled BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_auto_expression BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_comedy_memory BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_id UUID`,
+      `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_label TEXT`,
+      `CREATE INDEX IF NOT EXISTS usage_logs_key_id_idx ON usage_logs (key_id)`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS success_count INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS failover_count INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS max_retries INTEGER NOT NULL DEFAULT 2`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS avg_latency_ms INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS health_status TEXT NOT NULL DEFAULT 'HEALTHY'`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS cooldown_until TIMESTAMP`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_success_at TIMESTAMP`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_failure_at TIMESTAMP`,
+      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_http_status INTEGER`,
+      `ALTER TABLE assistant_items ADD COLUMN IF NOT EXISTS repeat_rule TEXT NOT NULL DEFAULT 'none'`,
+      `ALTER TABLE assistant_items ADD COLUMN IF NOT EXISTS snoozed_until TEXT`,
+      `CREATE TABLE IF NOT EXISTS message_feedback (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        rating TEXT NOT NULL,
+        reason TEXT,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS message_feedback_msg_user_uidx ON message_feedback (message_id, user_id)`,
+      `CREATE INDEX IF NOT EXISTS message_feedback_conv_idx ON message_feedback (conversation_id)`,
+      `CREATE TABLE IF NOT EXISTS api_failover_logs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        from_key_id UUID,
+        from_key_label TEXT,
+        to_key_id UUID,
+        to_key_label TEXT,
+        model TEXT NOT NULL DEFAULT '',
+        endpoint TEXT NOT NULL DEFAULT '',
+        http_status INTEGER,
+        reason TEXT NOT NULL DEFAULT '',
+        latency_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS api_failover_logs_created_at_idx ON api_failover_logs (created_at)`,
+      `CREATE INDEX IF NOT EXISTS api_failover_logs_from_key_idx ON api_failover_logs (from_key_id)`,
+      `CREATE TABLE IF NOT EXISTS system_announcements (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'ANNOUNCEMENT',
+        scope TEXT NOT NULL DEFAULT 'ALL',
+        target_plan_code TEXT,
+        status TEXT NOT NULL DEFAULT 'DRAFT',
+        scheduled_at TIMESTAMP,
+        published_at TIMESTAMP,
+        created_by_admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS system_announcements_status_idx ON system_announcements (status)`,
+      `CREATE INDEX IF NOT EXISTS system_announcements_created_at_idx ON system_announcements (created_at)`,
+      `CREATE TABLE IF NOT EXISTS founder_profiles (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        owner_email TEXT NOT NULL UNIQUE,
+        full_name TEXT NOT NULL DEFAULT 'Faisal Ahmed',
+        role_title TEXT NOT NULL DEFAULT 'Creator & Founder of FAIZA AI',
+        bio TEXT NOT NULL DEFAULT '',
+        primary_language TEXT NOT NULL DEFAULT 'Bengali',
+        secondary_language TEXT NOT NULL DEFAULT 'English & Banglish',
+        working_style TEXT NOT NULL DEFAULT '',
+        communication_prefs TEXT NOT NULL DEFAULT '',
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE TABLE IF NOT EXISTS founder_memories (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        category TEXT NOT NULL DEFAULT 'PROJECT',
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        project_key TEXT,
+        source TEXT NOT NULL DEFAULT 'MANUAL',
+        confidence INTEGER NOT NULL DEFAULT 100,
+        approved BOOLEAN NOT NULL DEFAULT true,
+        is_enabled BOOLEAN NOT NULL DEFAULT true,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS founder_memories_category_idx ON founder_memories (category)`,
+      `CREATE INDEX IF NOT EXISTS founder_memories_enabled_idx ON founder_memories (is_enabled)`,
+    ];
+    for (const stmt of ddl) {
+      await pool.query(stmt).catch((err) => {
+        console.error('Schema migration notice:', stmt.slice(0, 80), err?.message || err);
+      });
+    }
+  };
+  await ensureSchemaColumns();
+
   void ensurePlansAndAdminSeeded();
   void refreshApiKeyCache();
+  void getModelInfrastructureConfig();
+  void getFeatureFlagsConfig();
+  void ensureFounderBrainSeeded();
+  void publishDueScheduledAnnouncements();
   void ensureCatalogSeeded();
 
   app.get('/api/health', async (_req: Request, res: Response) => {
@@ -324,6 +460,7 @@ async function startServer() {
   app.use('/api', createPublicApisRouter(checkRateLimit));
   app.use('/api', createBrowserRouter(checkRateLimit));
   app.use('/api', createVisionDeviceRouter(checkRateLimit));
+  app.use('/api', createV3InfraAndFounderRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -475,10 +612,14 @@ async function startServer() {
       const defaultPage = pickString(b.defaultPage, [
         'hud',
         'companion',
+        'islamic',
+        'business',
+        'savage',
         'tools',
         'browser',
         'vision',
         'device',
+        'mobile-control',
         'userpanel',
         'designlab',
         'tasks',
@@ -524,6 +665,83 @@ async function startServer() {
         updateValues.companionMemoryEnabled = b.companionMemoryEnabled;
       }
 
+      if (b.sleepTimeoutSec !== undefined) {
+        updateValues.sleepTimeoutSec = Math.min(300, Math.max(10, Number(b.sleepTimeoutSec) || 45));
+      }
+      if (typeof b.wakeTouchEnabled === 'boolean') {
+        updateValues.wakeTouchEnabled = b.wakeTouchEnabled;
+      }
+      if (typeof b.wakeVoiceEnabled === 'boolean') {
+        updateValues.wakeVoiceEnabled = b.wakeVoiceEnabled;
+      }
+      const floatingSide = pickString(b.floatingSide, ['left', 'right']);
+      if (floatingSide) updateValues.floatingSide = floatingSide;
+      if (b.floatingYRatio !== undefined) {
+        const yNum = Number(b.floatingYRatio);
+        if (Number.isFinite(yNum)) {
+          updateValues.floatingYRatio = Math.min(1, Math.max(0, yNum)).toFixed(2);
+        }
+      }
+      if (typeof b.floatingCompactMode === 'boolean') {
+        updateValues.floatingCompactMode = b.floatingCompactMode;
+      }
+      if (typeof b.focusMode === 'boolean') {
+        updateValues.focusMode = b.focusMode;
+      }
+      const proactiveFrequency = pickString(b.proactiveFrequency, ['Low', 'Balanced', 'High']);
+      if (proactiveFrequency) updateValues.proactiveFrequency = proactiveFrequency;
+      if (typeof b.proactiveQuietStart === 'string' && /^\d{1,2}:\d{2}$/.test(b.proactiveQuietStart.trim())) {
+        updateValues.proactiveQuietStart = b.proactiveQuietStart.trim();
+      }
+      if (typeof b.proactiveQuietEnd === 'string' && /^\d{1,2}:\d{2}$/.test(b.proactiveQuietEnd.trim())) {
+        updateValues.proactiveQuietEnd = b.proactiveQuietEnd.trim();
+      }
+      if (typeof b.emotionEngineEnabled === 'boolean') {
+        updateValues.emotionEngineEnabled = b.emotionEngineEnabled;
+      }
+      const batteryOptimizationMode = pickString(b.batteryOptimizationMode, ['Auto', 'Performance', 'Saver']);
+      if (batteryOptimizationMode) updateValues.batteryOptimizationMode = batteryOptimizationMode;
+      const fontSize = pickString(b.fontSize, ['small', 'medium', 'large']);
+      if (fontSize) updateValues.fontSize = fontSize;
+      if (typeof b.reducedMotion === 'boolean') updateValues.reducedMotion = b.reducedMotion;
+      if (typeof b.hapticFeedback === 'boolean') updateValues.hapticFeedback = b.hapticFeedback;
+      if (typeof b.notificationsEnabled === 'boolean') updateValues.notificationsEnabled = b.notificationsEnabled;
+      if (typeof b.savageModeEnabled === 'boolean') updateValues.savageModeEnabled = b.savageModeEnabled;
+      if (b.savageIntensity !== undefined) {
+        const intVal = Math.round(Number(b.savageIntensity));
+        if (Number.isFinite(intVal)) {
+          updateValues.savageIntensity = Math.min(5, Math.max(1, intVal));
+        }
+      }
+      const savageStyle = pickString(b.savageStyle, [
+        'Auto',
+        'Sarcastic Queen',
+        'Bengali Street Comedy',
+        'Intellectual Roast',
+        'Dark Comedy',
+        'Gen-Z Humor',
+        'Friendly Bullying',
+        'Dramatic Villain',
+        'Unexpected Comeback',
+      ]);
+      if (savageStyle) updateValues.savageStyle = savageStyle;
+      const savageVoicePersonality = pickString(b.savageVoicePersonality, [
+        'Savage Queen',
+        'Playful Menace',
+        'Deadpan Sarcastic',
+        'Velvet Villain',
+      ]);
+      if (savageVoicePersonality) updateValues.savageVoicePersonality = savageVoicePersonality;
+      if (typeof b.savageAnimationEnabled === 'boolean') {
+        updateValues.savageAnimationEnabled = b.savageAnimationEnabled;
+      }
+      if (typeof b.savageAutoExpression === 'boolean') {
+        updateValues.savageAutoExpression = b.savageAutoExpression;
+      }
+      if (typeof b.savageComedyMemory === 'boolean') {
+        updateValues.savageComedyMemory = b.savageComedyMemory;
+      }
+
       const [updated] = await db
         .update(userPreferences)
         .set(updateValues)
@@ -540,18 +758,25 @@ async function startServer() {
     try {
       const userId = req.dbUser!.id;
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const archivedParam = String(req.query.archived || 'false').toLowerCase();
+      const archivedCond =
+        archivedParam === 'all'
+          ? sql`true`
+          : archivedParam === 'true'
+            ? eq(conversations.isArchived, true)
+            : eq(conversations.isArchived, false);
 
       const rows = q
         ? await db
             .select()
             .from(conversations)
-            .where(and(eq(conversations.userId, userId), ilike(conversations.title, `%${q}%`)))
+            .where(and(eq(conversations.userId, userId), archivedCond, ilike(conversations.title, `%${q}%`)))
             .orderBy(desc(conversations.isPinned), desc(conversations.updatedAt))
             .limit(100)
         : await db
             .select()
             .from(conversations)
-            .where(eq(conversations.userId, userId))
+            .where(and(eq(conversations.userId, userId), archivedCond))
             .orderBy(desc(conversations.isPinned), desc(conversations.updatedAt))
             .limit(100);
 
@@ -589,6 +814,9 @@ async function startServer() {
       }
       if (typeof req.body?.isPinned === 'boolean') {
         patch.isPinned = req.body.isPinned;
+      }
+      if (typeof req.body?.isArchived === 'boolean') {
+        patch.isArchived = req.body.isArchived;
       }
 
       const [updated] = await db
@@ -904,6 +1132,32 @@ async function startServer() {
         'motivated',
         'unsure',
         'business',
+        'savage',
+      ]);
+
+      const ALLOWED_SAVAGE_STYLES = new Set([
+        'Auto',
+        'Sarcastic Queen',
+        'Bengali Street Comedy',
+        'Intellectual Roast',
+        'Dark Comedy',
+        'Gen-Z Humor',
+        'Friendly Bullying',
+        'Dramatic Villain',
+        'Unexpected Comeback',
+      ]);
+      const ALLOWED_SAVAGE_ACTIONS = new Set([
+        'roast_me',
+        'savage_reply',
+        'logic_check',
+        'excuse_destroyer',
+        'make_me_laugh',
+      ]);
+      const ALLOWED_SAVAGE_VOICES = new Set([
+        'Savage Queen',
+        'Playful Menace',
+        'Deadpan Sarcastic',
+        'Velvet Villain',
       ]);
 
       const ALLOWED_MADHHABS = new Set<MadhhabPreference>([
@@ -1071,11 +1325,56 @@ async function startServer() {
                           .includeTransliteration
                       : true,
                 }
-              : undefined;
+              : rawCompanionMode === 'savage'
+                ? {
+                    mode: 'savage',
+                    mood: 'savage',
+                    savageIntensity: (() => {
+                      const rawInt = Number(
+                        (companionContext as { savageIntensity?: unknown }).savageIntensity
+                      );
+                      if (Number.isFinite(rawInt) && rawInt >= 1 && rawInt <= 5) {
+                        return Math.round(rawInt) as 1 | 2 | 3 | 4 | 5;
+                      }
+                      return undefined;
+                    })(),
+                    savageStyle: ALLOWED_SAVAGE_STYLES.has(
+                      String((companionContext as { savageStyle?: unknown }).savageStyle || '')
+                    )
+                      ? ((companionContext as { savageStyle: CompanionContextPayload['savageStyle'] })
+                          .savageStyle)
+                      : undefined,
+                    savageAction: ALLOWED_SAVAGE_ACTIONS.has(
+                      String((companionContext as { savageAction?: unknown }).savageAction || '')
+                    )
+                      ? ((companionContext as { savageAction: CompanionContextPayload['savageAction'] })
+                          .savageAction)
+                      : undefined,
+                    savageVoicePersonality: ALLOWED_SAVAGE_VOICES.has(
+                      String(
+                        (companionContext as { savageVoicePersonality?: unknown })
+                          .savageVoicePersonality || ''
+                      )
+                    )
+                      ? ((
+                          companionContext as {
+                            savageVoicePersonality: CompanionContextPayload['savageVoicePersonality'];
+                          }
+                        ).savageVoicePersonality)
+                      : undefined,
+                    savageComedyMemory:
+                      typeof (companionContext as { savageComedyMemory?: unknown })
+                        .savageComedyMemory === 'boolean'
+                        ? (companionContext as { savageComedyMemory: boolean }).savageComedyMemory
+                        : undefined,
+                  }
+                : undefined;
 
       const allowMemoriesForTurn =
         prefs.memoryEnabled &&
-        (parsedCompanionContext?.mode !== 'companion' || prefs.companionMemoryEnabled !== false);
+        (parsedCompanionContext?.mode !== 'companion' || prefs.companionMemoryEnabled !== false) &&
+        (parsedCompanionContext?.mode !== 'savage' ||
+          (parsedCompanionContext.savageComedyMemory ?? prefs.savageComedyMemory) !== false);
 
       // Parallel context loading + instant zero-blocking emotion signal + intelligent model routing
       const [allUserMemories, userItems, emotionSignal] = await Promise.all([
@@ -1140,6 +1439,17 @@ async function startServer() {
           ? `\n\nACTIVE TRADING VISION MARKET CONTEXT (Twelve Data):\n- Selected Symbol: ${String((activeTradingContext as { symbol?: unknown }).symbol).trim()}\n- Interval: ${String((activeTradingContext as { interval?: unknown }).interval || '5min')}\n- Classification: ${String((activeTradingContext as { marketClassification?: unknown }).marketClassification || 'UNKNOWN')}\n- Latest Cached Quote: ${(activeTradingContext as { latestPrice?: unknown }).latestPrice ?? 'Not yet loaded'}\n- Feed State: ${String((activeTradingContext as { feedState?: unknown }).feedState || 'UNKNOWN')}`
           : '';
 
+      const featureFlags = await getFeatureFlagsConfig();
+      const effectiveCompanionContext =
+        parsedCompanionContext?.mode === 'business' && !featureFlags.businessmanMode
+          ? { mode: 'companion' as const }
+          : parsedCompanionContext?.mode === 'islamic' && !featureFlags.islamicMode
+            ? { mode: 'companion' as const }
+            : parsedCompanionContext;
+
+      const ownerVerified = isVerifiedOwnerAccount(req);
+      const founderBrain = ownerVerified ? await getActiveFounderBrainContext() : null;
+
       const systemInstruction =
         buildFaizaSystemPrompt({
           preferences: prefs as unknown as Partial<UserPreferences>,
@@ -1150,7 +1460,10 @@ async function startServer() {
           emotionSignal,
           routingTier: route.tier,
           isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
-          companionContext: parsedCompanionContext,
+          companionContext: effectiveCompanionContext,
+          isVerifiedOwner: ownerVerified,
+          founderProfile: founderBrain?.profile ?? null,
+          founderMemories: founderBrain?.memories ?? [],
         }) +
         browserContextBlock +
         tradingContextBlock;
@@ -1226,12 +1539,15 @@ async function startServer() {
       let assistantText = '';
       const executedTools: ToolExecutionRecord[] = [];
       const groundingMap = new Map<string, GroundingSource>();
+      let activeKeyCandidate = keyCandidates[0] || null;
 
       const runTurnStream = async (turnContents: Content[]) => {
         const candidateModels = getTextFallbackChain(activeModel);
         let lastErr: unknown = null;
 
-        for (const keyCandidate of keyCandidates) {
+        for (let keyIdx = 0; keyIdx < keyCandidates.length; keyIdx++) {
+          const keyCandidate = keyCandidates[keyIdx];
+          activeKeyCandidate = keyCandidate;
           const ai = createGeminiClientForKey(keyCandidate.apiKey);
           for (const modelToUse of candidateModels) {
             let emittedAnyOutput = false;
@@ -1308,49 +1624,66 @@ async function startServer() {
               }
             };
 
+            const attemptStart = Date.now();
             try {
               activeModel = modelToUse;
               await runWithClient(attemptConfig);
-              void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true);
+              void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true, null, {
+                latencyMs: Date.now() - attemptStart,
+                httpStatus: 200,
+                nextHealthStatus: 'HEALTHY',
+                cooldownSeconds: keyResolution.cooldownSeconds,
+              });
               return { modelParts, pendingFunctionCalls };
             } catch (err) {
               lastErr = err;
-              const status = (err as { status?: number })?.status;
-              const msg = err instanceof Error ? err.message : String(err);
-              void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, false, msg);
+              const attemptLatency = Date.now() - attemptStart;
+              const classified = classifyGeminiError(err);
+              void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, false, classified.message, {
+                latencyMs: attemptLatency,
+                httpStatus: classified.httpStatus,
+                nextHealthStatus: classified.nextHealthStatus,
+                cooldownSeconds: keyResolution.cooldownSeconds,
+              });
 
-              if (status === 404 || msg.includes('NOT_FOUND') || msg.includes('is not supported')) {
+              if (classified.category === 'NOT_FOUND') {
                 markModelUnsupported(modelToUse);
                 continue;
               }
-              if (status === 400 && msg.toLowerCase().includes('thinking')) {
+              if (classified.httpStatus === 400 && classified.message.toLowerCase().includes('thinking')) {
                 const withoutThinking = { ...attemptConfig };
                 delete withoutThinking.thinkingConfig;
                 try {
                   await runWithClient(withoutThinking);
-                  void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true);
+                  void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true, null, {
+                    latencyMs: Date.now() - attemptStart,
+                    httpStatus: 200,
+                    nextHealthStatus: 'HEALTHY',
+                    cooldownSeconds: keyResolution.cooldownSeconds,
+                  });
                   return { modelParts, pendingFunctionCalls };
                 } catch (retryErr) {
                   lastErr = retryErr;
                   continue;
                 }
               }
-              if (
-                !emittedAnyOutput &&
-                (status === 503 ||
-                  status === 500 ||
-                  status === 429 ||
-                  status === 403 ||
-                  status === 401 ||
-                  msg.includes('timed out') ||
-                  msg.includes('RESOURCE_EXHAUSTED') ||
-                  msg.includes('API_KEY_INVALID') ||
-                  msg.includes('UNAVAILABLE'))
-              ) {
-                if (status === 429 || status === 403 || status === 401 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('API_KEY_INVALID')) {
-                  // Try next API key candidate immediately
-                  break;
-                }
+              if (!emittedAnyOutput && classified.shouldFailoverKey && keyIdx + 1 < keyCandidates.length) {
+                const nextCand = keyCandidates[keyIdx + 1];
+                void recordFailoverEvent({
+                  userId,
+                  fromKeyId: keyCandidate.source === 'MANAGED' ? keyCandidate.id ?? null : null,
+                  fromKeyLabel: keyCandidate.label,
+                  toKeyId: nextCand.source === 'MANAGED' ? nextCand.id ?? null : null,
+                  toKeyLabel: nextCand.label,
+                  model: modelToUse,
+                  endpoint: '/api/chat/stream',
+                  httpStatus: classified.httpStatus,
+                  reason: `${classified.category}: ${classified.message.slice(0, 180)}`,
+                  latencyMs: attemptLatency,
+                });
+                break;
+              }
+              if (!emittedAnyOutput && classified.category === 'TRANSIENT') {
                 continue;
               }
               throw err;
@@ -1441,6 +1774,8 @@ async function startServer() {
 
         await logUsage({
           userId,
+          keyId: activeKeyCandidate?.source === 'MANAGED' ? activeKeyCandidate.id ?? null : null,
+          keyLabel: activeKeyCandidate?.label ?? null,
           model: activeModel,
           endpoint: '/api/chat/stream',
           status: 'success',
@@ -1691,6 +2026,10 @@ ${transcriptSnippet || '(Call just started)'}`,
   app.post('/api/voice/speak', requireAuth, async (req: AuthRequest, res: Response) => {
     const startTime = Date.now();
     const userId = req.dbUser!.id;
+    const featureFlags = await getFeatureFlagsConfig();
+    if (!featureFlags.voiceAssistant) {
+      return res.status(403).json({ error: 'Voice assistant is currently disabled by administrator.' });
+    }
 
     const entitlement = await resolveUserEntitlement({
       userId,
@@ -1889,6 +2228,10 @@ ${transcriptSnippet || '(Call just started)'}`,
   app.post('/api/voice/speak-stream', requireAuth, async (req: AuthRequest, res: Response) => {
     const startTime = Date.now();
     const userId = req.dbUser!.id;
+    const featureFlags = await getFeatureFlagsConfig();
+    if (!featureFlags.voiceAssistant) {
+      return res.status(403).json({ error: 'Voice assistant is currently disabled by administrator.' });
+    }
 
     const entitlement = await resolveUserEntitlement({
       userId,
@@ -2342,6 +2685,11 @@ ${transcriptSnippet || '(Call just started)'}`,
       const priority =
         b.priority === 'low' || b.priority === 'high' ? b.priority : 'medium';
 
+      const repeatRule =
+        b.repeatRule === 'daily' || b.repeatRule === 'weekdays' || b.repeatRule === 'weekly'
+          ? b.repeatRule
+          : 'none';
+
       const [created] = await db
         .insert(assistantItems)
         .values({
@@ -2352,6 +2700,11 @@ ${transcriptSnippet || '(Call just started)'}`,
           priority,
           category: typeof b.category === 'string' && b.category.trim() ? b.category.trim().slice(0, 60) : 'General',
           dueAt: typeof b.dueAt === 'string' && b.dueAt.trim() ? b.dueAt.trim().slice(0, 120) : null,
+          repeatRule,
+          snoozedUntil:
+            typeof b.snoozedUntil === 'string' && b.snoozedUntil.trim()
+              ? b.snoozedUntil.trim().slice(0, 120)
+              : null,
         })
         .returning();
       res.status(201).json(created);
@@ -2377,6 +2730,20 @@ ${transcriptSnippet || '(Call just started)'}`,
       if (b.dueAt !== undefined) {
         patch.dueAt = typeof b.dueAt === 'string' && b.dueAt.trim() ? b.dueAt.trim().slice(0, 120) : null;
       }
+      if (
+        b.repeatRule === 'none' ||
+        b.repeatRule === 'daily' ||
+        b.repeatRule === 'weekdays' ||
+        b.repeatRule === 'weekly'
+      ) {
+        patch.repeatRule = b.repeatRule;
+      }
+      if (b.snoozedUntil !== undefined) {
+        patch.snoozedUntil =
+          typeof b.snoozedUntil === 'string' && b.snoozedUntil.trim()
+            ? b.snoozedUntil.trim().slice(0, 120)
+            : null;
+      }
 
       const [updated] = await db
         .update(assistantItems)
@@ -2390,6 +2757,28 @@ ${transcriptSnippet || '(Call just started)'}`,
     }
   });
 
+  app.post('/api/assistant-items/:id/snooze', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = String(req.params.id);
+      const minutes = Math.min(1440, Math.max(5, Number(req.body?.minutes) || 15));
+      const snoozeIso = new Date(Date.now() + minutes * 60_000).toISOString();
+      const [updated] = await db
+        .update(assistantItems)
+        .set({
+          snoozedUntil: snoozeIso,
+          dueAt: snoozeIso,
+          completed: false,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(assistantItems.id, id), eq(assistantItems.userId, req.dbUser!.id)))
+        .returning();
+      if (!updated) return res.status(404).json({ error: 'Item not found' });
+      res.json(updated);
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to snooze item' });
+    }
+  });
+
   app.delete('/api/assistant-items/:id', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const id = String(req.params.id);
@@ -2400,6 +2789,430 @@ ${transcriptSnippet || '(Call just started)'}`,
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete item' });
     }
+  });
+
+  // Unified AI Engine endpoint for Android Floating Overlay & Cross-App Companion continuity
+  app.post('/api/companion/overlay-turn', requireAuth, async (req: AuthRequest, res: Response) => {
+    const startTime = Date.now();
+    try {
+      const userId = req.dbUser!.id;
+      const body = (req.body || {}) as {
+        message?: string;
+        conversationId?: string;
+        source?: string;
+        screenSummary?: string;
+        companionContext?: CompanionContextPayload;
+      };
+      const rawMessage = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
+      if (!rawMessage) {
+        return res.status(400).json({ error: 'Message is required.' });
+      }
+
+      const [prefs, entitlement, keyResolution] = await Promise.all([
+        getUserPreferencesByUserId(userId),
+        resolveUserEntitlement({
+          userId,
+          verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+          ipAddress: req.clientIp,
+        }),
+        resolveGeminiKeyCandidates(userId),
+      ]);
+
+      if (!entitlement.deviceAuthorized) {
+        return res.status(403).json({ error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+      }
+      if (keyResolution.maintenanceMode || keyResolution.candidates.length === 0) {
+        return res.status(503).json({ error: 'AI service is temporarily unavailable.' });
+      }
+
+      let convId = typeof body.conversationId === 'string' && body.conversationId.trim() ? body.conversationId.trim() : '';
+      if (convId) {
+        const found = await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(and(eq(conversations.id, convId), eq(conversations.userId, userId)))
+          .limit(1);
+        if (!found[0]) convId = '';
+      }
+      if (!convId) {
+        const latest = await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(eq(conversations.userId, userId))
+          .orderBy(desc(conversations.updatedAt))
+          .limit(1);
+        if (latest[0]) {
+          convId = latest[0].id;
+        } else {
+          const [createdConv] = await db
+            .insert(conversations)
+            .values({ userId, title: rawMessage.slice(0, 60) || 'Floating Assistant' })
+            .returning();
+          convId = createdConv.id;
+        }
+      }
+
+      const [savedUserMsg] = await db
+        .insert(messages)
+        .values({
+          conversationId: convId,
+          userId,
+          role: 'user',
+          content: rawMessage,
+          metadata: { source: body.source || 'android_overlay' },
+        })
+        .returning();
+
+      const [historyRows, allMemories, userItems] = await Promise.all([
+        db
+          .select()
+          .from(messages)
+          .where(and(eq(messages.conversationId, convId), eq(messages.userId, userId)))
+          .orderBy(desc(messages.createdAt))
+          .limit(14),
+        prefs.memoryEnabled
+          ? db.select().from(memories).where(eq(memories.userId, userId)).orderBy(desc(memories.updatedAt)).limit(40)
+          : Promise.resolve([]),
+        db.select().from(assistantItems).where(eq(assistantItems.userId, userId)).limit(25),
+      ]);
+
+      const orderedHistory = historyRows.reverse();
+      const emotionSignal = await analyzeEmotionalContext(rawMessage, orderedHistory);
+      const relevantMemories = selectRelevantMemories(allMemories as unknown as MemoryItem[], rawMessage, 10);
+      const route = selectModelRoute({
+        prompt: rawMessage,
+        hasAttachments: false,
+        userRoutingMode: prefs.routingMode,
+        userModel: prefs.model,
+        userThinkingLevel: prefs.thinkingLevel,
+        useWebSearch: false,
+        isVoiceOrCallMode: true,
+      });
+      const allowedTier = entitlement.limits.allowedModelTier;
+      if (allowedTier === 'FAST' && route.tier !== 'FAST') {
+        route.tier = 'FAST';
+        route.model = 'gemini-3.5-flash-lite';
+        route.thinkingLevel = 'MINIMAL';
+      } else if (allowedTier === 'SMART' && route.tier === 'DEEP') {
+        route.tier = 'SMART';
+        route.model = 'gemini-3.5-flash-lite';
+        route.thinkingLevel = 'LOW';
+      }
+
+      const overlayHint =
+        `\n\nANDROID FLOATING OVERLAY CONTEXT:\n- The user is interacting from FAIZA's system-wide floating overlay (${body.source || 'overlay'}) above another app.\n- Keep answers concise, actionable, warm, and ready to read aloud unless details are explicitly requested.` +
+        (body.screenSummary ? `\n- Current Foreground App / Screen Context: ${body.screenSummary.slice(0, 1200)}` : '');
+
+      const overlayOwnerVerified = isVerifiedOwnerAccount(req);
+      const overlayFounderBrain = overlayOwnerVerified ? await getActiveFounderBrainContext() : null;
+
+      const systemInstruction =
+        buildFaizaSystemPrompt({
+          preferences: prefs as unknown as Partial<UserPreferences>,
+          memories: relevantMemories,
+          assistantItems: userItems as unknown as AssistantItem[],
+          userName: req.dbUser?.displayName,
+          emotionSignal,
+          routingTier: route.tier,
+          isVoiceOrCallMode: true,
+          companionContext: body.companionContext,
+          isVerifiedOwner: overlayOwnerVerified,
+          founderProfile: overlayFounderBrain?.profile ?? null,
+          founderMemories: overlayFounderBrain?.memories ?? [],
+        }) + overlayHint;
+
+      const contents: Content[] = orderedHistory.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      }));
+
+      const { result: resp, model: usedModel } = await runTextModelChain(userId, route.model, (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: resolveThinkingConfig(model, 'LOW'),
+            tools: route.autoSearch ? [{ googleSearch: {} }] : [{ functionDeclarations: faizaFunctionDeclarations.slice(0, 14) }],
+          } as never,
+        })
+      );
+
+      let replyText = (resp.text || '').trim();
+      const toolCalls: ToolExecutionRecord[] = [];
+      const clientActions: unknown[] = [];
+      const fCalls = (resp as unknown as { functionCalls?: Array<{ name?: string; args?: Record<string, unknown> }> }).functionCalls;
+      if (Array.isArray(fCalls) && fCalls.length > 0) {
+        const gmailHeader = typeof req.headers['x-gmail-access-token'] === 'string' ? req.headers['x-gmail-access-token'] : undefined;
+        for (const fc of fCalls) {
+          if (!fc.name) continue;
+          const toolOut = await executeFaizaTool(userId, fc.name, fc.args || {}, {
+            gmailAccessToken: gmailHeader,
+          });
+          toolCalls.push({
+            name: fc.name,
+            args: fc.args || {},
+            result: toolOut.result,
+            phase: 'COMPLETED',
+          });
+          if (toolOut.clientAction) clientActions.push(toolOut.clientAction);
+        }
+        if (!replyText) {
+          replyText = toolCalls.map((t) => `Done (${t.name.replace(/_/g, ' ')}).`).join(' ');
+        }
+      }
+
+      if (!replyText) {
+        replyText = 'I am here and listening — please try asking again.';
+      }
+
+      const [savedAssistant] = await db
+        .insert(messages)
+        .values({
+          conversationId: convId,
+          userId,
+          role: 'assistant',
+          content: replyText,
+          metadata: {
+            emotion: emotionSignal,
+            model: usedModel,
+            routingTier: route.tier,
+            source: body.source || 'android_overlay',
+            ...(toolCalls.length > 0 ? { toolCalls } : {}),
+          },
+        })
+        .returning();
+
+      await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, convId));
+
+      if (prefs.memoryEnabled) {
+        void extractAndPersistMemories({ userId, userMessage: rawMessage, assistantMessage: replyText });
+      }
+      void logUsage({
+        userId,
+        model: usedModel,
+        endpoint: '/api/companion/overlay-turn',
+        status: 'success',
+        latencyMs: Date.now() - startTime,
+      });
+
+      res.json({
+        conversationId: convId,
+        userMessageId: savedUserMsg.id,
+        assistantMessageId: savedAssistant.id,
+        reply: replyText,
+        emotion: emotionSignal,
+        model: usedModel,
+        toolCalls,
+        clientActions,
+      });
+    } catch (err) {
+      const sanitized = sanitizeGeminiError(err);
+      res.status(sanitized.status).json({ error: sanitized.message });
+    }
+  });
+
+  // FAIZA Android Keyboard AI Assistant endpoint (Grammar, Friendly/Formal Rewrite, EN<->BN Translate)
+  app.post('/api/companion/keyboard-assist', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const userId = req.dbUser!.id;
+      const b = (req.body || {}) as { text?: string; action?: string; instruction?: string };
+      const text = typeof b.text === 'string' ? b.text.trim().slice(0, 3000) : '';
+      const action = typeof b.action === 'string' ? b.action.trim() : 'grammar';
+      if (!text) {
+        return res.status(400).json({ error: 'Input text is required for keyboard assistance.' });
+      }
+
+      const instructionsByAction: Record<string, string> = {
+        grammar: 'Fix spelling, grammar, and punctuation cleanly while preserving original language (English, Bengali, or Banglish) and meaning.',
+        rewrite_friendly: 'Rewrite this message to sound warm, polite, and friendly while keeping its intent and matching the user language.',
+        rewrite_formal: 'Rewrite this message into clear, respectful, professional wording.',
+        translate_bn: 'Translate this cleanly into natural Bengali (বাংলা). Return only the translated text.',
+        translate_en: 'Translate this cleanly into natural English. Return only the translated text.',
+        reply_suggestion: 'Draft a helpful, natural, concise reply to the message shown.',
+        custom: typeof b.instruction === 'string' && b.instruction.trim() ? b.instruction.trim().slice(0, 400) : 'Improve this text naturally.',
+      };
+
+      const rule = instructionsByAction[action] || instructionsByAction.grammar;
+      const { result } = await runTextModelChain(userId, 'gemini-3.5-flash-lite', (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: `${rule}\nReturn ONLY the final ready-to-insert text without quotes, preamble, or markdown.\n\nText:\n${text}`,
+          config: {
+            thinkingConfig: resolveThinkingConfig(model, 'MINIMAL'),
+            temperature: 0.35,
+            maxOutputTokens: 700,
+          },
+        })
+      );
+
+      res.json({
+        suggestion: (result.text || text).trim(),
+        action,
+      });
+    } catch (err) {
+      const sanitized = sanitizeGeminiError(err);
+      res.status(sanitized.status).json({ error: sanitized.message });
+    }
+  });
+
+  // Proactive Intelligence & Daily Briefing endpoints
+  app.get('/api/companion/proactive', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const featureFlags = await getFeatureFlagsConfig();
+      if (!featureFlags.proactiveIntelligence) {
+        return res.json({ suggestions: [], disabled: true });
+      }
+      const result = await generateProactiveSuggestions(req.dbUser!.id);
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to check proactive insights' });
+    }
+  });
+
+  app.get('/api/companion/daily-briefing', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const briefing = await buildDailyBriefing(req.dbUser!.id);
+      res.json(briefing);
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build daily briefing' });
+    }
+  });
+
+  // Real Server-Side Runtime Diagnostics for Diagnostics Center
+  app.get('/api/diagnostics', requireAuth, async (req: AuthRequest, res: Response) => {
+    const userId = req.dbUser!.id;
+    let dbOk = false;
+    let dbDetail = 'PostgreSQL unreachable';
+    let memoriesCount = 0;
+    let tasksCount = 0;
+
+    try {
+      await pool.query('SELECT 1');
+      dbOk = true;
+      const [memRows, taskRows] = await Promise.all([
+        db.select({ count: sql<number>`count(*)::int` }).from(memories).where(eq(memories.userId, userId)),
+        db.select({ count: sql<number>`count(*)::int` }).from(assistantItems).where(eq(assistantItems.userId, userId)),
+      ]);
+      memoriesCount = memRows[0]?.count || 0;
+      tasksCount = taskRows[0]?.count || 0;
+      dbDetail = `Connected (${memoriesCount} memories, ${tasksCount} planner items)`;
+    } catch (err) {
+      dbDetail = err instanceof Error ? err.message : 'Database connection error';
+    }
+
+    await refreshApiKeyCache().catch(() => undefined);
+    const keyInfo = await resolveGeminiKeyCandidates(userId);
+    const geminiConfigured = isGeminiConfigured() && keyInfo.candidates.length > 0;
+
+    let gmailApiStatus: 'Connected' | 'Disconnected' | 'Error' = 'Disconnected';
+    let gmailDetail = 'No Gmail access token in active session';
+    const gmailToken = typeof req.headers['x-gmail-access-token'] === 'string' ? req.headers['x-gmail-access-token'].trim() : '';
+    if (gmailToken) {
+      try {
+        const gRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
+          headers: { Authorization: `Bearer ${gmailToken}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (gRes.ok) {
+          const prof = (await gRes.json()) as { emailAddress?: string };
+          gmailApiStatus = 'Connected';
+          gmailDetail = prof.emailAddress ? `Live verified (${prof.emailAddress})` : 'Live Gmail profile reachable';
+        } else if (gRes.status === 401 || gRes.status === 403) {
+          gmailApiStatus = 'Error';
+          gmailDetail = `Gmail returned HTTP ${gRes.status} — reconnect OAuth consent`;
+        } else {
+          gmailApiStatus = 'Error';
+          gmailDetail = `Gmail API HTTP ${gRes.status}`;
+        }
+      } catch (err) {
+        gmailApiStatus = 'Error';
+        gmailDetail = err instanceof Error ? err.message : 'Gmail probe failed';
+      }
+    }
+
+    res.json({
+      checkedAt: new Date().toISOString(),
+      database: { status: dbOk ? 'Connected' : 'Error', detail: dbDetail },
+      geminiApi: {
+        status: keyInfo.maintenanceMode ? 'Error' : geminiConfigured ? 'Connected' : 'Disconnected',
+        detail: keyInfo.maintenanceMode
+          ? 'Maintenance mode active'
+          : geminiConfigured
+            ? `${keyInfo.candidates.length} active Gemini credential(s) · ${DEFAULT_CHAT_MODEL}`
+            : 'No Gemini API key configured',
+      },
+      memoryService: {
+        status: dbOk ? 'Connected' : 'Error',
+        detail: dbOk ? `${memoriesCount} stored memory item(s)` : 'Database unavailable',
+      },
+      gmailApi: { status: gmailApiStatus, detail: gmailDetail },
+      notificationService: {
+        status: dbOk ? 'Connected' : 'Error',
+        detail: `${tasksCount} persisted task/reminder item(s)`,
+      },
+    });
+  });
+
+  // Google OAuth Token Revocation endpoint for clean Gmail disconnect
+  app.post('/api/auth/revoke-gmail', requireAuth, async (req: AuthRequest, res: Response) => {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!token) {
+      return res.json({ revoked: true, note: 'No active token provided.' });
+    }
+    try {
+      const r = await fetch(
+        `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      return res.json({ revoked: r.ok, status: r.status });
+    } catch {
+      return res.json({ revoked: false });
+    }
+  });
+
+  // Public Privacy Policy route required for Google OAuth Consent Screen Verification
+  app.get('/privacy', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>FAIZA AI — Privacy Policy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #070911; color: #EAF0FA; margin: 0; padding: 32px 18px; line-height: 1.65; }
+    main { max-width: 760px; margin: 0 auto; background: #0D1323; border: 1px solid rgba(119,221,247,0.28); border-radius: 18px; padding: 28px; }
+    h1, h2 { color: #B78CFF; margin-top: 20px; }
+    h1 { margin-top: 0; color: #77DDF7; }
+    p, li { color: #C7D4EC; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>FAIZA AI — Privacy Policy &amp; Data Use Disclosure</h1>
+    <p>FAIZA AI is a personal AI companion and productivity assistant. Your privacy and explicit control over permissions are core to how FAIZA operates.</p>
+    <h2>1. Google Account &amp; Gmail Data</h2>
+    <ul>
+      <li>Basic sign-in requests only your email and profile identity.</li>
+      <li>Gmail permissions (<code>gmail.readonly</code>, <code>gmail.compose</code>, <code>gmail.send</code>, and optional <code>gmail.modify</code>) are requested only when you connect Gmail inside the app.</li>
+      <li>Gmail OAuth access tokens remain in memory only and are never sold, shared for ads, or stored unencrypted for background harvesting.</li>
+      <li>FAIZA never sends, archives, or trashes any email without your explicit manual review and confirmation.</li>
+    </ul>
+    <h2>2. Voice, Screen Vision &amp; Android Permissions</h2>
+    <ul>
+      <li>Microphone, Accessibility, Floating Overlay, FAIZA Keyboard, Notifications, and Screen Capture are strictly opt-in user-controlled capabilities.</li>
+      <li>On-screen screenshots analyzed by Vision are processed transiently on request and are not retained in cloud storage unless you explicitly opt in to chart snapshot saving.</li>
+    </ul>
+    <h2>3. Data Deletion &amp; Control</h2>
+    <p>You can export your data, clear chat history, remove memories, disable proactive intelligence, or disconnect and revoke Gmail OAuth access anytime in Settings or the Gmail Assistant modal.</p>
+  </main>
+</body>
+</html>`);
   });
 
   app.delete('/api/account/history', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -2652,12 +3465,13 @@ ${transcriptSnippet || '(Call just started)'}`,
     const firebaseConfig = ${JSON.stringify(publicFirebaseConfig)};
     const mode = ${JSON.stringify(mode)};
     const loginHint = ${JSON.stringify(loginHint)};
-    const gmailScopes = ${JSON.stringify([
+    const elevated = new URLSearchParams(window.location.search).get('elevated') === '1';
+    const gmailScopes = [
       'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/gmail.compose',
       'https://www.googleapis.com/auth/gmail.send',
-      'https://www.googleapis.com/auth/gmail.modify',
-    ])};
+      ...(elevated ? ['https://www.googleapis.com/auth/gmail.modify'] : []),
+    ];
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
@@ -2834,6 +3648,16 @@ ${transcriptSnippet || '(Call just started)'}`,
       let activeConvId = reqUrl.searchParams.get('conversationId') || '';
       const liveBusinessMode = reqUrl.searchParams.get('businessMode') === '1';
       const liveIslamicMode = !liveBusinessMode && reqUrl.searchParams.get('islamicMode') === '1';
+      const liveSavageMode =
+        !liveBusinessMode && !liveIslamicMode && reqUrl.searchParams.get('savageMode') === '1';
+      const liveSavageIntensityRaw = Number(reqUrl.searchParams.get('savageIntensity'));
+      const liveSavageIntensity =
+        Number.isFinite(liveSavageIntensityRaw) &&
+        liveSavageIntensityRaw >= 1 &&
+        liveSavageIntensityRaw <= 5
+          ? (Math.round(liveSavageIntensityRaw) as 1 | 2 | 3 | 4 | 5)
+          : undefined;
+      const liveSavageStyle = reqUrl.searchParams.get('savageStyle') || undefined;
       const liveMadhhabRaw = reqUrl.searchParams.get('madhhab') || 'General';
       const ALLOWED_LIVE_MADHHABS = new Set<MadhhabPreference>([
         'General',
@@ -2934,6 +3758,10 @@ ${transcriptSnippet || '(Call just started)'}`,
         }
       }
 
+      const liveOwnerVerified =
+        dbUser.email.trim().toLowerCase() === 'faisal.sokal55@gmail.com' && isAdminEmail(dbUser.email);
+      const liveFounderBrain = liveOwnerVerified ? await getActiveFounderBrainContext() : null;
+
       const systemInstruction =
         buildFaizaSystemPrompt({
           preferences: prefs as unknown as Partial<UserPreferences>,
@@ -2942,6 +3770,9 @@ ${transcriptSnippet || '(Call just started)'}`,
           userName: dbUser.displayName,
           routingTier: 'FAST',
           isVoiceOrCallMode: true,
+          isVerifiedOwner: liveOwnerVerified,
+          founderProfile: liveFounderBrain?.profile ?? null,
+          founderMemories: liveFounderBrain?.memories ?? [],
           companionContext: liveBusinessMode
             ? {
                 mode: 'business',
@@ -2953,7 +3784,14 @@ ${transcriptSnippet || '(Call just started)'}`,
                   madhhabPreference: liveMadhhab,
                   includeTransliteration: liveTranslit,
                 }
-              : undefined,
+              : liveSavageMode
+                ? {
+                    mode: 'savage',
+                    mood: 'savage',
+                    savageIntensity: liveSavageIntensity,
+                    savageStyle: liveSavageStyle as CompanionContextPayload['savageStyle'],
+                  }
+                : undefined,
         }) +
         (historySnippet ? `\n\nRECENT CONVERSATION CONTEXT:\n${historySnippet}` : '');
 

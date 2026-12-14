@@ -5,6 +5,8 @@ import {
   clearGmailAccessToken,
   connectGmailAccount,
   formatFirebaseAuthError,
+  getGmailAccessToken,
+  hasGmailModifyScope,
   signInWithGooglePopup,
   subscribeAuthRedirectError,
   subscribeGmailTokenState,
@@ -31,6 +33,8 @@ import { parseVoiceConfirmation } from '../services/automation/ConfirmationManag
 import { DeviceAutomationBridge } from '../services/automation/DeviceAutomationBridge.ts';
 import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanner.ts';
 import { detectBusinessVoiceCommand } from '../services/business/businessCalculator.ts';
+import { getStoredDeviceCredentials } from '../services/deviceClient.ts';
+import { getNativeServerUrl } from '../utils/nativeRuntime.ts';
 import type {
   AgentTaskSession,
   ContactCandidate,
@@ -55,8 +59,10 @@ import type {
   CompanionContextPayload,
   CompanionMoodId,
   Conversation,
+  DailyBriefingData,
   DeviceConnectionRecord,
   EmotionSignal,
+  FeatureFlagsConfig,
   GmailComposeDraft,
   GmailFolderTab,
   HudToolModal,
@@ -69,9 +75,16 @@ import type {
   MarketDataSeriesResult,
   MediaControlCommand,
   MemoryItem,
+  MessageFeedbackRating,
+  MessageFeedbackRecord,
   NotificationItem,
   PermissionRecordItem,
+  ProactiveSuggestion,
   RoutingTier,
+  SavageExpression,
+  SavageRoastIntensity,
+  SavageRoastStyle,
+  SavageVoicePersonality,
   ScreenCaptureMode,
   ScreenShareSessionRecord,
   ScreenShareStatus,
@@ -178,6 +191,41 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   companionPersonality: 'friendly',
   companionCustomPrompt: '',
   companionMemoryEnabled: true,
+  sleepTimeoutSec: 45,
+  wakeTouchEnabled: true,
+  wakeVoiceEnabled: true,
+  floatingSide: 'right',
+  floatingYRatio: 0.78,
+  floatingCompactMode: false,
+  focusMode: false,
+  proactiveFrequency: 'Balanced',
+  proactiveQuietStart: '23:00',
+  proactiveQuietEnd: '07:00',
+  emotionEngineEnabled: true,
+  batteryOptimizationMode: 'Auto',
+  fontSize: 'medium',
+  reducedMotion: false,
+  hapticFeedback: true,
+  notificationsEnabled: true,
+  savageModeEnabled: true,
+  savageIntensity: 4,
+  savageStyle: 'Auto',
+  savageVoicePersonality: 'Savage Queen',
+  savageAnimationEnabled: true,
+  savageAutoExpression: true,
+  savageComedyMemory: true,
+};
+
+export const DEFAULT_FEATURE_FLAGS: FeatureFlagsConfig = {
+  voiceAssistant: true,
+  floatingCompanion: true,
+  proactiveIntelligence: true,
+  businessmanMode: true,
+  islamicMode: true,
+  tradingVision: true,
+  screenVision: true,
+  gmailIntegration: true,
+  companionBehaviors: true,
 };
 
 export interface MediaDockState {
@@ -212,6 +260,9 @@ interface FaizaContextValue {
   markAllNotificationsRead: () => Promise<void>;
   preferences: UserPreferences;
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
+  featureFlags: FeatureFlagsConfig;
+  refreshFeatureFlags: () => Promise<void>;
+  hapticTap: (pattern?: number | number[]) => void;
 
   health: SystemHealthStatus | null;
   refreshHealth: () => Promise<void>;
@@ -230,7 +281,7 @@ interface FaizaContextValue {
   activePage: AppPage;
   setActivePage: (page: AppPage) => void;
   avatarMode: AvatarVisualMode;
-  previousAvatarMode: Exclude<AvatarVisualMode, 'islamic' | 'businessman'>;
+  previousAvatarMode: Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage'>;
   setAvatarMode: (mode: AvatarVisualMode) => void;
   restorePreviousAvatarMode: () => void;
   requestedSettingsTab: string | null;
@@ -272,7 +323,9 @@ interface FaizaContextValue {
   setGmailDraftSeed: React.Dispatch<React.SetStateAction<GmailComposeDraft | null>>;
   gmailSearchSeed: string;
   gmailConnected: boolean;
-  connectGmail: () => Promise<boolean>;
+  gmailModifyGranted: boolean;
+  connectGmail: (options?: { includeModify?: boolean }) => Promise<boolean>;
+  disconnectGmail: () => Promise<void>;
   openGmailHub: (tab?: GmailFolderTab, seed?: GmailComposeDraft | null) => void;
 
   publicApisModalOpen: boolean;
@@ -286,10 +339,17 @@ interface FaizaContextValue {
   createNewConversation: () => Promise<void>;
   renameConversation: (id: string, title: string) => Promise<void>;
   togglePinConversation: (id: string, isPinned: boolean) => Promise<void>;
+  toggleArchiveConversation: (id: string, isArchived: boolean) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   searchConversations: (query: string) => Promise<void>;
 
   messages: ChatMessage[];
+  feedbackMap: Record<string, MessageFeedbackRecord>;
+  submitMessageFeedback: (
+    messageId: string,
+    rating: MessageFeedbackRating,
+    reason?: string | null
+  ) => Promise<void>;
   hasMoreMessages: boolean;
   loadOlderMessages: () => Promise<void>;
   streamingText: string;
@@ -324,6 +384,19 @@ interface FaizaContextValue {
   }) => void;
   deactivateBusinessMode: () => void;
 
+  savageModeGlobal: boolean;
+  setSavageModeGlobal: (enabled: boolean) => void;
+  isSavageModeActive: boolean;
+  savageExpressionOverride: SavageExpression | null;
+  setSavageExpressionOverride: React.Dispatch<React.SetStateAction<SavageExpression | null>>;
+  activateSavageMode: (options?: {
+    switchAvatar?: boolean;
+    navigate?: boolean;
+    intensity?: SavageRoastIntensity;
+    style?: SavageRoastStyle;
+  }) => void;
+  deactivateSavageMode: () => void;
+
   sendMessage: (params: {
     text: string;
     attachments?: ChatAttachment[];
@@ -345,6 +418,12 @@ interface FaizaContextValue {
   refreshMemories: (category?: string, query?: string) => Promise<void>;
   assistantItems: AssistantItem[];
   refreshAssistantItems: () => Promise<void>;
+  snoozeAssistantItem: (id: string, minutes?: number) => Promise<AssistantItem | null>;
+  proactiveSuggestions: ProactiveSuggestion[];
+  proactiveSuppressedReason: string | null;
+  refreshProactive: () => Promise<void>;
+  dailyBriefing: DailyBriefingData | null;
+  refreshDailyBriefing: () => Promise<void>;
   executeClientAction: (action: ClientActionCommand) => void;
   applyLiveConversation: (conv: Conversation) => void;
   applyLiveVoiceTurn: (
@@ -534,6 +613,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [accountBlocked, setAccountBlocked] = useState<{ status: 'SUSPENDED' | 'BANNED'; message: string } | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [featureFlags, setFeatureFlags] = useState<FeatureFlagsConfig>(DEFAULT_FEATURE_FLAGS);
+  const featureFlagsRef = useRef<FeatureFlagsConfig>(featureFlags);
+  featureFlagsRef.current = featureFlags;
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, MessageFeedbackRecord>>({});
   const [health, setHealth] = useState<SystemHealthStatus | null>(null);
 
   const [jarvisState, setJarvisState] = useState<JarvisState>('IDLE');
@@ -614,7 +697,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saved === 'anime_hologram' ||
         saved === 'ai_orb' ||
         saved === 'islamic' ||
-        saved === 'businessman'
+        saved === 'businessman' ||
+        saved === 'savage'
       ) {
         return saved;
       }
@@ -624,7 +708,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'human_hologram';
   });
   const [previousAvatarMode, setPreviousAvatarModeState] = useState<
-    Exclude<AvatarVisualMode, 'islamic' | 'businessman'>
+    Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage'>
   >(() => {
     try {
       const saved = localStorage.getItem('faiza_prev_avatar_mode');
@@ -673,11 +757,24 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
+  const [savageModeGlobal, setSavageModeGlobalState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('faiza_savage_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [savageExpressionOverride, setSavageExpressionOverride] = useState<SavageExpression | null>(
+    null
+  );
+
   const avatarModeRef = useRef(avatarMode);
   avatarModeRef.current = avatarMode;
   const previousAvatarModeRef = useRef(previousAvatarMode);
   previousAvatarModeRef.current = previousAvatarMode;
   const previousNonBusinessMoodRef = useRef<CompanionMoodId | null>(null);
+
+  const savageAllowed = preferences.savageModeEnabled !== false;
 
   const isBusinessModeActive =
     businessModeGlobal ||
@@ -689,6 +786,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     !isBusinessModeActive &&
     (avatarMode === 'islamic' || activePage === 'islamic' || islamicModeGlobal);
 
+  const isSavageModeActive =
+    savageAllowed &&
+    !isBusinessModeActive &&
+    !isIslamicModeActive &&
+    (savageModeGlobal ||
+      activeCompanionMood === 'savage' ||
+      activePage === 'savage' ||
+      avatarMode === 'savage');
+
   const persistBusinessModeFlag = useCallback((enabled: boolean) => {
     setBusinessModeGlobalState(enabled);
     try {
@@ -698,11 +804,20 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
+  const persistSavageModeFlag = useCallback((enabled: boolean) => {
+    setSavageModeGlobalState(enabled);
+    try {
+      localStorage.setItem('faiza_savage_mode', String(enabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const setAvatarMode = useCallback(
     (mode: AvatarVisualMode) => {
       const current = avatarModeRef.current;
       if (mode === 'islamic') {
-        if (current !== 'islamic' && current !== 'businessman') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage') {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -711,9 +826,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
         persistBusinessModeFlag(false);
-        setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
+        persistSavageModeFlag(false);
+        setActiveCompanionMood((prev) =>
+          prev === 'business' || prev === 'savage' ? null : prev
+        );
       } else if (mode === 'businessman') {
-        if (current !== 'islamic' && current !== 'businessman') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage') {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -722,11 +840,28 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
         setIslamicModeGlobal(false);
+        persistSavageModeFlag(false);
+        setActiveCompanionMood((prev) => (prev === 'savage' ? null : prev));
+      } else if (mode === 'savage') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage') {
+          setPreviousAvatarModeState(current);
+          try {
+            localStorage.setItem('faiza_prev_avatar_mode', current);
+          } catch {
+            // ignore
+          }
+        }
+        setIslamicModeGlobal(false);
+        persistBusinessModeFlag(false);
+        setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
       } else {
         setPreviousAvatarModeState(mode);
         setIslamicModeGlobal(false);
         persistBusinessModeFlag(false);
-        setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
+        persistSavageModeFlag(false);
+        setActiveCompanionMood((prev) =>
+          prev === 'business' || prev === 'savage' ? null : prev
+        );
         try {
           localStorage.setItem('faiza_prev_avatar_mode', mode);
         } catch {
@@ -740,16 +875,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // ignore
       }
     },
-    [persistBusinessModeFlag, setIslamicModeGlobal]
+    [persistBusinessModeFlag, persistSavageModeFlag, setIslamicModeGlobal]
   );
 
   const activateBusinessMode = useCallback(
     (options?: { switchAvatar?: boolean; navigate?: boolean; topic?: string }) => {
       const currentMood = activeMoodRef.current;
-      if (currentMood && currentMood !== 'business') {
+      if (currentMood && currentMood !== 'business' && currentMood !== 'savage') {
         previousNonBusinessMoodRef.current = currentMood;
       }
       setIslamicModeGlobal(false);
+      persistSavageModeFlag(false);
       persistBusinessModeFlag(true);
       setActiveCompanionMood('business');
       if (options?.topic) {
@@ -762,7 +898,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setActivePage('business');
       }
     },
-    [persistBusinessModeFlag, setAvatarMode, setIslamicModeGlobal]
+    [persistBusinessModeFlag, persistSavageModeFlag, setAvatarMode, setIslamicModeGlobal]
   );
 
   const deactivateBusinessMode = useCallback(() => {
@@ -794,12 +930,70 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [activateBusinessMode, deactivateBusinessMode]
   );
 
+  const activateSavageMode = useCallback(
+    (options?: {
+      switchAvatar?: boolean;
+      navigate?: boolean;
+      intensity?: SavageRoastIntensity;
+      style?: SavageRoastStyle;
+    }) => {
+      const currentMood = activeMoodRef.current;
+      if (currentMood && currentMood !== 'business' && currentMood !== 'savage') {
+        previousNonBusinessMoodRef.current = currentMood;
+      }
+      setIslamicModeGlobal(false);
+      persistBusinessModeFlag(false);
+      persistSavageModeFlag(true);
+      setActiveCompanionMood('savage');
+      if (options?.switchAvatar !== false) {
+        setAvatarMode('savage');
+      }
+      if (options?.navigate) {
+        setActivePage('savage');
+      }
+    },
+    [persistBusinessModeFlag, persistSavageModeFlag, setAvatarMode, setIslamicModeGlobal]
+  );
+
+  const deactivateSavageMode = useCallback(() => {
+    persistSavageModeFlag(false);
+    setSavageExpressionOverride(null);
+    setActiveCompanionMood((prev) =>
+      prev === 'savage' ? previousNonBusinessMoodRef.current : prev
+    );
+    if (avatarModeRef.current === 'savage') {
+      const target = previousAvatarModeRef.current || 'human_hologram';
+      setAvatarModeState(target);
+      try {
+        localStorage.setItem('faiza_avatar_mode', target);
+      } catch {
+        // ignore
+      }
+    }
+    if (activePageRef.current === 'savage') {
+      setActivePage('hud');
+    }
+  }, [persistSavageModeFlag]);
+
+  const setSavageModeGlobal = useCallback(
+    (enabled: boolean) => {
+      if (enabled) {
+        activateSavageMode({ switchAvatar: true });
+      } else {
+        deactivateSavageMode();
+      }
+    },
+    [activateSavageMode, deactivateSavageMode]
+  );
+
   const restorePreviousAvatarMode = useCallback(() => {
     const target = previousAvatarModeRef.current || 'human_hologram';
     setIslamicModeGlobal(false);
     persistBusinessModeFlag(false);
+    persistSavageModeFlag(false);
+    setSavageExpressionOverride(null);
     setActiveCompanionMood((prev) =>
-      prev === 'business' ? previousNonBusinessMoodRef.current : prev
+      prev === 'business' || prev === 'savage' ? previousNonBusinessMoodRef.current : prev
     );
     setAvatarModeState(target);
     try {
@@ -807,10 +1001,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // ignore
     }
-    if (activePageRef.current === 'islamic' || activePageRef.current === 'business') {
+    if (
+      activePageRef.current === 'islamic' ||
+      activePageRef.current === 'business' ||
+      activePageRef.current === 'savage'
+    ) {
       setActivePage('hud');
     }
-  }, [persistBusinessModeFlag, setIslamicModeGlobal]);
+  }, [persistBusinessModeFlag, persistSavageModeFlag, setIslamicModeGlobal]);
   const [requestedSettingsTab, setRequestedSettingsTab] = useState<string | null>(null);
   const openSettingsTab = useCallback((tab: string) => {
     setRequestedSettingsTab(tab);
@@ -828,6 +1026,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [gmailDraftSeed, setGmailDraftSeed] = useState<GmailComposeDraft | null>(null);
   const [gmailSearchSeed, setGmailSearchSeed] = useState('');
   const [gmailConnected, setGmailConnected] = useState(false);
+  const [gmailModifyGranted, setGmailModifyGranted] = useState(false);
   const [publicApisModalOpen, setPublicApisModalOpen] = useState(false);
   const [publicApisSeed, setPublicApisSeed] = useState<{
     query?: string;
@@ -866,6 +1065,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [assistantItems, setAssistantItems] = useState<AssistantItem[]>([]);
+  const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveSuggestion[]>([]);
+  const [proactiveSuppressedReason, setProactiveSuppressedReason] = useState<string | null>(null);
+  const [dailyBriefing, setDailyBriefing] = useState<DailyBriefingData | null>(null);
 
   const [continuousVoiceActive, setContinuousVoiceActive] = useState(false);
   const [liveUserTranscript, setLiveUserTranscript] = useState('');
@@ -1082,6 +1284,36 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.style.setProperty('--faiza-accent-contrast', meta.contrastText);
   }, [preferences.accentColor]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.fontSize = preferences.fontSize || 'medium';
+    root.dataset.reducedMotion = String(
+      Boolean(preferences.reducedMotion) || preferences.animationIntensity === 'Low'
+    );
+  }, [preferences.fontSize, preferences.reducedMotion, preferences.animationIntensity]);
+
+  const hapticTap = useCallback((pattern: number | number[] = 12) => {
+    if (prefsRef.current.hapticFeedback === false) return;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // ignore unsupported vibration errors
+    }
+  }, []);
+
+  const refreshFeatureFlags = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const flags = await apiClient.getFeatureFlags();
+      featureFlagsRef.current = flags;
+      setFeatureFlags(flags);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
   // Global Ctrl+K / Cmd+K Command Palette & F1 Quick Tools shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1164,6 +1396,59 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
+  const refreshProactive = useCallback(async () => {
+    if (!auth.currentUser) return;
+    if (!featureFlagsRef.current.proactiveIntelligence) {
+      setProactiveSuggestions([]);
+      setProactiveSuppressedReason('Paused by administrator');
+      return;
+    }
+    try {
+      const res = await apiClient.getProactiveSuggestions();
+      setProactiveSuggestions(res.suggestions || []);
+      setProactiveSuppressedReason(res.suppressed ? res.reason || 'Quiet hours or paused' : null);
+    } catch {
+      // handled gracefully
+    }
+  }, []);
+
+  const refreshDailyBriefing = useCallback(async () => {
+    if (!auth.currentUser) return;
+    try {
+      const briefing = await apiClient.getDailyBriefing();
+      setDailyBriefing(briefing);
+    } catch {
+      // handled gracefully
+    }
+  }, []);
+
+  const snoozeAssistantItem = useCallback(
+    async (id: string, minutes = 15): Promise<AssistantItem | null> => {
+      try {
+        const updated = await apiClient.snoozeAssistantItem(id, minutes);
+        await refreshAssistantItems();
+        if (updated.dueAt && DeviceAutomationBridge.isNativeAndroid()) {
+          const triggerMs = new Date(updated.dueAt).getTime();
+          if (triggerMs > Date.now()) {
+            void DeviceAutomationBridge.scheduleReminderAlarm({
+              itemId: updated.id,
+              title: updated.title,
+              body: updated.content || 'Snoozed reminder from FAIZA',
+              triggerAtMs: triggerMs,
+              repeatRule: updated.repeatRule || 'none',
+              speakAloud: !prefsRef.current.quietMode,
+            });
+          }
+        }
+        void refreshProactive();
+        return updated;
+      } catch {
+        return null;
+      }
+    },
+    [refreshAssistantItems, refreshProactive]
+  );
+
   const refreshTradingHistory = useCallback(async (filters?: TradingHistoryFilters) => {
     if (!auth.currentUser) return;
     setTradingHistoryLoading(true);
@@ -1182,13 +1467,22 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setChatError(null);
     if (!id) {
       setMessages([]);
+      setFeedbackMap({});
       setHasMoreMessages(false);
       return;
     }
     try {
-      const data = await apiClient.listMessages(id);
+      const [data, fbRes] = await Promise.all([
+        apiClient.listMessages(id),
+        apiClient.listConversationFeedback(id).catch(() => ({ feedback: [] as MessageFeedbackRecord[] })),
+      ]);
       setMessages(data.messages);
       setHasMoreMessages(data.hasMore);
+      const nextFb: Record<string, MessageFeedbackRecord> = {};
+      for (const item of fbRes.feedback || []) {
+        nextFb[item.messageId] = item;
+      }
+      setFeedbackMap(nextFb);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : 'Failed to load messages.');
     }
@@ -1254,13 +1548,16 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Register cryptographic device proof first so /api/me verifies device binding cleanly
       await apiClient.registerDevice().catch(() => null);
 
-      const [meRes, plansRes, notifsRes] = await Promise.all([
+      const [meRes, plansRes, notifsRes, flagsRes] = await Promise.all([
         apiClient.getMe(),
         apiClient.listPublicPlans().catch(() => [] as SubscriptionPlan[]),
         apiClient.listNotifications().catch(() => [] as NotificationItem[]),
+        apiClient.getFeatureFlags().catch(() => DEFAULT_FEATURE_FLAGS),
       ]);
 
       const { user, preferences: prefs, entitlement: ent } = meRes;
+      featureFlagsRef.current = flagsRes;
+      setFeatureFlags(flagsRes);
       setUserProfile(user);
       setEntitlement(ent);
       setPublicPlans(plansRes);
@@ -1333,6 +1630,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       void refreshMemories();
       void refreshAssistantItems();
+      void refreshProactive();
+      void refreshDailyBriefing();
       void refreshTradingHistory();
       triggerAvatarGesture('greeting', 3800);
     } catch (err) {
@@ -1344,7 +1643,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [
     refreshAssistantItems,
+    refreshDailyBriefing,
     refreshMemories,
+    refreshProactive,
     refreshTradingHistory,
     selectConversation,
     triggerAvatarGesture,
@@ -1364,11 +1665,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setPublicPlans([]);
         setNotifications([]);
         setUnreadNotificationsCount(0);
+        featureFlagsRef.current = DEFAULT_FEATURE_FLAGS;
+        setFeatureFlags(DEFAULT_FEATURE_FLAGS);
+        setFeedbackMap({});
         setAccountBlocked(null);
         setConversations([]);
         setMessages([]);
         setMemories([]);
         setAssistantItems([]);
+        setProactiveSuggestions([]);
+        setProactiveSuppressedReason(null);
+        setDailyBriefing(null);
         setTradingHistory([]);
         setLastChartAnalysis(null);
         setActiveConversationId(null);
@@ -1382,6 +1689,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     return subscribeGmailTokenState((connected) => {
       setGmailConnected(connected);
+      setGmailModifyGranted(connected && hasGmailModifyScope());
     });
   }, []);
 
@@ -1400,14 +1708,24 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
-  const connectGmail = useCallback(async () => {
+  const connectGmail = useCallback(async (options?: { includeModify?: boolean }) => {
     setAuthError(null);
     try {
-      await connectGmailAccount();
+      await connectGmailAccount(options);
+      setGmailModifyGranted(hasGmailModifyScope());
       return true;
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
       return false;
+    }
+  }, []);
+
+  const disconnectGmail = useCallback(async () => {
+    const token = getGmailAccessToken();
+    clearGmailAccessToken();
+    setGmailModifyGranted(false);
+    if (token) {
+      await apiClient.revokeGmailToken(token).catch(() => {});
     }
   }, []);
 
@@ -1485,6 +1803,34 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [activeConversationId]
   );
 
+  const toggleArchiveConversation = useCallback(
+    async (id: string, isArchived: boolean) => {
+      const updated = await apiClient.updateConversation(id, { isArchived });
+      setConversations((prev) =>
+        isArchived
+          ? prev.filter((c) => c.id !== id)
+          : [updated, ...prev.filter((c) => c.id !== id)].sort(
+              (a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt.localeCompare(a.updatedAt)
+            )
+      );
+      if (isArchived && activeConversationId === id) {
+        setActiveConversationId(null);
+        setMessages([]);
+        setFeedbackMap({});
+      }
+    },
+    [activeConversationId]
+  );
+
+  const submitMessageFeedback = useCallback(
+    async (messageId: string, rating: MessageFeedbackRating, reason?: string | null) => {
+      hapticTap(10);
+      const record = await apiClient.submitMessageFeedback(messageId, rating, reason);
+      setFeedbackMap((prev) => ({ ...prev, [messageId]: record }));
+    },
+    [hapticTap]
+  );
+
   const stopSpeaking = useCallback(() => {
     faizaVoicePlayer.stop(setAudioLevel);
     if (DeviceAutomationBridge.isNativeAndroid()) {
@@ -1498,6 +1844,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const speakText = useCallback(
     async (text: string, emotion?: EmotionSignal | null, force = false) => {
+      if (!featureFlagsRef.current.voiceAssistant) return;
       if (!text.trim() || (!force && prefsRef.current.quietMode)) return;
       faizaVoicePlayer.unlockAudio();
       if (DeviceAutomationBridge.isNativeAndroid()) {
@@ -3201,6 +3548,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   businessTopicRef.current = businessTopic;
   const businessProfileRef = useRef(businessProfile);
   businessProfileRef.current = businessProfile;
+  const savageModeGlobalRef = useRef(savageModeGlobal);
+  savageModeGlobalRef.current = savageModeGlobal;
 
   const sendMessage = useCallback(
     async (params: {
@@ -3323,6 +3672,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           islamicModeGlobalRef.current ||
           avatarModeRef.current === 'islamic');
 
+      const savageEffective =
+        !businessEffective &&
+        !islamicEffective &&
+        prefsRef.current.savageModeEnabled !== false &&
+        (activePageRef.current === 'savage' ||
+          savageModeGlobalRef.current ||
+          activeMoodRef.current === 'savage' ||
+          avatarModeRef.current === 'savage');
+
       const resolvedCompanionContext: CompanionContextPayload | undefined =
         params.companionContext ||
         (businessEffective
@@ -3339,15 +3697,25 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 madhhabPreference: madhhabRef.current,
                 includeTransliteration: islamicTranslitRef.current,
               }
-            : activePageRef.current === 'companion'
+            : savageEffective
               ? {
-                  mode: 'companion',
-                  personality: prefsRef.current.companionPersonality || 'friendly',
-                  customNote: prefsRef.current.companionCustomPrompt || '',
-                  mood: activeMoodRef.current || undefined,
-                  activity: activeActivityRef.current || undefined,
+                  mode: 'savage',
+                  mood: 'savage',
+                  savageIntensity: prefsRef.current.savageIntensity ?? 4,
+                  savageStyle: prefsRef.current.savageStyle ?? 'Auto',
+                  savageVoicePersonality:
+                    prefsRef.current.savageVoicePersonality ?? 'Savage Queen',
+                  savageComedyMemory: prefsRef.current.savageComedyMemory !== false,
                 }
-              : undefined);
+              : activePageRef.current === 'companion'
+                ? {
+                    mode: 'companion',
+                    personality: prefsRef.current.companionPersonality || 'friendly',
+                    customNote: prefsRef.current.companionCustomPrompt || '',
+                    mood: activeMoodRef.current || undefined,
+                    activity: activeActivityRef.current || undefined,
+                  }
+                : undefined);
 
       const activeTradingContext: ActiveTradingContextPayload | null = marketSymbolRef.current
         ? {
@@ -3361,6 +3729,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : null;
 
       const shouldStreamSpeak =
+        featureFlagsRef.current.voiceAssistant &&
         !prefsRef.current.quietMode &&
         (params.speakResponse ?? (params.isVoiceOrCallMode ? true : prefsRef.current.autoSpeak));
 
@@ -3621,15 +3990,27 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       businessModeGlobalRef.current ||
       activeMoodRef.current === 'business' ||
       avatarModeRef.current === 'businessman';
+    const liveIslamicActive =
+      !liveBusinessActive &&
+      (activePageRef.current === 'islamic' ||
+        islamicModeGlobalRef.current ||
+        avatarModeRef.current === 'islamic');
+    const liveSavageActive =
+      !liveBusinessActive &&
+      !liveIslamicActive &&
+      prefsRef.current.savageModeEnabled !== false &&
+      (activePageRef.current === 'savage' ||
+        savageModeGlobalRef.current ||
+        activeMoodRef.current === 'savage' ||
+        avatarModeRef.current === 'savage');
     const liveRes = await connectLiveVoiceSession({
       conversationId: activeConvIdRef.current,
       quietMode: prefsRef.current.quietMode,
       businessMode: liveBusinessActive,
-      islamicMode:
-        !liveBusinessActive &&
-        (activePageRef.current === 'islamic' ||
-          islamicModeGlobalRef.current ||
-          avatarModeRef.current === 'islamic'),
+      islamicMode: liveIslamicActive,
+      savageMode: liveSavageActive,
+      savageIntensity: prefsRef.current.savageIntensity ?? 4,
+      savageStyle: prefsRef.current.savageStyle ?? 'Auto',
       madhhabPreference: madhhabRef.current,
       includeTransliteration: islamicTranslitRef.current,
       onLevel: setAudioLevel,
@@ -3822,7 +4203,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     const onOverlayAction = (ev: Event) => {
-      const action = (ev as CustomEvent<{ action?: string }>).detail?.action;
+      const detail = (
+        ev as CustomEvent<{
+          action?: string;
+          conversationId?: string;
+        }>
+      ).detail;
+      const action = detail?.action;
       if (!action) return;
       if (action === 'emergency_stop') {
         void emergencyStopAll('Floating Orb Emergency Stop');
@@ -3831,6 +4218,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void runDeviceCommand('এই স্ক্রিনটা দেখে আমাকে বুঝিয়ে বলো', { speakFeedback: true });
       } else if (action === 'open_app') {
         setActivePage('mobile-control');
+      } else if (action === 'overlay_turn_completed') {
+        if (detail?.conversationId) {
+          void selectConversation(detail.conversationId);
+        } else if (activeConvIdRef.current) {
+          void selectConversation(activeConvIdRef.current);
+        }
+        void apiClient.listConversations().then(setConversations).catch(() => {});
+        void refreshAssistantItems();
+        void refreshProactive();
       }
     };
 
@@ -3847,7 +4243,71 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.removeEventListener('faiza-overlay-action', onOverlayAction);
       window.removeEventListener('faiza-emergency-stop', onNativeEmergencyStop);
     };
-  }, [cancelAgentAction, confirmAgentAction, emergencyStopAll, runDeviceCommand]);
+  }, [
+    cancelAgentAction,
+    confirmAgentAction,
+    emergencyStopAll,
+    refreshAssistantItems,
+    refreshProactive,
+    runDeviceCommand,
+    selectConversation,
+  ]);
+
+  // Keep native Android overlay, IME keyboard, and speech engine synced with active session & companion controls
+  useEffect(() => {
+    if (!DeviceAutomationBridge.isNativeAndroid()) return;
+    let cancelled = false;
+    void (async () => {
+      const token = firebaseUser ? await firebaseUser.getIdToken().catch(() => '') : '';
+      if (cancelled) return;
+      const creds = firebaseUser ? getStoredDeviceCredentials(firebaseUser.uid) : { deviceId: null, deviceProof: null };
+      const langTag =
+        preferences.language === 'Bangla'
+          ? 'bn-BD'
+          : preferences.language === 'English'
+            ? 'en-US'
+            : 'bn-BD';
+      void DeviceAutomationBridge.syncCompanionContext({
+        serverOrigin: getNativeServerUrl(),
+        authToken: token,
+        conversationId: activeConversationId || '',
+        deviceId: creds.deviceId || '',
+        deviceProof: creds.deviceProof || '',
+        gmailAccessToken: getGmailAccessToken() || '',
+        languageTag: langTag,
+        voicePreset: currentEmotion?.voicePreset || 'Normal',
+        voiceRate: Number(preferences.voiceSpeed) || 0.96,
+        sleepTimeoutSec: preferences.sleepTimeoutSec ?? 45,
+        floatingCompact: Boolean(preferences.floatingCompactMode),
+        floatingSide: preferences.floatingSide === 'left' ? 'left' : 'right',
+        floatingYRatio: preferences.floatingYRatio ?? 0.78,
+        batterySaver: preferences.batteryOptimizationMode === 'Saver',
+        wakeTouch: preferences.wakeTouchEnabled !== false,
+        wakeVoice: preferences.wakeVoiceEnabled !== false,
+        avatarMode,
+        userName: userProfile?.displayName || firebaseUser?.displayName || '',
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeConversationId,
+    avatarMode,
+    currentEmotion?.voicePreset,
+    firebaseUser,
+    gmailConnected,
+    preferences.batteryOptimizationMode,
+    preferences.floatingCompactMode,
+    preferences.floatingSide,
+    preferences.floatingYRatio,
+    preferences.language,
+    preferences.sleepTimeoutSec,
+    preferences.voiceSpeed,
+    preferences.wakeTouchEnabled,
+    preferences.wakeVoiceEnabled,
+    userProfile?.displayName,
+  ]);
 
   // Clean up continuous HUD voice and scheduled candle timers on unmount
   useEffect(() => {
@@ -3878,6 +4338,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         markAllNotificationsRead,
         preferences,
         updatePreferences,
+        featureFlags,
+        refreshFeatureFlags,
+        hapticTap,
         health,
         refreshHealth,
         jarvisState,
@@ -3932,7 +4395,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setGmailDraftSeed,
         gmailSearchSeed,
         gmailConnected,
+        gmailModifyGranted,
         connectGmail,
+        disconnectGmail,
         openGmailHub,
         publicApisModalOpen,
         setPublicApisModalOpen,
@@ -3944,9 +4409,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         createNewConversation,
         renameConversation,
         togglePinConversation,
+        toggleArchiveConversation,
         deleteConversation,
         searchConversations,
         messages,
+        feedbackMap,
+        submitMessageFeedback,
         hasMoreMessages,
         loadOlderMessages,
         streamingText,
@@ -3975,6 +4443,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateBusinessProfile,
         activateBusinessMode,
         deactivateBusinessMode,
+        savageModeGlobal,
+        setSavageModeGlobal,
+        isSavageModeActive,
+        savageExpressionOverride,
+        setSavageExpressionOverride,
+        activateSavageMode,
+        deactivateSavageMode,
         sendMessage,
         stopGeneration,
         deleteMessage,
@@ -3985,6 +4460,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshMemories,
         assistantItems,
         refreshAssistantItems,
+        snoozeAssistantItem,
+        proactiveSuggestions,
+        proactiveSuppressedReason,
+        refreshProactive,
+        dailyBriefing,
+        refreshDailyBriefing,
         executeClientAction,
         applyLiveConversation,
         applyLiveVoiceTurn,

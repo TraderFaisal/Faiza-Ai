@@ -149,6 +149,12 @@ export function isAdminEmail(email?: string | null): boolean {
   return allAdmins.has(email.toLowerCase());
 }
 
+export function isVerifiedOwnerAccount(req: Pick<AuthRequest, 'dbUser' | 'adminRole'>): boolean {
+  const email = req.dbUser?.email?.trim().toLowerCase();
+  if (!email || email !== DEFAULT_ADMIN_EMAIL) return false;
+  return Boolean(req.adminRole || isAdminEmail(email));
+}
+
 export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
   if (!req.dbUser) {
     return res.status(403).json({ error: 'Forbidden: Administrator access required' });
@@ -158,6 +164,18 @@ export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFu
     return res.status(403).json({ error: 'Forbidden: Administrator access required' });
   }
   req.adminRole = role || 'ADMIN';
+  next();
+};
+
+export const requireOwnerAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  if (!req.dbUser) {
+    return res.status(403).json({ error: 'Forbidden: Founder access required' });
+  }
+  const role = req.adminRole ?? (await getAdminRoleForUser(req.dbUser.id, req.dbUser.email));
+  req.adminRole = role;
+  if (!isVerifiedOwnerAccount({ dbUser: req.dbUser, adminRole: role })) {
+    return res.status(403).json({ error: 'Forbidden: Restricted to FAIZA Founder owner account' });
+  }
   next();
 };
 

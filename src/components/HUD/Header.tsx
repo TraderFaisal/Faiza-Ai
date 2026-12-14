@@ -30,6 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
     gmailConnected,
     setCommandPaletteOpen,
     isBusinessModeActive,
+    isSavageModeActive,
   } = useFaiza();
   const activeTheme = getThemeColorMeta(preferences.accentColor);
   const [now, setNow] = useState(() => new Date());
@@ -49,6 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
   const primaryNavItems: Array<{ id: AppPage; label: string }> = [
     { id: 'hud', label: 'HUD' },
     { id: 'companion', label: 'Companion' },
+    ...(preferences.savageModeEnabled !== false ? [{ id: 'savage' as AppPage, label: 'Savage' }] : []),
     { id: 'islamic', label: 'Islamic' },
     { id: 'business', label: 'Business' },
     { id: 'browser', label: 'Browser' },
@@ -78,7 +80,9 @@ export const Header: React.FC<HeaderProps> = ({
       className={`h-14 shrink-0 border-b backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 z-30 ${
         isBusinessModeActive || activePage === 'business'
           ? 'border-amber-400/25 bg-[#07090E]/95'
-          : 'border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#070810]/95'
+          : isSavageModeActive || activePage === 'savage'
+            ? 'border-fuchsia-500/30 bg-[#080410]/95'
+            : 'border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#070810]/95'
       }`}
     >
       {/* Zone 1: Brand + Drawer Trigger */}
@@ -112,6 +116,7 @@ export const Header: React.FC<HeaderProps> = ({
         {primaryNavItems.map((item) => {
           const active = activePage === item.id;
           const isBusinessAccent = item.id === 'business' && (active || isBusinessModeActive);
+          const isSavageAccent = item.id === 'savage' && (active || isSavageModeActive);
           return (
             <button
               key={item.id}
@@ -124,10 +129,14 @@ export const Header: React.FC<HeaderProps> = ({
                 active
                   ? isBusinessAccent
                     ? 'text-amber-300'
-                    : 'text-slate-900 dark:text-[#EAF0FA]'
+                    : isSavageAccent
+                      ? 'text-fuchsia-300'
+                      : 'text-slate-900 dark:text-[#EAF0FA]'
                   : isBusinessAccent
                     ? 'text-amber-300/90 hover:text-amber-200'
-                    : 'text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'
+                    : isSavageAccent
+                      ? 'text-fuchsia-300/90 hover:text-rose-200'
+                      : 'text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'
               }`}
             >
               {item.label}
@@ -137,7 +146,9 @@ export const Header: React.FC<HeaderProps> = ({
                   style={{
                     background: isBusinessAccent
                       ? 'linear-gradient(90deg, #FBBF24, #10B981)'
-                      : `linear-gradient(90deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
+                      : isSavageAccent
+                        ? 'linear-gradient(90deg, #D946EF, #F43F5E)'
+                        : `linear-gradient(90deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
                   }}
                 />
               )}

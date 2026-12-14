@@ -11,6 +11,7 @@ import android.os.Build;
 import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.view.inputmethod.InputMethodManager;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -928,6 +929,129 @@ public class FaizaAutomationPlugin extends Plugin {
         FaizaAutomationEngine.INSTANCE.emergencyStopAll(getContext());
         JSObject res = new JSObject();
         res.put("stopped", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void syncCompanionContext(PluginCall call) {
+        try {
+            JSONObject data = new JSONObject(call.getData().toString());
+            FaizaCompanionStore.INSTANCE.saveContext(getContext(), data);
+            FaizaFloatingOverlayService.Companion.refreshConfig();
+            JSObject res = new JSObject();
+            res.put("synced", true);
+            res.put("hasAuth", FaizaCompanionStore.INSTANCE.hasSyncedAuth(getContext()));
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Failed to sync companion context: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void speakWithPreset(PluginCall call) {
+        String text = call.getString("text", "");
+        String preset = call.getString("preset", "Normal");
+        String lang = call.getString("languageTag", "");
+        if (lang != null && !lang.trim().isEmpty()) {
+            FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
+        }
+        FaizaSpeechEngine.INSTANCE.speakWithPreset(getContext(), text, preset, null);
+        JSObject res = new JSObject();
+        res.put("queued", !text.trim().isEmpty());
+        res.put("preset", preset);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void scheduleReminderAlarm(PluginCall call) {
+        String itemId = call.getString("itemId", "").trim();
+        String title = call.getString("title", "FAIZA Reminder");
+        String body = call.getString("body", "Scheduled reminder from FAIZA AI");
+        String repeatRule = call.getString("repeatRule", "none");
+        boolean speakAloud = Boolean.TRUE.equals(call.getBoolean("speakAloud", false));
+        long triggerAtMs = call.getData().optLong("triggerAtMs", System.currentTimeMillis() + 60000L);
+        if (itemId.isEmpty()) {
+            call.reject("itemId is required.");
+            return;
+        }
+        boolean scheduled = FaizaReminderReceiver.Companion.scheduleAlarm(
+                getContext(),
+                itemId,
+                title,
+                body,
+                triggerAtMs,
+                repeatRule,
+                speakAloud
+        );
+        JSObject res = new JSObject();
+        res.put("scheduled", scheduled);
+        res.put("canScheduleExact", FaizaReminderReceiver.Companion.canScheduleExact(getContext()));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void cancelReminderAlarm(PluginCall call) {
+        String itemId = call.getString("itemId", "").trim();
+        if (!itemId.isEmpty()) {
+            FaizaReminderReceiver.Companion.cancelAlarm(getContext(), itemId);
+        }
+        JSObject res = new JSObject();
+        res.put("cancelled", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getKeyboardImeStatus(PluginCall call) {
+        call.resolve(jsonToJsObject(FaizaCompanionStore.INSTANCE.getKeyboardImeStatus(getContext())));
+    }
+
+    @PluginMethod
+    public void openInputMethodSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("opened", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Unable to open Input Method Settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openInputMethodPicker(PluginCall call) {
+        try {
+            InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showInputMethodPicker();
+                JSObject res = new JSObject();
+                res.put("opened", true);
+                call.resolve(res);
+            } else {
+                call.reject("InputMethodManager unavailable.");
+            }
+        } catch (Exception e) {
+            call.reject("Unable to show keyboard picker: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getNativeDiagnostics(PluginCall call) {
+        Context ctx = getContext();
+        FaizaSpeechEngine.INSTANCE.ensureTts(ctx, null);
+        JSONObject perm = FaizaPermissionManager.INSTANCE.getStatusJson(ctx);
+        JSONObject ime = FaizaCompanionStore.INSTANCE.getKeyboardImeStatus(ctx);
+
+        JSObject res = jsonToJsObject(perm);
+        res.put("speechRecognizerAvailable", FaizaSpeechEngine.INSTANCE.isSpeechRecognitionAvailable(ctx));
+        res.put("ttsReady", FaizaSpeechEngine.INSTANCE.isTtsReady());
+        res.put("speechState", FaizaSpeechEngine.INSTANCE.getState().name());
+        res.put("exactAlarmsPermitted", FaizaReminderReceiver.Companion.canScheduleExact(ctx));
+        res.put("keyboardInstalled", ime.optBoolean("installed", true));
+        res.put("keyboardEnabled", ime.optBoolean("enabled", false));
+        res.put("keyboardSelected", ime.optBoolean("selectedAsDefault", false));
+        res.put("companionAuthSynced", FaizaCompanionStore.INSTANCE.hasSyncedAuth(ctx));
         call.resolve(res);
     }
 }

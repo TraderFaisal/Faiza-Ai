@@ -757,6 +757,12 @@ export const AdminLogsTab: React.FC = () => {
           <option value="API_KEY_TESTED">API_KEY_TESTED</option>
           <option value="API_KEY_DELETED">API_KEY_DELETED</option>
           <option value="API_KEY_CONTROLS_UPDATED">API_KEY_CONTROLS_UPDATED</option>
+          <option value="API_KEYS_REORDERED">API_KEYS_REORDERED</option>
+          <option value="AI_MODEL_CONFIG_UPDATED">AI_MODEL_CONFIG_UPDATED</option>
+          <option value="FEATURE_FLAGS_UPDATED">FEATURE_FLAGS_UPDATED</option>
+          <option value="ANNOUNCEMENT_CREATED">ANNOUNCEMENT_CREATED</option>
+          <option value="ANNOUNCEMENT_PUBLISHED">ANNOUNCEMENT_PUBLISHED</option>
+          <option value="FOUNDER_PROFILE_UPDATED">FOUNDER_PROFILE_UPDATED</option>
           <option value="PLAN_CREATED">PLAN_CREATED</option>
           <option value="PLAN_UPDATED">PLAN_UPDATED</option>
           <option value="PLAN_REMOVED">PLAN_REMOVED</option>

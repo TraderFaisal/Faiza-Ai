@@ -1,16 +1,17 @@
-import type { JarvisState } from '../../types/faiza.ts';
+import type {
+  AvatarAnimationState15,
+  EmotionSignal,
+  JarvisState,
+  VoiceEmotionPreset,
+} from '../../types/faiza.ts';
 import type { AgentTaskSession, FloatingOrbVisualState } from '../../services/automation/types.ts';
 import { isCapacitorNative } from '../../utils/nativeRuntime.ts';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
 
 export type PetAnimationState =
-  | 'IDLE'
-  | 'LISTENING'
-  | 'THINKING'
-  | 'SPEAKING'
+  | AvatarAnimationState15
   | 'SUCCESS'
-  | 'ERROR'
-  | 'SLEEPING';
+  | 'ERROR';
 
 export type FloatingAssistantState =
   | 'IDLE'
@@ -151,6 +152,35 @@ export function savePetMinimizedPref(minimized: boolean): void {
   }
 }
 
+export function getVoicePresetForPetState(
+  state: PetAnimationState,
+  emotion?: EmotionSignal | null
+): VoiceEmotionPreset {
+  if (emotion?.voicePreset) return emotion.voicePreset;
+  switch (state) {
+    case 'HAPPY':
+    case 'SUCCESS':
+      return 'Happy';
+    case 'EXCITED':
+      return 'Excited';
+    case 'CURIOUS':
+    case 'SURPRISED':
+      return 'Curious';
+    case 'SAD':
+    case 'COMFORTING':
+      return 'Comforting';
+    case 'PROFESSIONAL':
+      return 'Professional';
+    case 'FOCUSED':
+    case 'ERROR':
+      return 'Serious';
+    case 'SLEEPING':
+      return 'Sleepy';
+    default:
+      return 'Normal';
+  }
+}
+
 export interface ResolvePetStateInput {
   jarvisState: JarvisState;
   isSpeaking: boolean;
@@ -164,6 +194,11 @@ export interface ResolvePetStateInput {
   successUntil: number;
   errorUntil: number;
   isSleeping: boolean;
+  wakingUntil?: number;
+  curiousUntil?: number;
+  isFocused?: boolean;
+  isBusinessMode?: boolean;
+  emotionSignal?: EmotionSignal | null;
   now?: number;
 }
 
@@ -210,12 +245,23 @@ export function resolvePetAnimationState(input: ResolvePetStateInput): PetAnimat
     return 'ERROR';
   }
 
+  if (input.wakingUntil && now < input.wakingUntil) {
+    return 'WAKING';
+  }
+
   if (
     input.nativeOrbState === 'SUCCESS' ||
     input.agentSession?.state === 'COMPLETED' ||
     now < input.successUntil
   ) {
-    return 'SUCCESS';
+    if (input.emotionSignal?.avatarState && input.emotionSignal.avatarState !== 'IDLE') {
+      return input.emotionSignal.avatarState;
+    }
+    return 'HAPPY';
+  }
+
+  if (input.curiousUntil && now < input.curiousUntil) {
+    return 'CURIOUS';
   }
 
   if (input.continuousVoiceActive) {
@@ -226,6 +272,14 @@ export function resolvePetAnimationState(input: ResolvePetStateInput): PetAnimat
     return 'SLEEPING';
   }
 
+  if (input.isFocused) {
+    return 'FOCUSED';
+  }
+
+  if (input.isBusinessMode) {
+    return 'PROFESSIONAL';
+  }
+
   return 'IDLE';
 }
 
@@ -234,12 +288,22 @@ export function resolveAssistantLifecycleState(state: PetAnimationState): Floati
     case 'LISTENING':
       return 'LISTENING';
     case 'THINKING':
+    case 'FOCUSED':
       return 'PROCESSING';
     case 'SPEAKING':
       return 'SPEAKING';
     case 'ERROR':
       return 'ERROR';
     case 'IDLE':
+    case 'HAPPY':
+    case 'EXCITED':
+    case 'CURIOUS':
+    case 'SAD':
+    case 'COMFORTING':
+    case 'WAKING':
+    case 'BLINKING':
+    case 'SURPRISED':
+    case 'PROFESSIONAL':
     case 'SUCCESS':
     case 'SLEEPING':
     default:
@@ -252,10 +316,13 @@ export function toNativeOrbState(state: PetAnimationState): FloatingOrbVisualSta
     case 'LISTENING':
       return 'LISTENING';
     case 'THINKING':
+    case 'FOCUSED':
       return 'THINKING';
     case 'SPEAKING':
       return 'SPEAKING';
     case 'SUCCESS':
+    case 'HAPPY':
+    case 'EXCITED':
       return 'SUCCESS';
     case 'ERROR':
       return 'ERROR';
@@ -279,15 +346,21 @@ export function getPetStatusMeta(
       case 'LISTENING':
         return { label: 'Listening', hint: 'Ask about margins, ROI, or strategy' };
       case 'THINKING':
+      case 'FOCUSED':
         return { label: 'Analyzing', hint: 'Evaluating unit economics & CEO strategy' };
       case 'SPEAKING':
         return { label: 'Briefing', hint: 'FAIZA Business voice briefing active' };
+      case 'HAPPY':
+      case 'EXCITED':
       case 'SUCCESS':
         return { label: 'Ready', hint: 'Executive analysis complete' };
       case 'ERROR':
         return { label: 'Notice', hint: 'Check notice or retry briefing' };
       case 'SLEEPING':
         return { label: 'Standby', hint: 'Tap for business strategy or finance math' };
+      case 'WAKING':
+        return { label: 'Waking', hint: 'Executive co-pilot coming online' };
+      case 'PROFESSIONAL':
       case 'IDLE':
       default:
         return { label: 'Business Brain', hint: 'CEO Strategy, Finance & Growth Mode' };
@@ -299,15 +372,20 @@ export function getPetStatusMeta(
       case 'LISTENING':
         return { label: 'Listening', hint: 'Attentive — ask in Bangla or English' };
       case 'THINKING':
+      case 'FOCUSED':
         return { label: 'Reflecting', hint: 'Preparing Quran & Sahih Hadith answer' };
       case 'SPEAKING':
         return { label: 'Speaking', hint: 'FAIZA Islamic voice reply active' };
+      case 'HAPPY':
+      case 'COMFORTING':
       case 'SUCCESS':
-        return { label: 'Ready', hint: 'Guidance completed' };
+        return { label: 'Ready', hint: 'Guidance completed gently' };
       case 'ERROR':
         return { label: 'Notice', hint: 'Check notice or try again gently' };
       case 'SLEEPING':
         return { label: 'Peaceful', hint: 'Tap to ask an Islamic question' };
+      case 'WAKING':
+        return { label: 'Waking', hint: 'Assalamu Alaikum — ready for your question' };
       case 'IDLE':
       default:
         return { label: 'Islamic Mode', hint: 'Ask about Quran, Hadith, Dua or Salah' };
@@ -318,15 +396,34 @@ export function getPetStatusMeta(
     case 'LISTENING':
       return { label: 'Listening', hint: 'Microphone active — speak naturally' };
     case 'THINKING':
-      return { label: 'Processing', hint: 'Understanding & generating response' };
+      return { label: 'Thinking', hint: 'Understanding & generating response' };
     case 'SPEAKING':
-      return { label: 'Speaking', hint: 'FAIZA voice reply active' };
+      return { label: 'Speaking', hint: 'FAIZA emotional voice active' };
+    case 'HAPPY':
     case 'SUCCESS':
-      return { label: 'Ready', hint: 'Response completed' };
+      return { label: 'Happy', hint: 'Warm & cheerful mood' };
+    case 'EXCITED':
+      return { label: 'Excited', hint: 'High energy & enthusiastic' };
+    case 'CURIOUS':
+      return { label: 'Curious', hint: 'Noticed your activity — ask anything!' };
+    case 'SAD':
+      return { label: 'Empathetic', hint: 'Feeling with you softly' };
+    case 'COMFORTING':
+      return { label: 'Comforting', hint: 'Soft, supportive & right beside you' };
+    case 'WAKING':
+      return { label: 'Waking', hint: 'Good to see you — ready!' };
+    case 'BLINKING':
+      return { label: 'Awake', hint: 'Attentive companion ready' };
+    case 'SURPRISED':
+      return { label: 'Surprised', hint: 'Whoa, interesting!' };
+    case 'FOCUSED':
+      return { label: 'Focused', hint: 'Deep focus mode enabled' };
+    case 'PROFESSIONAL':
+      return { label: 'Executive', hint: 'Crisp & structured assistant mode' };
     case 'ERROR':
       return { label: 'Error', hint: 'Check notice or try again' };
     case 'SLEEPING':
-      return { label: 'Idle', hint: 'Tap to talk with FAIZA' };
+      return { label: 'Sleeping', hint: 'Resting gently — tap or speak to wake' };
     case 'IDLE':
     default:
       return { label: 'Idle', hint: 'Tap mic or type anything' };

@@ -105,6 +105,7 @@ export function createAdminApiKeyAndUserRouter(): Router {
         rawKey: String(b.apiKey || ''),
         priority: b.priority !== undefined ? Number(b.priority) : 10,
         isActive: b.isActive !== false,
+        maxRetries: b.maxRetries !== undefined ? Number(b.maxRetries) : undefined,
         modelOverride: typeof b.modelOverride === 'string' ? b.modelOverride : null,
         dailyQuotaLimit: b.dailyQuotaLimit ? Number(b.dailyQuotaLimit) : null,
         notes: typeof b.notes === 'string' ? b.notes : '',
@@ -137,6 +138,8 @@ export function createAdminApiKeyAndUserRouter(): Router {
         allowUserBringOwnKey:
           typeof b.allowUserBringOwnKey === 'boolean' ? b.allowUserBringOwnKey : undefined,
         maintenanceMode: typeof b.maintenanceMode === 'boolean' ? b.maintenanceMode : undefined,
+        rotationStrategy: typeof b.rotationStrategy === 'string' ? (b.rotationStrategy as import('../types/faiza.ts').ApiRotationStrategy) : undefined,
+        cooldownSeconds: b.cooldownSeconds !== undefined ? Number(b.cooldownSeconds) : undefined,
       });
 
       await recordAdminAction({
@@ -171,6 +174,7 @@ export function createAdminApiKeyAndUserRouter(): Router {
         rawKey: typeof b.apiKey === 'string' && b.apiKey.trim() ? b.apiKey : undefined,
         isActive: typeof b.isActive === 'boolean' ? b.isActive : undefined,
         priority: b.priority !== undefined ? Number(b.priority) : undefined,
+        maxRetries: b.maxRetries !== undefined ? Number(b.maxRetries) : undefined,
         modelOverride: b.modelOverride !== undefined ? b.modelOverride : undefined,
         dailyQuotaLimit: b.dailyQuotaLimit !== undefined ? Number(b.dailyQuotaLimit) || null : undefined,
         notes: typeof b.notes === 'string' ? b.notes : undefined,

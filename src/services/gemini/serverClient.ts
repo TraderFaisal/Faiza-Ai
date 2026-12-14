@@ -1,6 +1,9 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
+  classifyGeminiError,
+  getCachedModelConfigSync,
   hasCachedOrEnvGeminiKey,
+  recordFailoverEvent,
   recordManagedKeyUsage,
   resolveGeminiKeyCandidates,
   type ResolvedGeminiCandidate,
@@ -17,21 +20,15 @@ export const ALLOWED_CHAT_MODELS = [
 ] as const;
 
 export const DEFAULT_CHAT_MODEL =
-  (process.env.GEMINI_MODEL &&
+  process.env.GEMINI_MODEL &&
   (ALLOWED_CHAT_MODELS as readonly string[]).includes(process.env.GEMINI_MODEL)
     ? process.env.GEMINI_MODEL
-    : 'gemini-3.5-flash-lite');
+    : 'gemini-3.5-flash-lite';
 
-export const LIVE_VOICE_MODELS = [
-  'gemini-4-live',
-  'gemini-3.8-live',
-] as const;
+export const LIVE_VOICE_MODELS = ['gemini-4-live', 'gemini-3.8-live'] as const;
 
 export const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
-export const TTS_FALLBACK_MODELS = [
-  'gemini-3.8-flash-lite-tts',
-  'gemini-3.8-flash-tts',
-] as const;
+export const TTS_FALLBACK_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
 export const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 
 const unsupportedModelsCache = new Set<string>();
@@ -45,42 +42,27 @@ export function isModelKnownUnsupported(model: string): boolean {
 }
 
 export function isModelNotFoundError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status;
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    status === 404 ||
-    msg.includes('NOT_FOUND') ||
-    msg.includes('is not supported') ||
-    msg.includes('is not found')
-  );
+  return classifyGeminiError(err).category === 'NOT_FOUND';
 }
 
 export function isTransientModelFallbackError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status;
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    status === 503 ||
-    status === 500 ||
-    status === 429 ||
-    msg.includes('UNAVAILABLE') ||
-    msg.includes('high demand') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('timed out') ||
-    msg.includes('ECONNRESET') ||
-    msg.includes('ETIMEDOUT')
-  );
+  const cat = classifyGeminiError(err).category;
+  return cat === 'TRANSIENT' || cat === 'RATE_LIMIT' || cat === 'QUOTA_EXHAUSTED';
 }
 
 export function getTextFallbackChain(primaryModel: string): string[] {
+  const cfg = getCachedModelConfigSync();
+  const disabled = new Set(cfg.disabledModels || []);
   const candidates = [
     primaryModel,
+    ...(cfg.fallbackChain || []),
     'gemini-3.5-flash-lite',
     'gemini-3.5-flash',
     'gemini-4-hydrogen',
   ];
   const unique: string[] = [];
   for (const m of candidates) {
-    if (!unique.includes(m) && !isModelKnownUnsupported(m)) {
+    if (!unique.includes(m) && !isModelKnownUnsupported(m) && !disabled.has(m)) {
       unique.push(m);
     }
   }
@@ -91,13 +73,28 @@ export function getTextFallbackChain(primaryModel: string): string[] {
 }
 
 export function getTtsFallbackChain(): string[] {
-  const filtered = TTS_FALLBACK_MODELS.filter((m) => !isModelKnownUnsupported(m));
-  return filtered.length > 0 ? [...filtered] : [...TTS_FALLBACK_MODELS];
+  const cfg = getCachedModelConfigSync();
+  const disabled = new Set(cfg.disabledModels || []);
+  const configured = [cfg.ttsModel, cfg.ttsFallbackModel, ...TTS_FALLBACK_MODELS];
+  const unique = Array.from(new Set(configured)).filter(
+    (m) => !isModelKnownUnsupported(m) && !disabled.has(m)
+  );
+  return unique.length > 0 ? unique : [...TTS_FALLBACK_MODELS];
 }
 
 export function getLiveVoiceFallbackChain(): string[] {
-  const filtered = LIVE_VOICE_MODELS.filter((m) => !isModelKnownUnsupported(m));
-  return filtered.length > 0 ? [...filtered] : [...LIVE_VOICE_MODELS];
+  const cfg = getCachedModelConfigSync();
+  const disabled = new Set(cfg.disabledModels || []);
+  const configured = [cfg.liveVoiceModel, cfg.liveVoiceFallbackModel, ...LIVE_VOICE_MODELS];
+  const unique = Array.from(new Set(configured)).filter(
+    (m) => !isModelKnownUnsupported(m) && !disabled.has(m)
+  );
+  return unique.length > 0 ? unique : [...LIVE_VOICE_MODELS];
+}
+
+export function getTranscribeModel(): string {
+  const cfg = getCachedModelConfigSync();
+  return cfg.transcribeModel || TRANSCRIBE_MODEL;
 }
 
 export function isGeminiConfigured(): boolean {
@@ -157,29 +154,17 @@ export function getGeminiBetaClient(apiKeyOverride?: string): GoogleGenAI {
   return createGeminiBetaClientForKey(key);
 }
 
-function isKeyFailoverError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status;
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    status === 429 ||
-    status === 403 ||
-    status === 401 ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('API_KEY_INVALID') ||
-    msg.includes('PERMISSION_DENIED') ||
-    msg.includes('quota')
-  );
-}
-
 export async function runWithGeminiFailover<T>(
   userId: number | null | undefined,
   fn: (ctx: {
     ai: GoogleGenAI;
     betaAi: GoogleGenAI;
     candidate: ResolvedGeminiCandidate;
-  }) => Promise<T>
+  }) => Promise<T>,
+  meta?: { endpoint?: string; model?: string }
 ): Promise<T> {
-  const { maintenanceMode, autoRotateOnQuota, candidates } = await resolveGeminiKeyCandidates(userId);
+  const { maintenanceMode, autoRotateOnQuota, cooldownSeconds, candidates } =
+    await resolveGeminiKeyCandidates(userId);
   if (maintenanceMode) {
     throw new Error('FAIZA AI engine is temporarily paused by the administrator.');
   }
@@ -193,15 +178,41 @@ export async function runWithGeminiFailover<T>(
     const candidate = candidates[i];
     const ai = createGeminiClientForKey(candidate.apiKey);
     const betaAi = createGeminiBetaClientForKey(candidate.apiKey);
+    const attemptStarted = Date.now();
     try {
       const result = await fn({ ai, betaAi, candidate });
-      void recordManagedKeyUsage(candidate.id, candidate.source, true);
+      void recordManagedKeyUsage(candidate.id, candidate.source, true, null, {
+        latencyMs: Date.now() - attemptStarted,
+        httpStatus: 200,
+        nextHealthStatus: 'HEALTHY',
+        cooldownSeconds,
+      });
       return result;
     } catch (err) {
       lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      void recordManagedKeyUsage(candidate.id, candidate.source, false, msg);
-      if (i + 1 < maxAttempts && isKeyFailoverError(err)) {
+      const attemptLatency = Date.now() - attemptStarted;
+      const classified = classifyGeminiError(err);
+      void recordManagedKeyUsage(candidate.id, candidate.source, false, classified.message, {
+        latencyMs: attemptLatency,
+        httpStatus: classified.httpStatus,
+        nextHealthStatus: classified.nextHealthStatus,
+        cooldownSeconds,
+      });
+
+      const nextCandidate = i + 1 < maxAttempts ? candidates[i + 1] : null;
+      if (nextCandidate && classified.shouldFailoverKey) {
+        void recordFailoverEvent({
+          userId: userId ?? null,
+          fromKeyId: candidate.source === 'MANAGED' ? candidate.id ?? null : null,
+          fromKeyLabel: candidate.label,
+          toKeyId: nextCandidate.source === 'MANAGED' ? nextCandidate.id ?? null : null,
+          toKeyLabel: nextCandidate.label,
+          model: meta?.model || candidate.modelOverride || getCachedModelConfigSync().defaultChatModel,
+          endpoint: meta?.endpoint || 'gemini_api',
+          httpStatus: classified.httpStatus,
+          reason: `${classified.category}: ${classified.message.slice(0, 180)}`,
+          latencyMs: attemptLatency,
+        });
         continue;
       }
       throw err;
@@ -211,8 +222,17 @@ export async function runWithGeminiFailover<T>(
 }
 
 export function resolveChatModel(requested?: string | null): string {
-  if (requested && (ALLOWED_CHAT_MODELS as readonly string[]).includes(requested)) {
+  const cfg = getCachedModelConfigSync();
+  const disabled = new Set(cfg.disabledModels || []);
+  if (
+    requested &&
+    (ALLOWED_CHAT_MODELS as readonly string[]).includes(requested) &&
+    !disabled.has(requested)
+  ) {
     return requested;
+  }
+  if (!disabled.has(cfg.defaultChatModel)) {
+    return cfg.defaultChatModel;
   }
   return DEFAULT_CHAT_MODEL;
 }
@@ -233,7 +253,6 @@ export function resolveThinkingConfig(model: string, level?: string | null) {
         return { thinkingLevel: ThinkingLevel.LOW };
     }
   }
-  // gemini-3.5-flash or other models: use MINIMAL when requested for zero thinking delay
   switch (level) {
     case 'HIGH':
       return { thinkingLevel: ThinkingLevel.HIGH };

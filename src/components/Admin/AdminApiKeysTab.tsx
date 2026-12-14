@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -17,9 +19,11 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient.ts';
+import { AdminAiAnalyticsAndModels } from './AdminAiAnalyticsAndModels.tsx';
 import type {
   ApiKeyControlsSettings,
   ApiKeyProvider,
+  ApiRotationStrategy,
   ManagedApiKeyInfo,
   MarketDataConfigSettings,
   MarketDataProviderStatus,
@@ -36,7 +40,18 @@ const DEFAULT_CONTROLS: ApiKeyControlsSettings = {
   autoRotateOnQuota: true,
   allowUserBringOwnKey: true,
   maintenanceMode: false,
+  rotationStrategy: 'HEALTH_BASED_PRIORITY',
+  cooldownSeconds: 60,
 };
+
+const ROTATION_STRATEGIES: Array<{ value: ApiRotationStrategy; label: string }> = [
+  { value: 'HEALTH_BASED_PRIORITY', label: 'Health + Priority (Recommended)' },
+  { value: 'PRIORITY', label: 'Strict Priority Order' },
+  { value: 'ROUND_ROBIN', label: 'Round-Robin Load Balance' },
+  { value: 'LRU', label: 'Least Recently Used (LRU)' },
+  { value: 'HEALTH_BASED', label: 'Best Health + Lowest Latency' },
+  { value: 'LOWEST_FAILURE_RATE', label: 'Lowest Failure Rate' },
+];
 
 export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) => {
   const [keys, setKeys] = useState<ManagedApiKeyInfo[]>([]);
@@ -63,6 +78,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
   const [rawApiKey, setRawApiKey] = useState('');
   const [showRawKey, setShowRawKey] = useState(false);
   const [priority, setPriority] = useState('10');
+  const [maxRetries, setMaxRetries] = useState('2');
   const [dailyQuotaLimit, setDailyQuotaLimit] = useState('');
   const [modelOverride, setModelOverride] = useState('');
   const [notes, setNotes] = useState('');
@@ -78,6 +94,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
   const [editLabel, setEditLabel] = useState('');
   const [editProvider, setEditProvider] = useState<ApiKeyProvider>('GEMINI');
   const [editPriority, setEditPriority] = useState('10');
+  const [editMaxRetries, setEditMaxRetries] = useState('2');
   const [editDailyLimit, setEditDailyLimit] = useState('');
   const [editModelOverride, setEditModelOverride] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -145,24 +162,53 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
     }
   };
 
-  const handleToggleControl = async (key: keyof ApiKeyControlsSettings, nextValue: boolean) => {
+  const handleUpdateControlsPatch = async (patch: Partial<ApiKeyControlsSettings>) => {
     setSavingControls(true);
     setNotice(null);
-    const optimistic = { ...controls, [key]: nextValue };
-    setControls(optimistic);
+    const prev = controls;
+    setControls({ ...controls, ...patch });
     try {
-      const updated = await apiClient.updateAdminApiKeyControls({ [key]: nextValue });
+      const updated = await apiClient.updateAdminApiKeyControls(patch);
       setControls(updated);
       setNotice({ ok: true, text: 'Global API key runtime policy updated.' });
       onChanged?.();
     } catch (err) {
-      setControls(controls);
+      setControls(prev);
       setNotice({
         ok: false,
         text: err instanceof Error ? err.message : 'Failed to update API key controls.',
       });
     } finally {
       setSavingControls(false);
+    }
+  };
+
+  const handleToggleControl = async (key: keyof ApiKeyControlsSettings, nextValue: boolean) => {
+    await handleUpdateControlsPatch({ [key]: nextValue } as Partial<ApiKeyControlsSettings>);
+  };
+
+  const handleReorderKey = async (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= keys.length) return;
+    const reordered = [...keys];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+    setKeys(reordered);
+    setBusyId(moved.id);
+    setNotice(null);
+    try {
+      const res = await apiClient.reorderAdminApiKeys(reordered.map((k) => k.id));
+      setKeys(res.keys);
+      setNotice({ ok: true, text: `Updated key priority order for "${moved.label}".` });
+      onChanged?.();
+    } catch (err) {
+      await load();
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to reorder keys.',
+      });
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -176,6 +222,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         label: label.trim(),
         apiKey: rawApiKey.trim(),
         priority: Number(priority) || 10,
+        maxRetries: Math.max(0, Math.min(5, Number(maxRetries) || 2)),
         dailyQuotaLimit: dailyQuotaLimit.trim() ? Number(dailyQuotaLimit) : null,
         modelOverride: modelOverride.trim() || null,
         notes: notes.trim(),
@@ -183,6 +230,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
       });
       setLabel('');
       setRawApiKey('');
+      setMaxRetries('2');
       setDailyQuotaLimit('');
       setModelOverride('');
       setNotes('');
@@ -286,6 +334,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
     setEditLabel(k.label);
     setEditProvider(k.provider);
     setEditPriority(String(k.priority));
+    setEditMaxRetries(String(k.maxRetries ?? 2));
     setEditDailyLimit(k.dailyQuotaLimit ? String(k.dailyQuotaLimit) : '');
     setEditModelOverride(k.modelOverride || '');
     setEditNotes(k.notes || '');
@@ -303,6 +352,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         label: editLabel.trim(),
         provider: editProvider,
         priority: Number(editPriority) || 10,
+        maxRetries: Math.max(0, Math.min(5, Number(editMaxRetries) || 2)),
         dailyQuotaLimit: editDailyLimit.trim() ? Number(editDailyLimit) : null,
         modelOverride: editModelOverride.trim() || null,
         notes: editNotes.trim(),
@@ -454,6 +504,70 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
             );
           })}
         </div>
+
+        {/* V3 Rotation Strategy & Cooldown Policy */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
+          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-medium text-slate-900 dark:text-[#EAF0FA]">Key Rotation Strategy</p>
+              <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                Controls live Gemini key pool ordering across requests.
+              </p>
+            </div>
+            <select
+              disabled={savingControls}
+              value={controls.rotationStrategy || 'HEALTH_BASED_PRIORITY'}
+              onChange={(e) =>
+                void handleUpdateControlsPatch({
+                  rotationStrategy: e.target.value as ApiRotationStrategy,
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono text-xs"
+            >
+              {ROTATION_STRATEGIES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-medium text-slate-900 dark:text-[#EAF0FA]">Cooldown Window (Seconds)</p>
+              <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                Automatic backoff duration after 429 rate-limit or 5xx failure.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={5}
+                max={3600}
+                value={controls.cooldownSeconds ?? 60}
+                onChange={(e) =>
+                  setControls({
+                    ...controls,
+                    cooldownSeconds: Math.max(5, Math.min(3600, Number(e.target.value) || 60)),
+                  })
+                }
+                className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono text-xs tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={savingControls}
+                onClick={() =>
+                  void handleUpdateControlsPatch({
+                    cooldownSeconds: controls.cooldownSeconds ?? 60,
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-lg border border-[#77DDF7]/45 text-[#77DDF7] font-mono text-[11px] hover:bg-[#77DDF7]/10"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Add Key Section */}
@@ -570,7 +684,20 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
+                    Max Retries
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    value={maxRetries}
+                    onChange={(e) => setMaxRetries(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono tabular-nums"
+                  />
+                </div>
                 <div>
                   <label className="block text-[11px] text-slate-500 dark:text-[#8E9BB2] mb-1">
                     Model Override (Optional)
@@ -645,156 +772,202 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   </td>
                 </tr>
               ) : (
-                keys.map((k) => (
-                  <tr key={k.id} className={!k.isActive ? 'opacity-65' : ''}>
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-slate-900 dark:text-[#EAF0FA]">
-                        {k.label}
-                      </div>
-                      <div className="font-mono text-[11px] text-[#77DDF7]">{k.keyMasked}</div>
-                      {k.notes && (
-                        <div className="text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate max-w-[220px]">
-                          {k.notes}
+                keys.map((k, idx) => {
+                  const cooldownRemainSec =
+                    k.cooldownUntil && new Date(k.cooldownUntil).getTime() > Date.now()
+                      ? Math.ceil((new Date(k.cooldownUntil).getTime() - Date.now()) / 1000)
+                      : 0;
+                  const health = k.healthStatus || (k.isActive ? 'HEALTHY' : 'DISABLED');
+                  return (
+                    <tr key={k.id} className={!k.isActive ? 'opacity-65' : ''}>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-slate-900 dark:text-[#EAF0FA]">
+                          {k.label}
                         </div>
-                      )}
-                    </td>
+                        <div className="font-mono text-[11px] text-[#77DDF7]">{k.keyMasked}</div>
+                        {k.notes && (
+                          <div className="text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate max-w-[220px]">
+                            {k.notes}
+                          </div>
+                        )}
+                      </td>
 
-                    <td className="py-3 px-3 font-mono text-[11px]">
-                      <span className="text-[#B78CFF]">{k.provider}</span>
-                      {k.modelOverride && (
-                        <span className="block text-[10px] text-[#8E9BB2]">{k.modelOverride}</span>
-                      )}
-                    </td>
+                      <td className="py-3 px-3 font-mono text-[11px]">
+                        <span className="text-[#B78CFF]">{k.provider}</span>
+                        {k.modelOverride && (
+                          <span className="block text-[10px] text-[#8E9BB2]">{k.modelOverride}</span>
+                        )}
+                      </td>
 
-                    <td className="py-3 px-3 font-mono tabular-nums">
-                      <span className="text-slate-900 dark:text-white">#{k.priority}</span>
-                      <span
-                        className={`block text-[10px] ${
-                          k.isActive ? 'text-emerald-400' : 'text-slate-400'
-                        }`}
-                      >
-                        {k.isActive ? 'ACTIVE' : 'PAUSED'}
-                      </span>
-                    </td>
-
-                    <td className="py-3 px-3 font-mono tabular-nums text-[11px]">
-                      <div>
-                        Today: {k.requestsToday}
-                        {k.dailyQuotaLimit ? ` / ${k.dailyQuotaLimit}` : ''}
-                      </div>
-                      <div className="text-[#8E9BB2]">
-                        Total: {k.totalRequests} · Err:{' '}
-                        <span className={k.errorCount > 0 ? 'text-rose-400' : ''}>
-                          {k.errorCount}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-3 font-mono text-[11px]">
-                      <span
-                        className={`inline-flex items-center gap-1 ${
-                          k.lastTestStatus === 'VALID'
-                            ? 'text-emerald-400'
-                            : k.lastTestStatus === 'RATE_LIMITED'
-                              ? 'text-amber-300'
-                              : k.lastTestStatus === 'INVALID'
-                                ? 'text-rose-400'
-                                : 'text-[#8E9BB2]'
-                        }`}
-                      >
-                        {k.lastTestStatus === 'VALID' && <CheckCircle2 className="w-3 h-3" />}
-                        {k.lastTestStatus}
-                      </span>
-                      {k.lastError && (
+                      <td className="py-3 px-3 font-mono tabular-nums">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-900 dark:text-white">#{k.priority}</span>
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0 || busyId === k.id}
+                              onClick={() => void handleReorderKey(idx, -1)}
+                              title="Move up priority"
+                              className="p-0.5 rounded border border-white/10 text-[#8E9BB2] hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowUp className="w-2.5 h-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === keys.length - 1 || busyId === k.id}
+                              onClick={() => void handleReorderKey(idx, 1)}
+                              title="Move down priority"
+                              className="p-0.5 rounded border border-white/10 text-[#8E9BB2] hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowDown className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        </div>
                         <span
-                          title={k.lastError}
-                          className="block text-[10px] text-rose-300 max-w-[160px] truncate"
+                          className={`block text-[10px] ${
+                            k.isActive ? 'text-emerald-400' : 'text-slate-400'
+                          }`}
                         >
-                          {k.lastError}
+                          {k.isActive ? 'ACTIVE' : 'PAUSED'} · Retries {k.maxRetries ?? 2}
                         </span>
-                      )}
-                    </td>
+                      </td>
 
-                    <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          disabled={testingId === k.id}
-                          onClick={() => void handleTestKey(k)}
-                          title="Run live verification against provider"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#77DDF7]/40 text-[11px] text-[#77DDF7] hover:bg-[#77DDF7]/10 whitespace-nowrap"
+                      <td className="py-3 px-3 font-mono tabular-nums text-[11px]">
+                        <div>
+                          Today: {k.requestsToday}
+                          {k.dailyQuotaLimit ? ` / ${k.dailyQuotaLimit}` : ''}
+                        </div>
+                        <div className="text-[#8E9BB2]">
+                          OK: {k.successCount ?? 0} · Err:{' '}
+                          <span className={k.errorCount > 0 ? 'text-rose-400' : ''}>
+                            {k.errorCount}
+                          </span>{' '}
+                          · Failover: {k.failoverCount ?? 0}
+                        </div>
+                        {typeof k.avgLatencyMs === 'number' && k.avgLatencyMs > 0 && (
+                          <div className="text-[10px] text-[#77DDF7]">
+                            Avg {k.avgLatencyMs}ms
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3 font-mono text-[11px]">
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            health === 'HEALTHY'
+                              ? 'text-emerald-400'
+                              : health === 'COOLDOWN' || health === 'RATE_LIMITED'
+                                ? 'text-amber-300'
+                                : health === 'INVALID'
+                                  ? 'text-rose-400'
+                                  : 'text-[#8E9BB2]'
+                          }`}
                         >
-                          <Activity className="w-3 h-3" />
-                          <span>{testingId === k.id ? 'Testing...' : 'Test'}</span>
-                        </button>
+                          {health === 'HEALTHY' && <CheckCircle2 className="w-3 h-3" />}
+                          {health}
+                        </span>
+                        {cooldownRemainSec > 0 && (
+                          <span className="block text-[10px] text-amber-300">
+                            Cooldown: {cooldownRemainSec}s
+                          </span>
+                        )}
+                        <span className="block text-[10px] text-[#8E9BB2]">
+                          Test: {k.lastTestStatus}
+                        </span>
+                        {k.lastError && (
+                          <span
+                            title={k.lastError}
+                            className="block text-[10px] text-rose-300 max-w-[160px] truncate"
+                          >
+                            {k.lastError}
+                          </span>
+                        )}
+                      </td>
 
-                        <button
-                          type="button"
-                          disabled={busyId === k.id}
-                          onClick={() => void handleToggleActive(k)}
-                          title={k.isActive ? 'Pause key' : 'Activate key'}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-white/15 text-[11px] hover:border-[#B78CFF]/50 whitespace-nowrap"
-                        >
-                          {k.isActive ? (
-                            <>
-                              <Pause className="w-3 h-3" />
-                              <span>Pause</span>
-                            </>
-                          ) : (
-                            <>
-                              <Play className="w-3 h-3 text-emerald-400" />
-                              <span>Enable</span>
-                            </>
-                          )}
-                        </button>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={testingId === k.id}
+                            onClick={() => void handleTestKey(k)}
+                            title="Run live verification against provider"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#77DDF7]/40 text-[11px] text-[#77DDF7] hover:bg-[#77DDF7]/10 whitespace-nowrap"
+                          >
+                            <Activity className="w-3 h-3" />
+                            <span>{testingId === k.id ? 'Testing...' : 'Test'}</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(k)}
-                          title="Edit metadata or rotate key"
-                          className="p-1.5 rounded border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/50"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={busyId === k.id}
-                          onClick={() => void handleResetUsage(k)}
-                          title="Reset request & error counters"
-                          className="p-1.5 rounded border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]/50"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-
-                        {confirmDeleteId === k.id ? (
                           <button
                             type="button"
                             disabled={busyId === k.id}
-                            onClick={() => void handleDeleteKey(k)}
-                            className="px-2 py-1 rounded bg-rose-500 text-white text-[11px] font-medium whitespace-nowrap"
+                            onClick={() => void handleToggleActive(k)}
+                            title={k.isActive ? 'Pause key' : 'Activate key'}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-white/15 text-[11px] hover:border-[#B78CFF]/50 whitespace-nowrap"
                           >
-                            Confirm
+                            {k.isActive ? (
+                              <>
+                                <Pause className="w-3 h-3" />
+                                <span>Pause</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3 h-3 text-emerald-400" />
+                                <span>Enable</span>
+                              </>
+                            )}
                           </button>
-                        ) : (
+
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteId(k.id)}
-                            title="Delete key"
-                            className="p-1.5 rounded border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                            onClick={() => openEditModal(k)}
+                            title="Edit metadata or rotate key"
+                            className="p-1.5 rounded border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/50"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Pencil className="w-3 h-3" />
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+
+                          <button
+                            type="button"
+                            disabled={busyId === k.id}
+                            onClick={() => void handleResetUsage(k)}
+                            title="Reset request & error counters"
+                            className="p-1.5 rounded border border-slate-200 dark:border-white/15 hover:border-[#B78CFF]/50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+
+                          {confirmDeleteId === k.id ? (
+                            <button
+                              type="button"
+                              disabled={busyId === k.id}
+                              onClick={() => void handleDeleteKey(k)}
+                              className="px-2 py-1 rounded bg-rose-500 text-white text-[11px] font-medium whitespace-nowrap"
+                            >
+                              Confirm
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(k.id)}
+                              title="Delete key"
+                              className="p-1.5 rounded border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* V3 AI Usage Analytics, Model Manager & Failover Logs */}
+      <AdminAiAnalyticsAndModels keys={keys} onChanged={onChanged} />
 
       {/* Twelve Data Market Data Runtime Configuration */}
       {marketConfigDraft && (
@@ -1107,7 +1280,18 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] text-[#8E9BB2] mb-1">Max Retries</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  value={editMaxRetries}
+                  onChange={(e) => setEditMaxRetries(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#070911] border border-white/15 font-mono"
+                />
+              </div>
               <div>
                 <label className="block text-[11px] text-[#8E9BB2] mb-1">Model Override</label>
                 <input

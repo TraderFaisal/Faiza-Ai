@@ -16,6 +16,7 @@ import {
   Cpu,
   Database,
   Eye,
+  Flame,
   FolderOpen,
   Globe,
   HardDrive,
@@ -451,6 +452,20 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
         setMobileMenuOpen(false);
       },
     },
+    ...(preferences.savageModeEnabled !== false
+      ? [
+          {
+            id: 'savage',
+            label: 'Savage',
+            icon: Flame,
+            active: activePage === 'savage',
+            onClick: () => {
+              setActivePage('savage');
+              setMobileMenuOpen(false);
+            },
+          },
+        ]
+      : []),
     {
       id: 'islamic',
       label: 'Islamic',
@@ -972,6 +987,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     onChangeMode={setAvatarMode}
                     onOpenIslamicGuide={() => setActivePage('islamic')}
                     onOpenBusinessDashboard={() => setActivePage('business')}
+                    onOpenSavageStudio={() => setActivePage('savage')}
                     onReturnPreviousMode={restorePreviousAvatarMode}
                     onClick={handleHologramTap}
                   />
@@ -1368,6 +1384,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   onChangeMode={setAvatarMode}
                   onOpenIslamicGuide={() => setActivePage('islamic')}
                   onOpenBusinessDashboard={() => setActivePage('business')}
+                  onOpenSavageStudio={() => setActivePage('savage')}
                   onReturnPreviousMode={restorePreviousAvatarMode}
                 />
 

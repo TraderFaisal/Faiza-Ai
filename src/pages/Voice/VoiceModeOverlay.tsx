@@ -117,6 +117,7 @@ export const VoiceModeOverlay: React.FC = () => {
     isBusinessModeActive,
     activateBusinessMode,
     deactivateBusinessMode,
+    isSavageModeActive,
   } = useFaiza();
 
   const [muted, setMuted] = useState(false);
@@ -146,6 +147,7 @@ export const VoiceModeOverlay: React.FC = () => {
   const agentSessionRef = useRef(agentSession);
   const isIslamicModeRef = useRef(isIslamicModeActive);
   const isBusinessModeRef = useRef(isBusinessModeActive);
+  const isSavageModeRef = useRef(isSavageModeActive);
   const madhhabRef = useRef(madhhabPreference);
   const islamicTranslitRef = useRef(islamicIncludeTransliteration);
 
@@ -162,6 +164,7 @@ export const VoiceModeOverlay: React.FC = () => {
   agentSessionRef.current = agentSession;
   isIslamicModeRef.current = isIslamicModeActive;
   isBusinessModeRef.current = isBusinessModeActive;
+  isSavageModeRef.current = isSavageModeActive;
   madhhabRef.current = madhhabPreference;
   islamicTranslitRef.current = islamicIncludeTransliteration;
 
@@ -345,6 +348,13 @@ export const VoiceModeOverlay: React.FC = () => {
       quietMode: prefsRef.current.quietMode,
       businessMode: isBusinessModeRef.current,
       islamicMode: !isBusinessModeRef.current && isIslamicModeRef.current,
+      savageMode:
+        !isBusinessModeRef.current &&
+        !isIslamicModeRef.current &&
+        prefsRef.current.savageModeEnabled !== false &&
+        isSavageModeRef.current,
+      savageIntensity: prefsRef.current.savageIntensity,
+      savageStyle: prefsRef.current.savageStyle,
       madhhabPreference: madhhabRef.current,
       includeTransliteration: islamicTranslitRef.current,
       onLevel: setAudioLevel,
@@ -541,7 +551,9 @@ export const VoiceModeOverlay: React.FC = () => {
                 ? 'BUSINESS BRAIN · '
                 : isIslamicModeActive
                   ? 'ISLAMIC GUIDE · '
-                  : ''}
+                  : isSavageModeActive
+                    ? 'SAVAGE MODE · '
+                    : ''}
               {preferences.voiceSpeed}x · {preferences.routingMode.toUpperCase()}
               {currentEmotion && currentEmotion.emotion.toUpperCase() !== 'NEUTRAL'
                 ? ` · ${currentEmotion.emotion.toUpperCase()}`
@@ -612,6 +624,10 @@ export const VoiceModeOverlay: React.FC = () => {
           onOpenBusinessDashboard={() => {
             setCallModeOpen(false);
             setActivePage('business');
+          }}
+          onOpenSavageStudio={() => {
+            setCallModeOpen(false);
+            setActivePage('savage');
           }}
           onReturnPreviousMode={restorePreviousAvatarMode}
           onClick={() => {

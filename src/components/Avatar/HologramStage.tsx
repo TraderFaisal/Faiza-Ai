@@ -1,8 +1,9 @@
 import React from 'react';
-import { BookOpen, Briefcase, Mic, MoonStar, RotateCcw, TrendingUp } from 'lucide-react';
+import { BookOpen, Briefcase, Flame, Mic, MoonStar, RotateCcw, TrendingUp } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import type {
   AccentColorId,
+  AvatarAnimationState15,
   AvatarGesture,
   AvatarVisualMode,
   EmotionSignal,
@@ -22,6 +23,8 @@ import {
   getBusinessmanStateMeta,
   resolveBusinessmanAvatarState,
 } from './FaizaBusinessmanHologram.tsx';
+import { FaizaSavageHologram } from './FaizaSavageHologram.tsx';
+import { resolveSavageExpression } from '../../constants/savageConfig.ts';
 
 export type HologramSixState =
   | 'IDLE'
@@ -87,6 +90,8 @@ interface HologramStageProps {
   emotion?: EmotionSignal | null;
   audioLevel?: number;
   gesture?: AvatarGesture;
+  overrideAvatarState?: AvatarAnimationState15 | null;
+  batterySaver?: boolean;
   accentColor?: AccentColorId;
   animationIntensity?: ScaleLevel;
   sizePx?: number;
@@ -97,6 +102,7 @@ interface HologramStageProps {
   onChangeMode?: (mode: AvatarVisualMode) => void;
   onOpenIslamicGuide?: () => void;
   onOpenBusinessDashboard?: () => void;
+  onOpenSavageStudio?: () => void;
   onReturnPreviousMode?: () => void;
   showStateBadge?: boolean;
   subtitle?: string;
@@ -109,6 +115,7 @@ const AVATAR_MODES: Array<{ id: AvatarVisualMode; label: string }> = [
   { id: 'ai_orb', label: 'Orb' },
   { id: 'islamic', label: 'Islamic' },
   { id: 'businessman', label: 'Businessman' },
+  { id: 'savage', label: 'Savage' },
 ];
 
 export const HologramStage: React.FC<HologramStageProps> = ({
@@ -117,6 +124,8 @@ export const HologramStage: React.FC<HologramStageProps> = ({
   emotion = null,
   audioLevel = 0,
   gesture = null,
+  overrideAvatarState = null,
+  batterySaver = false,
   accentColor = 'violet',
   animationIntensity = 'Balanced',
   sizePx = 300,
@@ -127,6 +136,7 @@ export const HologramStage: React.FC<HologramStageProps> = ({
   onChangeMode,
   onOpenIslamicGuide,
   onOpenBusinessDashboard,
+  onOpenSavageStudio,
   onReturnPreviousMode,
   showStateBadge = false,
   subtitle,
@@ -138,6 +148,7 @@ export const HologramStage: React.FC<HologramStageProps> = ({
   const islamicMeta = getIslamicStateMeta(islamicAnimState);
   const businessmanAnimState = resolveBusinessmanAvatarState(state, emotion);
   const businessmanMeta = getBusinessmanStateMeta(businessmanAnimState);
+  const savageExpr = resolveSavageExpression({ jarvisState: state, emotion });
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
@@ -176,6 +187,8 @@ export const HologramStage: React.FC<HologramStageProps> = ({
               emotion={emotion}
               audioLevel={audioLevel}
               gesture={gesture}
+              overrideAvatarState={overrideAvatarState}
+              batterySaver={batterySaver}
               animationIntensity={animationIntensity}
               size={compactPreview ? 'sm' : sizePx < 240 ? 'sm' : 'md'}
             />
@@ -300,6 +313,20 @@ export const HologramStage: React.FC<HologramStageProps> = ({
             animationIntensity={animationIntensity}
             onClick={onClick}
             label={onClick ? 'Activate FAIZA Islamic Voice Interaction' : 'FAIZA Islamic Hologram'}
+          />
+        </div>
+      ) : mode === 'savage' ? (
+        <div className="relative flex items-center justify-center w-full">
+          <FaizaSavageHologram
+            state={state}
+            emotion={emotion}
+            audioLevel={audioLevel}
+            sizePx={compactPreview ? sizePx : Math.round(sizePx * 1.18)}
+            heightCss={heightCss}
+            compactPreview={compactPreview}
+            animationIntensity={animationIntensity}
+            onClick={onClick}
+            label={onClick ? 'Activate FAIZA Savage Voice Roast' : 'FAIZA Savage Hologram'}
           />
         </div>
       ) : mode === 'human_hologram' ? (
@@ -528,13 +555,50 @@ export const HologramStage: React.FC<HologramStageProps> = ({
         </div>
       )}
 
-      {/* Touch-Friendly 6-Mode Switcher: GENIE | AI MASK | ANIME RIG | ORB | ISLAMIC | BUSINESSMAN */}
+      {/* Savage Mode Quick Shortcuts (Voice Roast, Savage Studio, Previous Mode) */}
+      {mode === 'savage' && !compactPreview && (onClick || onOpenSavageStudio || onReturnPreviousMode) && (
+        <div className="flex items-center justify-center flex-wrap gap-1.5">
+          {onClick && (
+            <button
+              type="button"
+              onClick={onClick}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-fuchsia-400/55 bg-[#12071E] text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500/20 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Mic className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span>Voice Roast ({savageExpr})</span>
+            </button>
+          )}
+          {onOpenSavageStudio && (
+            <button
+              type="button"
+              onClick={onOpenSavageStudio}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-rose-400/50 bg-[#1B0819] text-xs font-medium text-rose-100 hover:border-rose-300/75 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span>Savage Studio</span>
+            </button>
+          )}
+          {onReturnPreviousMode && (
+            <button
+              type="button"
+              onClick={onReturnPreviousMode}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-white/15 bg-[#0A0D16]/85 text-xs font-medium text-[#A2A8BC] hover:text-[#F4F6FF] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Previous Mode</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Touch-Friendly Mode Switcher: GENIE | AI MASK | ANIME RIG | ORB | ISLAMIC | BUSINESSMAN | SAVAGE */}
       {showModeSwitcher && onChangeMode && !compactPreview && (
         <div className="flex items-center justify-center flex-wrap gap-1.5">
           {AVATAR_MODES.map((m) => {
             const active = mode === m.id;
             const isIslamicBtn = m.id === 'islamic';
             const isBusinessmanBtn = m.id === 'businessman';
+            const isSavageBtn = m.id === 'savage';
             return (
               <button
                 key={m.id}
@@ -542,20 +606,25 @@ export const HologramStage: React.FC<HologramStageProps> = ({
                 onClick={() => onChangeMode(m.id)}
                 className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1 rounded-lg border text-xs sm:text-[11px] font-mono inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? isBusinessmanBtn
-                      ? 'border-amber-400/80 bg-[#0B1220] text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
-                      : isIslamicBtn
-                        ? 'border-emerald-400/75 bg-emerald-950/65 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
-                        : 'border-[#67DFFF]/65 bg-[#101421] text-[#F4F6FF]'
-                    : isBusinessmanBtn
-                      ? 'border-amber-400/30 bg-[#090E18]/90 text-amber-200/85 hover:text-amber-100 hover:border-amber-400/60'
-                      : isIslamicBtn
-                        ? 'border-emerald-500/30 bg-[#071112]/80 text-emerald-200/85 hover:text-emerald-100 hover:border-emerald-400/60'
-                        : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
+                    ? isSavageBtn
+                      ? 'border-fuchsia-400/85 bg-[#190826] text-fuchsia-100 shadow-[0_0_16px_rgba(232,121,249,0.34)]'
+                      : isBusinessmanBtn
+                        ? 'border-amber-400/80 bg-[#0B1220] text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+                        : isIslamicBtn
+                          ? 'border-emerald-400/75 bg-emerald-950/65 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
+                          : 'border-[#67DFFF]/65 bg-[#101421] text-[#F4F6FF]'
+                    : isSavageBtn
+                      ? 'border-fuchsia-500/35 bg-[#0F0618]/90 text-fuchsia-200/85 hover:text-fuchsia-100 hover:border-fuchsia-400/70'
+                      : isBusinessmanBtn
+                        ? 'border-amber-400/30 bg-[#090E18]/90 text-amber-200/85 hover:text-amber-100 hover:border-amber-400/60'
+                        : isIslamicBtn
+                          ? 'border-emerald-500/30 bg-[#071112]/80 text-emerald-200/85 hover:text-emerald-100 hover:border-emerald-400/60'
+                          : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
                 }`}
               >
                 {isIslamicBtn && <MoonStar className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
                 {isBusinessmanBtn && <Briefcase className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                {isSavageBtn && <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
                 <span>{m.label}</span>
               </button>
             );
