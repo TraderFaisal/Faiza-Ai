@@ -808,7 +808,7 @@ public class FaizaAutomationPlugin extends Plugin {
         if (lang != null && !lang.trim().isEmpty()) {
             FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
         }
-        FaizaSpeechEngine.INSTANCE.speak(getContext(), text, rate, pitch);
+        FaizaSpeechEngine.INSTANCE.speak(getContext(), text, rate, pitch, null);
         JSObject res = new JSObject();
         res.put("queued", !text.trim().isEmpty());
         call.resolve(res);
