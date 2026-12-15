@@ -10,6 +10,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { SAVAGE_QUICK_ACTIONS } from '../../constants/savageConfig.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { startVoiceCapture, type RecognitionSession } from '../../services/voice/speechRecognition.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
@@ -39,6 +40,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     setJarvisState,
     setAudioLevel,
     setChatError,
+    isSavageModeActive,
+    setSavageExpressionOverride,
+    hapticTap,
   } = useFaiza();
 
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -197,6 +201,47 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         </div>
       )}
 
+      {isSavageModeActive && (
+        <div
+          aria-label="Savage Quick Actions"
+          className="mb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+        >
+          {SAVAGE_QUICK_ACTIONS.slice(0, 5).map((act) => (
+            <button
+              key={act.id}
+              type="button"
+              disabled={isStreaming}
+              onClick={() => {
+                if (isStreaming) return;
+                hapticTap(8);
+                if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                setSavageExpressionOverride(act.expression);
+                void sendMessage({
+                  text: act.prompt,
+                  companionContext: {
+                    mode: 'savage',
+                    mood: 'savage',
+                    savageIntensity: preferences.savageIntensity ?? 4,
+                    savageStyle: preferences.savageStyle ?? 'Auto',
+                    savageAction: act.id,
+                    savageVoicePersonality: preferences.savageVoicePersonality ?? 'Savage Queen',
+                    savageComedyMemory: preferences.savageComedyMemory !== false,
+                  },
+                }).finally(() => {
+                  if (preferences.savageAutoExpression !== false) {
+                    setSavageExpressionOverride(null);
+                  }
+                });
+              }}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-fuchsia-500/35 bg-[#120720] hover:border-rose-400/70 hover:bg-[#1B0930] text-[11px] font-semibold text-fuchsia-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors disabled:opacity-45"
+            >
+              <span aria-hidden="true">{act.emoji}</span>
+              <span>{act.chatChipLabel}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="relative rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#0A0D16] focus-within:border-[#67DFFF]/65 transition-colors">
         <textarea
           ref={textareaRef}
@@ -257,6 +302,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                       onClick={() => {
                         setDraftText((prev) => prev + em);
                         setShowEmoji(false);
+                        textareaRef.current?.focus();
                       }}
                       className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-base flex items-center justify-center"
                     >

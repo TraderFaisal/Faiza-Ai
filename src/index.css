@@ -22,7 +22,8 @@
     --faiza-accent-glow: rgba(103, 223, 255, 0.34);
     --faiza-accent-soft: rgba(152, 112, 255, 0.16);
     --faiza-accent-contrast: #070810;
-    --app-height: 100dvh;
+    --app-height: 100%;
+    --vv-offset-top: 0px;
     --faiza-font-scale: 1;
   }
 
@@ -30,7 +31,7 @@
   body,
   #root {
     height: 100%;
-    height: var(--app-height, 100dvh);
+    height: var(--app-height, 100%);
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -627,6 +628,24 @@
   }
 }
 
+@keyframes faiza-savage-wideeyes {
+  0%, 100% {
+    transform: translate3d(0, -3px, 0) scale(1.045);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0) scale(1.06);
+  }
+}
+
+@keyframes faiza-savage-supportive {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.008);
+  }
+}
+
 .animate-faiza-savage-float {
   animation: faiza-savage-float 4.2s ease-in-out infinite;
   will-change: transform;
@@ -667,6 +686,16 @@
   will-change: transform;
 }
 
+.animate-faiza-savage-wideeyes {
+  animation: faiza-savage-wideeyes 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-supportive {
+  animation: faiza-savage-supportive 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-faiza-spin,
   .animate-faiza-spin-fast,
@@ -702,7 +731,9 @@
   .animate-faiza-savage-facepalm,
   .animate-faiza-savage-angry,
   .animate-faiza-savage-shocked,
-  .animate-faiza-savage-think {
+  .animate-faiza-savage-think,
+  .animate-faiza-savage-wideeyes,
+  .animate-faiza-savage-supportive {
     animation: none !important;
   }
 }

@@ -21,11 +21,13 @@ import {
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { FAIZA_THEME_COLORS } from '../../constants/themes.ts';
 import {
+  DEFAULT_SAVAGE_INTENSITY,
   SAVAGE_AVATAR_FALLBACK_SRC,
   SAVAGE_AVATAR_IMAGE_SRC,
   SAVAGE_INTENSITY_LEVELS,
   SAVAGE_ROAST_STYLES,
   SAVAGE_VOICE_PERSONALITIES,
+  normalizeSavageStyle,
 } from '../../constants/savageConfig.ts';
 import { HUMAN_HOLOGRAM_IMAGE_SRC } from '../../components/Avatar/FaizaHumanHologram.tsx';
 import { ISLAMIC_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaIslamicHologram.tsx';
@@ -110,6 +112,8 @@ export const SettingsPage: React.FC = () => {
     isSavageModeActive,
     activateSavageMode,
     deactivateSavageMode,
+    savageAdminConfig,
+    clearSavageComedyMemory,
   } = useFaiza();
   const isAdminUser = Boolean(
     userProfile?.isAdmin ||
@@ -858,7 +862,10 @@ export const SettingsPage: React.FC = () => {
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     {SAVAGE_INTENSITY_LEVELS.map((lvl) => {
-                      const active = (preferences.savageIntensity ?? 4) === lvl.level;
+                      const active =
+                        (preferences.savageIntensity ??
+                          savageAdminConfig.defaultIntensity ??
+                          DEFAULT_SAVAGE_INTENSITY) === lvl.level;
                       return (
                         <button
                           key={lvl.level}
@@ -885,10 +892,10 @@ export const SettingsPage: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
-                      Default Roast Style
+                      Default Roast Style (15 Styles + Auto)
                     </label>
                     <select
-                      value={preferences.savageStyle || 'Auto'}
+                      value={normalizeSavageStyle(preferences.savageStyle || 'Auto')}
                       onChange={(e) =>
                         void updatePreferences({
                           savageStyle: e.target.value as SavageRoastStyle,
@@ -896,7 +903,12 @@ export const SettingsPage: React.FC = () => {
                       }
                       className="w-full px-3 py-2.5 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
                     >
-                      {SAVAGE_ROAST_STYLES.map((st) => (
+                      {SAVAGE_ROAST_STYLES.filter(
+                        (st) =>
+                          st.id === 'Auto' ||
+                          savageAdminConfig.availableStyles.length === 0 ||
+                          savageAdminConfig.availableStyles.includes(st.id)
+                      ).map((st) => (
                         <option key={st.id} value={st.id}>
                           {st.label} — {st.hint}
                         </option>
@@ -909,7 +921,11 @@ export const SettingsPage: React.FC = () => {
                       Savage Voice Personality
                     </label>
                     <select
-                      value={preferences.savageVoicePersonality || 'Savage Queen'}
+                      value={
+                        preferences.savageVoicePersonality ||
+                        savageAdminConfig.defaultVoicePersonality ||
+                        'Savage Queen'
+                      }
                       onChange={(e) =>
                         void updatePreferences({
                           savageVoicePersonality: e.target.value as SavageVoicePersonality,
@@ -933,17 +949,41 @@ export const SettingsPage: React.FC = () => {
                       {isSavageModeActive ? 'SAVAGE MODE ACTIVE' : 'STANDBY'}
                     </strong>
                   </span>
-                  <button
-                    type="button"
-                    disabled={preferences.savageModeEnabled === false}
-                    onClick={() => {
-                      if (isSavageModeActive) deactivateSavageMode();
-                      else activateSavageMode({ switchAvatar: true });
-                    }}
-                    className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium border border-fuchsia-400/45 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-40"
-                  >
-                    {isSavageModeActive ? 'Deactivate Savage Mode' : 'Activate Savage Mode Now'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void clearSavageComedyMemory()
+                          .then((res) =>
+                            setStatusNotice(
+                              res.count > 0
+                                ? `Cleared ${res.count} Savage comedy memory items.`
+                                : 'No comedy callback memories stored yet.'
+                            )
+                          )
+                          .catch((err) =>
+                            setStatusNotice(
+                              err instanceof Error ? err.message : 'Unable to clear comedy memory.'
+                            )
+                          );
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear Comedy Memory</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={preferences.savageModeEnabled === false || !savageAdminConfig.enabled}
+                      onClick={() => {
+                        if (isSavageModeActive) deactivateSavageMode();
+                        else activateSavageMode({ switchAvatar: true });
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium border border-fuchsia-400/45 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-40"
+                    >
+                      {isSavageModeActive ? 'Deactivate Savage Mode' : 'Activate Savage Mode Now'}
+                    </button>
+                  </div>
                 </div>
               </div>
 

@@ -198,8 +198,8 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
       {/* Center Module: Active Command Stream */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {!hasMessages ? (
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 flex flex-col justify-center items-center">
-            <div className="w-full max-w-2xl space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 flex flex-col items-center">
+            <div className="my-auto w-full max-w-2xl space-y-4">
               <div className="space-y-1">
                 <p className="font-mono text-[11px] tracking-[0.2em] text-[#77DDF7]">
                   COMMAND CENTER · OPTION D

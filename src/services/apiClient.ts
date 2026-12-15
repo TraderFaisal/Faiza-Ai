@@ -57,6 +57,8 @@ import type {
   PublicApiTestResult,
   RedeemCodeStatus,
   RoutingTier,
+  SavageAnalyticsSnapshot,
+  SavageEngineAdminConfig,
   ScreenCaptureMode,
   ScreenShareSessionRecord,
   ScreenVisionAnalysis,
@@ -1793,11 +1795,30 @@ export const apiClient = {
 
   getFeatureFlags: () => apiRequest<FeatureFlagsConfig>('/api/features'),
 
+  getSavageConfig: () =>
+    apiRequest<{ config: SavageEngineAdminConfig }>('/api/savage/config'),
+
+  clearSavageComedyMemory: () =>
+    apiRequest<{ cleared: boolean; count: number }>('/api/savage/comedy-memory', {
+      method: 'DELETE',
+    }),
+
   getAdminFeatureFlags: () =>
     apiRequest<{ flags: FeatureFlagsConfig }>('/api/admin/features'),
 
   updateAdminFeatureFlags: (patch: Partial<FeatureFlagsConfig>) =>
     apiRequest<{ flags: FeatureFlagsConfig }>('/api/admin/features', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getAdminSavageEngine: (days = 7) =>
+    apiRequest<{ config: SavageEngineAdminConfig; analytics: SavageAnalyticsSnapshot }>(
+      `/api/admin/savage-engine?days=${days}`
+    ),
+
+  updateAdminSavageEngine: (patch: Partial<SavageEngineAdminConfig>) =>
+    apiRequest<{ config: SavageEngineAdminConfig }>('/api/admin/savage-engine', {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),

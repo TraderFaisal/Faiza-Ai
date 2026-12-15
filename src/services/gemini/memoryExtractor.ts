@@ -14,6 +14,7 @@ const VALID_CATEGORIES = new Set([
   'LEARNING_PROGRESS',
   'IMPORTANT_CONTEXT',
   'COMMUNICATION_STYLE',
+  'COMEDY',
 ]);
 
 const SENSITIVE_PATTERN =
@@ -53,8 +54,9 @@ export async function extractAndPersistMemories(params: {
   userId: number;
   userMessage: string;
   assistantMessage: string;
+  allowComedyMemory?: boolean;
 }) {
-  const { userId, userMessage, assistantMessage } = params;
+  const { userId, userMessage, assistantMessage, allowComedyMemory = false } = params;
   if (!userMessage || userMessage.trim().length < 10) return;
   if (SENSITIVE_PATTERN.test(userMessage)) return;
 
@@ -82,7 +84,11 @@ export async function extractAndPersistMemories(params: {
 STRICT PRIVACY & QUALITY RULES:
 - NEVER store passwords, API keys, tokens, OTPs, credit cards, financial account numbers, government IDs, or private secrets.
 - NEVER store trivial one-off greetings ("hi", "ok", "thanks", "hmm", "accha") or ephemeral chit-chat.
-- ONLY extract meaningful durable facts: user's name, background, preferences, goals, interests, active projects, learning progress (what they're studying or practicing), communication style (e.g. prefers Banglish, likes short replies), or important life context.
+- ONLY extract meaningful durable facts: user's name, background, preferences, goals, interests, active projects, learning progress (what they're studying or practicing), communication style (e.g. prefers Banglish, likes short replies), or important life context.${
+              allowComedyMemory
+                ? '\n- COMEDY MEMORY (Savage Mode): You MAY extract harmless running jokes, funny playful habits (e.g. "always delays studying until tomorrow", "jokes about becoming a billionaire before fixing sleep"), or preferred roast styles under memoryType "COMEDY". STRICTLY NEVER store private secrets, family issues, health/body insecurities, sad/vulnerable confessions, or painful topics under COMEDY.'
+                : ''
+            }
 - If an existing memory already covers the same topic and needs updating, return action "update" with its existingId. If redundant, omit it.
 - Return an empty array [] if nothing worth saving was shared.
 
@@ -114,7 +120,7 @@ FAIZA: ${assistantMessage}`,
                     memoryType: {
                       type: Type.STRING,
                       description:
-                        'One of: PROFILE, PREFERENCES, GOALS, INTERESTS, PROJECTS, LEARNING_PROGRESS, IMPORTANT_CONTEXT, COMMUNICATION_STYLE',
+                        'One of: PROFILE, PREFERENCES, GOALS, INTERESTS, PROJECTS, LEARNING_PROGRESS, IMPORTANT_CONTEXT, COMMUNICATION_STYLE, COMEDY',
                     },
                     memoryContent: {
                       type: Type.STRING,

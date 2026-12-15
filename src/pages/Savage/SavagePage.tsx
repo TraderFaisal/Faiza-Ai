@@ -17,12 +17,14 @@ import { FaizaSavageHologram } from '../../components/Avatar/FaizaSavageHologram
 import { ChatComposer } from '../../components/Chat/ChatComposer.tsx';
 import { ChatStream } from '../../components/Chat/ChatStream.tsx';
 import {
+  DEFAULT_SAVAGE_INTENSITY,
   SAVAGE_EXPRESSIONS,
   SAVAGE_INTENSITY_LEVELS,
   SAVAGE_QUICK_ACTIONS,
   SAVAGE_ROAST_STYLES,
   SAVAGE_VOICE_PERSONALITIES,
   getSavageIntensityMeta,
+  normalizeSavageStyle,
   resolveSavageExpression,
 } from '../../constants/savageConfig.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -64,21 +66,35 @@ export const SavagePage: React.FC = () => {
     restorePreviousAvatarMode,
     hapticTap,
     featureFlags,
+    savageAdminConfig,
+    clearSavageComedyMemory,
   } = useFaiza();
 
   const { keyboardOpen } = useMobileKeyboardViewport();
   const [mobilePanel, setMobilePanel] = useState<'stage' | 'chat'>('stage');
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [draftText, setDraftText] = useState('');
+  const [clearingMemory, setClearingMemory] = useState(false);
+  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
 
-  const savageEnabledInSettings = preferences.savageModeEnabled !== false;
-  const activeIntensity: SavageRoastIntensity = preferences.savageIntensity ?? 4;
-  const activeStyle: SavageRoastStyle = preferences.savageStyle ?? 'Auto';
+  const savageGloballyEnabled = featureFlags.savageEngine && savageAdminConfig.enabled;
+  const savageEnabledInSettings = savageGloballyEnabled && preferences.savageModeEnabled !== false;
+  const activeIntensity: SavageRoastIntensity =
+    preferences.savageIntensity ?? savageAdminConfig.defaultIntensity ?? DEFAULT_SAVAGE_INTENSITY;
+  const activeStyle: SavageRoastStyle = normalizeSavageStyle(preferences.savageStyle ?? 'Auto');
   const activeVoicePersonality: SavageVoicePersonality =
-    preferences.savageVoicePersonality ?? 'Savage Queen';
+    preferences.savageVoicePersonality ?? savageAdminConfig.defaultVoicePersonality ?? 'Savage Queen';
   const animationEnabled = preferences.savageAnimationEnabled !== false;
   const autoExpressionEnabled = preferences.savageAutoExpression !== false;
-  const comedyMemoryEnabled = preferences.savageComedyMemory !== false;
+  const comedyMemoryEnabled =
+    savageAdminConfig.comedyMemoryEnabled && preferences.savageComedyMemory !== false;
+
+  const visibleStyles = useMemo(() => {
+    const allowed = new Set(savageAdminConfig.availableStyles || []);
+    return SAVAGE_ROAST_STYLES.filter(
+      (st) => st.id === 'Auto' || allowed.size === 0 || allowed.has(st.id)
+    );
+  }, [savageAdminConfig.availableStyles]);
 
   const intensityMeta = getSavageIntensityMeta(activeIntensity);
 
@@ -136,6 +152,23 @@ export const SavagePage: React.FC = () => {
     }
   };
 
+  const handleClearComedyMemory = async () => {
+    setClearingMemory(true);
+    setMemoryNotice(null);
+    try {
+      const res = await clearSavageComedyMemory();
+      setMemoryNotice(
+        res.count > 0
+          ? `Cleared ${res.count} comedy callback memory entries.`
+          : 'Comedy memory is already clean.'
+      );
+    } catch (err) {
+      setMemoryNotice(err instanceof Error ? err.message : 'Unable to clear comedy memory.');
+    } finally {
+      setClearingMemory(false);
+    }
+  };
+
   if (!savageEnabledInSettings) {
     return (
       <div className="flex-1 flex items-center justify-center p-6 bg-gradient-to-b from-[#05030A] via-[#0E0519] to-[#05030A]">
@@ -143,21 +176,27 @@ export const SavagePage: React.FC = () => {
           <div className="mx-auto w-12 h-12 rounded-2xl bg-fuchsia-500/15 border border-fuchsia-400/40 flex items-center justify-center text-2xl">
             🔥
           </div>
-          <h2 className="font-display text-lg font-bold text-white">Savage Mode Is Paused</h2>
+          <h2 className="font-display text-lg font-bold text-white">
+            {savageGloballyEnabled ? 'Savage Mode Is Paused' : 'Savage Engine Paused by Admin'}
+          </h2>
           <p className="text-xs text-fuchsia-100/75 leading-relaxed">
-            Savage Mode is currently turned off in your Savage Settings. Enable it anytime to bring back FAIZA&apos;s smart roasts and live expressions.
+            {savageGloballyEnabled
+              ? "Savage Mode is currently turned off in your Savage Settings. Enable it anytime to bring back FAIZA's smart roasts and live expressions."
+              : 'An administrator has temporarily paused Savage Engine platform-wide.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                void updatePreferences({ savageModeEnabled: true });
-                activateSavageMode({ switchAvatar: true });
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-rose-600 text-white text-xs font-semibold"
-            >
-              Enable Savage Mode
-            </button>
+            {savageGloballyEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  void updatePreferences({ savageModeEnabled: true });
+                  activateSavageMode({ switchAvatar: true });
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-rose-600 text-white text-xs font-semibold"
+              >
+                Enable Savage Mode
+              </button>
+            )}
             <button
               type="button"
               onClick={restorePreviousAvatarMode}
@@ -221,7 +260,7 @@ export const SavagePage: React.FC = () => {
                 }`}
               />
               <span className="font-mono text-[11px] font-bold tracking-[0.16em] text-rose-300 uppercase truncate">
-                {isSavageModeActive ? 'SAVAGE MODE ACTIVE' : 'SAVAGE MODE STANDBY'}
+                {isSavageModeActive ? 'SAVAGE MODE ON 😈' : 'SAVAGE MODE STANDBY'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -365,7 +404,7 @@ export const SavagePage: React.FC = () => {
           </div>
         </section>
 
-        {/* D. Roast Intensity Selector (1 to 5, Default Level 4) */}
+        {/* D. Roast Intensity Selector (1 to 5, Default Level 3) */}
         <section className="rounded-2xl border border-fuchsia-500/25 bg-[#0C0617]/85 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[11px] font-mono tracking-[0.16em] text-fuchsia-300 uppercase">
@@ -400,16 +439,16 @@ export const SavagePage: React.FC = () => {
           </p>
         </section>
 
-        {/* E. Roast Style Selector */}
+        {/* E. Roast Style Selector (15 Styles + Auto) */}
         <section className="rounded-2xl border border-fuchsia-500/25 bg-[#0C0617]/85 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[11px] font-mono tracking-[0.16em] text-fuchsia-300 uppercase">
-              Roast Style
+              Roast Style ({visibleStyles.length - 1} Styles + Auto)
             </h2>
             <span className="font-mono text-[11px] text-fuchsia-200">{activeStyle}</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {SAVAGE_ROAST_STYLES.map((styleOpt) => {
+          <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto pr-1">
+            {visibleStyles.map((styleOpt) => {
               const selected = activeStyle === styleOpt.id;
               return (
                 <button
@@ -417,7 +456,7 @@ export const SavagePage: React.FC = () => {
                   type="button"
                   onClick={() => void updatePreferences({ savageStyle: styleOpt.id })}
                   title={styleOpt.hint}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium transition-all ${
+                  className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-medium transition-all ${
                     selected
                       ? 'border-fuchsia-400 bg-fuchsia-600/30 text-white shadow-[0_0_12px_rgba(217,70,239,0.28)]'
                       : 'border-white/10 bg-black/40 text-fuchsia-100/75 hover:border-fuchsia-400/50 hover:text-white'
@@ -427,6 +466,43 @@ export const SavagePage: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+
+          {/* Controlled Comedy Memory Toggle & Clear */}
+          <div className="pt-2.5 border-t border-fuchsia-500/20 flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-fuchsia-100">
+                Comedy Memory: {comedyMemoryEnabled ? 'ON' : 'OFF'}
+              </p>
+              <p className="text-[10px] text-fuchsia-200/65">
+                Harmless running jokes only — never personal or sensitive data
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!savageAdminConfig.comedyMemoryEnabled}
+                onClick={() =>
+                  void updatePreferences({
+                    savageComedyMemory: !(preferences.savageComedyMemory !== false),
+                  })
+                }
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-fuchsia-400/35 bg-black/40 text-[11px] font-mono text-fuchsia-200 disabled:opacity-45"
+              >
+                {preferences.savageComedyMemory !== false ? 'Disable' : 'Enable'}
+              </button>
+              <button
+                type="button"
+                disabled={clearingMemory}
+                onClick={() => void handleClearComedyMemory()}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-950/40 text-[11px] font-mono text-rose-200 hover:bg-rose-900/50 disabled:opacity-50"
+              >
+                {clearingMemory ? 'Clearing...' : 'Clear Memory'}
+              </button>
+            </div>
+            {memoryNotice && (
+              <p className="w-full text-[11px] text-emerald-300 font-mono">{memoryNotice}</p>
+            )}
           </div>
         </section>
 

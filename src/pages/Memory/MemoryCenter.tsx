@@ -14,6 +14,7 @@ const CATEGORIES: Array<{ id: string; label: string }> = [
   { id: 'LEARNING_PROGRESS', label: 'Learning' },
   { id: 'IMPORTANT_CONTEXT', label: 'Context' },
   { id: 'COMMUNICATION_STYLE', label: 'Style' },
+  { id: 'COMEDY', label: 'Comedy' },
 ];
 
 export const MemoryCenter: React.FC = () => {

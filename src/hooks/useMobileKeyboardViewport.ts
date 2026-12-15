@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 export interface MobileKeyboardViewportState {
   keyboardOpen: boolean;
   viewportHeight: number | null;
+  viewportOffsetTop: number;
 }
 
 function isEditableElement(el: Element | null): boolean {
@@ -47,87 +48,132 @@ function lockDocumentScroll(): void {
   }
 }
 
-export function useMobileKeyboardViewport(): MobileKeyboardViewportState {
-  const [state, setState] = useState<MobileKeyboardViewportState>(() => ({
-    keyboardOpen: false,
-    viewportHeight:
-      typeof window !== 'undefined'
-        ? Math.round(window.visualViewport?.height ?? window.innerHeight)
-        : null,
-  }));
+// Singleton coordinator state so multiple consumers (e.g. App + SavagePage)
+// never install duplicate listeners or tear down global CSS vars on unmount.
+let currentState: MobileKeyboardViewportState = {
+  keyboardOpen: false,
+  viewportHeight:
+    typeof window !== 'undefined'
+      ? Math.round(window.visualViewport?.height ?? window.innerHeight)
+      : null,
+  viewportOffsetTop: 0,
+};
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
+const listeners = new Set<() => void>();
+let consumerCount = 0;
+let teardownCoordinator: (() => void) | null = null;
 
+function notifySubscribers() {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): MobileKeyboardViewportState {
+  return currentState;
+}
+
+function ensureCoordinatorMounted(): () => void {
+  consumerCount += 1;
+
+  if (typeof window !== 'undefined' && !teardownCoordinator) {
     const rootStyle = document.documentElement.style;
     const vv = window.visualViewport;
 
-    let baselineHeight = Math.max(window.innerHeight, vv?.height ?? window.innerHeight);
+    let restingHeight = Math.max(window.innerHeight, vv?.height ?? window.innerHeight);
     let lastWidth = vv?.width ?? window.innerWidth;
     let rafId: number | null = null;
-    let focusSettleTimer: number | null = null;
-    let prevKeyboardOpen = false;
+    let settleTimers: number[] = [];
+    let prevKeyboardOpen = currentState.keyboardOpen;
+
+    const clearSettleTimers = () => {
+      for (const id of settleTimers) {
+        window.clearTimeout(id);
+      }
+      settleTimers = [];
+    };
 
     const syncViewport = () => {
-      const currentWidth = vv?.width ?? window.innerWidth;
-      const currentHeight = vv?.height ?? window.innerHeight;
+      const layoutHeight = window.innerHeight;
+      const vvWidth = vv?.width ?? window.innerWidth;
+      const vvHeight = vv?.height ?? layoutHeight;
+      const vvOffsetTop = vv ? Math.max(0, vv.offsetTop) : 0;
+
       const mobile = isMobileOrTouchViewport();
       const editableFocused = isEditableElement(document.activeElement);
+      const currentVisibleHeight = Math.min(layoutHeight, vvHeight);
 
-      // Reset baseline height cleanly on orientation changes or desktop resize
-      if (Math.abs(currentWidth - lastWidth) > 40) {
-        lastWidth = currentWidth;
-        baselineHeight = Math.max(window.innerHeight, currentHeight);
-      } else if (!editableFocused && currentHeight > baselineHeight) {
-        baselineHeight = currentHeight;
-      } else if (!mobile) {
-        baselineHeight = Math.max(window.innerHeight, currentHeight);
+      if (!mobile) {
+        restingHeight = Math.max(layoutHeight, vvHeight);
+      } else if (Math.abs(vvWidth - lastWidth) > 40) {
+        lastWidth = vvWidth;
+        restingHeight = Math.max(layoutHeight, vvHeight);
+      } else if (!editableFocused && Math.max(layoutHeight, vvHeight) > restingHeight) {
+        restingHeight = Math.max(layoutHeight, vvHeight);
       }
 
-      // Compare against both tracked baseline and innerHeight so browsers that resize
-      // innerHeight (interactive-widget=resizes-content) AND browsers that only shrink
-      // visualViewport (Samsung Internet / older WebViews) are both detected reliably.
-      const trackedMax = Math.max(baselineHeight, window.innerHeight);
-      const heightDrop = trackedMax - currentHeight;
+      const referenceHeight = Math.max(restingHeight, layoutHeight);
+      const heightDrop = referenceHeight - currentVisibleHeight;
 
       const keyboardOpen =
         mobile &&
-        (heightDrop >= 135 ||
-          (editableFocused && heightDrop >= 85) ||
-          (editableFocused &&
-            typeof window.screen?.height === 'number' &&
-            window.screen.height > 0 &&
-            window.innerHeight - currentHeight === 0 &&
-            currentHeight < baselineHeight * 0.78));
+        (heightDrop >= 120 ||
+          (editableFocused && heightDrop >= 75) ||
+          (prevKeyboardOpen && editableFocused && heightDrop >= 55));
 
-      const roundedHeight = Math.max(240, Math.round(currentHeight));
+      const roundedHeight = Math.max(240, Math.round(currentVisibleHeight));
+      const roundedOffsetTop = Math.round(vvOffsetTop);
 
-      if (keyboardOpen) {
-        rootStyle.setProperty('--app-height', `${roundedHeight}px`);
-        document.documentElement.dataset.keyboardOpen = 'true';
-        lockDocumentScroll();
+      // Only override --app-height with pixel height when visualViewport diverges from layoutHeight
+      // (e.g. iOS Safari or overlay IME where window.innerHeight does not shrink).
+      // When Android adjustResize / interactive-widget=resizes-content resizes layoutHeight natively,
+      // keep --app-height: 100% so CSS stays locked to the exact frame without lag or double-counting.
+      const layoutResizedToVisual =
+        Math.abs(layoutHeight - vvHeight) <= 4 && vvOffsetTop <= 2;
+
+      if (layoutResizedToVisual) {
+        rootStyle.setProperty('--app-height', '100%');
+        rootStyle.setProperty('--vv-offset-top', '0px');
       } else {
-        rootStyle.setProperty('--app-height', '100dvh');
-        document.documentElement.dataset.keyboardOpen = 'false';
-        if (mobile) {
-          lockDocumentScroll();
-        }
+        rootStyle.setProperty('--app-height', `${roundedHeight}px`);
+        rootStyle.setProperty('--vv-offset-top', `${roundedOffsetTop}px`);
       }
 
-      if (prevKeyboardOpen !== keyboardOpen) {
+      document.documentElement.dataset.keyboardOpen = keyboardOpen ? 'true' : 'false';
+
+      if (mobile) {
+        lockDocumentScroll();
+      }
+
+      const keyboardChanged = prevKeyboardOpen !== keyboardOpen;
+      if (keyboardChanged) {
         prevKeyboardOpen = keyboardOpen;
         window.dispatchEvent(
           new CustomEvent('faiza-viewport-keyboard', {
-            detail: { open: keyboardOpen, height: roundedHeight },
+            detail: { open: keyboardOpen, height: roundedHeight, offsetTop: roundedOffsetTop },
           })
         );
       }
 
-      setState((prev) =>
-        prev.keyboardOpen === keyboardOpen && prev.viewportHeight === roundedHeight
-          ? prev
-          : { keyboardOpen, viewportHeight: roundedHeight }
-      );
+      if (
+        currentState.keyboardOpen !== keyboardOpen ||
+        currentState.viewportHeight !== roundedHeight ||
+        currentState.viewportOffsetTop !== roundedOffsetTop
+      ) {
+        currentState = {
+          keyboardOpen,
+          viewportHeight: roundedHeight,
+          viewportOffsetTop: roundedOffsetTop,
+        };
+        notifySubscribers();
+      }
     };
 
     const scheduleSync = () => {
@@ -138,25 +184,41 @@ export function useMobileKeyboardViewport(): MobileKeyboardViewportState {
       });
     };
 
+    const scheduleSettledSyncs = (delays: number[]) => {
+      clearSettleTimers();
+      for (const delay of delays) {
+        const id = window.setTimeout(() => {
+          if (isMobileOrTouchViewport()) lockDocumentScroll();
+          syncViewport();
+        }, delay);
+        settleTimers.push(id);
+      }
+    };
+
+    const handleOrientationChange = () => {
+      lastWidth = -1;
+      scheduleSync();
+      scheduleSettledSyncs([120, 300]);
+    };
+
     const handleFocusIn = (e: FocusEvent) => {
       if (!isMobileOrTouchViewport()) return;
       if (!isEditableElement(e.target as Element | null)) return;
       lockDocumentScroll();
       scheduleSync();
-      if (focusSettleTimer) window.clearTimeout(focusSettleTimer);
-      focusSettleTimer = window.setTimeout(() => {
-        lockDocumentScroll();
-        syncViewport();
-      }, 120);
+      scheduleSettledSyncs([120, 280]);
     };
 
-    const handleFocusOut = () => {
+    const handleFocusOut = (e: FocusEvent) => {
       if (!isMobileOrTouchViewport()) return;
-      if (focusSettleTimer) window.clearTimeout(focusSettleTimer);
-      focusSettleTimer = window.setTimeout(() => {
-        lockDocumentScroll();
-        syncViewport();
-      }, 140);
+      const nextTarget = e.relatedTarget;
+      if (
+        nextTarget instanceof Element &&
+        nextTarget.closest('.keyboard-safe-composer')
+      ) {
+        return;
+      }
+      scheduleSettledSyncs([140, 280]);
     };
 
     const handleViewportScroll = () => {
@@ -171,25 +233,37 @@ export function useMobileKeyboardViewport(): MobileKeyboardViewportState {
     vv?.addEventListener('resize', scheduleSync);
     vv?.addEventListener('scroll', handleViewportScroll);
     window.addEventListener('resize', scheduleSync);
-    window.addEventListener('orientationchange', scheduleSync);
+    window.addEventListener('orientationchange', handleOrientationChange);
     window.addEventListener('scroll', lockDocumentScroll, { passive: true });
     document.addEventListener('focusin', handleFocusIn);
     document.addEventListener('focusout', handleFocusOut);
 
-    return () => {
+    teardownCoordinator = () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
-      if (focusSettleTimer) window.clearTimeout(focusSettleTimer);
+      clearSettleTimers();
       vv?.removeEventListener('resize', scheduleSync);
       vv?.removeEventListener('scroll', handleViewportScroll);
       window.removeEventListener('resize', scheduleSync);
-      window.removeEventListener('orientationchange', scheduleSync);
+      window.removeEventListener('orientationchange', handleOrientationChange);
       window.removeEventListener('scroll', lockDocumentScroll);
       document.removeEventListener('focusin', handleFocusIn);
       document.removeEventListener('focusout', handleFocusOut);
       rootStyle.removeProperty('--app-height');
+      rootStyle.removeProperty('--vv-offset-top');
       delete document.documentElement.dataset.keyboardOpen;
+      teardownCoordinator = null;
     };
-  }, []);
+  }
 
-  return state;
+  return () => {
+    consumerCount = Math.max(0, consumerCount - 1);
+    if (consumerCount === 0 && teardownCoordinator) {
+      teardownCoordinator();
+    }
+  };
+}
+
+export function useMobileKeyboardViewport(): MobileKeyboardViewportState {
+  useEffect(() => ensureCoordinatorMounted(), []);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

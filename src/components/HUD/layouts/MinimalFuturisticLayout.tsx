@@ -96,8 +96,8 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
 
       {/* Centered Clean Workspace */}
       {!hasMessages ? (
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center px-4 py-6">
-          <div className="w-full max-w-xl space-y-4 text-center flex flex-col items-center">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center px-4 py-6">
+          <div className="my-auto w-full max-w-xl space-y-4 text-center flex flex-col items-center">
             {avatarMode === 'businessman' ? (
               <FaizaBusinessmanHologram
                 state={jarvisState}
@@ -170,7 +170,7 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
       )}
 
       {!compactPreview && (
-        <div className="max-w-4xl w-full mx-auto">
+        <div className="shrink-0 max-w-4xl w-full mx-auto">
           <ChatComposer
             editingMessage={editingMessage}
             onCancelEdit={() => {

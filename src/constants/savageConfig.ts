@@ -1,68 +1,41 @@
 import type {
-  EmotionSignal,
-  JarvisState,
   SavageExpression,
   SavageQuickActionId,
-  SavageRoastIntensity,
   SavageRoastStyle,
   SavageVoicePersonality,
 } from '../types/faiza.ts';
+import {
+  DEFAULT_SAVAGE_INTENSITY,
+  SAVAGE_15_STYLES,
+  SAVAGE_INTENSITY_LEVELS,
+  SAVAGE_STYLE_GUIDES,
+  getSavageIntensityMeta,
+  normalizeSavageIntensity,
+  normalizeSavageStyle,
+  resolveSavageExpression,
+} from '../services/savage/savageEngine.ts';
+import type { SavageIntensityOption } from '../services/savage/savageEngine.ts';
 
 /**
  * Configurable Savage Character PNG asset reference.
- * Preserves original RGBA transparency and 1199x1312 proportions (object-contain).
+ * Preserves original RGBA transparency and 1024x1536 proportions (object-contain).
  */
-export const SAVAGE_AVATAR_IMAGE_SRC = '/assets/faiza-savage-character.png';
-export const SAVAGE_AVATAR_FALLBACK_SRC =
-  '/assets/aistudio/file_00000000d4e482119267eb63d89fa838_e7060dd3.png';
+export const SAVAGE_AVATAR_IMAGE_SRC =
+  '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.png';
+export const SAVAGE_AVATAR_FALLBACK_SRC = '/assets/faiza-savage-character.png';
 
-export const SAVAGE_CHARACTER_ASPECT_RATIO = '1199 / 1312';
+export const SAVAGE_CHARACTER_ASPECT_RATIO = '1024 / 1536';
 
-export interface SavageIntensityOption {
-  level: SavageRoastIntensity;
-  label: string;
-  tagline: string;
-  badgeColor: string;
-  description: string;
-}
-
-export const SAVAGE_INTENSITY_LEVELS: SavageIntensityOption[] = [
-  {
-    level: 1,
-    label: 'Cute',
-    tagline: 'Playful Tease',
-    badgeColor: '#E879F9',
-    description: 'Sweet-but-cheeky banter, soft eye-rolls, zero harshness.',
-  },
-  {
-    level: 2,
-    label: 'Funny',
-    tagline: 'Light Banter',
-    badgeColor: '#C084FC',
-    description: 'Quick punchlines, teasing observations, pure good humor.',
-  },
-  {
-    level: 3,
-    label: 'Savage',
-    tagline: 'Sharp Wit',
-    badgeColor: '#A855F7',
-    description: 'Direct truth-bombs, sarcastic precision, zero sugarcoating.',
-  },
-  {
-    level: 4,
-    label: 'Elite',
-    tagline: 'No Mercy Genius',
-    badgeColor: '#F43F5E',
-    description: 'Surgical roasts, ruthless logic checks, elite queen confidence.',
-  },
-  {
-    level: 5,
-    label: 'Maximum Comedy',
-    tagline: 'Unhinged Legend',
-    badgeColor: '#FB7185',
-    description: 'Full stand-up roast energy, dramatic flair, unforgettable comebacks.',
-  },
-];
+export {
+  DEFAULT_SAVAGE_INTENSITY,
+  SAVAGE_15_STYLES,
+  SAVAGE_INTENSITY_LEVELS,
+  getSavageIntensityMeta,
+  normalizeSavageIntensity,
+  normalizeSavageStyle,
+  resolveSavageExpression,
+};
+export type { SavageIntensityOption };
 
 export interface SavageStyleOption {
   id: SavageRoastStyle;
@@ -71,21 +44,19 @@ export interface SavageStyleOption {
 }
 
 export const SAVAGE_ROAST_STYLES: SavageStyleOption[] = [
-  { id: 'Auto', label: 'Auto', hint: 'Adapts automatically to your message' },
-  { id: 'Sarcastic Queen', label: 'Sarcastic Queen', hint: 'Regal, poised & devastatingly dry' },
-  { id: 'Bengali Street Comedy', label: 'Bengali Street Comedy', hint: 'Deshi adda punch & Bangla-Banglish zingers' },
-  { id: 'Intellectual Roast', label: 'Intellectual Roast', hint: 'High-IQ logic dissection & sharp irony' },
-  { id: 'Dark Comedy', label: 'Dark Comedy', hint: 'Dry, deadpan, edgy humor (safe bounds)' },
-  { id: 'Gen-Z Humor', label: 'Gen-Z Humor', hint: 'Unhinged meme cadence & ruthless timing' },
-  { id: 'Friendly Bullying', label: 'Friendly Bullying', hint: 'Best-friend roasting with zero fake politeness' },
-  { id: 'Dramatic Villain', label: 'Dramatic Villain', hint: 'Theatrical cyberpunk mastermind monologue' },
-  { id: 'Unexpected Comeback', label: 'Unexpected Comeback', hint: 'Plot-twist clapbacks nobody saw coming' },
+  { id: 'Auto', label: 'Auto (Context-Aware)', hint: SAVAGE_STYLE_GUIDES.Auto.summary },
+  ...SAVAGE_15_STYLES.map((styleId) => ({
+    id: styleId,
+    label: styleId,
+    hint: SAVAGE_STYLE_GUIDES[styleId].summary,
+  })),
 ];
 
 export interface SavageQuickActionOption {
   id: SavageQuickActionId;
   emoji: string;
   label: string;
+  chatChipLabel: string;
   subtitle: string;
   prompt: string;
   expression: SavageExpression;
@@ -96,46 +67,71 @@ export const SAVAGE_QUICK_ACTIONS: SavageQuickActionOption[] = [
     id: 'roast_me',
     emoji: '🔥',
     label: 'ROAST ME',
-    subtitle: 'Deliver an instant razor-sharp roast',
+    chatChipLabel: 'ROAST ME',
+    subtitle: 'Instant context-aware smart roast',
     prompt:
-      'Roast me right now based on what you know about me or my vibe today. Be brutally funny, clever, and unapologetically savage.',
+      'Roast me! আমার কথা, vibe আর context দেখে তোর সবচেয়ে sharp আর funny একটা smart roast দে এখনই।',
     expression: 'Evil Smile',
   },
   {
     id: 'savage_reply',
     emoji: '😈',
-    label: 'SAVAGE REPLY',
-    subtitle: 'Craft a killer comeback or clapback',
+    label: 'COMEBACK',
+    chatChipLabel: 'COMEBACK',
+    subtitle: 'Witty comeback & verbal clapback',
     prompt:
-      'Give me a sharp, unforgettable savage comeback line right now — or ask what someone said to me so you can destroy them with class.',
+      'Give me a comeback — razor-sharp, unforgettable, আর witty একটা savage reply দে এখনই।',
     expression: 'Confident Smirk',
   },
   {
     id: 'logic_check',
     emoji: '🧠',
     label: 'LOGIC CHECK',
-    subtitle: 'Expose weak thinking & bad plans',
+    chatChipLabel: 'LOGIC CHECK',
+    subtitle: 'Expose weak thinking & destroy arguments',
     prompt:
-      'Put my thinking through a ruthless Logic Check. Tell me to drop my latest idea or plan so you can expose every flaw cleanly.',
+      'Destroy my argument — আমার thinking আর plan-টা ruthless Logic Check এ ফেলাও, ভুল কোথায় ধরো।',
     expression: 'Side Eye',
   },
   {
     id: 'excuse_destroyer',
     emoji: '💀',
-    label: 'EXCUSE DESTROYER',
-    subtitle: 'Annihilate procrastination & excuses',
+    label: 'DESTROY MY EXCUSE',
+    chatChipLabel: 'DESTROY MY EXCUSE',
+    subtitle: 'Catch procrastination & push action',
     prompt:
-      'Activate Excuse Destroyer mode! Call out my procrastination and tell me to confess my current excuse so you can demolish it.',
-    expression: 'Angry but Funny',
+      'Excuse Destroyer ON কর! আমি এখন যা অজুহাত দিচ্ছি বা আলসেমি করছি সেটা ধরে রোস্ট কর আর কাজে নামা।',
+    expression: 'Facepalm',
   },
   {
     id: 'make_me_laugh',
     emoji: '😂',
-    label: 'MAKE ME LAUGH',
-    subtitle: 'Pure stand-up comedy chaos',
+    label: 'MAKE IT FUNNY',
+    chatChipLabel: 'MAKE IT FUNNY',
+    subtitle: 'Pure stand-up comedy & unexpected punchlines',
     prompt:
-      'Hit me with your funniest, smartest comedy bit or sarcastic observation right now — make me actually laugh out loud.',
+      'Make it funny — একটা একদম fresh, sarcastic Bangla-Banglish stand-up roast বা observation দাও যাতে সত্যি হাসি পায়!',
     expression: 'Laughing',
+  },
+  {
+    id: 'attitude_reply',
+    emoji: '😏',
+    label: 'FAIZA ATTITUDE',
+    chatChipLabel: 'ATTITUDE',
+    subtitle: 'Playfully stubborn queen attitude',
+    prompt:
+      'FAIZA attitude mode ON কর — playful stubbornness আর cheeky queen confidence দিয়ে tease কর।',
+    expression: 'Confident',
+  },
+  {
+    id: 'friendly_argument',
+    emoji: '⚔️',
+    label: 'FRIENDLY DEBATE',
+    chatChipLabel: 'DEBATE',
+    subtitle: 'Playfully disagree & challenge claims',
+    prompt:
+      'Start Friendly Argument Mode! আমার bold claim বা latest মতামত challenge করে witty debate শুরু কর।',
+    expression: 'Wide Eyes',
   },
 ];
 
@@ -149,10 +145,23 @@ export const SAVAGE_EXPRESSIONS: Array<{
   { id: 'Laughing', label: 'Laughing', badgeText: 'Laughing', accentHex: '#F472B6' },
   { id: 'Side Eye', label: 'Side Eye', badgeText: 'Side Eye', accentHex: '#C084FC' },
   { id: 'Facepalm', label: 'Facepalm', badgeText: 'Facepalm', accentHex: '#FB7185' },
-  { id: 'Angry but Funny', label: 'Angry but Funny', badgeText: 'Angry · Funny', accentHex: '#F43F5E' },
-  { id: 'Confident Smirk', label: 'Confident Smirk', badgeText: 'Smirk', accentHex: '#A855F7' },
+  { id: 'Confident', label: 'Confident', badgeText: 'Confident', accentHex: '#D946EF' },
+  { id: 'Confident Smirk', label: 'Smirking', badgeText: 'Smirking', accentHex: '#A855F7' },
   { id: 'Shocked', label: 'Shocked', badgeText: 'Shocked', accentHex: '#EC4899' },
-  { id: 'Thinking', label: 'Thinking', badgeText: 'Calculating Roast', accentHex: '#8B5CF6' },
+  { id: 'Wide Eyes', label: 'Wide Eyes', badgeText: 'Wide Eyes', accentHex: '#F472B6' },
+  {
+    id: 'Supportive Face',
+    label: 'Supportive Face',
+    badgeText: 'Supportive',
+    accentHex: '#67DFFF',
+  },
+  {
+    id: 'Angry but Funny',
+    label: 'Angry-but-Funny',
+    badgeText: 'Angry · Funny',
+    accentHex: '#F43F5E',
+  },
+  { id: 'Thinking', label: 'Thinking', badgeText: 'Thinking', accentHex: '#8B5CF6' },
   { id: 'Idle', label: 'Idle', badgeText: 'Queen Idle', accentHex: '#B78CFF' },
 ];
 
@@ -164,92 +173,9 @@ export const SAVAGE_VOICE_PERSONALITIES: Array<{
   { id: 'Savage Queen', label: 'Savage Queen', tagline: 'Bold, charismatic & razor-sharp' },
   { id: 'Playful Menace', label: 'Playful Menace', tagline: 'Chaotic grin & rapid punchlines' },
   { id: 'Deadpan Sarcastic', label: 'Deadpan Sarcastic', tagline: 'Ice-cold dry delivery' },
-  { id: 'Velvet Villain', label: 'Velvet Villain', tagline: 'Smooth, theatrical & menacingly smart' },
+  {
+    id: 'Velvet Villain',
+    label: 'Velvet Villain',
+    tagline: 'Smooth, theatrical & menacingly smart',
+  },
 ];
-
-export function resolveSavageExpression(params: {
-  jarvisState: JarvisState;
-  emotion?: EmotionSignal | null;
-  latestText?: string;
-}): SavageExpression {
-  const { jarvisState, emotion, latestText } = params;
-
-  if (
-    jarvisState === 'THINKING' ||
-    jarvisState === 'ANALYZING' ||
-    jarvisState === 'SEARCHING' ||
-    jarvisState === 'TOOL_EXECUTING' ||
-    jarvisState === 'EXECUTING'
-  ) {
-    return 'Thinking';
-  }
-
-  if (jarvisState === 'ERROR') {
-    return 'Facepalm';
-  }
-
-  if (jarvisState === 'INTERRUPTED') {
-    return 'Shocked';
-  }
-
-  if (jarvisState === 'LISTENING' || jarvisState === 'USER_SPEAKING') {
-    return 'Side Eye';
-  }
-
-  const text = (latestText || '').toLowerCase();
-  if (text) {
-    if (/(😂|🤣|haha|lol|lmao|হাহা|হাসতে|comedy|hilarious)/.test(text)) {
-      return 'Laughing';
-    }
-    if (/(facepalm|seriously\??|bruh|কী বলো|ভাই রে|oh no|sigh|excuse)/.test(text)) {
-      return 'Facepalm';
-    }
-    if (/(wtf|what\?!|wait what|shocked|no way|সত্যি\?!|আরে বাপ রে)/.test(text)) {
-      return 'Shocked';
-    }
-    if (/(side.?eye|really\??|doubt|logic|flaw|সন্দেহ)/.test(text)) {
-      return 'Side Eye';
-    }
-    if (/(stop|listen here|don't test me|dare|excuse|laziness|ফালতু|চুপ)/.test(text)) {
-      return 'Angry but Funny';
-    }
-    if (/(😈|🔥|roast|burn|destroy|cooked|নাস্তানাবুদ|খেয়ে দিছি)/.test(text)) {
-      return 'Evil Smile';
-    }
-  }
-
-  if (emotion) {
-    switch (emotion.emotion) {
-      case 'PLAYFUL':
-      case 'HAPPY':
-      case 'EXCITED':
-        return 'Laughing';
-      case 'CURIOUS':
-      case 'CALM':
-        return 'Side Eye';
-      case 'FRUSTRATED':
-      case 'ANGRY':
-        return 'Angry but Funny';
-      case 'SURPRISED':
-        return 'Shocked';
-      case 'SAD':
-      case 'EMPATHETIC':
-        return 'Facepalm';
-      case 'CONFIDENT':
-        return 'Confident Smirk';
-      default:
-        break;
-    }
-  }
-
-  if (jarvisState === 'SPEAKING') {
-    return 'Confident Smirk';
-  }
-
-  return 'Evil Smile';
-}
-
-export function getSavageIntensityMeta(level?: number): SavageIntensityOption {
-  const found = SAVAGE_INTENSITY_LEVELS.find((item) => item.level === level);
-  return found || SAVAGE_INTENSITY_LEVELS[3]; // Default Level 4 (Elite)
-}

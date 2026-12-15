@@ -183,7 +183,7 @@ const FaizaShell: React.FC = () => {
 
   if (authLoading) {
     return (
-      <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain">
+      <div className="h-[var(--app-height,100%)] min-h-0 bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain">
         <FaizaCore state="ANALYZING" size="md" />
         <p className="font-mono text-xs tracking-[0.2em] text-[#77DDF7]">
           INITIALIZING FAIZA CORE...
@@ -199,7 +199,7 @@ const FaizaShell: React.FC = () => {
 
   if (accountBlocked?.status === 'BANNED') {
     return (
-      <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex items-center justify-center p-6 overflow-y-auto overscroll-contain">
+      <div className="h-[var(--app-height,100%)] min-h-0 bg-[#070911] text-[#EAF0FA] flex items-center justify-center p-6 overflow-y-auto overscroll-contain">
         <div className="max-w-md w-full rounded-xl border border-rose-500/40 bg-[#0C1220] p-6 space-y-4">
           <h1 className="font-display text-xl font-semibold text-rose-300">Account Access Restricted</h1>
           <p className="text-sm text-[#CBD5EA] leading-relaxed">{accountBlocked.message}</p>
@@ -298,7 +298,7 @@ const FaizaShell: React.FC = () => {
 
   return (
     <div
-      className={`h-[var(--app-height,100dvh)] w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] ${
+      className={`h-[var(--app-height,100%)] min-h-0 w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] ${
         isBusinessModeActive || activePage === 'business'
           ? 'ring-1 ring-inset ring-amber-400/20'
           : isSavageModeActive || activePage === 'savage'

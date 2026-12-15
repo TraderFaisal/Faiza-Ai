@@ -19,10 +19,13 @@ import {
   getApiKeyControls,
   getFeatureFlagsConfig,
   getModelInfrastructureConfig,
+  getSavageAnalyticsSnapshot,
+  getSavageEngineAdminConfig,
   listApiFailoverLogs,
   reorderManagedApiKeys,
   updateFeatureFlagsConfig,
   updateModelInfrastructureConfig,
+  updateSavageEngineAdminConfig,
 } from '../services/gemini/apiKeyManager.ts';
 import {
   createFounderMemory,
@@ -116,6 +119,15 @@ export function createV3InfraAndFounderRouter(): Router {
       res.json(flags);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load feature flags.' });
+    }
+  });
+
+  router.get('/savage/config', requireAuth, async (_req: AuthRequest, res: Response) => {
+    try {
+      const config = await getSavageEngineAdminConfig();
+      res.json({ config });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load Savage Engine config.' });
     }
   });
 
@@ -490,6 +502,39 @@ export function createV3InfraAndFounderRouter(): Router {
       res.json({ flags });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update feature flags.' });
+    }
+  });
+
+  router.get('/admin/savage-engine', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const days = Number(req.query.days) || 7;
+      const [config, analytics] = await Promise.all([
+        getSavageEngineAdminConfig(),
+        getSavageAnalyticsSnapshot(days),
+      ]);
+      res.json({ config, analytics });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load Savage Engine admin settings.',
+      });
+    }
+  });
+
+  router.put('/admin/savage-engine', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const config = await updateSavageEngineAdminConfig(req.body || {});
+      await recordAdminAction({
+        adminUserId: req.dbUser!.id,
+        adminEmail: req.dbUser!.email,
+        action: 'SAVAGE_ENGINE_CONFIG_UPDATED',
+        ipAddress: req.clientIp,
+        details: config as unknown as Record<string, unknown>,
+      });
+      res.json({ config });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update Savage Engine settings.',
+      });
     }
   });
 

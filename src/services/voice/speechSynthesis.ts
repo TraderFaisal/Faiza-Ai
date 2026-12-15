@@ -363,6 +363,7 @@ class FaizaVoicePlayer {
     speed?: number;
     volume?: number;
     emotion?: EmotionSignal | null;
+    styleOverride?: string;
     onStart?: () => void;
     onLevel?: (level: number) => void;
     onEnd?: () => void;
@@ -374,6 +375,7 @@ class FaizaVoicePlayer {
       speed = 0.96,
       volume = 1.0,
       emotion,
+      styleOverride,
       onStart,
       onLevel,
       onEnd,
@@ -391,7 +393,7 @@ class FaizaVoicePlayer {
 
     const effectiveSpeed = Math.min(1.45, Math.max(0.7, speed * (emotion?.speedFactor || 1.0)));
     const effectivePitch = Math.min(1.4, Math.max(0.75, emotion?.pitchFactor ?? 1.08));
-    const styleHint = this.buildStyleHint(emotion);
+    const styleHint = styleOverride || this.buildStyleHint(emotion);
 
     const ctx = this.ensureAudioContext();
     if (ctx) {
@@ -660,6 +662,8 @@ class FaizaVoicePlayer {
     speed?: number;
     volume?: number;
     getEmotion?: () => EmotionSignal | null;
+    getStyleOverride?: () => string | undefined;
+    styleOverride?: string;
     onStart?: () => void;
     onLevel?: (level: number) => void;
     onEnd?: () => void;
@@ -669,6 +673,8 @@ class FaizaVoicePlayer {
       speed = 0.96,
       volume = 1.0,
       getEmotion,
+      getStyleOverride,
+      styleOverride,
       onStart,
       onLevel,
       onEnd,
@@ -743,7 +749,7 @@ class FaizaVoicePlayer {
 
     const startPrefetch = (item: QueuedUtterance) => {
       const emotion = getEmotion?.() ?? null;
-      const styleHint = this.buildStyleHint(emotion);
+      const styleHint = getStyleOverride?.() || styleOverride || this.buildStyleHint(emotion);
       const abortCtrl = new AbortController();
       this.activeAbortControllers.add(abortCtrl);
 

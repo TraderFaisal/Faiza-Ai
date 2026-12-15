@@ -451,34 +451,40 @@ export const HologramStage: React.FC<HologramStageProps> = ({
       )}
 
       {/* State & Subtitle Readout */}
-      {(showStateBadge || subtitle || mode === 'islamic' || mode === 'businessman') && !compactPreview && (
+      {(showStateBadge || subtitle || mode === 'islamic' || mode === 'businessman' || mode === 'savage') && !compactPreview && (
         <div className="text-center space-y-1">
-          {(showStateBadge || mode === 'islamic' || mode === 'businessman') && (
+          {(showStateBadge || mode === 'islamic' || mode === 'businessman' || mode === 'savage') && (
             <p
               className="font-mono text-[11px] tracking-[0.22em] uppercase"
               style={{
                 color:
-                  mode === 'businessman'
-                    ? businessmanMeta.primaryHex
-                    : mode === 'islamic'
-                      ? islamicMeta.primaryHex
-                      : stateMeta.primaryHex,
+                  mode === 'savage'
+                    ? '#E879F9'
+                    : mode === 'businessman'
+                      ? businessmanMeta.primaryHex
+                      : mode === 'islamic'
+                        ? islamicMeta.primaryHex
+                        : stateMeta.primaryHex,
               }}
             >
-              {mode === 'businessman'
-                ? businessmanMeta.label
-                : mode === 'islamic'
-                  ? islamicMeta.label
-                  : stateMeta.label}
+              {mode === 'savage'
+                ? `SAVAGE MODE ON 😈 · ${savageExpr}`
+                : mode === 'businessman'
+                  ? businessmanMeta.label
+                  : mode === 'islamic'
+                    ? islamicMeta.label
+                    : stateMeta.label}
             </p>
           )}
           <p className="text-xs text-[#A2A8BC]">
             {subtitle ||
-              (mode === 'businessman'
-                ? businessmanMeta.subtitle
-                : mode === 'islamic'
-                  ? islamicMeta.subtitle
-                  : '')}
+              (mode === 'savage'
+                ? 'No Mercy. Only Smart Roasts.'
+                : mode === 'businessman'
+                  ? businessmanMeta.subtitle
+                  : mode === 'islamic'
+                    ? islamicMeta.subtitle
+                    : '')}
           </p>
         </div>
       )}

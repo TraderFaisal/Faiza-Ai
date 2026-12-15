@@ -145,7 +145,8 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
 
       {/* Main Brain + Context View */}
       {!hasMessages ? (
-        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center px-4 py-6 text-center">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center px-4 py-6 text-center">
+          <div className="my-auto flex flex-col items-center w-full">
           {avatarMode === 'businessman' ? (
             <FaizaBusinessmanHologram
               state={jarvisState}
@@ -237,6 +238,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
               ))}
             </div>
           )}
+          </div>
         </div>
       ) : (
         <div className="relative z-10 flex-1 flex flex-col min-h-0">
@@ -250,7 +252,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
       )}
 
       {!compactPreview && (
-        <div className="relative z-10">
+        <div className="relative z-10 shrink-0">
           <ChatComposer
             editingMessage={editingMessage}
             onCancelEdit={() => {

@@ -85,7 +85,7 @@ export const SavageMoodCard: React.FC<SavageMoodCardProps> = ({
                 🔥
               </span>
               <h3 className="font-display text-sm sm:text-[15px] font-bold tracking-wide text-white truncate">
-                SAVAGE MODE
+                SAVAGE MODE 😈
               </h3>
             </div>
             <span
@@ -102,7 +102,7 @@ export const SavageMoodCard: React.FC<SavageMoodCardProps> = ({
                   active ? 'bg-rose-400 animate-pulse' : enabled ? 'bg-fuchsia-400' : 'bg-slate-500'
                 }`}
               />
-              {active ? 'ON' : enabled ? 'READY' : 'OFF'}
+              {active ? 'Savage Mode ON' : enabled ? 'READY' : 'OFF'}
             </span>
           </div>
 

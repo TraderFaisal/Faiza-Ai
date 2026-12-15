@@ -33,6 +33,12 @@ import { parseVoiceConfirmation } from '../services/automation/ConfirmationManag
 import { DeviceAutomationBridge } from '../services/automation/DeviceAutomationBridge.ts';
 import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanner.ts';
 import { detectBusinessVoiceCommand } from '../services/business/businessCalculator.ts';
+import {
+  DEFAULT_SAVAGE_INTENSITY,
+  SAVAGE_15_STYLES,
+  buildSavageVoiceStyleHint,
+  normalizeSavageStyle,
+} from '../services/savage/savageEngine.ts';
 import { getStoredDeviceCredentials } from '../services/deviceClient.ts';
 import { getNativeServerUrl } from '../utils/nativeRuntime.ts';
 import type {
@@ -81,6 +87,7 @@ import type {
   PermissionRecordItem,
   ProactiveSuggestion,
   RoutingTier,
+  SavageEngineAdminConfig,
   SavageExpression,
   SavageRoastIntensity,
   SavageRoastStyle,
@@ -208,7 +215,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hapticFeedback: true,
   notificationsEnabled: true,
   savageModeEnabled: true,
-  savageIntensity: 4,
+  savageIntensity: DEFAULT_SAVAGE_INTENSITY,
   savageStyle: 'Auto',
   savageVoicePersonality: 'Savage Queen',
   savageAnimationEnabled: true,
@@ -222,10 +229,20 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlagsConfig = {
   proactiveIntelligence: true,
   businessmanMode: true,
   islamicMode: true,
+  savageEngine: true,
   tradingVision: true,
   screenVision: true,
   gmailIntegration: true,
   companionBehaviors: true,
+};
+
+export const DEFAULT_SAVAGE_ADMIN_CONFIG: SavageEngineAdminConfig = {
+  enabled: true,
+  defaultIntensity: DEFAULT_SAVAGE_INTENSITY,
+  availableStyles: [...SAVAGE_15_STYLES],
+  defaultVoicePersonality: 'Savage Queen',
+  comedyMemoryEnabled: true,
+  autoSeriousProtection: true,
 };
 
 export interface MediaDockState {
@@ -387,6 +404,7 @@ interface FaizaContextValue {
   savageModeGlobal: boolean;
   setSavageModeGlobal: (enabled: boolean) => void;
   isSavageModeActive: boolean;
+  savageAdminConfig: SavageEngineAdminConfig;
   savageExpressionOverride: SavageExpression | null;
   setSavageExpressionOverride: React.Dispatch<React.SetStateAction<SavageExpression | null>>;
   activateSavageMode: (options?: {
@@ -396,6 +414,7 @@ interface FaizaContextValue {
     style?: SavageRoastStyle;
   }) => void;
   deactivateSavageMode: () => void;
+  clearSavageComedyMemory: () => Promise<{ cleared: boolean; count: number }>;
 
   sendMessage: (params: {
     text: string;
@@ -616,6 +635,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [featureFlags, setFeatureFlags] = useState<FeatureFlagsConfig>(DEFAULT_FEATURE_FLAGS);
   const featureFlagsRef = useRef<FeatureFlagsConfig>(featureFlags);
   featureFlagsRef.current = featureFlags;
+  const [savageAdminConfig, setSavageAdminConfig] = useState<SavageEngineAdminConfig>(
+    DEFAULT_SAVAGE_ADMIN_CONFIG
+  );
+  const savageAdminConfigRef = useRef<SavageEngineAdminConfig>(savageAdminConfig);
+  savageAdminConfigRef.current = savageAdminConfig;
   const [feedbackMap, setFeedbackMap] = useState<Record<string, MessageFeedbackRecord>>({});
   const [health, setHealth] = useState<SystemHealthStatus | null>(null);
 
@@ -627,7 +651,45 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [avatarGesture, setAvatarGesture] = useState<AvatarGesture>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('hud');
-  const [activeCompanionMood, setActiveCompanionMood] = useState<CompanionMoodId | null>(null);
+  const [activeCompanionMood, setActiveCompanionMoodState] = useState<CompanionMoodId | null>(
+    () => {
+      try {
+        if (localStorage.getItem('faiza_business_mode') === 'true') return 'business';
+        if (localStorage.getItem('faiza_savage_mode') === 'true') return 'savage';
+        const saved = localStorage.getItem('faiza_companion_mood');
+        if (
+          saved === 'happy' ||
+          saved === 'calm' ||
+          saved === 'tired' ||
+          saved === 'stressed' ||
+          saved === 'sad' ||
+          saved === 'motivated' ||
+          saved === 'unsure' ||
+          saved === 'business' ||
+          saved === 'savage'
+        ) {
+          return saved;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return null;
+    }
+  );
+  const setActiveCompanionMood = useCallback<
+    React.Dispatch<React.SetStateAction<CompanionMoodId | null>>
+  >((value) => {
+    setActiveCompanionMoodState((prev) => {
+      const next = typeof value === 'function' ? value(prev) : value;
+      try {
+        if (next) localStorage.setItem('faiza_companion_mood', next);
+        else localStorage.removeItem('faiza_companion_mood');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [activeCompanionActivity, setActiveCompanionActivity] = useState<string | null>(null);
   const [islamicModeGlobal, setIslamicModeGlobalState] = useState<boolean>(() => {
     try {
@@ -774,7 +836,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   previousAvatarModeRef.current = previousAvatarMode;
   const previousNonBusinessMoodRef = useRef<CompanionMoodId | null>(null);
 
-  const savageAllowed = preferences.savageModeEnabled !== false;
+  const savageAllowed =
+    featureFlags.savageEngine &&
+    savageAdminConfig.enabled &&
+    preferences.savageModeEnabled !== false;
 
   const isBusinessModeActive =
     businessModeGlobal ||
@@ -1306,12 +1371,23 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const refreshFeatureFlags = useCallback(async () => {
     if (!auth.currentUser) return;
     try {
-      const flags = await apiClient.getFeatureFlags();
+      const [flags, savRes] = await Promise.all([
+        apiClient.getFeatureFlags(),
+        apiClient.getSavageConfig().catch(() => ({ config: DEFAULT_SAVAGE_ADMIN_CONFIG })),
+      ]);
       featureFlagsRef.current = flags;
       setFeatureFlags(flags);
+      savageAdminConfigRef.current = savRes.config;
+      setSavageAdminConfig(savRes.config);
     } catch {
       // non-fatal
     }
+  }, []);
+
+  const clearSavageComedyMemory = useCallback(async () => {
+    const res = await apiClient.clearSavageComedyMemory();
+    setMemories((prev) => prev.filter((m) => m.memoryType !== 'COMEDY'));
+    return res;
   }, []);
 
   // Global Ctrl+K / Cmd+K Command Palette & F1 Quick Tools shortcuts
@@ -1548,23 +1624,30 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Register cryptographic device proof first so /api/me verifies device binding cleanly
       await apiClient.registerDevice().catch(() => null);
 
-      const [meRes, plansRes, notifsRes, flagsRes] = await Promise.all([
+      const [meRes, plansRes, notifsRes, flagsRes, savageCfgRes] = await Promise.all([
         apiClient.getMe(),
         apiClient.listPublicPlans().catch(() => [] as SubscriptionPlan[]),
         apiClient.listNotifications().catch(() => [] as NotificationItem[]),
         apiClient.getFeatureFlags().catch(() => DEFAULT_FEATURE_FLAGS),
+        apiClient.getSavageConfig().catch(() => ({ config: DEFAULT_SAVAGE_ADMIN_CONFIG })),
       ]);
 
       const { user, preferences: prefs, entitlement: ent } = meRes;
       featureFlagsRef.current = flagsRes;
       setFeatureFlags(flagsRes);
+      savageAdminConfigRef.current = savageCfgRes.config;
+      setSavageAdminConfig(savageCfgRes.config);
       setUserProfile(user);
       setEntitlement(ent);
       setPublicPlans(plansRes);
       setNotifications(notifsRes);
       setUnreadNotificationsCount(notifsRes.filter((n) => !n.isRead).length);
 
-      let mergedPrefs = { ...DEFAULT_PREFERENCES, ...prefs };
+      let mergedPrefs = {
+        ...DEFAULT_PREFERENCES,
+        ...prefs,
+        savageStyle: normalizeSavageStyle(prefs?.savageStyle),
+      };
       try {
         const migratedKey = 'faiza_os_sentinel_default_v1';
         if (!localStorage.getItem(migratedKey)) {
@@ -1667,6 +1750,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setUnreadNotificationsCount(0);
         featureFlagsRef.current = DEFAULT_FEATURE_FLAGS;
         setFeatureFlags(DEFAULT_FEATURE_FLAGS);
+        savageAdminConfigRef.current = DEFAULT_SAVAGE_ADMIN_CONFIG;
+        setSavageAdminConfig(DEFAULT_SAVAGE_ADMIN_CONFIG);
         setFeedbackMap({});
         setAccountBlocked(null);
         setConversations([]);
@@ -1850,12 +1935,42 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (DeviceAutomationBridge.isNativeAndroid()) {
         void DeviceAutomationBridge.stopNativeSpeech();
       }
+      const resolvedEmotion = emotion ?? currentEmotion;
+      const isSavageVoiceActive =
+        prefsRef.current.savageModeEnabled !== false &&
+        !businessModeGlobalRef.current &&
+        !islamicModeGlobalRef.current &&
+        activePageRef.current !== 'business' &&
+        activePageRef.current !== 'islamic' &&
+        avatarModeRef.current !== 'businessman' &&
+        avatarModeRef.current !== 'islamic' &&
+        (savageModeGlobalRef.current ||
+          activeMoodRef.current === 'savage' ||
+          activePageRef.current === 'savage' ||
+          avatarModeRef.current === 'savage');
+      const savageVoiceStyleOverride = isSavageVoiceActive
+        ? buildSavageVoiceStyleHint({
+            voicePersonality:
+              prefsRef.current.savageVoicePersonality ??
+              savageAdminConfigRef.current.defaultVoicePersonality ??
+              'Savage Queen',
+            style: prefsRef.current.savageStyle ?? 'Auto',
+            intensity:
+              prefsRef.current.savageIntensity ??
+              savageAdminConfigRef.current.defaultIntensity ??
+              DEFAULT_SAVAGE_INTENSITY,
+            emotion: resolvedEmotion,
+            latestText: text,
+            autoSeriousProtection: savageAdminConfigRef.current.autoSeriousProtection,
+          })
+        : undefined;
       await faizaVoicePlayer.speak({
         text,
         voiceId: preferences.voiceId,
         speed: Number(preferences.voiceSpeed) || 0.92,
         volume: Number(preferences.voiceVolume) ?? 1.0,
-        emotion: emotion ?? currentEmotion,
+        emotion: resolvedEmotion,
+        styleOverride: savageVoiceStyleOverride,
         onStart: () => {
           setIsSpeaking(true);
           setJarvisState('SPEAKING');
@@ -3701,11 +3816,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ? {
                   mode: 'savage',
                   mood: 'savage',
-                  savageIntensity: prefsRef.current.savageIntensity ?? 4,
+                  savageIntensity:
+                    prefsRef.current.savageIntensity ??
+                    savageAdminConfigRef.current.defaultIntensity ??
+                    DEFAULT_SAVAGE_INTENSITY,
                   savageStyle: prefsRef.current.savageStyle ?? 'Auto',
                   savageVoicePersonality:
-                    prefsRef.current.savageVoicePersonality ?? 'Savage Queen',
-                  savageComedyMemory: prefsRef.current.savageComedyMemory !== false,
+                    prefsRef.current.savageVoicePersonality ??
+                    savageAdminConfigRef.current.defaultVoicePersonality ??
+                    'Savage Queen',
+                  savageComedyMemory:
+                    savageAdminConfigRef.current.comedyMemoryEnabled &&
+                    prefsRef.current.savageComedyMemory !== false,
                 }
               : activePageRef.current === 'companion'
                 ? {
@@ -3743,6 +3865,28 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           speed: Number(prefsRef.current.voiceSpeed) || 0.98,
           volume: Number(prefsRef.current.voiceVolume) ?? 1.0,
           getEmotion: () => detectedEmotion,
+          getStyleOverride: savageEffective
+            ? () =>
+                buildSavageVoiceStyleHint({
+                  voicePersonality:
+                    resolvedCompanionContext?.savageVoicePersonality ??
+                    prefsRef.current.savageVoicePersonality ??
+                    savageAdminConfigRef.current.defaultVoicePersonality ??
+                    'Savage Queen',
+                  style:
+                    resolvedCompanionContext?.savageStyle ??
+                    prefsRef.current.savageStyle ??
+                    'Auto',
+                  intensity:
+                    resolvedCompanionContext?.savageIntensity ??
+                    prefsRef.current.savageIntensity ??
+                    savageAdminConfigRef.current.defaultIntensity ??
+                    DEFAULT_SAVAGE_INTENSITY,
+                  emotion: detectedEmotion,
+                  latestText: params.text,
+                  autoSeriousProtection: savageAdminConfigRef.current.autoSeriousProtection,
+                })
+            : undefined,
           onStart: () => {
             setIsSpeaking(true);
             setJarvisState('SPEAKING');
@@ -4008,9 +4152,19 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       quietMode: prefsRef.current.quietMode,
       businessMode: liveBusinessActive,
       islamicMode: liveIslamicActive,
-      savageMode: liveSavageActive,
-      savageIntensity: prefsRef.current.savageIntensity ?? 4,
+      savageMode:
+        liveSavageActive &&
+        featureFlagsRef.current.savageEngine &&
+        savageAdminConfigRef.current.enabled,
+      savageIntensity:
+        prefsRef.current.savageIntensity ??
+        savageAdminConfigRef.current.defaultIntensity ??
+        DEFAULT_SAVAGE_INTENSITY,
       savageStyle: prefsRef.current.savageStyle ?? 'Auto',
+      savageVoicePersonality:
+        prefsRef.current.savageVoicePersonality ??
+        savageAdminConfigRef.current.defaultVoicePersonality ??
+        'Savage Queen',
       madhhabPreference: madhhabRef.current,
       includeTransliteration: islamicTranslitRef.current,
       onLevel: setAudioLevel,
@@ -4446,10 +4600,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         savageModeGlobal,
         setSavageModeGlobal,
         isSavageModeActive,
+        savageAdminConfig,
         savageExpressionOverride,
         setSavageExpressionOverride,
         activateSavageMode,
         deactivateSavageMode,
+        clearSavageComedyMemory,
         sendMessage,
         stopGeneration,
         deleteMessage,

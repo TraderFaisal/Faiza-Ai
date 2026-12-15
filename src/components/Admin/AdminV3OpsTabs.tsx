@@ -54,6 +54,11 @@ const FEATURE_ITEMS: Array<{
     desc: 'Enable dedicated Islamic guidance, madhhab context, and transliteration workspace.',
   },
   {
+    key: 'savageEngine',
+    title: 'Elite Savage Roast Engine V2',
+    desc: 'Enable context-aware Savage Mode, 15 comedy styles, voice attitude & comeback triggers.',
+  },
+  {
     key: 'tradingVision',
     title: 'Trading Vision Intelligence',
     desc: 'Enable candlestick structure analysis, Twelve Data market feed, and strategy validation.',

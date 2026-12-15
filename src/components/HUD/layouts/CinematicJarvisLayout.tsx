@@ -1385,7 +1385,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
           role="dialog"
           aria-modal="true"
           aria-label="FAIZA Full Conversation"
-          className="fixed top-0 right-0 h-[var(--app-height,100dvh)] z-40 w-full max-w-xl bg-[#070B17]/95 backdrop-blur-xl border-l border-[#77DDF7]/35 shadow-[0_0_50px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden"
+          className="fixed top-[var(--vv-offset-top,0px)] right-0 h-[var(--app-height,100%)] z-40 w-full max-w-xl bg-[#070B17]/95 backdrop-blur-xl border-l border-[#77DDF7]/35 shadow-[0_0_50px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden"
         >
           <div className="h-14 shrink-0 px-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#090E1E]">
             <div className="flex items-center gap-2.5 min-w-0">

@@ -58,7 +58,7 @@ export const ActivationScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh h-[var(--app-height,100dvh)] bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center p-6 relative overflow-y-auto overscroll-contain">
+    <div className="h-[var(--app-height,100%)] min-h-0 bg-[#070911] text-[#EAF0FA] flex flex-col items-center p-6 relative overflow-y-auto overscroll-contain">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -68,7 +68,7 @@ export const ActivationScreen: React.FC = () => {
         }}
       />
 
-      <div className="relative z-10 max-w-md w-full flex flex-col items-center text-center space-y-6">
+      <div className="relative z-10 my-auto max-w-md w-full flex flex-col items-center text-center space-y-6">
         <FaizaCore state="READY" size="lg" accentColor="violet" />
 
         <div className="space-y-2">

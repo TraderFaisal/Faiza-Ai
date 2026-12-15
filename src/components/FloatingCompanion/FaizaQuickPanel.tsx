@@ -280,7 +280,7 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
             }
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             aria-label="FAIZA Floating Companion Panel"
-            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100dvh)-88px)] overflow-y-auto overscroll-contain rounded-3xl border backdrop-blur-2xl p-4 text-[#F4F6FF] space-y-3 ${
+            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100%)-88px)] overflow-y-auto overscroll-contain rounded-3xl border backdrop-blur-2xl p-4 text-[#F4F6FF] space-y-3 ${
               isBusinessMode
                 ? 'border-amber-400/45 bg-[#060912]/96 shadow-[0_24px_64px_rgba(4,7,14,0.92),0_0_32px_rgba(251,191,36,0.2)]'
                 : isIslamicMode

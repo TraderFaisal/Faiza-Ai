@@ -54,8 +54,13 @@ function getExpressionAnimationClass(
       return 'animate-faiza-savage-angry';
     case 'Shocked':
       return 'animate-faiza-savage-shocked';
+    case 'Wide Eyes':
+      return 'animate-faiza-savage-wideeyes';
+    case 'Supportive Face':
+      return 'animate-faiza-savage-supportive';
     case 'Thinking':
       return 'animate-faiza-savage-think';
+    case 'Confident':
     case 'Confident Smirk':
     case 'Evil Smile':
       return 'animate-faiza-savage-smirk';
@@ -251,11 +256,13 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
 
   const auraGradient = isError
     ? 'radial-gradient(ellipse 68% 76% at 50% 52%, rgba(244, 63, 94, 0.34) 0%, rgba(168, 85, 247, 0.16) 52%, transparent 78%)'
-    : activeExpression === 'Angry but Funny'
-      ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(244, 63, 94, 0.32) 0%, rgba(192, 38, 211, 0.24) 46%, rgba(88, 28, 135, 0.2) 68%, transparent 82%)'
-      : isSpeaking || isListening
-        ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(192, 38, 211, 0.34) 0%, rgba(244, 63, 94, 0.22) 44%, rgba(126, 34, 206, 0.24) 68%, transparent 82%)'
-        : 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(168, 85, 247, 0.32) 0%, rgba(232, 121, 249, 0.18) 44%, rgba(244, 63, 94, 0.14) 66%, transparent 80%)';
+    : activeExpression === 'Supportive Face'
+      ? 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(103, 223, 255, 0.24) 0%, rgba(168, 85, 247, 0.22) 48%, transparent 80%)'
+      : activeExpression === 'Angry but Funny'
+        ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(244, 63, 94, 0.32) 0%, rgba(192, 38, 211, 0.24) 46%, rgba(88, 28, 135, 0.2) 68%, transparent 82%)'
+        : isSpeaking || isListening
+          ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(192, 38, 211, 0.34) 0%, rgba(244, 63, 94, 0.22) 44%, rgba(126, 34, 206, 0.24) 68%, transparent 82%)'
+          : 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(168, 85, 247, 0.32) 0%, rgba(232, 121, 249, 0.18) 44%, rgba(244, 63, 94, 0.14) 66%, transparent 80%)';
 
   return (
     <div

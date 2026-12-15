@@ -295,7 +295,8 @@ export type MemoryCategory =
   | 'PROJECTS'
   | 'LEARNING_PROGRESS'
   | 'IMPORTANT_CONTEXT'
-  | 'COMMUNICATION_STYLE';
+  | 'COMMUNICATION_STYLE'
+  | 'COMEDY';
 
 export type ScaleLevel = 'Low' | 'Balanced' | 'High';
 export type LengthLevel = 'Short' | 'Balanced' | 'Detailed';
@@ -350,14 +351,24 @@ export type SavageRoastIntensity = 1 | 2 | 3 | 4 | 5;
 
 export type SavageRoastStyle =
   | 'Auto'
+  | 'Savage Comedy'
   | 'Sarcastic Queen'
-  | 'Bengali Street Comedy'
-  | 'Intellectual Roast'
   | 'Dark Comedy'
-  | 'Gen-Z Humor'
+  | 'Intellectual Roast'
+  | 'Reverse Psychology'
+  | 'Deadpan Humor'
+  | 'Dramatic Roast'
+  | 'Villain Attitude'
+  | 'Gen-Z Roast'
+  | 'Bengali Street Comedy'
+  | 'Smart Insult'
   | 'Friendly Bullying'
-  | 'Dramatic Villain'
-  | 'Unexpected Comeback';
+  | 'Ego Checker'
+  | 'Excuse Destroyer'
+  | 'Unexpected Comeback'
+  // Legacy aliases retained for DB/client backward compatibility (normalized via normalizeSavageStyle)
+  | 'Gen-Z Humor'
+  | 'Dramatic Villain';
 
 export type SavageExpression =
   | 'Evil Smile'
@@ -366,13 +377,18 @@ export type SavageExpression =
   | 'Facepalm'
   | 'Angry but Funny'
   | 'Confident Smirk'
+  | 'Confident'
   | 'Shocked'
+  | 'Wide Eyes'
+  | 'Supportive Face'
   | 'Thinking'
   | 'Idle';
 
 export type SavageQuickActionId =
   | 'roast_me'
   | 'savage_reply'
+  | 'attitude_reply'
+  | 'friendly_argument'
   | 'logic_check'
   | 'excuse_destroyer'
   | 'make_me_laugh';
@@ -1752,10 +1768,40 @@ export interface FeatureFlagsConfig {
   proactiveIntelligence: boolean;
   businessmanMode: boolean;
   islamicMode: boolean;
+  savageEngine: boolean;
   tradingVision: boolean;
   screenVision: boolean;
   gmailIntegration: boolean;
   companionBehaviors: boolean;
+}
+
+export interface SavageEngineAdminConfig {
+  enabled: boolean;
+  defaultIntensity: SavageRoastIntensity;
+  availableStyles: SavageRoastStyle[];
+  defaultVoicePersonality: SavageVoicePersonality;
+  comedyMemoryEnabled: boolean;
+  autoSeriousProtection: boolean;
+  updatedAt?: string;
+}
+
+export interface SavageAnalyticsSnapshot {
+  rangeDays: number;
+  totalSavageRequests: number;
+  successCount: number;
+  errorCount: number;
+  avgLatencyMs: number;
+  comedyMemoriesStored: number;
+  activeSavageUsersCount: number;
+  styleBreakdown: Array<{ style: string; count: number }>;
+  intensityBreakdown: Array<{ intensity: number; count: number }>;
+  recentErrors: Array<{
+    id: number;
+    endpoint: string;
+    model: string;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface SystemAnnouncementRecord {

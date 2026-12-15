@@ -80,18 +80,37 @@ public class MainActivity extends BridgeActivity {
 
         super.onCreate(savedInstanceState);
 
-        // Apply clean safe-area padding for status bar, camera cutout, and keyboard on Android 15/16 (targetSdk 36)
+        // SystemBars (Capacitor 8) handles IME padding on DecorView. Apply only non-IME safe-area
+        // insets (status bar, cutout, and bottom nav bar when IME is hidden) to rootContent so
+        // keyboard height is never double-counted, and strip IME/systemBar insets for WebView
+        // without returning CONSUMED (which breaks Chromium inset recalculation).
+        getWindow().getDecorView().setBackgroundColor(0xFF070810);
         View rootContent = findViewById(android.R.id.content);
         if (rootContent != null) {
+            rootContent.setBackgroundColor(0xFF070810);
             ViewCompat.setOnApplyWindowInsetsListener(rootContent, (v, windowInsets) -> {
-                Insets bars = windowInsets.getInsets(
+                Insets safeBars = windowInsets.getInsets(
                         WindowInsetsCompat.Type.systemBars()
                                 | WindowInsetsCompat.Type.displayCutout()
-                                | WindowInsetsCompat.Type.ime()
                 );
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return WindowInsetsCompat.CONSUMED;
+                boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
+                v.setPadding(
+                        safeBars.left,
+                        safeBars.top,
+                        safeBars.right,
+                        imeVisible ? 0 : safeBars.bottom
+                );
+                return new WindowInsetsCompat.Builder(windowInsets)
+                        .setInsets(
+                                WindowInsetsCompat.Type.systemBars()
+                                        | WindowInsetsCompat.Type.displayCutout(),
+                                Insets.NONE
+                        )
+                        .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                        .setVisible(WindowInsetsCompat.Type.ime(), false)
+                        .build();
             });
+            ViewCompat.requestApplyInsets(rootContent);
         }
         try {
             WindowInsetsControllerCompat controller =
@@ -141,6 +160,7 @@ public class MainActivity extends BridgeActivity {
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
+            webView.setBackgroundColor(0xFF070810);
             WebSettings settings = webView.getSettings();
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);

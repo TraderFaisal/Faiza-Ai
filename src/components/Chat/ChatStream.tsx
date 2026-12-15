@@ -91,6 +91,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const prevMsgCountRef = useRef(messages.length);
+  const wasAtBottomRef = useRef(true);
+  const savedDistanceFromBottomRef = useRef(0);
+  const lastClientHeightRef = useRef(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [expandedApiMsgs, setExpandedApiMsgs] = useState<Record<string, boolean>>({});
@@ -102,32 +106,65 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    el.scrollTo({
-      top: el.scrollHeight,
-      behavior: isStreaming ? 'auto' : 'smooth',
-    });
-  }, [messages.length, streamingText, isStreaming]);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    let timer: number | null = null;
-    const onKeyboardChange = (ev: Event) => {
-      const open = (ev as CustomEvent<{ open?: boolean }>).detail?.open;
-      if (!open) return;
-      if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const el = scrollContainerRef.current;
-        if (el) {
-          el.scrollTop = el.scrollHeight;
-        }
-      }, 60);
+    lastClientHeightRef.current = el.clientHeight;
+    if (wasAtBottomRef.current) {
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      savedDistanceFromBottomRef.current = 0;
+    }
+
+    const handleScroll = () => {
+      // Ignore browser scroll clamping triggered by an ongoing container resize (e.g. IME open/close)
+      if (Math.abs(el.clientHeight - lastClientHeightRef.current) > 2) return;
+      const dist = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+      savedDistanceFromBottomRef.current = dist;
+      wasAtBottomRef.current = dist <= 48;
     };
-    window.addEventListener('faiza-viewport-keyboard', onKeyboardChange);
+
+    const syncScrollOnResize = () => {
+      const nextHeight = el.clientHeight;
+      if (nextHeight <= 0 || nextHeight === lastClientHeightRef.current) return;
+      lastClientHeightRef.current = nextHeight;
+
+      if (wasAtBottomRef.current) {
+        el.scrollTop = Math.max(0, el.scrollHeight - nextHeight);
+        savedDistanceFromBottomRef.current = 0;
+      } else {
+        el.scrollTop = Math.max(0, el.scrollHeight - nextHeight - savedDistanceFromBottomRef.current);
+      }
+    };
+
+    el.addEventListener('scroll', handleScroll, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncScrollOnResize);
+      ro.observe(el);
+    }
+
     return () => {
-      if (timer) window.clearTimeout(timer);
-      window.removeEventListener('faiza-viewport-keyboard', onKeyboardChange);
+      el.removeEventListener('scroll', handleScroll);
+      ro?.disconnect();
     };
   }, []);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const msgAdded = messages.length > prevMsgCountRef.current;
+    const latestMsg = messages[messages.length - 1];
+    const userJustSent = msgAdded && latestMsg?.role === 'user';
+    prevMsgCountRef.current = messages.length;
+
+    if (userJustSent || wasAtBottomRef.current) {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: isStreaming ? 'auto' : 'smooth',
+      });
+      wasAtBottomRef.current = true;
+      savedDistanceFromBottomRef.current = 0;
+    }
+  }, [messages, streamingText, isStreaming]);
 
   const handleCopy = async (id: string, text: string) => {
     try {

@@ -5,6 +5,7 @@ import {
   Bell,
   CreditCard,
   FileSpreadsheet,
+  Flame,
   Key,
   KeyRound,
   Layers,
@@ -35,6 +36,7 @@ import {
   AdminFeaturesTab,
   AdminMonitoringTab,
 } from '../../components/Admin/AdminV3OpsTabs.tsx';
+import { AdminSavageEngineTab } from '../../components/Admin/AdminSavageEngineTab.tsx';
 import type { SubscriptionPlan } from '../../types/faiza.ts';
 
 type AdminTab =
@@ -45,6 +47,7 @@ type AdminTab =
   | 'licenses'
   | 'payments'
   | 'apiKeys'
+  | 'savageEngine'
   | 'features'
   | 'monitoring'
   | 'notifications'
@@ -59,6 +62,7 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: React.ComponentType<
   { id: 'licenses', label: 'Licenses', icon: Award },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'apiKeys', label: 'API Keys & AI', icon: Key },
+  { id: 'savageEngine', label: 'Savage Engine', icon: Flame },
   { id: 'features', label: 'Feature Management', icon: Sliders },
   { id: 'monitoring', label: 'System Monitoring', icon: Server },
   { id: 'notifications', label: 'Announcements', icon: Bell },
@@ -266,6 +270,13 @@ export const AdminPanel: React.FC = () => {
 
           {activeTab === 'apiKeys' && (
             <AdminApiKeysTab onChanged={() => void handleDataChanged()} />
+          )}
+
+          {activeTab === 'savageEngine' && (
+            <AdminSavageEngineTab
+              onChanged={() => void handleDataChanged()}
+              onNavigateAiSettings={() => setActiveTab('apiKeys')}
+            />
           )}
 
           {activeTab === 'features' && (

@@ -5,10 +5,13 @@ import { db } from '../../db/index.ts';
 import {
   apiFailoverLogs,
   managedApiKeys,
+  memories,
   systemSettings,
   usageLogs,
+  userPreferences,
   userApiKeys,
 } from '../../db/schema.ts';
+import { SAVAGE_15_STYLES, normalizeSavageIntensity, normalizeSavageStyle } from '../savage/savageEngine.ts';
 import type {
   AiAnalyticsDashboard,
   ApiFailoverLogItem,
@@ -19,12 +22,17 @@ import type {
   FeatureFlagsConfig,
   ManagedApiKeyInfo,
   ModelInfrastructureConfig,
+  SavageAnalyticsSnapshot,
+  SavageEngineAdminConfig,
+  SavageRoastStyle,
+  SavageVoicePersonality,
   UserApiKeyStatus,
 } from '../../types/faiza.ts';
 
 const CONTROLS_KEY = 'api_key_controls';
 const MODEL_CONFIG_KEY = 'ai_model_config';
 const FEATURE_FLAGS_KEY = 'feature_flags';
+const SAVAGE_ENGINE_KEY = 'savage_engine_config';
 const EPHEMERAL_FALLBACK = crypto.randomBytes(32).toString('hex');
 
 export const VALID_ROTATION_STRATEGIES: ApiRotationStrategy[] = [
@@ -66,10 +74,20 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlagsConfig = {
   proactiveIntelligence: true,
   businessmanMode: true,
   islamicMode: true,
+  savageEngine: true,
   tradingVision: true,
   screenVision: true,
   gmailIntegration: true,
   companionBehaviors: true,
+};
+
+export const DEFAULT_SAVAGE_ENGINE_CONFIG: SavageEngineAdminConfig = {
+  enabled: true,
+  defaultIntensity: 4,
+  availableStyles: [...SAVAGE_15_STYLES],
+  defaultVoicePersonality: 'Savage Queen',
+  comedyMemoryEnabled: true,
+  autoSeriousProtection: true,
 };
 
 const ALLOWED_TEXT_MODEL_SET = new Set([
@@ -367,6 +385,7 @@ interface CachedVaultState {
 let vaultCache: CachedVaultState | null = null;
 let modelConfigCache: { value: ModelInfrastructureConfig; expiresAt: number } | null = null;
 let featureFlagsCache: { value: FeatureFlagsConfig; expiresAt: number } | null = null;
+let savageConfigCache: { value: SavageEngineAdminConfig; expiresAt: number } | null = null;
 
 export function invalidateApiKeyCache(): void {
   vaultCache = null;
@@ -378,6 +397,10 @@ export function invalidateModelConfigCache(): void {
 
 export function invalidateFeatureFlagsCache(): void {
   featureFlagsCache = null;
+}
+
+export function invalidateSavageConfigCache(): void {
+  savageConfigCache = null;
 }
 
 export function getCachedModelConfigSync(): ModelInfrastructureConfig {
@@ -1328,6 +1351,8 @@ export async function getFeatureFlagsConfig(): Promise<FeatureFlagsConfig> {
     businessmanMode:
       raw.businessmanMode !== undefined ? Boolean(raw.businessmanMode) : DEFAULT_FEATURE_FLAGS.businessmanMode,
     islamicMode: raw.islamicMode !== undefined ? Boolean(raw.islamicMode) : DEFAULT_FEATURE_FLAGS.islamicMode,
+    savageEngine:
+      raw.savageEngine !== undefined ? Boolean(raw.savageEngine) : DEFAULT_FEATURE_FLAGS.savageEngine,
     tradingVision:
       raw.tradingVision !== undefined ? Boolean(raw.tradingVision) : DEFAULT_FEATURE_FLAGS.tradingVision,
     screenVision:
@@ -1361,6 +1386,7 @@ export async function updateFeatureFlagsConfig(
     businessmanMode:
       typeof patch.businessmanMode === 'boolean' ? patch.businessmanMode : current.businessmanMode,
     islamicMode: typeof patch.islamicMode === 'boolean' ? patch.islamicMode : current.islamicMode,
+    savageEngine: typeof patch.savageEngine === 'boolean' ? patch.savageEngine : current.savageEngine,
     tradingVision: typeof patch.tradingVision === 'boolean' ? patch.tradingVision : current.tradingVision,
     screenVision: typeof patch.screenVision === 'boolean' ? patch.screenVision : current.screenVision,
     gmailIntegration:
@@ -1388,6 +1414,213 @@ export async function updateFeatureFlagsConfig(
 
   featureFlagsCache = { value: next, expiresAt: Date.now() + 5000 };
   return next;
+}
+
+const VALID_SAVAGE_VOICES_SET = new Set<SavageVoicePersonality>([
+  'Savage Queen',
+  'Playful Menace',
+  'Deadpan Sarcastic',
+  'Velvet Villain',
+]);
+
+export async function getSavageEngineAdminConfig(): Promise<SavageEngineAdminConfig> {
+  if (savageConfigCache && savageConfigCache.expiresAt > Date.now()) {
+    return savageConfigCache.value;
+  }
+
+  const [row] = await db
+    .select()
+    .from(systemSettings)
+    .where(eq(systemSettings.key, SAVAGE_ENGINE_KEY))
+    .limit(1);
+
+  const raw = (row?.value || {}) as Partial<SavageEngineAdminConfig>;
+  const rawStyles = Array.isArray(raw.availableStyles)
+    ? Array.from(
+        new Set(
+          raw.availableStyles
+            .map((s) => normalizeSavageStyle(s))
+            .filter((s): s is SavageRoastStyle => s !== 'Auto')
+        )
+      )
+    : [...SAVAGE_15_STYLES];
+
+  const config: SavageEngineAdminConfig = {
+    enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : DEFAULT_SAVAGE_ENGINE_CONFIG.enabled,
+    defaultIntensity: normalizeSavageIntensity(raw.defaultIntensity ?? DEFAULT_SAVAGE_ENGINE_CONFIG.defaultIntensity),
+    availableStyles: rawStyles.length > 0 ? rawStyles : [...SAVAGE_15_STYLES],
+    defaultVoicePersonality: VALID_SAVAGE_VOICES_SET.has(raw.defaultVoicePersonality as SavageVoicePersonality)
+      ? (raw.defaultVoicePersonality as SavageVoicePersonality)
+      : DEFAULT_SAVAGE_ENGINE_CONFIG.defaultVoicePersonality,
+    comedyMemoryEnabled:
+      raw.comedyMemoryEnabled !== undefined
+        ? Boolean(raw.comedyMemoryEnabled)
+        : DEFAULT_SAVAGE_ENGINE_CONFIG.comedyMemoryEnabled,
+    autoSeriousProtection:
+      raw.autoSeriousProtection !== undefined
+        ? Boolean(raw.autoSeriousProtection)
+        : DEFAULT_SAVAGE_ENGINE_CONFIG.autoSeriousProtection,
+    updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : undefined,
+  };
+
+  savageConfigCache = { value: config, expiresAt: Date.now() + 5000 };
+  return config;
+}
+
+export async function updateSavageEngineAdminConfig(
+  patch: Partial<SavageEngineAdminConfig>
+): Promise<SavageEngineAdminConfig> {
+  const current = await getSavageEngineAdminConfig();
+
+  const nextStyles = Array.isArray(patch.availableStyles)
+    ? Array.from(
+        new Set(
+          patch.availableStyles
+            .map((s) => normalizeSavageStyle(s))
+            .filter((s): s is SavageRoastStyle => s !== 'Auto')
+        )
+      )
+    : current.availableStyles;
+
+  const next: SavageEngineAdminConfig = {
+    enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+    defaultIntensity:
+      patch.defaultIntensity !== undefined
+        ? normalizeSavageIntensity(patch.defaultIntensity)
+        : current.defaultIntensity,
+    availableStyles: nextStyles.length > 0 ? nextStyles : current.availableStyles,
+    defaultVoicePersonality:
+      typeof patch.defaultVoicePersonality === 'string' &&
+      VALID_SAVAGE_VOICES_SET.has(patch.defaultVoicePersonality as SavageVoicePersonality)
+        ? (patch.defaultVoicePersonality as SavageVoicePersonality)
+        : current.defaultVoicePersonality,
+    comedyMemoryEnabled:
+      typeof patch.comedyMemoryEnabled === 'boolean'
+        ? patch.comedyMemoryEnabled
+        : current.comedyMemoryEnabled,
+    autoSeriousProtection:
+      typeof patch.autoSeriousProtection === 'boolean'
+        ? patch.autoSeriousProtection
+        : current.autoSeriousProtection,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await db
+    .insert(systemSettings)
+    .values({
+      key: SAVAGE_ENGINE_KEY,
+      value: next as unknown as Record<string, unknown>,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: systemSettings.key,
+      set: {
+        value: next as unknown as Record<string, unknown>,
+        updatedAt: new Date(),
+      },
+    });
+
+  // Sync top-level feature flag when admin toggles enabled on Savage Engine tab
+  if (typeof patch.enabled === 'boolean') {
+    await updateFeatureFlagsConfig({ savageEngine: patch.enabled });
+  }
+
+  savageConfigCache = { value: next, expiresAt: Date.now() + 5000 };
+  return next;
+}
+
+export async function getSavageAnalyticsSnapshot(rangeDaysRaw = 7): Promise<SavageAnalyticsSnapshot> {
+  const rangeDays = rangeDaysRaw === 30 ? 30 : rangeDaysRaw === 14 ? 14 : 7;
+  const startDate = new Date();
+  startDate.setUTCHours(0, 0, 0, 0);
+  startDate.setUTCDate(startDate.getUTCDate() - (rangeDays - 1));
+
+  const [usageRows, comedyMemRows, prefRows, errRows] = await Promise.all([
+    db
+      .select({
+        status: usageLogs.status,
+        latencyMs: usageLogs.latencyMs,
+      })
+      .from(usageLogs)
+      .where(
+        and(
+          gte(usageLogs.createdAt, startDate),
+          sql`${usageLogs.endpoint} like '%savage%'`
+        )
+      ),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(memories)
+      .where(eq(memories.memoryType, 'COMEDY')),
+    db
+      .select({
+        userId: userPreferences.userId,
+        savageModeEnabled: userPreferences.savageModeEnabled,
+        savageStyle: userPreferences.savageStyle,
+        savageIntensity: userPreferences.savageIntensity,
+      })
+      .from(userPreferences)
+      .where(eq(userPreferences.savageModeEnabled, true)),
+    db
+      .select({
+        id: usageLogs.id,
+        endpoint: usageLogs.endpoint,
+        model: usageLogs.model,
+        errorMessage: usageLogs.errorMessage,
+        createdAt: usageLogs.createdAt,
+      })
+      .from(usageLogs)
+      .where(
+        and(
+          gte(usageLogs.createdAt, startDate),
+          eq(usageLogs.status, 'error'),
+          sql`${usageLogs.endpoint} like '%savage%'`
+        )
+      )
+      .orderBy(desc(usageLogs.createdAt))
+      .limit(12),
+  ]);
+
+  let successCount = 0;
+  let errorCount = 0;
+  let totalLatency = 0;
+  for (const r of usageRows) {
+    if (r.status === 'success') successCount += 1;
+    else errorCount += 1;
+    totalLatency += Number(r.latencyMs) || 0;
+  }
+
+  const styleMap = new Map<string, number>();
+  const intensityMap = new Map<number, number>();
+  for (const p of prefRows) {
+    const st = normalizeSavageStyle(p.savageStyle);
+    styleMap.set(st, (styleMap.get(st) || 0) + 1);
+    const lvl = normalizeSavageIntensity(p.savageIntensity);
+    intensityMap.set(lvl, (intensityMap.get(lvl) || 0) + 1);
+  }
+
+  return {
+    rangeDays,
+    totalSavageRequests: usageRows.length,
+    successCount,
+    errorCount,
+    avgLatencyMs: usageRows.length > 0 ? Math.round(totalLatency / usageRows.length) : 0,
+    comedyMemoriesStored: comedyMemRows[0]?.count ?? 0,
+    activeSavageUsersCount: prefRows.length,
+    styleBreakdown: Array.from(styleMap.entries())
+      .map(([style, count]) => ({ style, count }))
+      .sort((a, b) => b.count - a.count),
+    intensityBreakdown: Array.from(intensityMap.entries())
+      .map(([intensity, count]) => ({ intensity, count }))
+      .sort((a, b) => a.intensity - b.intensity),
+    recentErrors: errRows.map((e) => ({
+      id: e.id,
+      endpoint: e.endpoint,
+      model: e.model,
+      errorMessage: e.errorMessage ?? null,
+      createdAt: e.createdAt.toISOString(),
+    })),
+  };
 }
 
 // ---------------- AI ANALYTICS & FAILOVER AUDIT ----------------

@@ -79,6 +79,7 @@ export async function connectLiveVoiceSession(options: {
   savageMode?: boolean;
   savageIntensity?: number;
   savageStyle?: string;
+  savageVoicePersonality?: string;
   madhhabPreference?: MadhhabPreference;
   includeTransliteration?: boolean;
   onLevel: (level: number) => void;
@@ -144,6 +145,9 @@ export async function connectLiveVoiceSession(options: {
     params.set('savageMode', '1');
     if (options.savageIntensity) params.set('savageIntensity', String(options.savageIntensity));
     if (options.savageStyle) params.set('savageStyle', options.savageStyle);
+    if (options.savageVoicePersonality) {
+      params.set('savageVoicePersonality', options.savageVoicePersonality);
+    }
   }
   const wsUrl = resolveWsUrl(`/ws/live?${params.toString()}`);
 

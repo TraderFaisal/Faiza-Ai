@@ -353,8 +353,9 @@ export const VoiceModeOverlay: React.FC = () => {
         !isIslamicModeRef.current &&
         prefsRef.current.savageModeEnabled !== false &&
         isSavageModeRef.current,
-      savageIntensity: prefsRef.current.savageIntensity,
+      savageIntensity: prefsRef.current.savageIntensity ?? 4,
       savageStyle: prefsRef.current.savageStyle,
+      savageVoicePersonality: prefsRef.current.savageVoicePersonality ?? 'Savage Queen',
       madhhabPreference: madhhabRef.current,
       includeTransliteration: islamicTranslitRef.current,
       onLevel: setAudioLevel,

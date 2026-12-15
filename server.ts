@@ -65,12 +65,14 @@ import {
   classifyGeminiError,
   getFeatureFlagsConfig,
   getModelInfrastructureConfig,
+  getSavageEngineAdminConfig,
   recordFailoverEvent,
   recordManagedKeyUsage,
   refreshApiKeyCache,
   resolveGeminiKeyCandidates,
 } from './src/services/gemini/apiKeyManager.ts';
 import { buildFaizaSystemPrompt } from './src/services/gemini/promptBuilder.ts';
+import { SAVAGE_15_STYLES, normalizeSavageStyle } from './src/services/savage/savageEngine.ts';
 import { ensureFounderBrainSeeded, getActiveFounderBrainContext } from './src/services/founder/founderBrainService.ts';
 import { executeFaizaTool, faizaFunctionDeclarations } from './src/services/gemini/tools.ts';
 import { extractAndPersistMemories, selectRelevantMemories } from './src/services/gemini/memoryExtractor.ts';
@@ -277,7 +279,7 @@ async function startServer() {
       needColumn('user_preferences', 'haptic_feedback', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS haptic_feedback BOOLEAN NOT NULL DEFAULT true`);
       needColumn('user_preferences', 'notifications_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT true`);
       needColumn('user_preferences', 'savage_mode_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_mode_enabled BOOLEAN NOT NULL DEFAULT true`);
-      needColumn('user_preferences', 'savage_intensity', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_intensity INTEGER NOT NULL DEFAULT 4`);
+      needColumn('user_preferences', 'savage_intensity', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_intensity INTEGER NOT NULL DEFAULT 3`);
       needColumn('user_preferences', 'savage_style', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_style TEXT NOT NULL DEFAULT 'Auto'`);
       needColumn('user_preferences', 'savage_voice_personality', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_voice_personality TEXT NOT NULL DEFAULT 'Savage Queen'`);
       needColumn('user_preferences', 'savage_animation_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_animation_enabled BOOLEAN NOT NULL DEFAULT true`);
@@ -768,16 +770,11 @@ async function startServer() {
       }
       const savageStyle = pickString(b.savageStyle, [
         'Auto',
-        'Sarcastic Queen',
-        'Bengali Street Comedy',
-        'Intellectual Roast',
-        'Dark Comedy',
+        ...SAVAGE_15_STYLES,
         'Gen-Z Humor',
-        'Friendly Bullying',
         'Dramatic Villain',
-        'Unexpected Comeback',
       ]);
-      if (savageStyle) updateValues.savageStyle = savageStyle;
+      if (savageStyle) updateValues.savageStyle = normalizeSavageStyle(savageStyle);
       const savageVoicePersonality = pickString(b.savageVoicePersonality, [
         'Savage Queen',
         'Playful Menace',
@@ -1190,18 +1187,15 @@ async function startServer() {
 
       const ALLOWED_SAVAGE_STYLES = new Set([
         'Auto',
-        'Sarcastic Queen',
-        'Bengali Street Comedy',
-        'Intellectual Roast',
-        'Dark Comedy',
+        ...SAVAGE_15_STYLES,
         'Gen-Z Humor',
-        'Friendly Bullying',
         'Dramatic Villain',
-        'Unexpected Comeback',
       ]);
       const ALLOWED_SAVAGE_ACTIONS = new Set([
         'roast_me',
         'savage_reply',
+        'attitude_reply',
+        'friendly_argument',
         'logic_check',
         'excuse_destroyer',
         'make_me_laugh',
@@ -1394,8 +1388,7 @@ async function startServer() {
                     savageStyle: ALLOWED_SAVAGE_STYLES.has(
                       String((companionContext as { savageStyle?: unknown }).savageStyle || '')
                     )
-                      ? ((companionContext as { savageStyle: CompanionContextPayload['savageStyle'] })
-                          .savageStyle)
+                      ? normalizeSavageStyle((companionContext as { savageStyle: unknown }).savageStyle)
                       : undefined,
                     savageAction: ALLOWED_SAVAGE_ACTIONS.has(
                       String((companionContext as { savageAction?: unknown }).savageAction || '')
@@ -1492,13 +1485,32 @@ async function startServer() {
           ? `\n\nACTIVE TRADING VISION MARKET CONTEXT (Twelve Data):\n- Selected Symbol: ${String((activeTradingContext as { symbol?: unknown }).symbol).trim()}\n- Interval: ${String((activeTradingContext as { interval?: unknown }).interval || '5min')}\n- Classification: ${String((activeTradingContext as { marketClassification?: unknown }).marketClassification || 'UNKNOWN')}\n- Latest Cached Quote: ${(activeTradingContext as { latestPrice?: unknown }).latestPrice ?? 'Not yet loaded'}\n- Feed State: ${String((activeTradingContext as { feedState?: unknown }).feedState || 'UNKNOWN')}`
           : '';
 
-      const featureFlags = await getFeatureFlagsConfig();
+      const [featureFlags, savageAdminConfig] = await Promise.all([
+        getFeatureFlagsConfig(),
+        getSavageEngineAdminConfig(),
+      ]);
       const effectiveCompanionContext =
         parsedCompanionContext?.mode === 'business' && !featureFlags.businessmanMode
           ? { mode: 'companion' as const }
           : parsedCompanionContext?.mode === 'islamic' && !featureFlags.islamicMode
             ? { mode: 'companion' as const }
-            : parsedCompanionContext;
+            : parsedCompanionContext?.mode === 'savage' &&
+                (!featureFlags.savageEngine || !savageAdminConfig.enabled)
+              ? { mode: 'companion' as const }
+              : parsedCompanionContext;
+
+      const filteredMemories =
+        effectiveCompanionContext?.mode === 'savage' && !savageAdminConfig.comedyMemoryEnabled
+          ? relevantMemories.filter((m) => m.memoryType !== 'COMEDY')
+          : relevantMemories;
+
+      const recentAssistantRoasts =
+        effectiveCompanionContext?.mode === 'savage'
+          ? historyRows
+              .filter((m) => m.role === 'assistant')
+              .slice(-4)
+              .map((m) => m.content)
+          : [];
 
       const ownerVerified = isVerifiedOwnerAccount(req);
       const founderBrain = ownerVerified ? await getActiveFounderBrainContext() : null;
@@ -1506,10 +1518,11 @@ async function startServer() {
       const systemInstruction =
         buildFaizaSystemPrompt({
           preferences: prefs as unknown as Partial<UserPreferences>,
-          memories: relevantMemories,
+          memories: filteredMemories,
           assistantItems: userItems,
           conversationSummary,
           userName: req.dbUser?.displayName,
+          latestUserMessage: effectiveUserPrompt,
           emotionSignal,
           routingTier: route.tier,
           isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
@@ -1517,6 +1530,8 @@ async function startServer() {
           isVerifiedOwner: ownerVerified,
           founderProfile: founderBrain?.profile ?? null,
           founderMemories: founderBrain?.memories ?? [],
+          savageAdminConfig,
+          recentAssistantRoasts,
         }) +
         browserContextBlock +
         tradingContextBlock;
@@ -1825,12 +1840,13 @@ async function startServer() {
           routingTier: route.tier,
         });
 
+        const isSavageTurn = effectiveCompanionContext?.mode === 'savage';
         await logUsage({
           userId,
           keyId: activeKeyCandidate?.source === 'MANAGED' ? activeKeyCandidate.id ?? null : null,
           keyLabel: activeKeyCandidate?.label ?? null,
           model: activeModel,
-          endpoint: '/api/chat/stream',
+          endpoint: isSavageTurn ? '/api/chat/stream?mode=savage' : '/api/chat/stream',
           status: 'success',
           latencyMs: Date.now() - startTime,
         });
@@ -1840,6 +1856,10 @@ async function startServer() {
             userId,
             userMessage: effectiveUserPrompt,
             assistantMessage: assistantText,
+            allowComedyMemory:
+              isSavageTurn &&
+              savageAdminConfig.comedyMemoryEnabled &&
+              (effectiveCompanionContext?.savageComedyMemory ?? prefs.savageComedyMemory) !== false,
           });
         }
 
@@ -2713,6 +2733,18 @@ ${transcriptSnippet || '(Call just started)'}`,
     }
   });
 
+  app.delete('/api/savage/comedy-memory', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const deleted = await db
+        .delete(memories)
+        .where(and(eq(memories.userId, req.dbUser!.id), eq(memories.memoryType, 'COMEDY')))
+        .returning({ id: memories.id });
+      res.json({ cleared: true, count: deleted.length });
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to clear comedy memory' });
+    }
+  });
+
   // Full Task, Note & Reminder CRUD
   app.get('/api/assistant-items', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -2957,7 +2989,17 @@ ${transcriptSnippet || '(Call just started)'}`,
         (body.screenSummary ? `\n- Current Foreground App / Screen Context: ${body.screenSummary.slice(0, 1200)}` : '');
 
       const overlayOwnerVerified = isVerifiedOwnerAccount(req);
-      const overlayFounderBrain = overlayOwnerVerified ? await getActiveFounderBrainContext() : null;
+      const [overlayFounderBrain, overlayFlags, overlaySavageConfig] = await Promise.all([
+        overlayOwnerVerified ? getActiveFounderBrainContext() : Promise.resolve(null),
+        getFeatureFlagsConfig(),
+        getSavageEngineAdminConfig(),
+      ]);
+
+      const effectiveOverlayCompanionContext =
+        body.companionContext?.mode === 'savage' &&
+        (!overlayFlags.savageEngine || !overlaySavageConfig.enabled)
+          ? ({ mode: 'companion' } as CompanionContextPayload)
+          : body.companionContext;
 
       const systemInstruction =
         buildFaizaSystemPrompt({
@@ -2965,13 +3007,19 @@ ${transcriptSnippet || '(Call just started)'}`,
           memories: relevantMemories,
           assistantItems: userItems as unknown as AssistantItem[],
           userName: req.dbUser?.displayName,
+          latestUserMessage: rawMessage,
           emotionSignal,
           routingTier: route.tier,
           isVoiceOrCallMode: true,
-          companionContext: body.companionContext,
+          companionContext: effectiveOverlayCompanionContext,
           isVerifiedOwner: overlayOwnerVerified,
           founderProfile: overlayFounderBrain?.profile ?? null,
           founderMemories: overlayFounderBrain?.memories ?? [],
+          savageAdminConfig: overlaySavageConfig,
+          recentAssistantRoasts: orderedHistory
+            .filter((m) => m.role === 'assistant')
+            .slice(-4)
+            .map((m) => m.content),
         }) + overlayHint;
 
       const contents: Content[] = orderedHistory.map((m) => ({
@@ -3044,7 +3092,10 @@ ${transcriptSnippet || '(Call just started)'}`,
       void logUsage({
         userId,
         model: usedModel,
-        endpoint: '/api/companion/overlay-turn',
+        endpoint:
+          effectiveOverlayCompanionContext?.mode === 'savage'
+            ? '/api/companion/overlay-turn?mode=savage'
+            : '/api/companion/overlay-turn',
         status: 'success',
         latencyMs: Date.now() - startTime,
       });
@@ -3711,6 +3762,15 @@ ${transcriptSnippet || '(Call just started)'}`,
           ? (Math.round(liveSavageIntensityRaw) as 1 | 2 | 3 | 4 | 5)
           : undefined;
       const liveSavageStyle = reqUrl.searchParams.get('savageStyle') || undefined;
+      const liveSavageVoiceRaw = reqUrl.searchParams.get('savageVoicePersonality') || '';
+      const liveSavageVoice = [
+        'Savage Queen',
+        'Playful Menace',
+        'Deadpan Sarcastic',
+        'Velvet Villain',
+      ].includes(liveSavageVoiceRaw)
+        ? (liveSavageVoiceRaw as CompanionContextPayload['savageVoicePersonality'])
+        : undefined;
       const liveMadhhabRaw = reqUrl.searchParams.get('madhhab') || 'General';
       const ALLOWED_LIVE_MADHHABS = new Set<MadhhabPreference>([
         'General',
@@ -3813,7 +3873,13 @@ ${transcriptSnippet || '(Call just started)'}`,
 
       const liveOwnerVerified =
         dbUser.email.trim().toLowerCase() === 'faisal.sokal55@gmail.com' && isAdminEmail(dbUser.email);
-      const liveFounderBrain = liveOwnerVerified ? await getActiveFounderBrainContext() : null;
+      const [liveFounderBrain, liveFlags, liveSavageAdminConfig] = await Promise.all([
+        liveOwnerVerified ? getActiveFounderBrainContext() : Promise.resolve(null),
+        getFeatureFlagsConfig(),
+        getSavageEngineAdminConfig(),
+      ]);
+      const liveSavageEffective =
+        liveSavageMode && liveFlags.savageEngine && liveSavageAdminConfig.enabled;
 
       const systemInstruction =
         buildFaizaSystemPrompt({
@@ -3826,6 +3892,7 @@ ${transcriptSnippet || '(Call just started)'}`,
           isVerifiedOwner: liveOwnerVerified,
           founderProfile: liveFounderBrain?.profile ?? null,
           founderMemories: liveFounderBrain?.memories ?? [],
+          savageAdminConfig: liveSavageAdminConfig,
           companionContext: liveBusinessMode
             ? {
                 mode: 'business',
@@ -3837,12 +3904,15 @@ ${transcriptSnippet || '(Call just started)'}`,
                   madhhabPreference: liveMadhhab,
                   includeTransliteration: liveTranslit,
                 }
-              : liveSavageMode
+              : liveSavageEffective
                 ? {
                     mode: 'savage',
                     mood: 'savage',
                     savageIntensity: liveSavageIntensity,
-                    savageStyle: liveSavageStyle as CompanionContextPayload['savageStyle'],
+                    savageStyle: liveSavageStyle
+                      ? normalizeSavageStyle(liveSavageStyle)
+                      : undefined,
+                    savageVoicePersonality: liveSavageVoice,
                   }
                 : undefined,
         }) +
