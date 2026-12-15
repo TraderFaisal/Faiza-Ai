@@ -232,121 +232,174 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
 
   const ensureSchemaColumns = async () => {
-    const ddl = [
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS sleep_timeout_sec INTEGER NOT NULL DEFAULT 45`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS wake_touch_enabled BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS wake_voice_enabled BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_side TEXT NOT NULL DEFAULT 'right'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_y_ratio TEXT NOT NULL DEFAULT '0.78'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_compact_mode BOOLEAN NOT NULL DEFAULT false`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS focus_mode BOOLEAN NOT NULL DEFAULT false`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_frequency TEXT NOT NULL DEFAULT 'Balanced'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_quiet_start TEXT NOT NULL DEFAULT '23:00'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_quiet_end TEXT NOT NULL DEFAULT '07:00'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS emotion_engine_enabled BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS battery_optimization_mode TEXT NOT NULL DEFAULT 'Auto'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS font_size TEXT NOT NULL DEFAULT 'medium'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS reduced_motion BOOLEAN NOT NULL DEFAULT false`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS haptic_feedback BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_mode_enabled BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_intensity INTEGER NOT NULL DEFAULT 4`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_style TEXT NOT NULL DEFAULT 'Auto'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_voice_personality TEXT NOT NULL DEFAULT 'Savage Queen'`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_animation_enabled BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_auto_expression BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_comedy_memory BOOLEAN NOT NULL DEFAULT true`,
-      `ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT false`,
-      `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_id UUID`,
-      `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_label TEXT`,
-      `CREATE INDEX IF NOT EXISTS usage_logs_key_id_idx ON usage_logs (key_id)`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS success_count INTEGER NOT NULL DEFAULT 0`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS failover_count INTEGER NOT NULL DEFAULT 0`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS max_retries INTEGER NOT NULL DEFAULT 2`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS avg_latency_ms INTEGER NOT NULL DEFAULT 0`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS health_status TEXT NOT NULL DEFAULT 'HEALTHY'`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS cooldown_until TIMESTAMP`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_success_at TIMESTAMP`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_failure_at TIMESTAMP`,
-      `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_http_status INTEGER`,
-      `ALTER TABLE assistant_items ADD COLUMN IF NOT EXISTS repeat_rule TEXT NOT NULL DEFAULT 'none'`,
-      `ALTER TABLE assistant_items ADD COLUMN IF NOT EXISTS snoozed_until TEXT`,
-      `CREATE TABLE IF NOT EXISTS message_feedback (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-        conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        rating TEXT NOT NULL,
-        reason TEXT,
-        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-      )`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS message_feedback_msg_user_uidx ON message_feedback (message_id, user_id)`,
-      `CREATE INDEX IF NOT EXISTS message_feedback_conv_idx ON message_feedback (conversation_id)`,
-      `CREATE TABLE IF NOT EXISTS api_failover_logs (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        from_key_id UUID,
-        from_key_label TEXT,
-        to_key_id UUID,
-        to_key_label TEXT,
-        model TEXT NOT NULL DEFAULT '',
-        endpoint TEXT NOT NULL DEFAULT '',
-        http_status INTEGER,
-        reason TEXT NOT NULL DEFAULT '',
-        latency_ms INTEGER NOT NULL DEFAULT 0,
-        created_at TIMESTAMP NOT NULL DEFAULT NOW()
-      )`,
-      `CREATE INDEX IF NOT EXISTS api_failover_logs_created_at_idx ON api_failover_logs (created_at)`,
-      `CREATE INDEX IF NOT EXISTS api_failover_logs_from_key_idx ON api_failover_logs (from_key_id)`,
-      `CREATE TABLE IF NOT EXISTS system_announcements (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        title TEXT NOT NULL,
-        message TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'ANNOUNCEMENT',
-        scope TEXT NOT NULL DEFAULT 'ALL',
-        target_plan_code TEXT,
-        status TEXT NOT NULL DEFAULT 'DRAFT',
-        scheduled_at TIMESTAMP,
-        published_at TIMESTAMP,
-        created_by_admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-      )`,
-      `CREATE INDEX IF NOT EXISTS system_announcements_status_idx ON system_announcements (status)`,
-      `CREATE INDEX IF NOT EXISTS system_announcements_created_at_idx ON system_announcements (created_at)`,
-      `CREATE TABLE IF NOT EXISTS founder_profiles (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        owner_email TEXT NOT NULL UNIQUE,
-        full_name TEXT NOT NULL DEFAULT 'Faisal Ahmed',
-        role_title TEXT NOT NULL DEFAULT 'Creator & Founder of FAIZA AI',
-        bio TEXT NOT NULL DEFAULT '',
-        primary_language TEXT NOT NULL DEFAULT 'Bengali',
-        secondary_language TEXT NOT NULL DEFAULT 'English & Banglish',
-        working_style TEXT NOT NULL DEFAULT '',
-        communication_prefs TEXT NOT NULL DEFAULT '',
-        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-      )`,
-      `CREATE TABLE IF NOT EXISTS founder_memories (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        category TEXT NOT NULL DEFAULT 'PROJECT',
-        title TEXT NOT NULL,
-        content TEXT NOT NULL,
-        project_key TEXT,
-        source TEXT NOT NULL DEFAULT 'MANUAL',
-        confidence INTEGER NOT NULL DEFAULT 100,
-        approved BOOLEAN NOT NULL DEFAULT true,
-        is_enabled BOOLEAN NOT NULL DEFAULT true,
-        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-      )`,
-      `CREATE INDEX IF NOT EXISTS founder_memories_category_idx ON founder_memories (category)`,
-      `CREATE INDEX IF NOT EXISTS founder_memories_enabled_idx ON founder_memories (is_enabled)`,
-    ];
-    for (const stmt of ddl) {
-      await pool.query(stmt).catch((err) => {
-        console.error('Schema migration notice:', stmt.slice(0, 80), err?.message || err);
-      });
+    try {
+      const [colRes, tblRes, idxRes] = await Promise.all([
+        pool.query<{ table_name: string; column_name: string }>(
+          `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`
+        ),
+        pool.query<{ tablename: string }>(
+          `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
+        ),
+        pool.query<{ indexname: string }>(
+          `SELECT indexname FROM pg_indexes WHERE schemaname = 'public'`
+        ),
+      ]);
+
+      const existingCols = new Set(colRes.rows.map((r) => `${r.table_name}.${r.column_name}`));
+      const existingTables = new Set(tblRes.rows.map((r) => r.tablename));
+      const existingIndexes = new Set(idxRes.rows.map((r) => r.indexname));
+
+      const missingDdl: string[] = [];
+      const needColumn = (table: string, column: string, stmt: string) => {
+        if (!existingCols.has(`${table}.${column}`)) missingDdl.push(stmt);
+      };
+      const needTable = (table: string, stmt: string) => {
+        if (!existingTables.has(table)) missingDdl.push(stmt);
+      };
+      const needIndex = (indexName: string, stmt: string) => {
+        if (!existingIndexes.has(indexName)) missingDdl.push(stmt);
+      };
+
+      needColumn('user_preferences', 'sleep_timeout_sec', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS sleep_timeout_sec INTEGER NOT NULL DEFAULT 45`);
+      needColumn('user_preferences', 'wake_touch_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS wake_touch_enabled BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'wake_voice_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS wake_voice_enabled BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'floating_side', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_side TEXT NOT NULL DEFAULT 'right'`);
+      needColumn('user_preferences', 'floating_y_ratio', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_y_ratio TEXT NOT NULL DEFAULT '0.78'`);
+      needColumn('user_preferences', 'floating_compact_mode', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS floating_compact_mode BOOLEAN NOT NULL DEFAULT false`);
+      needColumn('user_preferences', 'focus_mode', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS focus_mode BOOLEAN NOT NULL DEFAULT false`);
+      needColumn('user_preferences', 'proactive_frequency', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_frequency TEXT NOT NULL DEFAULT 'Balanced'`);
+      needColumn('user_preferences', 'proactive_quiet_start', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_quiet_start TEXT NOT NULL DEFAULT '23:00'`);
+      needColumn('user_preferences', 'proactive_quiet_end', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS proactive_quiet_end TEXT NOT NULL DEFAULT '07:00'`);
+      needColumn('user_preferences', 'emotion_engine_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS emotion_engine_enabled BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'battery_optimization_mode', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS battery_optimization_mode TEXT NOT NULL DEFAULT 'Auto'`);
+      needColumn('user_preferences', 'font_size', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS font_size TEXT NOT NULL DEFAULT 'medium'`);
+      needColumn('user_preferences', 'reduced_motion', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS reduced_motion BOOLEAN NOT NULL DEFAULT false`);
+      needColumn('user_preferences', 'haptic_feedback', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS haptic_feedback BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'notifications_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'savage_mode_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_mode_enabled BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'savage_intensity', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_intensity INTEGER NOT NULL DEFAULT 4`);
+      needColumn('user_preferences', 'savage_style', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_style TEXT NOT NULL DEFAULT 'Auto'`);
+      needColumn('user_preferences', 'savage_voice_personality', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_voice_personality TEXT NOT NULL DEFAULT 'Savage Queen'`);
+      needColumn('user_preferences', 'savage_animation_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_animation_enabled BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'savage_auto_expression', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_auto_expression BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'savage_comedy_memory', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_comedy_memory BOOLEAN NOT NULL DEFAULT true`);
+
+      needColumn('conversations', 'is_archived', `ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT false`);
+      needColumn('usage_logs', 'key_id', `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_id UUID`);
+      needColumn('usage_logs', 'key_label', `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_label TEXT`);
+      needIndex('usage_logs_key_id_idx', `CREATE INDEX IF NOT EXISTS usage_logs_key_id_idx ON usage_logs (key_id)`);
+
+      needColumn('managed_api_keys', 'success_count', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS success_count INTEGER NOT NULL DEFAULT 0`);
+      needColumn('managed_api_keys', 'failover_count', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS failover_count INTEGER NOT NULL DEFAULT 0`);
+      needColumn('managed_api_keys', 'max_retries', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS max_retries INTEGER NOT NULL DEFAULT 2`);
+      needColumn('managed_api_keys', 'avg_latency_ms', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS avg_latency_ms INTEGER NOT NULL DEFAULT 0`);
+      needColumn('managed_api_keys', 'health_status', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS health_status TEXT NOT NULL DEFAULT 'HEALTHY'`);
+      needColumn('managed_api_keys', 'cooldown_until', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS cooldown_until TIMESTAMP`);
+      needColumn('managed_api_keys', 'last_success_at', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_success_at TIMESTAMP`);
+      needColumn('managed_api_keys', 'last_failure_at', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_failure_at TIMESTAMP`);
+      needColumn('managed_api_keys', 'last_http_status', `ALTER TABLE managed_api_keys ADD COLUMN IF NOT EXISTS last_http_status INTEGER`);
+
+      needColumn('assistant_items', 'repeat_rule', `ALTER TABLE assistant_items ADD COLUMN IF NOT EXISTS repeat_rule TEXT NOT NULL DEFAULT 'none'`);
+      needColumn('assistant_items', 'snoozed_until', `ALTER TABLE assistant_items ADD COLUMN IF NOT EXISTS snoozed_until TEXT`);
+
+      needTable(
+        'message_feedback',
+        `CREATE TABLE IF NOT EXISTS message_feedback (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          rating TEXT NOT NULL,
+          reason TEXT,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('message_feedback_msg_user_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS message_feedback_msg_user_uidx ON message_feedback (message_id, user_id)`);
+      needIndex('message_feedback_conv_idx', `CREATE INDEX IF NOT EXISTS message_feedback_conv_idx ON message_feedback (conversation_id)`);
+
+      needTable(
+        'api_failover_logs',
+        `CREATE TABLE IF NOT EXISTS api_failover_logs (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          from_key_id UUID,
+          from_key_label TEXT,
+          to_key_id UUID,
+          to_key_label TEXT,
+          model TEXT NOT NULL DEFAULT '',
+          endpoint TEXT NOT NULL DEFAULT '',
+          http_status INTEGER,
+          reason TEXT NOT NULL DEFAULT '',
+          latency_ms INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('api_failover_logs_created_at_idx', `CREATE INDEX IF NOT EXISTS api_failover_logs_created_at_idx ON api_failover_logs (created_at)`);
+      needIndex('api_failover_logs_from_key_idx', `CREATE INDEX IF NOT EXISTS api_failover_logs_from_key_idx ON api_failover_logs (from_key_id)`);
+
+      needTable(
+        'system_announcements',
+        `CREATE TABLE IF NOT EXISTS system_announcements (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          title TEXT NOT NULL,
+          message TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'ANNOUNCEMENT',
+          scope TEXT NOT NULL DEFAULT 'ALL',
+          target_plan_code TEXT,
+          status TEXT NOT NULL DEFAULT 'DRAFT',
+          scheduled_at TIMESTAMP,
+          published_at TIMESTAMP,
+          created_by_admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('system_announcements_status_idx', `CREATE INDEX IF NOT EXISTS system_announcements_status_idx ON system_announcements (status)`);
+      needIndex('system_announcements_created_at_idx', `CREATE INDEX IF NOT EXISTS system_announcements_created_at_idx ON system_announcements (created_at)`);
+
+      needTable(
+        'founder_profiles',
+        `CREATE TABLE IF NOT EXISTS founder_profiles (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          owner_email TEXT NOT NULL UNIQUE,
+          full_name TEXT NOT NULL DEFAULT 'Faisal Ahmed',
+          role_title TEXT NOT NULL DEFAULT 'Creator & Founder of FAIZA AI',
+          bio TEXT NOT NULL DEFAULT '',
+          primary_language TEXT NOT NULL DEFAULT 'Bengali',
+          secondary_language TEXT NOT NULL DEFAULT 'English & Banglish',
+          working_style TEXT NOT NULL DEFAULT '',
+          communication_prefs TEXT NOT NULL DEFAULT '',
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+
+      needTable(
+        'founder_memories',
+        `CREATE TABLE IF NOT EXISTS founder_memories (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          category TEXT NOT NULL DEFAULT 'PROJECT',
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          project_key TEXT,
+          source TEXT NOT NULL DEFAULT 'MANUAL',
+          confidence INTEGER NOT NULL DEFAULT 100,
+          approved BOOLEAN NOT NULL DEFAULT true,
+          is_enabled BOOLEAN NOT NULL DEFAULT true,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('founder_memories_category_idx', `CREATE INDEX IF NOT EXISTS founder_memories_category_idx ON founder_memories (category)`);
+      needIndex('founder_memories_enabled_idx', `CREATE INDEX IF NOT EXISTS founder_memories_enabled_idx ON founder_memories (is_enabled)`);
+
+      for (const stmt of missingDdl) {
+        await pool.query(stmt).catch((err) => {
+          console.warn('Schema migration notice (run Cloud SQL UpdateSchema if needed):', stmt.slice(0, 80), err?.message || err);
+        });
+      }
+    } catch (err: unknown) {
+      console.warn('Schema inspection notice:', err instanceof Error ? err.message : err);
     }
   };
   await ensureSchemaColumns();
