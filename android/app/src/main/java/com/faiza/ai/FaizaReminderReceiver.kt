@@ -45,6 +45,7 @@ class FaizaReminderReceiver : BroadcastReceiver() {
         private fun requestCodeFor(itemId: String): Int =
             (itemId.hashCode() and 0x0FFFFFFF).coerceAtLeast(1000)
 
+        @JvmOverloads
         fun scheduleAlarm(
             context: Context,
             itemId: String,

@@ -1109,5 +1109,173 @@ export const automationStepsRelations = relations(automationSteps, ({ one }) => 
   }),
 }));
 
+// ---------------- V4 Advanced Gaming Ecosystem Tables ----------------
+
+export const arcadePlayerProfiles = pgTable(
+  'arcade_player_profiles',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    username: text('username').notNull(),
+    avatarUrl: text('avatar_url'),
+    xp: integer('xp').notNull().default(0),
+    level: integer('level').notNull().default(1),
+    faizaCoins: integer('faiza_coins').notNull().default(0),
+    totalGamesPlayed: integer('total_games_played').notNull().default(0),
+    totalWins: integer('total_wins').notNull().default(0),
+    multiplayerMatches: integer('multiplayer_matches').notNull().default(0),
+    multiplayerWins: integer('multiplayer_wins').notNull().default(0),
+    totalScore: integer('total_score').notNull().default(0),
+    achievementPoints: integer('achievement_points').notNull().default(0),
+    favoriteGameId: text('favorite_game_id'),
+    playedGamesJson: jsonb('played_games_json').$type<string[]>().notNull().default([]),
+    dailyStreak: integer('daily_streak').notNull().default(0),
+    longestStreak: integer('longest_streak').notNull().default(0),
+    lastChallengeCompletedDate: text('last_challenge_completed_date'),
+    dailyChallengesCompletedCount: integer('daily_challenges_completed_count').notNull().default(0),
+    companionEnabled: boolean('companion_enabled').notNull().default(true),
+    companionFrequency: text('companion_frequency').notNull().default('normal'),
+    companionLanguage: text('companion_language').notNull().default('Auto'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('arcade_profiles_total_score_idx').on(table.totalScore),
+    index('arcade_profiles_xp_idx').on(table.xp),
+  ]
+);
+
+export const arcadeGameSessions = pgTable(
+  'arcade_game_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    sessionTokenHash: text('session_token_hash').notNull().unique(),
+    gameId: text('game_id').notNull(),
+    difficulty: text('difficulty').notNull().default('normal'),
+    mode: text('mode').notNull().default('solo'),
+    startedAt: timestamp('started_at').defaultNow().notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    submittedAt: timestamp('submitted_at'),
+    submittedScore: integer('submitted_score'),
+    isCompleted: boolean('is_completed').notNull().default(false),
+  },
+  (table) => [
+    index('arcade_sessions_user_id_idx').on(table.userId),
+    index('arcade_sessions_started_at_idx').on(table.startedAt),
+  ]
+);
+
+export const arcadeScoreEntries = pgTable(
+  'arcade_score_entries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    sessionId: uuid('session_id')
+      .references(() => arcadeGameSessions.id, { onDelete: 'set null' })
+      .unique(),
+    gameId: text('game_id').notNull(),
+    difficulty: text('difficulty').notNull().default('normal'),
+    score: integer('score').notNull().default(0),
+    won: boolean('won').notNull().default(false),
+    perfectRun: boolean('perfect_run').notNull().default(false),
+    durationSec: integer('duration_sec').notNull().default(0),
+    livesRemaining: integer('lives_remaining'),
+    levelsCleared: integer('levels_cleared').notNull().default(0),
+    source: text('source').notNull().default('solo'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('arcade_scores_user_id_idx').on(table.userId),
+    index('arcade_scores_game_id_idx').on(table.gameId),
+    index('arcade_scores_created_at_idx').on(table.createdAt),
+    index('arcade_scores_score_idx').on(table.score),
+  ]
+);
+
+export const arcadeUserAchievements = pgTable(
+  'arcade_user_achievements',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    achievementKey: text('achievement_key').notNull(),
+    progress: integer('progress').notNull().default(0),
+    target: integer('target').notNull().default(1),
+    unlocked: boolean('unlocked').notNull().default(false),
+    unlockedAt: timestamp('unlocked_at'),
+    xpRewarded: integer('xp_rewarded').notNull().default(0),
+    coinsRewarded: integer('coins_rewarded').notNull().default(0),
+  },
+  (table) => [
+    uniqueIndex('arcade_user_achievements_user_key_uidx').on(table.userId, table.achievementKey),
+    index('arcade_user_achievements_user_id_idx').on(table.userId),
+  ]
+);
+
+export const arcadeDailyChallengeCompletions = pgTable(
+  'arcade_daily_challenge_completions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    challengeDate: text('challenge_date').notNull(),
+    challengeKey: text('challenge_key').notNull(),
+    title: text('title').notNull(),
+    difficulty: text('difficulty').notNull().default('normal'),
+    progress: integer('progress').notNull().default(0),
+    target: integer('target').notNull().default(1),
+    completed: boolean('completed').notNull().default(false),
+    completedAt: timestamp('completed_at'),
+    rewardClaimed: boolean('reward_claimed').notNull().default(false),
+    xpReward: integer('xp_reward').notNull().default(0),
+    coinsReward: integer('coins_reward').notNull().default(0),
+  },
+  (table) => [
+    uniqueIndex('arcade_daily_user_date_key_uidx').on(
+      table.userId,
+      table.challengeDate,
+      table.challengeKey
+    ),
+    index('arcade_daily_user_id_idx').on(table.userId),
+    index('arcade_daily_date_idx').on(table.challengeDate),
+  ]
+);
+
+export const arcadeMultiplayerMatches = pgTable(
+  'arcade_multiplayer_matches',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    roomCode: text('room_code').notNull(),
+    gameId: text('game_id').notNull(),
+    hostUserId: integer('host_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    guestUserId: integer('guest_user_id').references(() => users.id, { onDelete: 'set null' }),
+    winnerUserId: integer('winner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    isDraw: boolean('is_draw').notNull().default(false),
+    hostScore: integer('host_score').notNull().default(0),
+    guestScore: integer('guest_score').notNull().default(0),
+    durationSec: integer('duration_sec').notNull().default(0),
+    endedReason: text('ended_reason').notNull().default('normal'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('arcade_mp_host_idx').on(table.hostUserId),
+    index('arcade_mp_guest_idx').on(table.guestUserId),
+    index('arcade_mp_created_at_idx').on(table.createdAt),
+  ]
+);
+
+
 
 

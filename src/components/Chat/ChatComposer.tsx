@@ -8,12 +8,15 @@ import {
   Send,
   Smile,
   Square,
+  Wand2,
   X,
 } from 'lucide-react';
 import { SAVAGE_QUICK_ACTIONS } from '../../constants/savageConfig.ts';
+import { getThemeColorMeta } from '../../constants/themes.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { startVoiceCapture, type RecognitionSession } from '../../services/voice/speechRecognition.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
+import { CHAT_PROMPT_TEMPLATES } from '../../utils/promptTemplates.ts';
 import type { ChatAttachment, ChatMessage } from '../../types/faiza.ts';
 
 interface ChatComposerProps {
@@ -55,13 +58,34 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     }
   });
   const [showEmoji, setShowEmoji] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const themeMeta = getThemeColorMeta(preferences.accentColor);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const templatesRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<RecognitionSession | null>(null);
   const voiceAutoSendRef = useRef(voiceAutoSend);
   voiceAutoSendRef.current = voiceAutoSend;
+
+  useEffect(() => {
+    if (!showTemplates) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (templatesRef.current && !templatesRef.current.contains(e.target as Node)) {
+        setShowTemplates(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowTemplates(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showTemplates]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -172,7 +196,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   return (
     <div className="shrink-0 keyboard-safe-composer border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#070810]/95 px-3 sm:px-6 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))]">
       {editingMessage && (
-        <div className="mb-2 flex items-center justify-between text-xs text-[#67DFFF] bg-[#67DFFF]/10 border border-[#67DFFF]/25 rounded-lg px-3 py-1.5">
+        <div
+          className="mb-2 flex items-center justify-between text-xs border rounded-lg px-3 py-1.5"
+          style={{
+            color: 'var(--faiza-accent-text)',
+            backgroundColor: 'var(--faiza-accent-soft)',
+            borderColor: 'var(--faiza-accent)',
+          }}
+        >
           <span>Editing message — sending will regenerate from this point</span>
           <button type="button" onClick={onCancelEdit} className="hover:underline">
             Cancel
@@ -242,7 +273,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         </div>
       )}
 
-      <div className="relative rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#0A0D16] focus-within:border-[#67DFFF]/65 transition-colors">
+      <div className="relative rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#0A0D16] focus-within:border-[var(--faiza-accent)] transition-colors">
         <textarea
           ref={textareaRef}
           rows={1}
@@ -286,7 +317,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setShowEmoji((v) => !v)}
+                onClick={() => {
+                  setShowTemplates(false);
+                  setShowEmoji((v) => !v);
+                }}
                 aria-label="Insert emoji"
                 title="Emoji"
                 className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
@@ -313,16 +347,80 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               )}
             </div>
 
+            <div ref={templatesRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEmoji(false);
+                  setShowTemplates((v) => !v);
+                }}
+                aria-label="Smart prompt templates"
+                aria-expanded={showTemplates}
+                title="Smart Prompt Helper"
+                className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl border transition-colors"
+                style={
+                  showTemplates
+                    ? {
+                        backgroundColor: 'var(--faiza-accent-soft)',
+                        borderColor: 'var(--faiza-accent)',
+                        color: 'var(--faiza-accent-text)',
+                      }
+                    : undefined
+                }
+              >
+                <Wand2
+                  className={`w-4 h-4 ${
+                    showTemplates ? '' : 'text-slate-500 dark:text-[#A2A8BC]'
+                  }`}
+                />
+              </button>
+              {showTemplates && (
+                <div className="absolute bottom-12 left-0 z-30 w-64 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-2xl p-2 space-y-1">
+                  <p className="px-2 py-1 text-[11px] font-medium text-slate-500 dark:text-[#8E9BB2]">
+                    {draftText.trim() ? 'Format your draft as:' : 'Insert quick prompt:'}
+                  </p>
+                  {CHAT_PROMPT_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setDraftText((prev) => tpl.apply(prev));
+                        setShowTemplates(false);
+                        setTimeout(() => textareaRef.current?.focus(), 20);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
+                    >
+                      <p className="text-xs font-semibold text-slate-900 dark:text-[#F4F6FF]">
+                        {tpl.label}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate">
+                        {tpl.hint}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setUseWebSearch((v) => !v)}
               aria-label="Toggle live web search grounding"
               title="Enable live Google Search grounding"
-              className={`min-h-[40px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+              className={`min-h-[40px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
                 useWebSearch
-                  ? 'bg-[#67DFFF]/15 text-[#67DFFF] border border-[#67DFFF]/40'
-                  : 'text-slate-500 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5 border border-transparent'
+                  ? ''
+                  : 'text-slate-500 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5 border-transparent'
               }`}
+              style={
+                useWebSearch
+                  ? {
+                      backgroundColor: 'var(--faiza-accent-soft)',
+                      color: 'var(--faiza-accent-text)',
+                      borderColor: 'var(--faiza-accent)',
+                    }
+                  : undefined
+              }
             >
               <Globe className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Search</span>
@@ -351,9 +449,18 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               }
               className={`hidden sm:inline-flex items-center px-2 py-1.5 rounded-xl text-[11px] font-medium border transition-colors whitespace-nowrap ${
                 voiceAutoSend
-                  ? 'bg-[#67DFFF]/12 text-[#67DFFF] border-[#67DFFF]/35'
+                  ? ''
                   : 'border-transparent text-slate-500 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
               }`}
+              style={
+                voiceAutoSend
+                  ? {
+                      backgroundColor: 'var(--faiza-accent-soft)',
+                      color: 'var(--faiza-accent-text)',
+                      borderColor: 'var(--faiza-accent)',
+                    }
+                  : undefined
+              }
             >
               {voiceAutoSend ? 'Auto-Send' : 'Draft Mic'}
             </button>
@@ -363,11 +470,20 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               onClick={() => void toggleDictation()}
               aria-label={isDictating ? 'Stop dictation' : 'Voice dictation'}
               title={isDictating ? 'Stop listening' : 'Dictate message'}
-              className={`min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl transition-colors ${
+              className={`min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl border transition-colors ${
                 isDictating
-                  ? 'bg-[#67DFFF]/20 text-[#67DFFF] border border-[#67DFFF]/40'
-                  : 'text-slate-500 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-200/60 dark:hover:bg-white/5'
+                  ? ''
+                  : 'border-transparent text-slate-500 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-200/60 dark:hover:bg-white/5'
               }`}
+              style={
+                isDictating
+                  ? {
+                      backgroundColor: 'var(--faiza-accent-soft)',
+                      color: 'var(--faiza-accent-text)',
+                      borderColor: 'var(--faiza-accent)',
+                    }
+                  : undefined
+              }
             >
               {isDictating ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
@@ -380,7 +496,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               }}
               aria-label="Open live Call Mode"
               title="Live Call Mode"
-              className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl text-[#9870FF] hover:bg-[#9870FF]/15 transition-colors"
+              className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+              style={{ color: 'var(--faiza-accent-text)' }}
             >
               <AudioLines className="w-4 h-4" />
             </button>
@@ -390,7 +507,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 type="button"
                 onClick={stopGeneration}
                 aria-label="Stop generation"
-                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition-colors"
+                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-rose-500/20 text-rose-500 dark:text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition-colors"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 <span>Stop</span>
@@ -401,7 +518,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 onClick={() => void handleSend()}
                 disabled={!draftText.trim() && attachments.length === 0}
                 aria-label="Send message"
-                className="min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070810] hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                className="min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                style={{
+                  background: 'var(--faiza-accent-gradient)',
+                  color: themeMeta.contrastText,
+                }}
               >
                 <Send className="w-4 h-4" />
               </button>

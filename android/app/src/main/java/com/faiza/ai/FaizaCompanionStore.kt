@@ -145,6 +145,7 @@ object FaizaCompanionStore {
         val model: String
     )
 
+    @JvmOverloads
     fun postOverlayTurn(
         context: Context,
         message: String,
@@ -231,6 +232,7 @@ object FaizaCompanionStore {
         }
     }
 
+    @JvmOverloads
     fun postKeyboardAssist(
         context: Context,
         text: String,

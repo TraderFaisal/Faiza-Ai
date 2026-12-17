@@ -535,9 +535,14 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void stopCapture() {
             runOnUiThread(() -> {
-                Intent svc = new Intent(MainActivity.this, FaizaScreenCaptureService.class);
-                svc.setAction(FaizaScreenCaptureService.ACTION_STOP);
-                startService(svc);
+                if (FaizaScreenCaptureService.isCaptureActive()) {
+                    try {
+                        Intent svc = new Intent(MainActivity.this, FaizaScreenCaptureService.class);
+                        svc.setAction(FaizaScreenCaptureService.ACTION_STOP);
+                        startService(svc);
+                    } catch (Exception ignored) {
+                    }
+                }
                 dispatchScreenStatus("OFF", "");
             });
         }

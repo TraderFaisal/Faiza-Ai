@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, BellOff, Check, ChevronDown, Command, LayoutGrid, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
+import { ThemeStudioPopover } from './ThemeStudioPopover.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { AppPage, UiDesignId } from '../../types/faiza.ts';
 
@@ -64,6 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
   }
 
   const secondaryNavItems: Array<{ id: AppPage; label: string; hint: string }> = [
+    { id: 'nokia-games', label: 'Nokia Retro Arcade', hint: '9 classic games on Nokia 3310 LCD' },
     { id: 'tasks', label: 'Tasks & Reminders', hint: 'Notes, to-dos & alerts' },
     { id: 'memory', label: 'Memory Vault', hint: 'Saved personal context' },
     { id: 'device', label: 'Device Control', hint: 'Android & screen bridges' },
@@ -91,7 +93,7 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onToggleSidebar}
           aria-label="Toggle conversations menu"
-          className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-lg text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-100 dark:hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#67DFFF]"
+          className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-lg text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-100 dark:hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--faiza-accent)]"
         >
           <Menu className="w-4 h-4" />
         </button>
@@ -100,12 +102,13 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => {
             setActivePage('hud');
           }}
-          className="inline-flex items-center gap-2 font-display text-lg font-semibold tracking-[0.2em] text-slate-900 dark:text-[#F4F6FF] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9870FF] rounded"
+          className="inline-flex items-center gap-2 font-display text-lg font-semibold tracking-[0.2em] text-slate-900 dark:text-[#F4F6FF] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--faiza-accent)] rounded"
         >
           <img
             src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
             alt="FAIZA AI"
-            className="w-7 h-7 rounded-lg object-cover border border-[#B78CFF]/40 shadow-sm"
+            className="w-7 h-7 rounded-lg object-cover border shadow-sm"
+            style={{ borderColor: 'color-mix(in srgb, var(--faiza-accent) 45%, transparent)' }}
           />
           <span>FAIZA</span>
         </button>
@@ -193,17 +196,30 @@ export const Header: React.FC<HeaderProps> = ({
                       setMoreMenuOpen(false);
                       setActivePage(item.id);
                     }}
-                    className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 ${
+                    style={
                       selected
-                        ? 'bg-[#17112A] text-white border border-[#77DDF7]/40'
-                        : 'text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-100 dark:hover:bg-white/5'
+                        ? {
+                            backgroundColor: 'var(--faiza-accent-soft)',
+                            borderColor: 'color-mix(in srgb, var(--faiza-accent) 45%, transparent)',
+                          }
+                        : undefined
+                    }
+                    className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 border ${
+                      selected
+                        ? 'text-slate-900 dark:text-white font-medium'
+                        : 'border-transparent text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-100 dark:hover:bg-white/5'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="font-medium truncate">{item.label}</p>
                       <p className="text-[10px] opacity-65 truncate">{item.hint}</p>
                     </div>
-                    {selected && <Check className="w-3.5 h-3.5 text-[#77DDF7] shrink-0" />}
+                    {selected && (
+                      <Check
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: 'var(--faiza-accent-text)' }}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -222,11 +238,14 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => setActivePage('billing')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 text-[11px] font-mono text-[#77DDF7] hover:border-[#77DDF7]/50"
+            style={{ color: 'var(--faiza-accent-text)' }}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-[11px] font-mono hover:border-[var(--faiza-accent)] transition-colors"
           >
             <span>{entitlement.effectivePlanCode}</span>
             {unreadNotificationsCount > 0 && (
-              <span className="text-[#B78CFF]">({unreadNotificationsCount})</span>
+              <span style={{ color: 'var(--faiza-accent-2-text)' }}>
+                ({unreadNotificationsCount})
+              </span>
             )}
           </button>
         )}
@@ -236,9 +255,18 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => setActivePage('userpanel')}
           aria-label="Open User Panel"
           title="My User Panel"
+          style={
+            activePage === 'userpanel'
+              ? {
+                  backgroundColor: 'var(--faiza-accent-soft)',
+                  borderColor: 'var(--faiza-accent)',
+                  color: 'var(--faiza-accent-text)',
+                }
+              : undefined
+          }
           className={`md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
             activePage === 'userpanel'
-              ? 'border-[#B78CFF] bg-[#17112A] text-[#EAF0FA]'
+              ? 'font-medium'
               : 'border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
           }`}
         >
@@ -251,11 +279,19 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setActivePage('admin')}
             aria-label="Open Admin Panel"
             title="Admin Panel"
-            className={`md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+            style={
               activePage === 'admin'
-                ? 'border-[#B78CFF] bg-[#17112A] text-[#EAF0FA]'
-                : 'border-[#77DDF7]/35 bg-[#0C1220] text-[#77DDF7]'
-            }`}
+                ? {
+                    backgroundColor: 'var(--faiza-accent-soft)',
+                    borderColor: 'var(--faiza-accent)',
+                    color: 'var(--faiza-accent-text)',
+                  }
+                : {
+                    borderColor: 'color-mix(in srgb, var(--faiza-accent) 40%, transparent)',
+                    color: 'var(--faiza-accent-text)',
+                  }
+            }
+            className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-white/80 dark:bg-[#0C1220] text-xs font-medium transition-colors"
           >
             <Shield className="w-3.5 h-3.5" />
             <span>Admin</span>
@@ -269,7 +305,7 @@ export const Header: React.FC<HeaderProps> = ({
           title={gmailConnected ? 'Gmail Connected — Compose or Read Mail' : 'Open Gmail Assistant'}
           className={`relative inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
             gmailConnected
-              ? 'border-emerald-400/45 bg-emerald-500/10 text-emerald-400 hover:border-emerald-400'
+              ? 'border-emerald-400/45 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:border-emerald-400'
               : 'border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'
           }`}
         >
@@ -288,7 +324,13 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Bell className="w-4 h-4" />
           {unreadNotificationsCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#B78CFF] text-[#070911] font-mono text-[10px] font-bold flex items-center justify-center">
+            <span
+              className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full font-mono text-[10px] font-bold flex items-center justify-center"
+              style={{
+                backgroundColor: activeTheme.primaryHex,
+                color: activeTheme.contrastText,
+              }}
+            >
               {unreadNotificationsCount}
             </span>
           )}
@@ -299,9 +341,18 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => void updatePreferences({ quietMode: !preferences.quietMode })}
           aria-label={preferences.quietMode ? 'Disable Quiet Mode' : 'Enable Quiet Mode'}
           title={preferences.quietMode ? 'Quiet Mode Active' : 'Enable Quiet Mode'}
+          style={
+            preferences.quietMode
+              ? {
+                  backgroundColor: 'var(--faiza-accent-soft)',
+                  borderColor: 'color-mix(in srgb, var(--faiza-accent) 50%, transparent)',
+                  color: 'var(--faiza-accent-text)',
+                }
+              : undefined
+          }
           className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
             preferences.quietMode
-              ? 'border-[#B78CFF]/50 bg-[#17112A] text-[#B78CFF]'
+              ? ''
               : 'border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA]'
           }`}
         >
@@ -325,9 +376,9 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setUiMenuOpen((v) => !v)}
             aria-label="Switch UI Layout"
             title="Switch HUD Interface Layout"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-[var(--faiza-accent)] transition-colors whitespace-nowrap shrink-0"
           >
-            <LayoutGrid className="w-3.5 h-3.5" style={{ color: activeTheme.primaryHex }} />
+            <LayoutGrid className="w-3.5 h-3.5" style={{ color: 'var(--faiza-accent-text)' }} />
             <span className="hidden lg:inline font-mono text-[11px]">UI</span>
           </button>
           {uiMenuOpen && (
@@ -340,7 +391,8 @@ export const Header: React.FC<HeaderProps> = ({
                     setUiMenuOpen(false);
                     setActivePage('designlab');
                   }}
-                  className="text-[#77DDF7] hover:underline"
+                  style={{ color: 'var(--faiza-accent-text)' }}
+                  className="hover:underline"
                 >
                   Design Lab
                 </button>
@@ -356,17 +408,30 @@ export const Header: React.FC<HeaderProps> = ({
                       void updatePreferences({ uiDesign: opt.id as UiDesignId });
                       setActivePage('hud');
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors ${
+                    style={
                       selected
-                        ? 'bg-[#17112A] text-white border border-[#77DDF7]/40'
-                        : 'text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-100 dark:hover:bg-white/5'
+                        ? {
+                            backgroundColor: 'var(--faiza-accent-soft)',
+                            borderColor: 'color-mix(in srgb, var(--faiza-accent) 45%, transparent)',
+                          }
+                        : undefined
+                    }
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors border ${
+                      selected
+                        ? 'text-slate-900 dark:text-white font-medium'
+                        : 'border-transparent text-slate-700 dark:text-[#CBD5EA] hover:bg-slate-100 dark:hover:bg-white/5'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="font-medium truncate">{opt.name}</p>
                       <p className="text-[10px] opacity-65 truncate">{opt.tagline}</p>
                     </div>
-                    {selected && <Check className="w-3.5 h-3.5 text-[#77DDF7] shrink-0" />}
+                    {selected && (
+                      <Check
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: 'var(--faiza-accent-text)' }}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -374,30 +439,30 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
+        <ThemeStudioPopover />
+
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          aria-label="Open Command & Theme Launcher"
-          title="Command & 10-Theme Switcher (Ctrl+K)"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25 transition-colors whitespace-nowrap shrink-0"
+          aria-label="Open Command Launcher"
+          title="Command Palette (Ctrl+K)"
+          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-[var(--faiza-accent)] transition-colors whitespace-nowrap shrink-0"
         >
-          <span
-            className="w-2.5 h-2.5 rounded-full shrink-0"
-            style={{
-              background: `linear-gradient(135deg, ${activeTheme.primaryHex}, ${activeTheme.secondaryHex})`,
-            }}
-          />
-          <Command className="w-3.5 h-3.5 hidden sm:inline" />
+          <Command className="w-3.5 h-3.5" style={{ color: 'var(--faiza-accent-text)' }} />
           <span className="hidden xl:inline font-mono text-[11px]">Ctrl+K</span>
         </button>
 
         <button
           type="button"
           onClick={() => setCallModeOpen(true)}
-          style={{ borderColor: `${activeTheme.primaryHex}66` }}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#17112A] text-[#EAF0FA] border hover:bg-[#1E1736] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2"
+          style={{
+            background: 'var(--faiza-accent-gradient)',
+            color: activeTheme.contrastText,
+            boxShadow: `0 4px 18px ${activeTheme.glowRgba}`,
+          }}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2"
         >
-          <PhoneCall className="w-3.5 h-3.5" style={{ color: activeTheme.primaryHex }} />
+          <PhoneCall className="w-3.5 h-3.5" />
           <span>Call Mode</span>
         </button>
       </div>

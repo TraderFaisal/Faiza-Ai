@@ -49,11 +49,11 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
       >
         <defs>
           <radialGradient id="neuralNodeGlow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#B78CFF" stopOpacity="0.6" />
-            <stop offset="100%" stopColor="#77DDF7" stopOpacity="0" />
+            <stop offset="0%" style={{ stopColor: 'var(--faiza-accent)' }} stopOpacity="0.6" />
+            <stop offset="100%" style={{ stopColor: 'var(--faiza-accent-2)' }} stopOpacity="0" />
           </radialGradient>
         </defs>
-        <g stroke="#B78CFF" strokeOpacity="0.22" strokeWidth="1">
+        <g style={{ stroke: 'var(--faiza-accent)' }} strokeOpacity="0.22" strokeWidth="1">
           <line x1="90" y1="80" x2="260" y2="170" />
           <line x1="260" y1="170" x2="400" y2="110" />
           <line x1="400" y1="110" x2="570" y2="180" />
@@ -79,14 +79,14 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
             cx={cx}
             cy={cy}
             r={idx % 2 === 0 ? 4 : 3}
-            fill={idx % 2 === 0 ? '#77DDF7' : '#B78CFF'}
+            style={{ fill: idx % 2 === 0 ? 'var(--faiza-accent-2)' : 'var(--faiza-accent)' }}
             fillOpacity="0.55"
           />
         ))}
       </svg>
 
       {/* Neural Core Top Intelligence Header */}
-      <div className="relative z-10 shrink-0 border-b border-slate-200 dark:border-[#B78CFF]/20 bg-slate-50/75 dark:bg-[#0E1022]/85 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="relative z-10 shrink-0 border-b border-slate-200 dark:border-white/10 bg-white/80 dark:bg-[#0E1022]/85 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="-my-3 shrink-0">
             <FaizaCore
@@ -101,11 +101,14 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
             />
           </div>
           <div>
-            <p className="font-mono text-xs tracking-[0.18em] text-[#B78CFF]">
+            <p
+              className="font-mono text-xs tracking-[0.18em]"
+              style={{ color: 'var(--faiza-accent-text)' }}
+            >
               NEURAL CORE · {getJarvisStatusText(jarvisState)}
             </p>
             <div className="flex flex-wrap items-center gap-2.5 mt-0.5 text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
-              <span className="inline-flex items-center gap-1 text-[#77DDF7]">
+              <span className="inline-flex items-center gap-1" style={{ color: 'var(--faiza-accent-2-text)' }}>
                 <Cpu className="w-3 h-3" />
                 {lastRoutingTier || preferences.routingMode.toUpperCase()}
               </span>
@@ -114,7 +117,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
                 {currentEmotion?.emotion || 'Neutral'}
               </span>
               <span className="inline-flex items-center gap-1">
-                <Brain className="w-3 h-3 text-[#B78CFF]" />
+                <Brain className="w-3 h-3" style={{ color: 'var(--faiza-accent-text)' }} />
                 {memories.length} memories · {openTasksCount} open tasks
               </span>
             </div>
@@ -126,18 +129,18 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
             <button
               type="button"
               onClick={() => setActivePage('designlab')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-[#B78CFF]/30 text-slate-600 dark:text-[#EAF0FA] hover:border-[#77DDF7]"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-white/15 text-slate-600 dark:text-[#EAF0FA] hover:border-[var(--faiza-accent)]"
             >
-              <LayoutTemplate className="w-3.5 h-3.5 text-[#B78CFF]" />
+              <LayoutTemplate className="w-3.5 h-3.5" style={{ color: 'var(--faiza-accent-text)' }} />
               <span>UI Lab</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setCallModeOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#1A1335] text-[#EAF0FA] border border-[#B78CFF]/50 hover:border-[#77DDF7]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold faiza-theme-pill border hover:opacity-90 transition-opacity"
           >
-            <PhoneCall className="w-3.5 h-3.5 text-[#77DDF7]" />
+            <PhoneCall className="w-3.5 h-3.5" />
             <span>Neural Voice</span>
           </button>
         </div>
@@ -187,8 +190,8 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
 
           {!compactPreview && (
             <div className="mt-6 w-full max-w-3xl grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
-              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101327]/90 border border-slate-200 dark:border-[#B78CFF]/25 space-y-1.5">
-                <p className="font-mono text-[11px] text-[#77DDF7]">MEMORY SYNAPSES</p>
+              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101327]/90 border border-slate-200 dark:border-white/15 space-y-1.5">
+                <p className="font-mono text-[11px]" style={{ color: 'var(--faiza-accent-2-text)' }}>MEMORY SYNAPSES</p>
                 {memories.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
                     No stored memories yet—chat naturally to build context.
@@ -202,8 +205,8 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
                 )}
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101327]/90 border border-slate-200 dark:border-[#B78CFF]/25 space-y-1.5">
-                <p className="font-mono text-[11px] text-[#B78CFF]">ACTIVE CONTEXT</p>
+              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101327]/90 border border-slate-200 dark:border-white/15 space-y-1.5">
+                <p className="font-mono text-[11px]" style={{ color: 'var(--faiza-accent-text)' }}>ACTIVE CONTEXT</p>
                 <p className="text-xs text-slate-700 dark:text-[#EAF0FA]">
                   Routing: {preferences.routingMode.toUpperCase()} · Language: {preferences.language}
                 </p>
@@ -212,7 +215,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
                 </p>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101327]/90 border border-slate-200 dark:border-[#B78CFF]/25 space-y-1.5">
+              <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101327]/90 border border-slate-200 dark:border-white/15 space-y-1.5">
                 <p className="font-mono text-[11px] text-[#F0A8D5]">EMOTIONAL CALIBRATION</p>
                 <p className="text-xs text-slate-700 dark:text-[#EAF0FA]">
                   Warmth {preferences.warmth} · Empathy {preferences.empathy}
@@ -231,7 +234,7 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
                   key={prompt}
                   type="button"
                   onClick={() => void sendMessage({ text: prompt })}
-                  className="p-3 rounded-xl bg-slate-50/85 dark:bg-[#101327]/85 border border-slate-200 dark:border-[#B78CFF]/20 hover:border-[#77DDF7]/50 text-xs text-slate-700 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] transition-colors"
+                  className="p-3 rounded-xl bg-slate-50/85 dark:bg-[#101327]/85 border border-slate-200 dark:border-white/12 hover:border-[var(--faiza-accent)] text-xs text-slate-700 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] transition-colors"
                 >
                   {prompt}
                 </button>

@@ -144,6 +144,7 @@ object FaizaKeyboardController {
         }
     }
 
+    @JvmOverloads
     fun performEdit(
         context: Context,
         mode: String,

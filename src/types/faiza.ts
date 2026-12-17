@@ -399,6 +399,26 @@ export type SavageVoicePersonality =
   | 'Deadpan Sarcastic'
   | 'Velvet Villain';
 
+export type SavageComebackVibe =
+  | 'Smart & Sharp'
+  | 'Playful Tease'
+  | 'Calm Shutdown'
+  | 'Bengali Adda';
+
+export interface SavageComebackOption {
+  id: string;
+  angle: string;
+  reply: string;
+  styleUsed: SavageRoastStyle;
+  expression: SavageExpression;
+}
+
+export interface SavageComebackResponse {
+  comebacks: SavageComebackOption[];
+  safetyNotice?: string | null;
+  model: string;
+}
+
 export type MadhhabPreference = 'General' | 'Hanafi' | 'Maliki' | "Shafi'i" | 'Hanbali';
 
 export type BusinessCurrencyCode = 'BDT' | 'USD' | 'EUR' | 'GBP' | 'INR';
@@ -477,6 +497,7 @@ export type AppPage =
   | 'islamic'
   | 'business'
   | 'savage'
+  | 'nokia-games'
   | 'tools'
   | 'browser'
   | 'vision'
@@ -1887,6 +1908,159 @@ export interface FounderMemoryRecord {
   updatedAt: string;
 }
 
+// ---------------- Nokia Retro Arcade Advanced Ecosystem ----------------
 
+export type ArcadeSectionTab =
+  | 'home'
+  | 'companion'
+  | 'leaderboard'
+  | 'multiplayer'
+  | 'achievements'
+  | 'daily'
+  | 'profile';
 
+export type ArcadeAchievementCategory = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'SPECIAL';
 
+export interface ArcadeAchievementItem {
+  key: string;
+  title: string;
+  description: string;
+  category: ArcadeAchievementCategory;
+  target: number;
+  progress: number;
+  unlocked: boolean;
+  unlockedAt: string | null;
+  xpReward: number;
+  coinsReward: number;
+  points: number;
+}
+
+export interface ArcadeDailyChallengeMission {
+  key: string;
+  title: string;
+  description: string;
+  gameId: string | null;
+  difficulty: 'easy' | 'normal' | 'hard';
+  progress: number;
+  target: number;
+  completed: boolean;
+  completedAt: string | null;
+  rewardClaimed: boolean;
+  xpReward: number;
+  coinsReward: number;
+}
+
+export interface ArcadeDailyChallengeHistoryItem {
+  id: string;
+  challengeDate: string;
+  challengeKey: string;
+  title: string;
+  difficulty: string;
+  progress: number;
+  target: number;
+  completed: boolean;
+  completedAt: string | null;
+  rewardClaimed: boolean;
+  xpReward: number;
+  coinsReward: number;
+}
+
+export interface ArcadeDailyChallengeState {
+  challengeDate: string;
+  resetCountdownMs: number;
+  missions: ArcadeDailyChallengeMission[];
+}
+
+export interface ArcadePlayerProfileData {
+  userId: number;
+  username: string;
+  avatarUrl: string | null;
+  xp: number;
+  level: number;
+  xpIntoLevel: number;
+  xpNeededForNext: number;
+  faizaCoins: number;
+  totalGamesPlayed: number;
+  totalWins: number;
+  winRate: number;
+  multiplayerMatches: number;
+  multiplayerWins: number;
+  totalScore: number;
+  achievementPoints: number;
+  favoriteGameId: string | null;
+  playedGames: string[];
+  globalRank: number;
+  dailyStreak: number;
+  longestStreak: number;
+  dailyChallengesCompletedCount: number;
+  companionEnabled: boolean;
+  companionFrequency: 'low' | 'normal' | 'high';
+  companionLanguage: string;
+  achievements: ArcadeAchievementItem[];
+  dailyState: ArcadeDailyChallengeState;
+}
+
+export interface ArcadeLeaderboardEntry {
+  rank: number;
+  userId: number;
+  username: string;
+  avatarUrl: string | null;
+  level: number;
+  totalScore: number;
+  bestScore?: number;
+  wins: number;
+  achievementPoints: number;
+  isCurrentUser: boolean;
+}
+
+export interface ArcadeLeaderboardResponse {
+  entries: ArcadeLeaderboardEntry[];
+  totalEntries: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  currentUserEntry: ArcadeLeaderboardEntry | null;
+}
+
+export interface ArcadeSessionSubmitResponse {
+  accepted: boolean;
+  score: number;
+  xpGained: number;
+  coinsGained: number;
+  newlyUnlockedAchievements: Array<{
+    key: string;
+    title: string;
+    category: string;
+    xpReward: number;
+    coinsReward: number;
+    points: number;
+  }>;
+  completedDailyChallenges: Array<{
+    key: string;
+    title: string;
+    xpReward: number;
+    coinsReward: number;
+  }>;
+  profile: ArcadePlayerProfileData;
+}
+
+export interface ArcadeCompanionCommentResponse {
+  text: string;
+  emotion: 'excited' | 'cheering' | 'helpful' | 'playful' | 'proud';
+  language: string;
+  source: 'gemini' | 'local';
+}
+
+export interface ArcadeTelemetrySnapshot {
+  gameId: string;
+  score: number;
+  lives?: number;
+  level?: number;
+  screenState: 'BOOT' | 'MENU' | 'LOADING' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
+}
+
+export interface ArcadeCompanionSignal {
+  trigger: 'tip' | 'score_check' | 'help_win' | 'explain' | 'game_start' | 'score_milestone' | 'game_over' | 'custom';
+  playerMessage?: string;
+  nonce: number;
+}

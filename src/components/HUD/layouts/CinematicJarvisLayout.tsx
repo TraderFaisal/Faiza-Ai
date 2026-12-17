@@ -47,6 +47,8 @@ import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { FaizaPortraitBadge } from '../../Avatar/FaizaPortraitBadge.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
+import { ThemeStudioPopover } from '../ThemeStudioPopover.tsx';
+import { NokiaPhoneIcon } from '../../Nokia/NokiaPhoneIcon.tsx';
 
 interface LayoutProps {
   compactPreview?: boolean;
@@ -240,7 +242,6 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     openGmailHub,
     gmailConnected,
     openPublicApisHub,
-    setCommandPaletteOpen,
   } = useFaiza();
   const activeTheme = getThemeColorMeta(preferences.accentColor);
 
@@ -445,6 +446,13 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
       onClick: () => setHudToolModal('tools'),
     },
     {
+      id: 'nokia-games',
+      label: 'Nokia',
+      icon: NokiaPhoneIcon,
+      active: false,
+      onClick: () => setActivePage('nokia-games'),
+    },
+    {
       id: 'tasks',
       label: 'Tasks',
       icon: ListTodo,
@@ -526,16 +534,16 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
       >
         <defs>
           <linearGradient id="citySkyTower" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.28" />
+            <stop offset="0%" stopColor={activeTheme.secondaryHex} stopOpacity="0.28" />
             <stop offset="100%" stopColor="#080D1F" stopOpacity="0.95" />
           </linearGradient>
           <linearGradient id="cityVioletTower" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#A855F7" stopOpacity="0.26" />
+            <stop offset="0%" stopColor={activeTheme.primaryHex} stopOpacity="0.26" />
             <stop offset="100%" stopColor="#070A18" stopOpacity="0.95" />
           </linearGradient>
           <radialGradient id="stageArcGlow" cx="50%" cy="55%" r="48%">
-            <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
-            <stop offset="65%" stopColor="#B78CFF" stopOpacity="0.12" />
+            <stop offset="0%" stopColor={activeTheme.secondaryHex} stopOpacity="0.28" />
+            <stop offset="65%" stopColor={activeTheme.primaryHex} stopOpacity="0.12" />
             <stop offset="100%" stopColor="#050711" stopOpacity="0" />
           </radialGradient>
         </defs>
@@ -548,21 +556,21 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
           <rect x="330" y="150" width="84" height="550" fill="url(#citySkyTower)" />
           <rect x="440" y="260" width="72" height="440" fill="url(#cityVioletTower)" />
           <rect x="920" y="130" width="76" height="570" fill="url(#citySkyTower)" />
-          <polygon points="958,60 966,130 950,130" fill="#77DDF7" fillOpacity="0.45" />
+          <polygon points="958,60 966,130 950,130" fill={activeTheme.secondaryHex} fillOpacity="0.45" />
           <rect x="1020" y="220" width="85" height="480" fill="url(#cityVioletTower)" />
           <rect x="1130" y="170" width="74" height="530" fill="url(#citySkyTower)" />
           <rect x="1230" y="260" width="80" height="440" fill="url(#cityVioletTower)" />
           <rect x="1335" y="190" width="75" height="510" fill="url(#citySkyTower)" />
         </g>
 
-        {/* Subtle Glowing Cyan Portal Ring Behind Character */}
+        {/* Subtle Glowing Portal Ring Behind Character */}
         <circle cx="720" cy="360" r="290" fill="url(#stageArcGlow)" />
         <circle
           cx="720"
           cy="345"
           r="255"
           fill="none"
-          stroke="#77DDF7"
+          stroke={activeTheme.secondaryHex}
           strokeOpacity="0.22"
           strokeWidth="2"
         />
@@ -571,7 +579,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
           cy="345"
           r="212"
           fill="none"
-          stroke="#B78CFF"
+          stroke={activeTheme.primaryHex}
           strokeOpacity="0.22"
           strokeWidth="1.5"
           strokeDasharray="24 14"
@@ -588,13 +596,17 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               onClick={() => setSessionDrawerOpen(true)}
               aria-label="Open conversation sessions"
               title="Sessions & Chat History"
-              className="w-10 h-10 rounded-xl bg-[#11152B]/90 border border-[#B78CFF]/50 shadow-[0_0_18px_rgba(183,140,255,0.35)] flex items-center justify-center hover:border-[#77DDF7] transition-colors shrink-0"
+              className="w-10 h-10 rounded-xl bg-[#11152B]/90 border flex items-center justify-center transition-colors shrink-0"
+              style={{
+                borderColor: `${activeTheme.primaryHex}77`,
+                boxShadow: `0 0 18px ${activeTheme.glowRgba}`,
+              }}
             >
               <svg viewBox="0 0 36 36" className="w-6 h-6" aria-hidden="true">
                 <defs>
                   <linearGradient id="faizaShieldF" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#77DDF7" />
-                    <stop offset="100%" stopColor="#B78CFF" />
+                    <stop offset="0%" stopColor={activeTheme.secondaryHex} />
+                    <stop offset="100%" stopColor={activeTheme.primaryHex} />
                   </linearGradient>
                 </defs>
                 <polygon
@@ -641,9 +653,9 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 type="button"
                 onClick={() => setSessionDrawerOpen(true)}
                 title="Sessions History"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[var(--faiza-accent)]/60 transition-colors whitespace-nowrap"
               >
-                <History className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <History className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                 <span>History</span>
               </button>
               <button
@@ -653,41 +665,27 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border transition-colors whitespace-nowrap ${
                   gmailConnected
                     ? 'border-emerald-400/50 text-emerald-300 hover:border-emerald-400'
-                    : 'border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60'
+                    : 'border-white/15 text-[#B4C0D9] hover:text-white hover:border-[var(--faiza-accent)]/60'
                 }`}
               >
-                <Mail className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <Mail className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                 <span>Gmail</span>
               </button>
               <button
                 type="button"
                 onClick={() => openPublicApisHub()}
                 title="Public APIs Intelligence & Integration Explorer"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[var(--faiza-accent)]/60 transition-colors whitespace-nowrap"
               >
-                <Globe className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <Globe className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                 <span>APIs</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setCommandPaletteOpen(true)}
-                title={`Theme: ${activeTheme.name} · Open Command & 10-Theme Switcher (Ctrl+K)`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white transition-colors whitespace-nowrap"
-                style={{ borderColor: `${activeTheme.primaryHex}55` }}
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{
-                    background: `linear-gradient(135deg, ${activeTheme.primaryHex}, ${activeTheme.secondaryHex})`,
-                  }}
-                />
-                <span>{activeTheme.name.split(' ')[1] || activeTheme.name}</span>
-              </button>
+              <ThemeStudioPopover compact />
               <button
                 type="button"
                 onClick={() => setActivePage('designlab')}
                 title="UI Design Lab"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#B78CFF]/60 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[var(--faiza-accent)]/60 transition-colors whitespace-nowrap"
               >
                 <LayoutTemplate className="w-3.5 h-3.5" style={{ color: activeTheme.primaryHex }} />
                 <span>Designs</span>
@@ -696,12 +694,14 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 type="button"
                 onClick={() => setActivePage('billing')}
                 title="Plan, License & Notifications"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/60 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#0C1225]/80 border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[var(--faiza-accent)]/60 transition-colors whitespace-nowrap"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <ShieldCheck className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                 <span>{entitlement?.effectivePlanCode || 'FREE'}</span>
                 {unreadNotificationsCount > 0 && (
-                  <span className="font-mono text-[10px] text-[#B78CFF]">({unreadNotificationsCount})</span>
+                  <span className="font-mono text-[10px]" style={{ color: activeTheme.primaryHex }}>
+                    ({unreadNotificationsCount})
+                  </span>
                 )}
               </button>
               <button
@@ -711,9 +711,14 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 title={preferences.quietMode ? 'Quiet Mode On' : 'Quiet Mode Off'}
                 className={`p-1.5 rounded-lg border transition-colors ${
                   preferences.quietMode
-                    ? 'bg-[#17112A] border-[#B78CFF]/60 text-[#B78CFF]'
+                    ? 'bg-[#17112A]'
                     : 'bg-[#0C1225]/80 border-white/15 text-[#9AA8C7] hover:text-white'
                 }`}
+                style={
+                  preferences.quietMode
+                    ? { borderColor: `${activeTheme.primaryHex}88`, color: activeTheme.primaryHex }
+                    : undefined
+                }
               >
                 <BellOff className="w-3.5 h-3.5" />
               </button>
@@ -722,7 +727,8 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   type="button"
                   onClick={() => setActivePage('admin')}
                   title="Admin Panel"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#17112A]/90 border border-[#77DDF7]/45 text-xs font-medium text-[#77DDF7] hover:border-[#77DDF7] hover:text-white transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#17112A]/90 border text-xs font-medium hover:text-white transition-colors whitespace-nowrap"
+                  style={{ borderColor: `${activeTheme.secondaryHex}66`, color: activeTheme.secondaryHex }}
                 >
                   <Terminal className="w-3.5 h-3.5" />
                   <span>Admin</span>
@@ -732,8 +738,14 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
             {/* Live Clock + Dream Big Tagline (matching photo top-right) */}
             <div className="flex items-center gap-2.5 text-right">
-              <div className="hidden sm:flex w-8 h-8 rounded-full bg-[#17112A]/85 border border-[#B78CFF]/45 items-center justify-center shadow-[0_0_12px_rgba(183,140,255,0.3)]">
-                <Clock className="w-4 h-4 text-[#B78CFF]" />
+              <div
+                className="hidden sm:flex w-8 h-8 rounded-full bg-[#17112A]/85 border items-center justify-center"
+                style={{
+                  borderColor: `${activeTheme.primaryHex}66`,
+                  boxShadow: `0 0 12px ${activeTheme.softRgba}`,
+                }}
+              >
+                <Clock className="w-4 h-4" style={{ color: activeTheme.primaryHex }} />
               </div>
               <div className="leading-tight">
                 <p className="hidden sm:block text-[11px] font-mono text-[#B7C4DE]">{dateString}</p>
@@ -755,7 +767,11 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
         {!compactPreview && (
           <nav
             aria-label="Primary HUD Navigation"
-            className="hidden md:flex shrink-0 flex-col justify-between w-[76px] py-2.5 px-1.5 rounded-2xl bg-[#0A0E1F]/80 backdrop-blur-md border border-[#B78CFF]/35 shadow-[0_0_24px_rgba(183,140,255,0.18)] overflow-y-auto"
+            className="hidden md:flex shrink-0 flex-col justify-between w-[76px] py-2.5 px-1.5 rounded-2xl bg-[#0A0E1F]/80 backdrop-blur-md border overflow-y-auto"
+            style={{
+              borderColor: `${activeTheme.primaryHex}44`,
+              boxShadow: `0 0 24px ${activeTheme.softRgba}`,
+            }}
           >
             <div className="flex flex-col gap-1.5">
               {navItems.map((item) => {
@@ -798,7 +814,11 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               <button
                 type="button"
                 onClick={() => setHudChatOpen(true)}
-                className="absolute top-1 left-1 sm:top-4 sm:left-3 lg:left-6 z-20 max-w-[215px] sm:max-w-[290px] text-left p-2.5 sm:p-3.5 rounded-2xl bg-[#0B1226]/82 backdrop-blur-md border border-[#77DDF7]/50 shadow-[0_0_24px_rgba(119,221,247,0.22)] hover:border-[#77DDF7] transition-all group"
+                className="absolute top-1 left-1 sm:top-4 sm:left-3 lg:left-6 z-20 max-w-[215px] sm:max-w-[290px] text-left p-2.5 sm:p-3.5 rounded-2xl bg-[#0B1226]/82 backdrop-blur-md border transition-all group"
+                style={{
+                  borderColor: `${activeTheme.secondaryHex}77`,
+                  boxShadow: `0 0 24px ${activeTheme.softRgba}`,
+                }}
               >
                 <div className="flex items-center gap-2 mb-1.5">
                   <FaizaPortraitBadge
@@ -819,8 +839,9 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     {[0.45, 0.9, 0.65, 1, 0.5].map((mul, idx) => (
                       <span
                         key={idx}
-                        className="w-0.5 rounded-full bg-[#77DDF7] transition-all duration-100"
+                        className="w-0.5 rounded-full transition-all duration-100"
                         style={{
+                          backgroundColor: activeTheme.secondaryHex,
                           height:
                             isSpeaking || isStreaming
                               ? `${Math.max(25, Math.min(100, (0.35 + audioLevel) * mul * 100))}%`
@@ -834,11 +855,14 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   {latestAssistantMessage}
                 </p>
                 {continuousVoiceActive && liveUserTranscript && (
-                  <p className="mt-1 text-[10px] font-mono text-[#B78CFF] truncate">
+                  <p className="mt-1 text-[10px] font-mono truncate" style={{ color: activeTheme.primaryHex }}>
                     You: &ldquo;{liveUserTranscript}&rdquo;
                   </p>
                 )}
-                <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono text-[#77DDF7] opacity-80 group-hover:opacity-100">
+                <span
+                  className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono opacity-80 group-hover:opacity-100"
+                  style={{ color: activeTheme.secondaryHex }}
+                >
                   <span>Open conversation</span>
                   <ArrowRight className="w-3 h-3" />
                 </span>
@@ -1015,7 +1039,11 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               <button
                 type="button"
                 onClick={() => setActivePage('personality')}
-                className="hidden sm:flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#0B1022]/85 backdrop-blur-md border border-[#B78CFF]/45 shadow-[0_0_20px_rgba(183,140,255,0.2)] hover:border-[#F0A8D5] transition-colors text-left"
+                className="hidden sm:flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#0B1022]/85 backdrop-blur-md border transition-colors text-left"
+                style={{
+                  borderColor: `${activeTheme.primaryHex}66`,
+                  boxShadow: `0 0 20px ${activeTheme.softRgba}`,
+                }}
               >
                 <FaizaPortraitBadge
                   size="sm"
@@ -1026,7 +1054,10 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 <div className="min-w-[118px]">
                   <p className="text-[11px] font-medium text-[#9EB0D1]">FAIZA&apos;s Mood</p>
                   <p className="text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap">
-                    <Heart className="w-3 h-3 text-[#77DDF7] fill-[#77DDF7] shrink-0" />
+                    <Heart
+                      className="w-3 h-3 shrink-0"
+                      style={{ color: activeTheme.secondaryHex, fill: activeTheme.secondaryHex }}
+                    />
                     <span>
                       {moodMeta.label} {moodMeta.emoji}
                     </span>
@@ -1038,28 +1069,38 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   </p>
                   <div className="mt-1 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#77DDF7] via-[#B78CFF] to-[#F0A8D5] transition-all duration-300"
-                      style={{ width: `${moodMeta.pct}%` }}
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${moodMeta.pct}%`,
+                        background: `linear-gradient(90deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
+                      }}
                     />
                   </div>
                 </div>
               </button>
 
               {/* Bottom-Center: Voice Control Dock (Tap to Talk | Continuous Mic | Waveform | Call | Stop) */}
-              <div className="mx-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 rounded-full bg-[#091024]/88 backdrop-blur-md border border-[#77DDF7]/45 shadow-[0_0_26px_rgba(119,221,247,0.22)]">
+              <div
+                className="mx-auto flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 rounded-full bg-[#091024]/88 backdrop-blur-md border"
+                style={{
+                  borderColor: `${activeTheme.secondaryHex}66`,
+                  boxShadow: `0 0 26px ${activeTheme.softRgba}`,
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => void handleTapToTalk()}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap"
+                  style={
                     isTapTalking
-                      ? 'bg-[#77DDF7]/20 text-[#77DDF7]'
-                      : 'text-[#DCE6FA] hover:text-[#77DDF7]'
-                  }`}
+                      ? { backgroundColor: `${activeTheme.secondaryHex}30`, color: activeTheme.secondaryHex }
+                      : { color: '#DCE6FA' }
+                  }
                 >
                   {isTapTalking ? (
-                    <MicOff className="w-3.5 h-3.5 text-[#77DDF7]" />
+                    <MicOff className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                   ) : (
-                    <Sparkles className="w-3.5 h-3.5 text-[#77DDF7]" />
+                    <Sparkles className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                   )}
                   <span>{isTapTalking ? 'Listening...' : 'Tap to Talk'}</span>
                 </button>
@@ -1080,14 +1121,19 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       ? 'Hands-Free Continuous Voice ON (Tap to pause)'
                       : 'Start Hands-Free Continuous Voice'
                   }
-                  className={`relative w-11 h-11 rounded-full p-[2px] transition-transform hover:scale-105 shrink-0 ${
-                    continuousVoiceActive
-                      ? 'bg-gradient-to-br from-[#77DDF7] via-[#38BDF8] to-[#B78CFF] shadow-[0_0_28px_rgba(119,221,247,0.85)]'
-                      : 'bg-gradient-to-br from-[#A855F7] via-[#8B5CF6] to-[#EC4899] shadow-[0_0_22px_rgba(183,140,255,0.65)]'
-                  }`}
+                  className="relative w-11 h-11 rounded-full p-[2px] transition-transform hover:scale-105 shrink-0"
+                  style={{
+                    background: `linear-gradient(135deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
+                    boxShadow: continuousVoiceActive
+                      ? `0 0 28px ${activeTheme.glowRgba}`
+                      : `0 0 18px ${activeTheme.softRgba}`,
+                  }}
                 >
                   <span className="w-full h-full rounded-full bg-[#191033]/65 flex items-center justify-center text-white">
-                    <Mic className={`w-5 h-5 ${continuousVoiceActive ? 'animate-pulse text-[#77DDF7]' : ''}`} />
+                    <Mic
+                      className={`w-5 h-5 ${continuousVoiceActive ? 'animate-pulse' : ''}`}
+                      style={continuousVoiceActive ? { color: activeTheme.secondaryHex } : undefined}
+                    />
                   </span>
                 </button>
 
@@ -1105,8 +1151,11 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     return (
                       <span
                         key={idx}
-                        className="w-0.5 rounded-full bg-[#77DDF7] transition-all duration-75"
-                        style={{ height: `${activeLevel}%` }}
+                        className="w-0.5 rounded-full transition-all duration-75"
+                        style={{
+                          height: `${activeLevel}%`,
+                          backgroundColor: activeTheme.secondaryHex,
+                        }}
                       />
                     );
                   })}
@@ -1119,7 +1168,8 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   onClick={() => setCallModeOpen(true)}
                   aria-label="Open Fullscreen Voice Call"
                   title="Fullscreen Call Mode"
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full text-xs text-[#B78CFF] hover:text-white transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full text-xs hover:text-white transition-colors"
+                  style={{ color: activeTheme.primaryHex }}
                 >
                   <PhoneCall className="w-3.5 h-3.5" />
                 </button>
@@ -1141,7 +1191,11 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   triggerAvatarGesture('greeting', 3200);
                   setActivePage('personality');
                 }}
-                className="hidden xl:flex flex-col items-center justify-center px-4 py-2 rounded-2xl bg-[#110D26]/85 backdrop-blur-md border border-[#B78CFF]/50 shadow-[0_0_20px_rgba(183,140,255,0.22)] hover:border-[#F0A8D5] transition-colors"
+                className="hidden xl:flex flex-col items-center justify-center px-4 py-2 rounded-2xl bg-[#110D26]/85 backdrop-blur-md border transition-colors"
+                style={{
+                  borderColor: `${activeTheme.primaryHex}77`,
+                  boxShadow: `0 0 20px ${activeTheme.softRgba}`,
+                }}
               >
                 <span className="font-script text-lg leading-none text-[#F2EAFF]">FAIZA</span>
                 <span className="font-script text-sm text-[#D6C8FF] leading-tight">
@@ -1156,16 +1210,22 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
         {!compactPreview && (
           <aside className="hidden lg:flex w-[320px] xl:w-[348px] shrink-0 flex-col gap-3 min-h-0 overflow-y-auto pr-0.5">
             {/* 1. QUICK ACTIONS CARD */}
-            <section className="p-3.5 rounded-2xl bg-[#0A1023]/82 backdrop-blur-md border border-[#77DDF7]/35 shadow-[0_0_24px_rgba(56,189,248,0.12)] space-y-3">
+            <section
+              className="p-3.5 rounded-2xl bg-[#0A1023]/82 backdrop-blur-md border space-y-3"
+              style={{
+                borderColor: `${activeTheme.secondaryHex}55`,
+                boxShadow: `0 0 24px ${activeTheme.softRgba}`,
+              }}
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-semibold text-white flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#77DDF7]" />
+                  <Sparkles className="w-4 h-4" style={{ color: activeTheme.secondaryHex }} />
                   <span>Quick Actions</span>
                 </h2>
                 <button
                   type="button"
                   onClick={() => setHudToolModal('tools')}
-                  className="inline-flex items-center gap-1 text-xs text-[#8E9BB2] hover:text-[#77DDF7] transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-[#8E9BB2] hover:text-white transition-colors"
                 >
                   <span>See All</span>
                   <ArrowRight className="w-3 h-3" />
@@ -1182,9 +1242,16 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       useWebSearch: true,
                     });
                   }}
-                  className="p-2 rounded-xl bg-[#0E162E]/90 border border-white/10 hover:border-[#77DDF7]/60 flex flex-col items-center gap-1.5 text-center transition-colors"
+                  className="p-2 rounded-xl bg-[#0E162E]/90 border border-white/10 hover:border-[var(--faiza-accent)]/60 flex flex-col items-center gap-1.5 text-center transition-colors"
                 >
-                  <span className="w-8 h-8 rounded-full bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-[#77DDF7]">
+                  <span
+                    className="w-8 h-8 rounded-full border flex items-center justify-center"
+                    style={{
+                      backgroundColor: `${activeTheme.secondaryHex}24`,
+                      borderColor: `${activeTheme.secondaryHex}66`,
+                      color: activeTheme.secondaryHex,
+                    }}
+                  >
                     <Globe className="w-4 h-4" />
                   </span>
                   <span className="text-[10px] leading-tight text-[#DCE6FA]">Search Web</span>
@@ -1204,9 +1271,16 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 <button
                   type="button"
                   onClick={() => setHudToolModal('calculator')}
-                  className="p-2 rounded-xl bg-[#0E162E]/90 border border-white/10 hover:border-[#77DDF7]/60 flex flex-col items-center gap-1.5 text-center transition-colors"
+                  className="p-2 rounded-xl bg-[#0E162E]/90 border border-white/10 hover:border-[var(--faiza-accent)]/60 flex flex-col items-center gap-1.5 text-center transition-colors"
                 >
-                  <span className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-[#77DDF7]">
+                  <span
+                    className="w-8 h-8 rounded-xl border flex items-center justify-center"
+                    style={{
+                      backgroundColor: `${activeTheme.primaryHex}22`,
+                      borderColor: `${activeTheme.primaryHex}55`,
+                      color: activeTheme.primaryHex,
+                    }}
+                  >
                     <Calculator className="w-4 h-4" />
                   </span>
                   <span className="text-[10px] leading-tight text-[#DCE6FA]">Calculator</span>
@@ -1215,9 +1289,16 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 <button
                   type="button"
                   onClick={() => setHudToolModal('reminder')}
-                  className="p-2 rounded-xl bg-[#0E162E]/90 border border-white/10 hover:border-[#B78CFF]/60 flex flex-col items-center gap-1.5 text-center transition-colors"
+                  className="p-2 rounded-xl bg-[#0E162E]/90 border border-white/10 hover:border-[var(--faiza-accent)]/60 flex flex-col items-center gap-1.5 text-center transition-colors"
                 >
-                  <span className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-[#B78CFF]">
+                  <span
+                    className="w-8 h-8 rounded-xl border flex items-center justify-center"
+                    style={{
+                      backgroundColor: `${activeTheme.secondaryHex}22`,
+                      borderColor: `${activeTheme.secondaryHex}55`,
+                      color: activeTheme.secondaryHex,
+                    }}
+                  >
                     <Bell className="w-4 h-4" />
                   </span>
                   <span className="text-[10px] leading-tight text-[#DCE6FA]">Set Reminder</span>
@@ -1226,13 +1307,19 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
             </section>
 
             {/* 2. AI STATUS CARD (with Glowing Neural Brain Visual) */}
-            <section className="p-3.5 rounded-2xl bg-[#0A1023]/82 backdrop-blur-md border border-[#77DDF7]/35 shadow-[0_0_24px_rgba(119,221,247,0.12)] flex items-center justify-between gap-3">
+            <section
+              className="p-3.5 rounded-2xl bg-[#0A1023]/82 backdrop-blur-md border flex items-center justify-between gap-3"
+              style={{
+                borderColor: `${activeTheme.secondaryHex}55`,
+                boxShadow: `0 0 24px ${activeTheme.softRgba}`,
+              }}
+            >
               <div className="space-y-2 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="flex items-end gap-0.5 h-3.5" aria-hidden="true">
-                    <span className="w-0.5 h-2 bg-[#77DDF7] rounded-full" />
-                    <span className="w-0.5 h-3.5 bg-[#77DDF7] rounded-full" />
-                    <span className="w-0.5 h-2.5 bg-[#B78CFF] rounded-full" />
+                    <span className="w-0.5 h-2 rounded-full" style={{ backgroundColor: activeTheme.secondaryHex }} />
+                    <span className="w-0.5 h-3.5 rounded-full" style={{ backgroundColor: activeTheme.secondaryHex }} />
+                    <span className="w-0.5 h-2.5 rounded-full" style={{ backgroundColor: activeTheme.primaryHex }} />
                   </span>
                   <h2 className="font-display text-sm font-semibold text-white">AI Status</h2>
                 </div>
@@ -1251,7 +1338,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[11px] text-[#B4C0D9]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#77DDF7]" />
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                   <span>Powered by Gemini</span>
                 </div>
               </div>
@@ -1265,23 +1352,38 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               >
                 <span
                   aria-hidden="true"
-                  className="absolute inset-0 rounded-full bg-gradient-to-tr from-[#77DDF7]/25 to-[#B78CFF]/30 blur-md group-hover:opacity-100 opacity-80 transition-opacity"
+                  className="absolute inset-0 rounded-full blur-md group-hover:opacity-100 opacity-80 transition-opacity"
+                  style={{
+                    background: `linear-gradient(135deg, ${activeTheme.secondaryHex}44, ${activeTheme.primaryHex}44)`,
+                  }}
                 />
-                <Brain className="relative w-12 h-12 text-[#77DDF7] drop-shadow-[0_0_12px_rgba(119,221,247,0.65)] animate-faiza-pulse" />
+                <Brain
+                  className="relative w-12 h-12 animate-faiza-pulse"
+                  style={{
+                    color: activeTheme.secondaryHex,
+                    filter: `drop-shadow(0 0 12px ${activeTheme.glowRgba})`,
+                  }}
+                />
               </button>
             </section>
 
             {/* 3. OUR CONVERSATION CARD + QUICK INLINE COMPOSER */}
-            <section className="flex-1 min-h-[210px] p-3.5 rounded-2xl bg-[#0A1023]/82 backdrop-blur-md border border-[#77DDF7]/35 shadow-[0_0_24px_rgba(119,221,247,0.12)] flex flex-col justify-between gap-2.5">
+            <section
+              className="flex-1 min-h-[210px] p-3.5 rounded-2xl bg-[#0A1023]/82 backdrop-blur-md border flex flex-col justify-between gap-2.5"
+              style={{
+                borderColor: `${activeTheme.secondaryHex}55`,
+                boxShadow: `0 0 24px ${activeTheme.softRgba}`,
+              }}
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-semibold text-white flex items-center gap-1.5">
-                  <MessageSquare className="w-4 h-4 text-[#B78CFF]" />
+                  <MessageSquare className="w-4 h-4" style={{ color: activeTheme.primaryHex }} />
                   <span>Our Conversation</span>
                 </h2>
                 <button
                   type="button"
                   onClick={() => setHudChatOpen(true)}
-                  className="inline-flex items-center gap-1 text-xs text-[#8E9BB2] hover:text-[#77DDF7] transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-[#8E9BB2] hover:text-white transition-colors"
                 >
                   <span>View All</span>
                   <ArrowRight className="w-3 h-3" />
@@ -1295,7 +1397,10 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               >
                 {recentPreviewMessages.lastUser ? (
                   <div className="flex items-start gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-[#132238] border border-[#77DDF7]/45 flex items-center justify-center text-[11px] font-semibold text-[#77DDF7] shrink-0">
+                    <div
+                      className="w-7 h-7 rounded-full bg-[#132238] border flex items-center justify-center text-[11px] font-semibold shrink-0"
+                      style={{ borderColor: `${activeTheme.secondaryHex}66`, color: activeTheme.secondaryHex }}
+                    >
                       {firstName.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1315,7 +1420,10 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   </div>
                 ) : (
                   <div className="flex items-start gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-[#132238] border border-[#77DDF7]/45 flex items-center justify-center text-[11px] font-semibold text-[#77DDF7] shrink-0">
+                    <div
+                      className="w-7 h-7 rounded-full bg-[#132238] border flex items-center justify-center text-[11px] font-semibold shrink-0"
+                      style={{ borderColor: `${activeTheme.secondaryHex}66`, color: activeTheme.secondaryHex }}
+                    >
                       {firstName.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1336,7 +1444,9 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#C4A8FF]">FAIZA</span>
+                      <span className="text-xs font-medium" style={{ color: activeTheme.primaryHex }}>
+                        FAIZA
+                      </span>
                       {recentPreviewMessages.lastAi && (
                         <span className="font-mono text-[10px] text-[#7D8BA8]">
                           {new Date(recentPreviewMessages.lastAi.createdAt).toLocaleTimeString([], {
@@ -1356,7 +1466,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
               {/* Direct Quick Message Composer inside Our Conversation card */}
               <form
                 onSubmit={handleQuickSend}
-                className="flex items-center gap-1.5 rounded-xl bg-[#070B18] border border-white/15 focus-within:border-[#77DDF7]/60 px-2.5 py-1.5"
+                className="flex items-center gap-1.5 rounded-xl bg-[#070B18] border border-white/15 focus-within:border-[var(--faiza-accent)] px-2.5 py-1.5"
               >
                 <input
                   type="text"
@@ -1369,7 +1479,11 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   type="submit"
                   disabled={!quickInput.trim() || isStreaming}
                   aria-label="Send quick message"
-                  className="w-7 h-7 rounded-lg bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] flex items-center justify-center disabled:opacity-35"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-35"
+                  style={{
+                    background: `linear-gradient(135deg, ${activeTheme.secondaryHex}, ${activeTheme.primaryHex})`,
+                    color: activeTheme.contrastText,
+                  }}
                 >
                   <Send className="w-3.5 h-3.5" />
                 </button>
@@ -1385,7 +1499,8 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
           role="dialog"
           aria-modal="true"
           aria-label="FAIZA Full Conversation"
-          className="fixed top-[var(--vv-offset-top,0px)] right-0 h-[var(--app-height,100%)] z-40 w-full max-w-xl bg-[#070B17]/95 backdrop-blur-xl border-l border-[#77DDF7]/35 shadow-[0_0_50px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden"
+          className="fixed top-[var(--vv-offset-top,0px)] right-0 h-[var(--app-height,100%)] z-40 w-full max-w-xl bg-[#070B17]/95 backdrop-blur-xl border-l shadow-[0_0_50px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden"
+          style={{ borderColor: `${activeTheme.secondaryHex}55` }}
         >
           <div className="h-14 shrink-0 px-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#090E1E]">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1399,7 +1514,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 <p className="font-display text-sm font-semibold text-white truncate">
                   Conversation with FAIZA
                 </p>
-                <p className="font-mono text-[11px] text-[#77DDF7] truncate">
+                <p className="font-mono text-[11px] truncate" style={{ color: activeTheme.secondaryHex }}>
                   {getFriendlyStatusText(jarvisState, continuousVoiceActive)}
                 </p>
               </div>
@@ -1410,18 +1525,19 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 type="button"
                 onClick={() => setSessionDrawerOpen(true)}
                 title="Sessions"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[#77DDF7]/50"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-white/15 text-[#B4C0D9] hover:text-white hover:border-[var(--faiza-accent)]/50"
               >
-                <PanelLeftOpen className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                 <span>Sessions</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCallModeOpen(true)}
                 title="Start Voice Call"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-[#17112A] border border-[#B78CFF]/50 text-[#EAF0FA]"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-[#17112A] border text-[#EAF0FA]"
+                style={{ borderColor: `${activeTheme.primaryHex}66` }}
               >
-                <PhoneCall className="w-3.5 h-3.5 text-[#77DDF7]" />
+                <PhoneCall className="w-3.5 h-3.5" style={{ color: activeTheme.secondaryHex }} />
                 <span>Call</span>
               </button>
               <button

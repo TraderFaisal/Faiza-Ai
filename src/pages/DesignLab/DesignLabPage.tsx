@@ -79,7 +79,10 @@ export const DesignLabPage: React.FC = () => {
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
               </button>
-              <span className="font-mono text-[11px] tracking-[0.18em] text-[#77DDF7]">
+              <span
+                className="font-mono text-[11px] tracking-[0.18em]"
+                style={{ color: 'var(--faiza-accent-text)' }}
+              >
                 UI DESIGN LAB · LIVE INTERCHANGEABLE WORKSPACES
               </span>
             </div>
@@ -96,10 +99,19 @@ export const DesignLabPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewportMode('desktop')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              style={
                 viewportMode === 'desktop'
-                  ? 'bg-[#17112A] text-[#77DDF7] border border-[#77DDF7]/40'
-                  : 'text-slate-500 dark:text-[#8E9BB2]'
+                  ? {
+                      backgroundColor: 'var(--faiza-accent-soft)',
+                      borderColor: 'var(--faiza-accent)',
+                      color: 'var(--faiza-accent-text)',
+                    }
+                  : undefined
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                viewportMode === 'desktop'
+                  ? ''
+                  : 'border-transparent text-slate-500 dark:text-[#8E9BB2]'
               }`}
             >
               <Monitor className="w-3.5 h-3.5" />
@@ -108,10 +120,19 @@ export const DesignLabPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewportMode('mobile')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              style={
                 viewportMode === 'mobile'
-                  ? 'bg-[#17112A] text-[#B78CFF] border border-[#B78CFF]/40'
-                  : 'text-slate-500 dark:text-[#8E9BB2]'
+                  ? {
+                      backgroundColor: 'var(--faiza-accent-soft)',
+                      borderColor: 'var(--faiza-accent)',
+                      color: 'var(--faiza-accent-text)',
+                    }
+                  : undefined
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                viewportMode === 'mobile'
+                  ? ''
+                  : 'border-transparent text-slate-500 dark:text-[#8E9BB2]'
               }`}
             >
               <Smartphone className="w-3.5 h-3.5" />
@@ -211,9 +232,17 @@ export const DesignLabPage: React.FC = () => {
             return (
               <section
                 key={opt.id}
+                style={
+                  isActive
+                    ? {
+                        borderColor: activeThemeMeta.primaryHex,
+                        boxShadow: `0 0 24px ${activeThemeMeta.softRgba}`,
+                      }
+                    : undefined
+                }
                 className={`rounded-2xl border bg-slate-50/70 dark:bg-[#0C1220] overflow-hidden flex flex-col transition-colors ${
                   isActive
-                    ? 'border-[#77DDF7] ring-1 ring-[#77DDF7]/30'
+                    ? ''
                     : 'border-slate-200 dark:border-white/10'
                 }`}
               >
@@ -230,9 +259,9 @@ export const DesignLabPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setFullscreenDesign(opt)}
-                    className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#070911]/85 text-[#EAF0FA] border border-white/15 hover:border-[#77DDF7] backdrop-blur-sm transition-colors"
+                    className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#070911]/85 text-[#EAF0FA] border border-white/15 hover:border-[var(--faiza-accent)] backdrop-blur-sm transition-colors"
                   >
-                    <Maximize2 className="w-3 h-3 text-[#77DDF7]" />
+                    <Maximize2 className="w-3 h-3" style={{ color: activeThemeMeta.primaryHex }} />
                     <span>Fullscreen Preview</span>
                   </button>
                 </div>
@@ -248,7 +277,10 @@ export const DesignLabPage: React.FC = () => {
                         {opt.optionLabel.toUpperCase()} · {opt.tagline.toUpperCase()}
                       </span>
                       {isActive && (
-                        <span className="font-mono text-[11px] text-[#77DDF7] inline-flex items-center gap-1">
+                        <span
+                          className="font-mono text-[11px] inline-flex items-center gap-1"
+                          style={{ color: 'var(--faiza-accent-text)' }}
+                        >
                           <Check className="w-3.5 h-3.5" />
                           ACTIVE
                         </span>
@@ -280,10 +312,10 @@ export const DesignLabPage: React.FC = () => {
                       type="button"
                       onClick={() => void handleSelectDesign(opt)}
                       disabled={savingId === opt.id}
-                      className={`flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-medium transition-colors ${
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-semibold transition-all ${
                         isActive
-                          ? 'bg-[#77DDF7] text-[#070911]'
-                          : 'bg-[#17112A] text-[#EAF0FA] border border-[#B78CFF]/45 hover:border-[#77DDF7]'
+                          ? 'faiza-theme-btn hover:opacity-95'
+                          : 'bg-slate-900 text-white dark:bg-[#141A2E] border border-slate-200 dark:border-white/15 hover:border-[var(--faiza-accent)]'
                       }`}
                     >
                       <Check className="w-3.5 h-3.5" />

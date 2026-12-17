@@ -110,6 +110,7 @@ object FaizaSpeechEngine {
         wakeWordRequired = required
     }
 
+    @JvmOverloads
     fun updateState(state: VoiceState, detail: String = "", customOrbState: String? = null) {
         currentState = state
         listener?.onVoiceStateChanged(state, detail)
@@ -123,6 +124,7 @@ object FaizaSpeechEngine {
         FaizaFloatingOverlayService.updateOrbState(orbState, detail)
     }
 
+    @JvmOverloads
     fun resolveEmotionPresetParams(preset: String, baseRate: Float = 0.94f): Pair<Float, Float> {
         val (rateMul, pitch) = when (preset.trim().lowercase(Locale.ROOT)) {
             "happy" -> 1.06f to 1.09f
@@ -189,6 +191,7 @@ object FaizaSpeechEngine {
         }
     }
 
+    @JvmOverloads
     fun ensureTts(context: Context, onReady: (() -> Unit)? = null) {
         appContextRef = context.applicationContext
         mainHandler.post {
@@ -237,6 +240,7 @@ object FaizaSpeechEngine {
         }
     }
 
+    @JvmOverloads
     fun speak(
         context: Context,
         text: String,
@@ -268,6 +272,7 @@ object FaizaSpeechEngine {
         }
     }
 
+    @JvmOverloads
     fun speakWithPreset(
         context: Context,
         text: String,
@@ -300,6 +305,7 @@ object FaizaSpeechEngine {
         }
     }
 
+    @JvmOverloads
     fun startListening(
         context: Context,
         continuous: Boolean,

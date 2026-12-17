@@ -35,6 +35,7 @@ import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import type { AvatarVisualMode } from '../../types/faiza.ts';
+import { NokiaPhoneIcon } from '../Nokia/NokiaPhoneIcon.tsx';
 
 interface CommandItem {
   id: string;
@@ -51,7 +52,7 @@ interface CommandItem {
   keywords: string;
   swatch?: [string, string];
   isActive?: boolean;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   run: () => void | Promise<void>;
 }
 
@@ -84,6 +85,8 @@ export const CommandPaletteModal: React.FC = () => {
     isSavageModeActive,
     activateSavageMode,
     deactivateSavageMode,
+    openNokiaGames,
+    openNokiaSection,
   } = useFaiza();
 
   const [query, setQuery] = useState('');
@@ -216,6 +219,71 @@ export const CommandPaletteModal: React.FC = () => {
         isActive: activePage === 'business',
         icon: Briefcase,
         run: closeAndRun(() => setActivePage('business')),
+      },
+      {
+        id: 'nav-nokia-games',
+        section: 'Navigation',
+        label: 'Nokia Retro Arcade',
+        subtitle: 'Nokia 3310 hub with 9 classic arcade, puzzle, racing & sports games',
+        keywords:
+          'nokia retro arcade games snake space impact bounce tetris racing soccer pong brick breaker memory match 3310',
+        isActive: activePage === 'nokia-games',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames(null)),
+      },
+      {
+        id: 'nav-arcade-companion',
+        section: 'Navigation',
+        label: 'Arcade · FAIZA Gaming Companion',
+        subtitle: 'Live AI voice commentary, game tips & score strategy coach',
+        keywords: 'gaming companion ai commentary tips coach nokia',
+        icon: Sparkles,
+        run: closeAndRun(() => openNokiaSection('companion')),
+      },
+      {
+        id: 'nav-arcade-leaderboard',
+        section: 'Navigation',
+        label: 'Arcade · Global Leaderboard',
+        subtitle: 'Weekly, Monthly & All-Time Top 100 player rankings',
+        keywords: 'leaderboard global ranking weekly monthly top 100 scores nokia',
+        icon: Palette,
+        run: closeAndRun(() => openNokiaSection('leaderboard')),
+      },
+      {
+        id: 'nav-arcade-multiplayer',
+        section: 'Navigation',
+        label: 'Arcade · Multiplayer Arena',
+        subtitle: 'Real-time 1v1 Pong, Soccer, Snake & Car Racing over WebSockets',
+        keywords: 'multiplayer online pvp rooms matchmaking ping pong soccer snake racing',
+        icon: Shield,
+        run: closeAndRun(() => openNokiaSection('multiplayer')),
+      },
+      {
+        id: 'nav-arcade-achievements',
+        section: 'Navigation',
+        label: 'Arcade · Achievements Showcase',
+        subtitle: '24 unlockable badges with XP, FAIZA Coins & achievement points',
+        keywords: 'achievements badges trophies points rewards nokia',
+        icon: ShieldCheck,
+        run: closeAndRun(() => openNokiaSection('achievements')),
+      },
+      {
+        id: 'nav-arcade-daily',
+        section: 'Navigation',
+        label: 'Arcade · Daily Challenges',
+        subtitle: 'Rotating UTC+6 missions, daily streak & coin bonuses',
+        keywords: 'daily challenges missions streak rewards coins xp',
+        icon: Flame,
+        run: closeAndRun(() => openNokiaSection('daily')),
+      },
+      {
+        id: 'nav-arcade-profile',
+        section: 'Navigation',
+        label: 'Arcade · Unified Gaming Profile',
+        subtitle: 'Player level, XP bar, rank, FAIZA Coins & win rate',
+        keywords: 'gaming profile stats level xp coins rank',
+        icon: User,
+        run: closeAndRun(() => openNokiaSection('profile')),
       },
       {
         id: 'nav-tools',
@@ -435,6 +503,87 @@ export const CommandPaletteModal: React.FC = () => {
         run: closeAndRun(() => openPublicApisHub()),
       },
       {
+        id: 'act-play-snake',
+        section: 'Quick Actions',
+        label: 'Play Nokia Snake Xenzia',
+        subtitle: 'Launch Snake Xenzia directly on the 3310 LCD',
+        keywords: 'play snake nokia retro game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('snake')),
+      },
+      {
+        id: 'act-play-space',
+        section: 'Quick Actions',
+        label: 'Play Nokia Space Impact',
+        subtitle: 'Launch classic 2D pixel shooter on Nokia 3310',
+        keywords: 'play space impact nokia shooter game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('space-impact')),
+      },
+      {
+        id: 'act-play-bounce',
+        section: 'Quick Actions',
+        label: 'Play Nokia Bounce',
+        subtitle: 'Launch retro platform ball arcade on Nokia 3310',
+        keywords: 'play bounce nokia platform game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('bounce')),
+      },
+      {
+        id: 'act-play-tetris',
+        section: 'Quick Actions',
+        label: 'Play Nokia Tetris Classic',
+        subtitle: 'Launch classic falling block puzzle on Nokia 3310',
+        keywords: 'play tetris classic nokia puzzle game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('tetris')),
+      },
+      {
+        id: 'act-play-racing',
+        section: 'Quick Actions',
+        label: 'Play Nokia Retro Car Racing',
+        subtitle: 'Dodge traffic and hit nitro on the 4-lane LCD highway',
+        keywords: 'play car racing nokia retro speed highway',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('car-racing')),
+      },
+      {
+        id: 'act-play-soccer',
+        section: 'Quick Actions',
+        label: 'Play Nokia Pixel Soccer',
+        subtitle: 'Top-down 2v2 football match on Nokia 3310 LCD',
+        keywords: 'play pixel soccer football nokia sports game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('pixel-soccer')),
+      },
+      {
+        id: 'act-play-pong',
+        section: 'Quick Actions',
+        label: 'Play Nokia Pocket Ping Pong',
+        subtitle: 'Solo vs AI or local 2-player paddle rally',
+        keywords: 'play pocket ping pong table tennis nokia game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('ping-pong')),
+      },
+      {
+        id: 'act-play-bricks',
+        section: 'Quick Actions',
+        label: 'Play Nokia Brick Breaker',
+        subtitle: 'Smash armored bricks and catch power-ups',
+        keywords: 'play brick breaker arkanoid nokia arcade game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('brick-breaker')),
+      },
+      {
+        id: 'act-play-memory',
+        section: 'Quick Actions',
+        label: 'Play Nokia Memory Match',
+        subtitle: 'Flip and match pixel icon pairs on the LCD grid',
+        keywords: 'play memory match card puzzle nokia game',
+        icon: NokiaPhoneIcon,
+        run: closeAndRun(() => openNokiaGames('memory-match')),
+      },
+      {
         id: 'act-tools-drawer',
         section: 'Quick Actions',
         label: 'Open Quick Tools Drawer',
@@ -534,6 +683,8 @@ export const CommandPaletteModal: React.FC = () => {
     isBusinessModeActive,
     isSavageModeActive,
     openGmailHub,
+    openNokiaGames,
+    openNokiaSection,
     openPublicApisHub,
     preferences.accentColor,
     preferences.quietMode,
@@ -606,7 +757,7 @@ export const CommandPaletteModal: React.FC = () => {
       >
         {/* Search Input Header */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-white/10">
-          <Search className="w-4 h-4 shrink-0 text-[#67DFFF]" />
+          <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--faiza-accent-text)' }} />
           <input
             ref={inputRef}
             type="text"
@@ -645,8 +796,8 @@ export const CommandPaletteModal: React.FC = () => {
                   onClick={() => void updatePreferences({ accentColor: t.id })}
                   className={`w-6 h-6 rounded-full shrink-0 border transition-transform ${
                     selected
-                      ? 'scale-110 border-white ring-2 ring-offset-2 ring-offset-[#070810]'
-                      : 'border-white/25 hover:scale-105'
+                      ? 'scale-110 border-slate-900 dark:border-white ring-2 ring-offset-2 ring-offset-slate-50 dark:ring-offset-[#070810]'
+                      : 'border-black/15 dark:border-white/25 hover:scale-105'
                   }`}
                   style={{
                     background: `linear-gradient(135deg, ${t.primaryHex}, ${t.secondaryHex})`,
@@ -676,25 +827,26 @@ export const CommandPaletteModal: React.FC = () => {
                   onClick={() => void item.run()}
                   className={`w-full min-h-[46px] px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors ${
                     isFocused
-                      ? 'bg-slate-100 dark:bg-[#101421] text-slate-900 dark:text-[#F4F6FF] border border-[#67DFFF]/30'
+                      ? 'bg-slate-100 dark:bg-[#101421] text-slate-900 dark:text-[#F4F6FF] border'
                       : 'text-slate-700 dark:text-[#A2A8BC] hover:bg-slate-50 dark:hover:bg-white/5 border border-transparent'
                   }`}
+                  style={isFocused ? { borderColor: 'var(--faiza-accent)' } : undefined}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {item.swatch ? (
                       <span
-                        className="w-7 h-7 rounded-lg border border-white/20 shrink-0"
+                        className="w-7 h-7 rounded-lg border border-black/15 dark:border-white/20 shrink-0"
                         style={{
                           background: `linear-gradient(135deg, ${item.swatch[0]}, ${item.swatch[1]})`,
                         }}
                       />
                     ) : (
                       <span className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-[#101421] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
-                        <Icon className="w-3.5 h-3.5 text-[#67DFFF]" />
+                        <Icon className="w-3.5 h-3.5" style={{ color: 'var(--faiza-accent-text)' }} />
                       </span>
                     )}
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-medium truncate text-[#F4F6FF]">
+                      <p className="text-xs sm:text-sm font-medium truncate text-slate-900 dark:text-[#F4F6FF]">
                         {item.label}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-[#6F768C] truncate">
@@ -703,7 +855,10 @@ export const CommandPaletteModal: React.FC = () => {
                     </div>
                   </div>
                   {item.isActive && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono shrink-0 text-[#67DFFF]">
+                    <span
+                      className="inline-flex items-center gap-1 text-[11px] font-mono shrink-0"
+                      style={{ color: 'var(--faiza-accent-text)' }}
+                    >
                       <Check className="w-3.5 h-3.5" />
                       Active
                     </span>

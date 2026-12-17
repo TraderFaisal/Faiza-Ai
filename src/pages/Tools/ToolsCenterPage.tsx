@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { NokiaPhoneIcon } from '../../components/Nokia/NokiaPhoneIcon.tsx';
 
 type ToolCategory =
   | 'ALL'
@@ -379,6 +380,18 @@ export const ToolsCenterPage: React.FC = () => {
         actionLabel: 'Open Media',
         icon: Play,
         onExecute: () => setHudToolModal('youtube'),
+      },
+      {
+        id: 'create-nokia-games',
+        category: 'CREATION',
+        name: 'Nokia Retro Arcade',
+        description:
+          'Play 9 Nokia 3310 LCD classics: Snake Xenzia, Space Impact, Bounce, Tetris, Car Racing, Pixel Soccer, Ping Pong, Brick Breaker & Memory Match.',
+        statusLabel: '9 Classics',
+        statusTone: 'cyan',
+        actionLabel: 'Open Arcade',
+        icon: NokiaPhoneIcon,
+        onExecute: () => setActivePage('nokia-games'),
       },
     ],
     [

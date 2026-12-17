@@ -137,9 +137,24 @@ public class FaizaAutomationPlugin extends Plugin {
         call.resolve(jsonToJsObject(FaizaPermissionManager.INSTANCE.getStatusJson(getContext())));
     }
 
+    private String optString(PluginCall call, String key, String defaultVal) {
+        String val = call.getString(key, defaultVal);
+        return val != null ? val : defaultVal;
+    }
+
+    private float optFloat(PluginCall call, String key, float defaultVal) {
+        Float val = call.getFloat(key, defaultVal);
+        return val != null ? val : defaultVal;
+    }
+
+    private int optInt(PluginCall call, String key, int defaultVal) {
+        Integer val = call.getInt(key, defaultVal);
+        return val != null ? val : defaultVal;
+    }
+
     @PluginMethod
     public void requestPermission(PluginCall call) {
-        String permission = call.getString("permission", "").trim().toLowerCase(Locale.ROOT);
+        String permission = optString(call, "permission", "").trim().toLowerCase(Locale.ROOT);
         Context ctx = getContext();
 
         switch (permission) {
@@ -369,7 +384,7 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void launchApp(PluginCall call) {
-        String appQuery = call.getString("appNameOrPackage", "").trim();
+        String appQuery = optString(call, "appNameOrPackage", "").trim();
         if (appQuery.isEmpty()) {
             call.reject("App name or package is required.");
             return;
@@ -492,8 +507,8 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void openWhatsAppChat(PluginCall call) {
-        String phone = call.getString("phone", "").trim();
-        String message = call.getString("message", "");
+        String phone = optString(call, "phone", "").trim();
+        String message = optString(call, "message", "");
         String cleanPhone = phone.replaceAll("[^0-9+]", "");
         if (cleanPhone.startsWith("+")) {
             cleanPhone = cleanPhone.substring(1);
@@ -546,7 +561,7 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void searchContacts(PluginCall call) {
-        String query = call.getString("query", "").trim();
+        String query = optString(call, "query", "").trim();
         if (!hasContactsPermission()) {
             JSObject res = new JSObject();
             res.put("granted", false);
@@ -700,8 +715,8 @@ public class FaizaAutomationPlugin extends Plugin {
     public void tapCoordinates(PluginCall call) {
         FaizaAccessibilityService svc = requireAccessibility(call);
         if (svc == null) return;
-        float x = call.getFloat("x", 0f);
-        float y = call.getFloat("y", 0f);
+        float x = optFloat(call, "x", 0f);
+        float y = optFloat(call, "y", 0f);
         executor.execute(() -> call.resolve(jsonToJsObject(svc.tapCoordinatesJson(x, y))));
     }
 
@@ -710,7 +725,7 @@ public class FaizaAutomationPlugin extends Plugin {
         FaizaAccessibilityService svc = requireAccessibility(call);
         if (svc == null) return;
         JSObject selector = call.getObject("selector", null);
-        String text = call.getString("text", "");
+        String text = optString(call, "text", "");
         boolean clearFirst = Boolean.TRUE.equals(call.getBoolean("clearFirst", true));
         boolean submit = Boolean.TRUE.equals(call.getBoolean("submit", false));
         executor.execute(() -> call.resolve(jsonToJsObject(svc.typeTextJson(selector, text, clearFirst, submit))));
@@ -720,7 +735,7 @@ public class FaizaAutomationPlugin extends Plugin {
     public void scroll(PluginCall call) {
         FaizaAccessibilityService svc = requireAccessibility(call);
         if (svc == null) return;
-        String direction = call.getString("direction", "down");
+        String direction = optString(call, "direction", "down");
         JSObject selector = call.getObject("selector", null);
         executor.execute(() -> call.resolve(jsonToJsObject(svc.scrollJson(direction, selector))));
     }
@@ -729,7 +744,7 @@ public class FaizaAutomationPlugin extends Plugin {
     public void swipe(PluginCall call) {
         FaizaAccessibilityService svc = requireAccessibility(call);
         if (svc == null) return;
-        String direction = call.getString("direction", "down");
+        String direction = optString(call, "direction", "down");
         executor.execute(() -> {
             boolean ok = svc.swipeDirection(direction);
             JSObject res = new JSObject();
@@ -779,7 +794,7 @@ public class FaizaAutomationPlugin extends Plugin {
         FaizaAccessibilityService svc = requireAccessibility(call);
         if (svc == null) return;
         JSObject selector = call.getObject("selector", new JSObject());
-        long timeoutMs = call.getInt("timeoutMs", 4000);
+        long timeoutMs = optInt(call, "timeoutMs", 4000);
         executor.execute(() -> call.resolve(jsonToJsObject(svc.waitForElementJson(selector, timeoutMs))));
     }
 
@@ -790,9 +805,9 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void keyboardEdit(PluginCall call) {
-        String mode = call.getString("mode", "type");
-        String text = call.getString("text", "");
-        int cursorPos = call.getInt("cursorPosition", -1);
+        String mode = optString(call, "mode", "type");
+        String text = optString(call, "text", "");
+        int cursorPos = optInt(call, "cursorPosition", -1);
         boolean submit = Boolean.TRUE.equals(call.getBoolean("submit", false));
         executor.execute(() -> call.resolve(
                 jsonToJsObject(FaizaKeyboardController.INSTANCE.performEdit(getContext(), mode, text, cursorPos, submit))
@@ -801,14 +816,14 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void speakNative(PluginCall call) {
-        String text = call.getString("text", "");
-        float rate = call.getFloat("rate", 1.0f);
-        float pitch = call.getFloat("pitch", 1.0f);
-        String lang = call.getString("languageTag", "");
-        if (lang != null && !lang.trim().isEmpty()) {
+        String text = optString(call, "text", "");
+        float rate = optFloat(call, "rate", 1.0f);
+        float pitch = optFloat(call, "pitch", 1.0f);
+        String lang = optString(call, "languageTag", "");
+        if (!lang.trim().isEmpty()) {
             FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
         }
-        FaizaSpeechEngine.INSTANCE.speak(getContext(), text, rate, pitch, null);
+        FaizaSpeechEngine.INSTANCE.speak(getContext(), text, rate, pitch);
         JSObject res = new JSObject();
         res.put("queued", !text.trim().isEmpty());
         call.resolve(res);
@@ -826,7 +841,7 @@ public class FaizaAutomationPlugin extends Plugin {
     public void startBackgroundVoice(PluginCall call) {
         boolean continuous = Boolean.TRUE.equals(call.getBoolean("continuous", true));
         boolean wakeWord = Boolean.TRUE.equals(call.getBoolean("wakeWord", true));
-        String lang = call.getString("languageTag", FaizaSpeechEngine.INSTANCE.getLanguageTag());
+        String lang = optString(call, "languageTag", FaizaSpeechEngine.INSTANCE.getLanguageTag());
         if (!FaizaPermissionManager.INSTANCE.hasMicrophonePermission(getContext())) {
             JSObject res = new JSObject();
             res.put("started", false);
@@ -852,7 +867,7 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void startSingleVoiceListen(PluginCall call) {
-        String lang = call.getString("languageTag", FaizaSpeechEngine.INSTANCE.getLanguageTag());
+        String lang = optString(call, "languageTag", FaizaSpeechEngine.INSTANCE.getLanguageTag());
         if (!FaizaPermissionManager.INSTANCE.hasMicrophonePermission(getContext())) {
             JSObject res = new JSObject();
             res.put("started", false);
@@ -900,8 +915,8 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void setFloatingOrbState(PluginCall call) {
-        String state = call.getString("state", "IDLE");
-        String detail = call.getString("detail", "");
+        String state = optString(call, "state", "IDLE");
+        String detail = optString(call, "detail", "");
         FaizaFloatingOverlayService.Companion.updateOrbState(state, detail);
         JSObject res = new JSObject();
         res.put("state", FaizaFloatingOverlayService.Companion.getCurrentState());
@@ -910,7 +925,7 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void openSystemSetting(PluginCall call) {
-        String key = call.getString("settingKey", "main");
+        String key = optString(call, "settingKey", "main");
         boolean opened = FaizaAutomationEngine.INSTANCE.openSystemSetting(getContext(), key);
         JSObject res = new JSObject();
         res.put("opened", opened);
@@ -920,7 +935,7 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void openChromeSearch(PluginCall call) {
-        String query = call.getString("query", "");
+        String query = optString(call, "query", "");
         executor.execute(() -> call.resolve(jsonToJsObject(FaizaAutomationEngine.INSTANCE.openChromeAndSearch(getContext(), query))));
     }
 
@@ -949,13 +964,13 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void speakWithPreset(PluginCall call) {
-        String text = call.getString("text", "");
-        String preset = call.getString("preset", "Normal");
-        String lang = call.getString("languageTag", "");
-        if (lang != null && !lang.trim().isEmpty()) {
+        String text = optString(call, "text", "");
+        String preset = optString(call, "preset", "Normal");
+        String lang = optString(call, "languageTag", "");
+        if (!lang.trim().isEmpty()) {
             FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
         }
-        FaizaSpeechEngine.INSTANCE.speakWithPreset(getContext(), text, preset, null);
+        FaizaSpeechEngine.INSTANCE.speakWithPreset(getContext(), text, preset);
         JSObject res = new JSObject();
         res.put("queued", !text.trim().isEmpty());
         res.put("preset", preset);
@@ -964,10 +979,10 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void scheduleReminderAlarm(PluginCall call) {
-        String itemId = call.getString("itemId", "").trim();
-        String title = call.getString("title", "FAIZA Reminder");
-        String body = call.getString("body", "Scheduled reminder from FAIZA AI");
-        String repeatRule = call.getString("repeatRule", "none");
+        String itemId = optString(call, "itemId", "").trim();
+        String title = optString(call, "title", "FAIZA Reminder");
+        String body = optString(call, "body", "Scheduled reminder from FAIZA AI");
+        String repeatRule = optString(call, "repeatRule", "none");
         boolean speakAloud = Boolean.TRUE.equals(call.getBoolean("speakAloud", false));
         long triggerAtMs = call.getData().optLong("triggerAtMs", System.currentTimeMillis() + 60000L);
         if (itemId.isEmpty()) {
@@ -991,7 +1006,7 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void cancelReminderAlarm(PluginCall call) {
-        String itemId = call.getString("itemId", "").trim();
+        String itemId = optString(call, "itemId", "").trim();
         if (!itemId.isEmpty()) {
             FaizaReminderReceiver.Companion.cancelAlarm(getContext(), itemId);
         }

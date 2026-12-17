@@ -90,10 +90,19 @@ const ToolsCenterPage = React.lazy(() =>
 const SavagePage = React.lazy(() =>
   import('./pages/Savage/SavagePage.tsx').then((m) => ({ default: m.SavagePage }))
 );
+const NokiaGamesPage = React.lazy(() =>
+  import('./pages/NokiaGames/NokiaGamesPage.tsx').then((m) => ({ default: m.NokiaGamesPage }))
+);
 
 const PageLoader: React.FC = () => (
-  <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-white dark:bg-[#070911]">
-    <div className="w-7 h-7 rounded-full border-2 border-[#77DDF7]/30 border-t-[#77DDF7] animate-spin" />
+  <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-[#F4F7FB] dark:bg-[#070911]">
+    <div
+      className="w-7 h-7 rounded-full border-2 animate-spin"
+      style={{
+        borderColor: 'var(--faiza-accent-soft)',
+        borderTopColor: 'var(--faiza-accent)',
+      }}
+    />
     <span className="font-mono text-[11px] tracking-[0.16em] text-slate-500 dark:text-[#8E9BB2]">
       LOADING MODULE...
     </span>
@@ -298,7 +307,7 @@ const FaizaShell: React.FC = () => {
 
   return (
     <div
-      className={`h-[var(--app-height,100%)] min-h-0 w-full flex flex-col overflow-hidden overscroll-none bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] ${
+      className={`h-[var(--app-height,100%)] min-h-0 w-full flex flex-col overflow-hidden overscroll-none bg-[#F4F7FB] dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] ${
         isBusinessModeActive || activePage === 'business'
           ? 'ring-1 ring-inset ring-amber-400/20'
           : isSavageModeActive || activePage === 'savage'
@@ -452,6 +461,7 @@ const FaizaShell: React.FC = () => {
                 />
               ))}
             {activePage === 'savage' && <SavagePage />}
+            {activePage === 'nokia-games' && <NokiaGamesPage />}
             {activePage === 'tools' && <ToolsCenterPage />}
             {activePage === 'browser' && <BrowserPage />}
             {activePage === 'vision' &&
@@ -482,7 +492,7 @@ const FaizaShell: React.FC = () => {
         aria-label="Mobile Navigation"
         className={`${
           keyboardOpen ? 'hidden' : 'md:hidden grid'
-        } shrink-0 border-t border-white/10 bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
+        } shrink-0 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0A0D16]/95 backdrop-blur-md px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
           mobileTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-5'
         } gap-1 z-30`}
       >
@@ -493,13 +503,22 @@ const FaizaShell: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={tab.onClick}
-              className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
+              style={
                 tab.active
-                  ? 'bg-[#101421] text-[#67DFFF] border border-[#67DFFF]/35'
-                  : 'text-[#A2A8BC] hover:text-[#F4F6FF] border border-transparent'
+                  ? {
+                      backgroundColor: 'var(--faiza-accent-soft)',
+                      borderColor: 'color-mix(in srgb, var(--faiza-accent) 45%, transparent)',
+                      color: 'var(--faiza-accent-text)',
+                    }
+                  : undefined
+              }
+              className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-1 transition-colors border ${
+                tab.active
+                  ? 'font-semibold'
+                  : 'text-slate-500 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] border-transparent'
               }`}
             >
-              <Icon className={`w-4 h-4 ${tab.active ? 'text-[#67DFFF]' : ''}`} />
+              <Icon className="w-4 h-4" />
               <span className="text-[11px] font-medium leading-none">{tab.label}</span>
             </button>
           );

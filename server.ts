@@ -26,6 +26,8 @@ import { createPublicApisRouter } from './src/routes/publicApisRoutes.ts';
 import { createBrowserRouter } from './src/routes/browserRoutes.ts';
 import { createVisionDeviceRouter } from './src/routes/visionDeviceRoutes.ts';
 import { createV3InfraAndFounderRouter, publishDueScheduledAnnouncements } from './src/routes/v3InfraAndFounderRoutes.ts';
+import { createArcadeRouter } from './src/routes/arcadeRoutes.ts';
+import { attachArcadeMultiplayerWebSocket } from './src/services/gaming/multiplayerServer.ts';
 import {
   authenticateAgentToken,
   registerAgentSocket,
@@ -72,7 +74,11 @@ import {
   resolveGeminiKeyCandidates,
 } from './src/services/gemini/apiKeyManager.ts';
 import { buildFaizaSystemPrompt } from './src/services/gemini/promptBuilder.ts';
-import { SAVAGE_15_STYLES, normalizeSavageStyle } from './src/services/savage/savageEngine.ts';
+import {
+  SAVAGE_15_STYLES,
+  detectSavageSafetyContext,
+  normalizeSavageStyle,
+} from './src/services/savage/savageEngine.ts';
 import { ensureFounderBrainSeeded, getActiveFounderBrainContext } from './src/services/founder/founderBrainService.ts';
 import { executeFaizaTool, faizaFunctionDeclarations } from './src/services/gemini/tools.ts';
 import { extractAndPersistMemories, selectRelevantMemories } from './src/services/gemini/memoryExtractor.ts';
@@ -90,6 +96,11 @@ import type {
   GroundingSource,
   MadhhabPreference,
   MemoryItem,
+  SavageComebackOption,
+  SavageComebackVibe,
+  SavageExpression,
+  SavageRoastIntensity,
+  SavageRoastStyle,
   ToolExecutionRecord,
   UserPreferences,
 } from './src/types/faiza.ts';
@@ -395,6 +406,140 @@ async function startServer() {
       needIndex('founder_memories_category_idx', `CREATE INDEX IF NOT EXISTS founder_memories_category_idx ON founder_memories (category)`);
       needIndex('founder_memories_enabled_idx', `CREATE INDEX IF NOT EXISTS founder_memories_enabled_idx ON founder_memories (is_enabled)`);
 
+      needTable(
+        'arcade_player_profiles',
+        `CREATE TABLE IF NOT EXISTS arcade_player_profiles (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+          username TEXT NOT NULL,
+          avatar_url TEXT,
+          xp INTEGER NOT NULL DEFAULT 0,
+          level INTEGER NOT NULL DEFAULT 1,
+          faiza_coins INTEGER NOT NULL DEFAULT 0,
+          total_games_played INTEGER NOT NULL DEFAULT 0,
+          total_wins INTEGER NOT NULL DEFAULT 0,
+          multiplayer_matches INTEGER NOT NULL DEFAULT 0,
+          multiplayer_wins INTEGER NOT NULL DEFAULT 0,
+          total_score INTEGER NOT NULL DEFAULT 0,
+          achievement_points INTEGER NOT NULL DEFAULT 0,
+          favorite_game_id TEXT,
+          played_games_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          daily_streak INTEGER NOT NULL DEFAULT 0,
+          longest_streak INTEGER NOT NULL DEFAULT 0,
+          last_challenge_completed_date TEXT,
+          daily_challenges_completed_count INTEGER NOT NULL DEFAULT 0,
+          companion_enabled BOOLEAN NOT NULL DEFAULT true,
+          companion_frequency TEXT NOT NULL DEFAULT 'normal',
+          companion_language TEXT NOT NULL DEFAULT 'Auto',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('arcade_profiles_total_score_idx', `CREATE INDEX IF NOT EXISTS arcade_profiles_total_score_idx ON arcade_player_profiles (total_score)`);
+      needIndex('arcade_profiles_xp_idx', `CREATE INDEX IF NOT EXISTS arcade_profiles_xp_idx ON arcade_player_profiles (xp)`);
+
+      needTable(
+        'arcade_game_sessions',
+        `CREATE TABLE IF NOT EXISTS arcade_game_sessions (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          session_token_hash TEXT NOT NULL UNIQUE,
+          game_id TEXT NOT NULL,
+          difficulty TEXT NOT NULL DEFAULT 'normal',
+          mode TEXT NOT NULL DEFAULT 'solo',
+          started_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          expires_at TIMESTAMP NOT NULL,
+          submitted_at TIMESTAMP,
+          submitted_score INTEGER,
+          is_completed BOOLEAN NOT NULL DEFAULT false
+        )`
+      );
+      needIndex('arcade_sessions_user_id_idx', `CREATE INDEX IF NOT EXISTS arcade_sessions_user_id_idx ON arcade_game_sessions (user_id)`);
+      needIndex('arcade_sessions_started_at_idx', `CREATE INDEX IF NOT EXISTS arcade_sessions_started_at_idx ON arcade_game_sessions (started_at)`);
+
+      needTable(
+        'arcade_score_entries',
+        `CREATE TABLE IF NOT EXISTS arcade_score_entries (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          session_id UUID UNIQUE REFERENCES arcade_game_sessions(id) ON DELETE SET NULL,
+          game_id TEXT NOT NULL,
+          difficulty TEXT NOT NULL DEFAULT 'normal',
+          score INTEGER NOT NULL DEFAULT 0,
+          won BOOLEAN NOT NULL DEFAULT false,
+          perfect_run BOOLEAN NOT NULL DEFAULT false,
+          duration_sec INTEGER NOT NULL DEFAULT 0,
+          lives_remaining INTEGER,
+          levels_cleared INTEGER NOT NULL DEFAULT 0,
+          source TEXT NOT NULL DEFAULT 'solo',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('arcade_scores_user_id_idx', `CREATE INDEX IF NOT EXISTS arcade_scores_user_id_idx ON arcade_score_entries (user_id)`);
+      needIndex('arcade_scores_game_id_idx', `CREATE INDEX IF NOT EXISTS arcade_scores_game_id_idx ON arcade_score_entries (game_id)`);
+      needIndex('arcade_scores_created_at_idx', `CREATE INDEX IF NOT EXISTS arcade_scores_created_at_idx ON arcade_score_entries (created_at)`);
+      needIndex('arcade_scores_score_idx', `CREATE INDEX IF NOT EXISTS arcade_scores_score_idx ON arcade_score_entries (score)`);
+
+      needTable(
+        'arcade_user_achievements',
+        `CREATE TABLE IF NOT EXISTS arcade_user_achievements (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          achievement_key TEXT NOT NULL,
+          progress INTEGER NOT NULL DEFAULT 0,
+          target INTEGER NOT NULL DEFAULT 1,
+          unlocked BOOLEAN NOT NULL DEFAULT false,
+          unlocked_at TIMESTAMP,
+          xp_rewarded INTEGER NOT NULL DEFAULT 0,
+          coins_rewarded INTEGER NOT NULL DEFAULT 0
+        )`
+      );
+      needIndex('arcade_user_achievements_user_key_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS arcade_user_achievements_user_key_uidx ON arcade_user_achievements (user_id, achievement_key)`);
+      needIndex('arcade_user_achievements_user_id_idx', `CREATE INDEX IF NOT EXISTS arcade_user_achievements_user_id_idx ON arcade_user_achievements (user_id)`);
+
+      needTable(
+        'arcade_daily_challenge_completions',
+        `CREATE TABLE IF NOT EXISTS arcade_daily_challenge_completions (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          challenge_date TEXT NOT NULL,
+          challenge_key TEXT NOT NULL,
+          title TEXT NOT NULL,
+          difficulty TEXT NOT NULL DEFAULT 'normal',
+          progress INTEGER NOT NULL DEFAULT 0,
+          target INTEGER NOT NULL DEFAULT 1,
+          completed BOOLEAN NOT NULL DEFAULT false,
+          completed_at TIMESTAMP,
+          reward_claimed BOOLEAN NOT NULL DEFAULT false,
+          xp_reward INTEGER NOT NULL DEFAULT 0,
+          coins_reward INTEGER NOT NULL DEFAULT 0
+        )`
+      );
+      needIndex('arcade_daily_user_date_key_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS arcade_daily_user_date_key_uidx ON arcade_daily_challenge_completions (user_id, challenge_date, challenge_key)`);
+      needIndex('arcade_daily_user_id_idx', `CREATE INDEX IF NOT EXISTS arcade_daily_user_id_idx ON arcade_daily_challenge_completions (user_id)`);
+      needIndex('arcade_daily_date_idx', `CREATE INDEX IF NOT EXISTS arcade_daily_date_idx ON arcade_daily_challenge_completions (challenge_date)`);
+
+      needTable(
+        'arcade_multiplayer_matches',
+        `CREATE TABLE IF NOT EXISTS arcade_multiplayer_matches (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          room_code TEXT NOT NULL,
+          game_id TEXT NOT NULL,
+          host_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          guest_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          winner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          is_draw BOOLEAN NOT NULL DEFAULT false,
+          host_score INTEGER NOT NULL DEFAULT 0,
+          guest_score INTEGER NOT NULL DEFAULT 0,
+          duration_sec INTEGER NOT NULL DEFAULT 0,
+          ended_reason TEXT NOT NULL DEFAULT 'normal',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('arcade_mp_host_idx', `CREATE INDEX IF NOT EXISTS arcade_mp_host_idx ON arcade_multiplayer_matches (host_user_id)`);
+      needIndex('arcade_mp_guest_idx', `CREATE INDEX IF NOT EXISTS arcade_mp_guest_idx ON arcade_multiplayer_matches (guest_user_id)`);
+      needIndex('arcade_mp_created_at_idx', `CREATE INDEX IF NOT EXISTS arcade_mp_created_at_idx ON arcade_multiplayer_matches (created_at)`);
+
       for (const stmt of missingDdl) {
         await pool.query(stmt).catch((err) => {
           console.warn('Schema migration notice (run Cloud SQL UpdateSchema if needed):', stmt.slice(0, 80), err?.message || err);
@@ -516,6 +661,7 @@ async function startServer() {
   app.use('/api', createBrowserRouter(checkRateLimit));
   app.use('/api', createVisionDeviceRouter(checkRateLimit));
   app.use('/api', createV3InfraAndFounderRouter());
+  app.use('/api', createArcadeRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -670,6 +816,7 @@ async function startServer() {
         'islamic',
         'business',
         'savage',
+        'nokia-games',
         'tools',
         'browser',
         'vision',
@@ -1735,6 +1882,35 @@ async function startServer() {
                   continue;
                 }
               }
+              if (
+                classified.httpStatus === 400 &&
+                !emittedAnyOutput &&
+                Array.isArray(attemptConfig.tools) &&
+                attemptConfig.tools.length > 1
+              ) {
+                const compatConfig: Record<string, unknown> = {
+                  ...attemptConfig,
+                  tools:
+                    permittedDeclarations.length > 0
+                      ? [{ functionDeclarations: permittedDeclarations }]
+                      : undefined,
+                };
+                delete compatConfig.toolConfig;
+                if (!compatConfig.tools) delete compatConfig.tools;
+                try {
+                  await runWithClient(compatConfig);
+                  void recordManagedKeyUsage(keyCandidate.id, keyCandidate.source, true, null, {
+                    latencyMs: Date.now() - attemptStart,
+                    httpStatus: 200,
+                    nextHealthStatus: 'HEALTHY',
+                    cooldownSeconds: keyResolution.cooldownSeconds,
+                  });
+                  return { modelParts, pendingFunctionCalls };
+                } catch (compatErr) {
+                  lastErr = compatErr;
+                  continue;
+                }
+              }
               if (!emittedAnyOutput && classified.shouldFailoverKey && keyIdx + 1 < keyCandidates.length) {
                 const nextCand = keyCandidates[keyIdx + 1];
                 void recordFailoverEvent({
@@ -2460,7 +2636,8 @@ ${transcriptSnippet || '(Call just started)'}`,
         if (emittedChunks === 0 && !clientClosed) {
           throw lastTtsErr || new Error('Streaming voice synthesis returned no audio chunks.');
         }
-      });
+      },
+      { endpoint: '/api/voice/speak-stream', model: usedTtsModel });
 
       if (!clientClosed && headersFlushed) {
         res.write(`${JSON.stringify({ done: true, model: usedTtsModel })}\n`);
@@ -2742,6 +2919,243 @@ ${transcriptSnippet || '(Call just started)'}`,
       res.json({ cleared: true, count: deleted.length });
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to clear comedy memory' });
+    }
+  });
+
+  app.post('/api/savage/comeback', requireAuth, async (req: AuthRequest, res: Response) => {
+    const startTime = Date.now();
+    const userId = req.dbUser!.id;
+    let activeModel = 'gemini-4-hydrogen';
+
+    try {
+      const entitlement = await resolveUserEntitlement({
+        userId,
+        verifiedDeviceId: req.verifiedDevice?.verified ? req.verifiedDevice.deviceId : null,
+        ipAddress: req.clientIp,
+      });
+      if (!entitlement.deviceAuthorized) {
+        return res.status(403).json({ error: entitlement.deviceMismatchMessage || DEVICE_LOCKED_MESSAGE });
+      }
+
+      if (!checkRateLimit(`comeback:${userId}`, 25, 60_000)) {
+        return res.status(429).json({ error: 'Comeback Lab rate limit reached. Give it a few seconds.' });
+      }
+
+      const [flags, savageCfg, prefs] = await Promise.all([
+        getFeatureFlagsConfig(),
+        getSavageEngineAdminConfig(),
+        getUserPreferencesByUserId(userId),
+      ]);
+      if (!flags.savageEngine || !savageCfg.enabled) {
+        return res.status(403).json({ error: 'Savage Engine is currently paused by the administrator.' });
+      }
+
+      const body = req.body || {};
+      const incomingText = typeof body.incomingText === 'string' ? body.incomingText.trim().slice(0, 600) : '';
+      if (!incomingText) {
+        return res.status(400).json({ error: 'Enter the message, boast, or excuse you want a comeback for.' });
+      }
+
+      const allowedVibes: SavageComebackVibe[] = [
+        'Smart & Sharp',
+        'Playful Tease',
+        'Calm Shutdown',
+        'Bengali Adda',
+      ];
+      const vibe: SavageComebackVibe = allowedVibes.includes(body.vibe) ? body.vibe : 'Smart & Sharp';
+
+      const requestedIntensity = Number(body.intensity);
+      const rawIntensity =
+        Number.isFinite(requestedIntensity) && requestedIntensity >= 1 && requestedIntensity <= 5
+          ? Math.round(requestedIntensity)
+          : prefs.savageIntensity ?? savageCfg.defaultIntensity ?? 3;
+      const intensity = Math.min(5, Math.max(1, rawIntensity)) as SavageRoastIntensity;
+      const preferredStyle = normalizeSavageStyle(
+        typeof body.style === 'string' ? body.style : prefs.savageStyle || 'Auto'
+      );
+
+      const safety = detectSavageSafetyContext(incomingText);
+      if (!safety.roastingAllowed) {
+        const isBangla = /[\u0980-\u09FF]/.test(incomingText);
+        const safeReplies: SavageComebackOption[] =
+          safety.category === 'islamic_guidance'
+            ? [
+                {
+                  id: 'safe-1',
+                  angle: 'Respectful Boundary',
+                  reply: isBangla
+                    ? 'এই বিষয়টা হাসি-তামাশার নয়, সম্মানের সাথে বিষয়টা দেখাই ভালো।'
+                    : 'Sacred topics are not for roasting—let us approach this with respect.',
+                  styleUsed: 'Auto',
+                  expression: 'Supportive Face',
+                },
+              ]
+            : [
+                {
+                  id: 'safe-1',
+                  angle: 'Supportive Care',
+                  reply: isBangla
+                    ? 'এখন মজা করার সময় না—আগে শান্ত হয়ে বিষয়টা সামলানো জরুরি। পাশে আছি।'
+                    : 'Not a moment for roasts—focus on staying safe and taking care of this first.',
+                  styleUsed: 'Auto',
+                  expression: 'Supportive Face',
+                },
+              ];
+
+        return res.json({
+          comebacks: safeReplies,
+          safetyNotice: safety.toneDirective,
+          model: 'safety-guard',
+        });
+      }
+
+      const validStyles = new Set<string>(SAVAGE_15_STYLES);
+      const validExpressions = new Set<SavageExpression>([
+        'Evil Smile',
+        'Laughing',
+        'Side Eye',
+        'Facepalm',
+        'Angry but Funny',
+        'Confident Smirk',
+        'Confident',
+        'Shocked',
+        'Wide Eyes',
+        'Supportive Face',
+        'Thinking',
+        'Idle',
+      ]);
+
+      const candidateModels = getTextFallbackChain('gemini-4-hydrogen');
+      const systemInstruction = [
+        'You are FAIZA AI Savage Comeback Lab—a razor-sharp, witty comedy & comeback writer for Faisal.',
+        'Generate 3 DISTINCT, clever, copy-ready comeback replies to the incoming message provided by the user.',
+        `Requested vibe: ${vibe}. Preferred comedy style: ${preferredStyle}. Roast intensity: ${intensity}/5.`,
+        'Rules:',
+        '- Strictly harmless, witty, observational, and zero slurs, zero harassment, zero self-harm, zero cruelty.',
+        '- Match the language/script naturally (Bangla, Banglish, or English—or Dhaka adda wit if Bengali Adda vibe is picked).',
+        '- Keep each comeback punchy (1-2 sentences max), varied in angle (e.g., Logic Flip, Deadpan Reality Check, Playful Counter), and instantly usable in chat.',
+        '- Never repeat canned clichés.',
+      ].join('\n');
+
+      const promptInput = `Incoming message to craft comebacks for:\n"${incomingText}"\n\nReturn 3 crisp comeback options as JSON.`;
+
+      const schema = {
+        type: 'object',
+        properties: {
+          comebacks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                angle: { type: 'string', description: 'Short 2-3 word label of the comedic angle' },
+                reply: { type: 'string', description: 'The actual copy-ready comeback line (1-2 sentences)' },
+                styleUsed: { type: 'string', description: 'One of the 15 comedy styles used' },
+                expression: {
+                  type: 'string',
+                  description: 'One of: Evil Smile, Laughing, Side Eye, Facepalm, Angry but Funny, Confident Smirk, Confident, Shocked, Wide Eyes',
+                },
+              },
+              required: ['angle', 'reply', 'styleUsed', 'expression'],
+            },
+          },
+        },
+        required: ['comebacks'],
+      };
+
+      const parsedResult = await runWithGeminiFailover(
+        userId,
+        async ({ ai }) => {
+          let lastErr: unknown = null;
+          for (const modelName of candidateModels) {
+            activeModel = modelName;
+            try {
+              const interaction = await withRetryAndTimeout(
+                () =>
+                  ai.interactions.create({
+                    model: modelName,
+                    input: promptInput,
+                    system_instruction: systemInstruction,
+                    store: false,
+                    ...(modelName === 'gemini-3.5-flash-lite'
+                      ? {}
+                      : { generation_config: { thinking_level: 'low' } }),
+                    response_format: {
+                      type: 'text',
+                      mime_type: 'application/json',
+                      schema,
+                    },
+                  }),
+                { timeoutMs: 18000, maxRetries: 0 }
+              );
+              const rawText = interaction.output_text || '';
+              const json = JSON.parse(rawText) as {
+                comebacks?: Array<{
+                  angle?: string;
+                  reply?: string;
+                  styleUsed?: string;
+                  expression?: string;
+                }>;
+              };
+              const list = Array.isArray(json.comebacks) ? json.comebacks : [];
+              if (list.length > 0) {
+                return list;
+              }
+            } catch (err) {
+              lastErr = err;
+              if (isModelNotFoundError(err)) {
+                markModelUnsupported(modelName);
+                continue;
+              }
+              const classified = classifyGeminiError(err);
+              if (classified.shouldFailoverKey) throw err;
+            }
+          }
+          throw lastErr || new Error('Unable to generate comebacks right now.');
+        },
+        { endpoint: '/api/savage/comeback', model: activeModel }
+      );
+
+      const normalized: SavageComebackOption[] = parsedResult
+        .filter((item) => typeof item?.reply === 'string' && item.reply.trim().length > 0)
+        .slice(0, 3)
+        .map((item, idx) => {
+          const styleStr = typeof item.styleUsed === 'string' ? normalizeSavageStyle(item.styleUsed) : 'Unexpected Comeback';
+          const styleUsed: SavageRoastStyle = validStyles.has(styleStr) ? styleStr : 'Unexpected Comeback';
+          const exprCandidate = typeof item.expression === 'string' ? (item.expression.trim() as SavageExpression) : 'Confident Smirk';
+          const expression: SavageExpression = validExpressions.has(exprCandidate) ? exprCandidate : 'Confident Smirk';
+          return {
+            id: `cb-${Date.now()}-${idx}`,
+            angle: (typeof item.angle === 'string' && item.angle.trim().slice(0, 40)) || `Option ${idx + 1}`,
+            reply: item.reply!.trim().slice(0, 400),
+            styleUsed,
+            expression,
+          };
+        });
+
+      await logUsage({
+        userId,
+        model: activeModel,
+        endpoint: '/api/savage/comeback',
+        status: 'success',
+        latencyMs: Date.now() - startTime,
+      });
+
+      res.json({
+        comebacks: normalized,
+        safetyNotice: null,
+        model: activeModel,
+      });
+    } catch (err) {
+      const sanitized = sanitizeGeminiError(err);
+      await logUsage({
+        userId,
+        model: activeModel,
+        endpoint: '/api/savage/comeback',
+        status: 'error',
+        latencyMs: Date.now() - startTime,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      res.status(sanitized.status).json({ error: sanitized.message });
     }
   });
 
@@ -3703,6 +4117,7 @@ ${transcriptSnippet || '(Call just started)'}`,
   const httpServer = http.createServer(app);
   const liveWss = new WebSocketServer({ noServer: true });
   const agentWss = new WebSocketServer({ noServer: true });
+  const arcadeWss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (request, socket, head) => {
     try {
@@ -3714,6 +4129,10 @@ ${transcriptSnippet || '(Call just started)'}`,
       } else if (reqUrl.pathname === '/ws/agent') {
         agentWss.handleUpgrade(request, socket, head, (ws) => {
           agentWss.emit('connection', ws, request);
+        });
+      } else if (reqUrl.pathname === '/ws/arcade') {
+        arcadeWss.handleUpgrade(request, socket, head, (ws) => {
+          arcadeWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -4299,6 +4718,8 @@ ${transcriptSnippet || '(Call just started)'}`,
       agentWs.close();
     }
   });
+
+  attachArcadeMultiplayerWebSocket(arcadeWss);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FAIZA server active on http://0.0.0.0:${PORT}`);

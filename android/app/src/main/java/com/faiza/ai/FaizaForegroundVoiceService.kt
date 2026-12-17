@@ -45,10 +45,16 @@ class FaizaForegroundVoiceService : Service() {
         }
 
         fun stop(context: Context) {
+            if (!running) return
             val intent = Intent(context, FaizaForegroundVoiceService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                running = false
+                FaizaSpeechEngine.stopListening()
+            }
         }
     }
 

@@ -55,7 +55,10 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs tracking-[0.16em] text-[#38BDF8]">
+              <span
+                className="font-mono text-xs tracking-[0.16em]"
+                style={{ color: 'var(--faiza-accent-text)' }}
+              >
                 {getJarvisStatusText(jarvisState)}
               </span>
               {lastRoutingTier && (
@@ -79,14 +82,14 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
               onClick={() => setActivePage('designlab')}
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/10 transition-colors"
             >
-              <LayoutTemplate className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <LayoutTemplate className="w-3.5 h-3.5" style={{ color: 'var(--faiza-accent-text)' }} />
               <span>Designs</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setCallModeOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-[#38BDF8]/12 text-[#38BDF8] border border-[#38BDF8]/35 hover:bg-[#38BDF8]/20 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium faiza-theme-pill border hover:opacity-90 transition-opacity"
           >
             <PhoneCall className="w-3.5 h-3.5" />
             <span>Voice Call</span>
@@ -130,7 +133,10 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
               />
             )}
             <div className="space-y-1.5">
-              <p className="font-mono text-[11px] tracking-[0.22em] text-[#38BDF8]">
+              <p
+                className="font-mono text-[11px] tracking-[0.22em]"
+                style={{ color: 'var(--faiza-accent-text)' }}
+              >
                 MINIMAL FUTURISTIC CORE
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-medium tracking-tight text-slate-900 dark:text-[#F8FAFC]">
@@ -148,10 +154,12 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
                     key={prompt}
                     type="button"
                     onClick={() => void sendMessage({ text: prompt })}
-                    className="group flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#11141C] hover:border-[#38BDF8]/45 text-xs sm:text-sm text-slate-700 dark:text-slate-300 transition-colors"
+                    className="group flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#11141C] hover:border-[var(--faiza-accent)] text-xs sm:text-sm text-slate-700 dark:text-slate-300 transition-colors"
                   >
                     <span className="truncate">{prompt}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-slate-400 group-hover:text-[#38BDF8]" />
+                    <ArrowUpRight
+                      className="w-3.5 h-3.5 shrink-0 text-slate-400 group-hover:text-[var(--faiza-accent-text)]"
+                    />
                   </button>
                 ))}
               </div>

@@ -80,12 +80,18 @@ class FaizaFloatingOverlayService : Service() {
         }
 
         fun stop(context: Context) {
+            if (!running && activeInstance == null) return
             val intent = Intent(context, FaizaFloatingOverlayService::class.java).apply {
                 action = ACTION_HIDE
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                running = false
+            }
         }
 
+        @JvmOverloads
         fun updateOrbState(state: String, detail: String = "") {
             currentOrbState = state.uppercase()
             activeInstance?.applyStateVisual(currentOrbState, detail)

@@ -32,6 +32,7 @@ import {
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 import type { AppPage } from '../../types/faiza.ts';
+import { NokiaPhoneIcon } from '../Nokia/NokiaPhoneIcon.tsx';
 
 interface SidebarProps {
   open: boolean;
@@ -125,10 +126,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
     return (
       <div
         key={conv.id}
-        className={`group flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm transition-colors ${
+        style={
           isActive
-            ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA] border border-[#B78CFF]/30'
-            : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-[#EAF0FA] border border-transparent'
+            ? {
+                backgroundColor: 'var(--faiza-accent-soft)',
+                borderColor: 'color-mix(in srgb, var(--faiza-accent) 42%, transparent)',
+              }
+            : undefined
+        }
+        className={`group flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm transition-colors border ${
+          isActive
+            ? 'text-slate-900 dark:text-[#EAF0FA] font-medium'
+            : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-[#EAF0FA] border-transparent'
         }`}
       >
         {isEditing ? (
@@ -142,13 +151,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
                 if (e.key === 'Escape') setEditingId(null);
               }}
               autoFocus
-              className="flex-1 min-w-0 bg-white dark:bg-[#070911] border border-[#77DDF7]/50 rounded px-2 py-1 text-xs text-slate-900 dark:text-[#EAF0FA] focus:outline-none"
+              className="flex-1 min-w-0 bg-white dark:bg-[#070911] border border-[var(--faiza-accent)] rounded px-2 py-1 text-xs text-slate-900 dark:text-[#EAF0FA] focus:outline-none"
             />
             <button
               type="button"
               onClick={() => void handleConfirmRename(conv.id)}
               aria-label="Save title"
-              className="p-1 text-[#77DDF7] hover:text-white"
+              style={{ color: 'var(--faiza-accent-text)' }}
+              className="p-1 hover:opacity-80"
             >
               <Check className="w-3.5 h-3.5" />
             </button>
@@ -172,7 +182,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
                 type="button"
                 onClick={() => void togglePinConversation(conv.id, !conv.isPinned)}
                 aria-label={conv.isPinned ? 'Unpin chat' : 'Pin chat'}
-                className={`p-1 rounded hover:bg-white/10 ${conv.isPinned ? 'text-[#B78CFF]' : ''}`}
+                style={conv.isPinned ? { color: 'var(--faiza-accent-text)' } : undefined}
+                className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-white/10"
               >
                 <Pin className="w-3 h-3" />
               </button>
@@ -216,16 +227,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
             void createNewConversation();
             onCloseMobile();
           }}
-          className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium bg-[#17112A] text-[#EAF0FA] border border-[#B78CFF]/40 hover:border-[#77DDF7]/60 transition-colors"
+          className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold faiza-theme-btn hover:opacity-95 transition-opacity"
         >
-          <Plus className="w-4 h-4 text-[#77DDF7]" />
+          <Plus className="w-4 h-4" />
           <span>New Session</span>
         </button>
         <button
           type="button"
           onClick={onCloseMobile}
           aria-label="Close menu"
-          className="lg:hidden p-2 rounded-lg text-slate-500 dark:text-[#8E9BB2] hover:bg-white/5"
+          className="lg:hidden p-2 rounded-lg text-slate-500 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5"
         >
           <X className="w-4 h-4" />
         </button>
@@ -239,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
             value={searchQuery}
             onChange={(e) => handleSearch(e.target.value)}
             placeholder="Search sessions..."
-            className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA] placeholder:text-slate-400 dark:placeholder:text-[#8E9BB2] focus:outline-none focus:border-[#77DDF7]/60"
+            className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA] placeholder:text-slate-400 dark:placeholder:text-[#8E9BB2] focus:outline-none focus:border-[var(--faiza-accent)]"
           />
         </div>
       </div>
@@ -336,214 +347,95 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => navigate('tools')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'tools'
-              ? 'bg-[#67DFFF]/15 text-slate-900 dark:text-[#F4F6FF] border border-[#67DFFF]/35'
-              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Wrench className="w-4 h-4 text-[#67DFFF]" />
-          <span>Smart Tools Center</span>
-        </button>
-
-        {featureFlags.gmailIntegration && (
-          <button
-            type="button"
-            onClick={() => {
-              openGmailHub('compose');
-              onCloseMobile();
-            }}
-            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
-          >
-            <span className="flex items-center gap-2.5">
-              <Mail className="w-4 h-4 text-[#77DDF7]" />
-              <span>Gmail &amp; AI Mail</span>
-            </span>
-            {gmailConnected && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400" title="Connected" />
-            )}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            openPublicApisHub();
-            onCloseMobile();
-          }}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
-        >
-          <Globe className="w-4 h-4 text-[#77DDF7]" />
-          <span>Public APIs Explorer</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('browser')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'browser'
-              ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Compass className="w-4 h-4 text-[#77DDF7]" />
-          <span>Inbuilt AI Browser</span>
-        </button>
-
-        {featureFlags.screenVision && (
-          <button
-            type="button"
-            onClick={() => navigate('vision')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-              activePage === 'vision'
-                ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
-                : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-            }`}
-          >
-            <Monitor className="w-4 h-4 text-[#77DDF7]" />
-            <span>Screen Vision</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => navigate('device')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'device'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Shield className="w-4 h-4 text-[#B78CFF]" />
-          <span>Device Control</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('mobile-control')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'mobile-control'
-              ? 'bg-[#77DDF7]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Smartphone className="w-4 h-4 text-[#77DDF7]" />
-          <span>Mobile Control Center</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('tasks')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'tasks'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <CheckSquare className="w-4 h-4 text-[#77DDF7]" />
-          <span>Task Center</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('memory')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'memory'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Brain className="w-4 h-4 text-[#B78CFF]" />
-          <span>Memory &amp; Projects</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('personality')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'personality'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Sliders className="w-4 h-4 text-[#F0A8D5]" />
-          <span>Personality Studio</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('designlab')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'designlab'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <LayoutTemplate className="w-4 h-4 text-[#77DDF7]" />
-          <span>UI Design Lab</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('billing')}
-          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'billing'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <span className="flex items-center gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#B78CFF]" />
-            <span>Plans &amp; License</span>
-          </span>
-          {entitlement && (
-            <span className="font-mono text-[10px] text-[#77DDF7]">{entitlement.effectivePlanCode}</span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('userpanel')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'userpanel'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <User className="w-4 h-4 text-[#77DDF7]" />
-          <span>User Panel</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('settings')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-            activePage === 'settings'
-              ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-              : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-          }`}
-        >
-          <Settings className="w-4 h-4 text-[#77DDF7]" />
-          <span>Voice &amp; Settings</span>
-        </button>
-
-        {isAdminUser && (
-          <button
-            type="button"
-            onClick={() => navigate('admin')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-              activePage === 'admin'
-                ? 'bg-[#B78CFF]/15 text-slate-900 dark:text-[#EAF0FA]'
-                : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
-            }`}
-          >
-            <Terminal className="w-4 h-4 text-[#77DDF7]" />
-            <span>Admin Panel</span>
-          </button>
-        )}
+        {[
+          { id: 'tools' as AppPage, label: 'Smart Tools Center', icon: Wrench, show: true },
+          { id: 'nokia-games' as AppPage, label: 'Nokia Retro Arcade', icon: NokiaPhoneIcon, show: true },
+          { id: 'browser' as AppPage, label: 'Inbuilt AI Browser', icon: Compass, show: true },
+          { id: 'vision' as AppPage, label: 'Screen Vision', icon: Monitor, show: featureFlags.screenVision },
+          { id: 'device' as AppPage, label: 'Device Control', icon: Shield, show: true },
+          { id: 'mobile-control' as AppPage, label: 'Mobile Control Center', icon: Smartphone, show: true },
+          { id: 'tasks' as AppPage, label: 'Task Center', icon: CheckSquare, show: true },
+          { id: 'memory' as AppPage, label: 'Memory & Projects', icon: Brain, show: true },
+          { id: 'personality' as AppPage, label: 'Personality Studio', icon: Sliders, show: true },
+          { id: 'designlab' as AppPage, label: 'UI Design Lab', icon: LayoutTemplate, show: true },
+          { id: 'billing' as AppPage, label: 'Plans & License', icon: ShieldCheck, show: true, planCode: entitlement?.effectivePlanCode },
+          { id: 'userpanel' as AppPage, label: 'User Panel', icon: User, show: true },
+          { id: 'settings' as AppPage, label: 'Voice & Settings', icon: Settings, show: true },
+          { id: 'admin' as AppPage, label: 'Admin Panel', icon: Terminal, show: isAdminUser },
+        ]
+          .filter((nav) => nav.show)
+          .map((nav) => {
+            const Icon = nav.icon;
+            const active = activePage === nav.id;
+            return (
+              <React.Fragment key={nav.id}>
+                <button
+                  type="button"
+                  onClick={() => navigate(nav.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--faiza-accent-soft)',
+                          borderColor: 'color-mix(in srgb, var(--faiza-accent) 42%, transparent)',
+                        }
+                      : undefined
+                  }
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors border ${
+                    active
+                      ? 'text-slate-900 dark:text-[#F4F6FF]'
+                      : 'border-transparent text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: 'var(--faiza-accent-text)' }}
+                    />
+                    <span className="truncate">{nav.label}</span>
+                  </span>
+                  {nav.planCode && (
+                    <span
+                      className="font-mono text-[10px] shrink-0"
+                      style={{ color: 'var(--faiza-accent-2-text)' }}
+                    >
+                      {nav.planCode}
+                    </span>
+                  )}
+                </button>
+                {nav.id === 'tools' && featureFlags.gmailIntegration && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openGmailHub('compose');
+                      onCloseMobile();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Mail className="w-4 h-4" style={{ color: 'var(--faiza-accent-2-text)' }} />
+                      <span>Gmail &amp; AI Mail</span>
+                    </span>
+                    {gmailConnected && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" title="Connected" />
+                    )}
+                  </button>
+                )}
+                {nav.id === 'tools' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openPublicApisHub();
+                      onCloseMobile();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
+                  >
+                    <Globe className="w-4 h-4" style={{ color: 'var(--faiza-accent-2-text)' }} />
+                    <span>Public APIs Explorer</span>
+                  </button>
+                )}
+              </React.Fragment>
+            );
+          })}
       </div>
     </aside>
   );

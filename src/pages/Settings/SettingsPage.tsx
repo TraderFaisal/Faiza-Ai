@@ -546,6 +546,7 @@ export const SettingsPage: React.FC = () => {
                     <option value="hud">Assistant HUD</option>
                     <option value="companion">Companion Mode</option>
                     <option value="savage">Savage Mode</option>
+                    <option value="nokia-games">Nokia Retro Arcade</option>
                     <option value="islamic">Islamic Guide</option>
                     <option value="business">Business Brain</option>
                     <option value="tools">Smart Tools Center</option>
@@ -1635,9 +1636,9 @@ export const SettingsPage: React.FC = () => {
                       key={t}
                       type="button"
                       onClick={() => void updatePreferences({ theme: t })}
-                      className={`py-2.5 rounded-lg text-xs font-medium capitalize border transition-colors ${
+                      className={`py-2.5 rounded-lg text-xs font-semibold capitalize border transition-all ${
                         preferences.theme === t
-                          ? 'bg-[#B78CFF] text-[#070911] border-[#B78CFF]'
+                          ? 'faiza-theme-btn border-transparent'
                           : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
                       }`}
                     >

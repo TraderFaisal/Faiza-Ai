@@ -18,7 +18,7 @@ import {
   startContinuousVadCall,
   type ContinuousCallController,
 } from '../services/voice/speechRecognition.ts';
-import { getThemeColorMeta } from '../constants/themes.ts';
+import { ACCENT_COLOR_IDS, buildThemeCssVars, getThemeColorMeta } from '../constants/themes.ts';
 import {
   connectLiveVoiceSession,
   type LiveVoiceController,
@@ -33,6 +33,13 @@ import { parseVoiceConfirmation } from '../services/automation/ConfirmationManag
 import { DeviceAutomationBridge } from '../services/automation/DeviceAutomationBridge.ts';
 import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanner.ts';
 import { detectBusinessVoiceCommand } from '../services/business/businessCalculator.ts';
+import {
+  detectNokiaGameCommand,
+  type NokiaCompanionCommandType,
+  type NokiaRuntimeControlAction,
+} from '../utils/nokiaGameCommands.ts';
+import type { NokiaGameId } from '../features/nokiaGames/types.ts';
+import { getGuestArcadeProfile } from '../features/nokiaGames/arcadeGuestStorage.ts';
 import {
   DEFAULT_SAVAGE_INTENSITY,
   SAVAGE_15_STYLES,
@@ -49,6 +56,10 @@ import type {
   ActionLogEntry,
   ActiveTradingContextPayload,
   AppPage,
+  ArcadeCompanionSignal,
+  ArcadePlayerProfileData,
+  ArcadeSectionTab,
+  ArcadeTelemetrySnapshot,
   AssistantItem,
   AutomationTaskRecord,
   AvatarGesture,
@@ -297,6 +308,27 @@ interface FaizaContextValue {
 
   activePage: AppPage;
   setActivePage: (page: AppPage) => void;
+  nokiaSelectedGame: NokiaGameId | null;
+  nokiaLaunchNonce: number;
+  nokiaControlCommand: NokiaRuntimeControlAction | null;
+  nokiaControlNonce: number;
+  nokiaActiveTab: ArcadeSectionTab;
+  setNokiaActiveTab: (tab: ArcadeSectionTab) => void;
+  openNokiaGames: (gameId?: NokiaGameId | null) => void;
+  openNokiaSection: (tab: ArcadeSectionTab) => void;
+  dispatchNokiaControl: (control: NokiaRuntimeControlAction) => void;
+  nokiaTelemetry: ArcadeTelemetrySnapshot;
+  setNokiaTelemetry: (telemetry: ArcadeTelemetrySnapshot) => void;
+  nokiaCompanionSignal: ArcadeCompanionSignal | null;
+  triggerNokiaCompanion: (
+    trigger: ArcadeCompanionSignal['trigger'],
+    playerMessage?: string
+  ) => void;
+  nokiaCompanionMuted: boolean;
+  setNokiaCompanionMuted: (muted: boolean) => void;
+  arcadeProfile: ArcadePlayerProfileData | null;
+  setArcadeProfile: React.Dispatch<React.SetStateAction<ArcadePlayerProfileData | null>>;
+  refreshArcadeProfile: () => Promise<void>;
   avatarMode: AvatarVisualMode;
   previousAvatarMode: Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage'>;
   setAvatarMode: (mode: AvatarVisualMode) => void;
@@ -631,7 +663,28 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [accountBlocked, setAccountBlocked] = useState<{ status: 'SUSPENDED' | 'BANNED'; message: string } | null>(null);
-  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [preferences, setPreferences] = useState<UserPreferences>(() => {
+    try {
+      const cached = localStorage.getItem('faiza_appearance_cache');
+      if (cached) {
+        const parsed = JSON.parse(cached) as Partial<UserPreferences>;
+        const nextTheme = parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : DEFAULT_PREFERENCES.theme;
+        const nextAccent =
+          typeof parsed.accentColor === 'string' &&
+          ACCENT_COLOR_IDS.includes(parsed.accentColor as UserPreferences['accentColor'])
+            ? (parsed.accentColor as UserPreferences['accentColor'])
+            : DEFAULT_PREFERENCES.accentColor;
+        return {
+          ...DEFAULT_PREFERENCES,
+          theme: nextTheme,
+          accentColor: nextAccent,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_PREFERENCES;
+  });
   const [featureFlags, setFeatureFlags] = useState<FeatureFlagsConfig>(DEFAULT_FEATURE_FLAGS);
   const featureFlagsRef = useRef<FeatureFlagsConfig>(featureFlags);
   featureFlagsRef.current = featureFlags;
@@ -651,6 +704,133 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [avatarGesture, setAvatarGesture] = useState<AvatarGesture>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('hud');
+  const [nokiaSelectedGame, setNokiaSelectedGame] = useState<NokiaGameId | null>(null);
+  const [nokiaLaunchNonce, setNokiaLaunchNonce] = useState<number>(0);
+  const [nokiaControlCommand, setNokiaControlCommand] =
+    useState<NokiaRuntimeControlAction | null>(null);
+  const [nokiaControlNonce, setNokiaControlNonce] = useState<number>(0);
+  const [nokiaActiveTab, setNokiaActiveTab] = useState<ArcadeSectionTab>('home');
+  const [nokiaTelemetry, setNokiaTelemetry] = useState<ArcadeTelemetrySnapshot>({
+    gameId: 'snake',
+    score: 0,
+    screenState: 'BOOT',
+  });
+  const nokiaTelemetryRef = useRef<ArcadeTelemetrySnapshot>(nokiaTelemetry);
+  nokiaTelemetryRef.current = nokiaTelemetry;
+  const [nokiaCompanionSignal, setNokiaCompanionSignal] =
+    useState<ArcadeCompanionSignal | null>(null);
+  const [nokiaCompanionMuted, setNokiaCompanionMuted] = useState<boolean>(false);
+  const [arcadeProfile, setArcadeProfile] = useState<ArcadePlayerProfileData | null>(() =>
+    getGuestArcadeProfile()
+  );
+
+  const refreshArcadeProfile = useCallback(async () => {
+    if (!auth.currentUser) {
+      setArcadeProfile(getGuestArcadeProfile());
+      return;
+    }
+    try {
+      const res = await apiClient.getArcadeProfile();
+      setArcadeProfile(res.profile);
+    } catch {
+      // keep existing snapshot
+    }
+  }, []);
+
+  const openNokiaGames = useCallback((gameId?: NokiaGameId | null) => {
+    setNokiaSelectedGame(gameId ?? null);
+    setNokiaLaunchNonce((prev) => prev + 1);
+    setNokiaActiveTab('home');
+    setActivePage('nokia-games');
+    setHudChatOpen(false);
+  }, []);
+
+  const openNokiaSection = useCallback((tab: ArcadeSectionTab) => {
+    setNokiaActiveTab(tab);
+    setActivePage('nokia-games');
+    setHudChatOpen(false);
+  }, []);
+
+  const dispatchNokiaControl = useCallback((control: NokiaRuntimeControlAction) => {
+    setNokiaControlCommand(control);
+    setNokiaControlNonce((prev) => prev + 1);
+    setNokiaActiveTab('home');
+    setActivePage('nokia-games');
+    setHudChatOpen(false);
+  }, []);
+
+  const triggerNokiaCompanion = useCallback(
+    (trigger: ArcadeCompanionSignal['trigger'], playerMessage?: string) => {
+      setNokiaCompanionSignal((prev) => ({
+        trigger,
+        playerMessage,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    },
+    []
+  );
+
+  const handleNokiaVoiceCommand = useCallback(
+    (
+      cmd: NonNullable<ReturnType<typeof detectNokiaGameCommand>>,
+      rawText: string
+    ): string => {
+      if (cmd.action === 'companion' && cmd.companionCommand) {
+        const c: NokiaCompanionCommandType = cmd.companionCommand;
+        if (c === 'stop_commentary') {
+          setNokiaCompanionMuted(true);
+          return 'Gaming commentary muted. Say "Faiza, resume commentary" whenever you want me back.';
+        }
+        if (c === 'resume_commentary') {
+          setNokiaCompanionMuted(false);
+          return 'Gaming commentary resumed! Let’s win this.';
+        }
+        setActivePage('nokia-games');
+        setHudChatOpen(false);
+        triggerNokiaCompanion(c, rawText);
+        if (c === 'score_check') {
+          const snap = nokiaTelemetryRef.current;
+          return `Your current score in ${snap.gameId} is ${snap.score}${
+            snap.level ? ` on level ${snap.level}` : ''
+          }. Keep pushing!`;
+        }
+        if (c === 'explain') return 'Opening game rules and live guide in FAIZA Gaming Companion.';
+        if (c === 'help_win') return 'Analyzing your game state for winning strategy!';
+        return 'Preparing a live gaming tip for you right now!';
+      }
+
+      if (cmd.action === 'open_section' && cmd.sectionTab) {
+        openNokiaSection(cmd.sectionTab);
+        const labelMap: Record<ArcadeSectionTab, string> = {
+          home: 'Nokia Retro Arcade Home',
+          companion: 'FAIZA Gaming Companion',
+          leaderboard: 'Global Leaderboard',
+          multiplayer: 'Multiplayer Arena',
+          achievements: 'Achievements Showcase',
+          daily: 'Daily Challenges',
+          profile: 'Gaming Profile',
+        };
+        return `Opening ${labelMap[cmd.sectionTab]}.`;
+      }
+
+      if (cmd.action === 'control' && cmd.control) {
+        dispatchNokiaControl(cmd.control);
+        return cmd.control === 'pause'
+          ? 'Game paused.'
+          : cmd.control === 'resume'
+            ? 'Resuming game.'
+            : cmd.control === 'restart'
+              ? 'Restarting game.'
+              : 'Exited to Nokia Retro Arcade menu.';
+      }
+
+      openNokiaGames(cmd.gameId ?? null);
+      return cmd.gameTitle
+        ? `Opening Nokia Retro Arcade and launching ${cmd.gameTitle}. Enjoy playing!`
+        : 'Opening Nokia Retro Arcade! Choose from 9 classic Nokia 3310 games on the keypad.';
+    },
+    [dispatchNokiaControl, openNokiaGames, openNokiaSection, triggerNokiaCompanion]
+  );
   const [activeCompanionMood, setActiveCompanionMoodState] = useState<CompanionMoodId | null>(
     () => {
       try {
@@ -1331,23 +1511,34 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return unsub;
   }, []);
 
-  // Sync theme class & 10 UI Theme Color CSS variables on <html>
+  // Sync theme class, browser theme-color meta & 10 UI Theme Color CSS variables on <html>
   useEffect(() => {
     const root = document.documentElement;
-    if (preferences.theme === 'light') root.classList.remove('dark');
+    const mode = preferences.theme === 'light' ? 'light' : 'dark';
+    if (mode === 'light') root.classList.remove('dark');
     else root.classList.add('dark');
-  }, [preferences.theme]);
 
-  useEffect(() => {
-    const root = document.documentElement;
     const meta = getThemeColorMeta(preferences.accentColor);
     root.setAttribute('data-faiza-theme', meta.id);
-    root.style.setProperty('--faiza-accent', meta.primaryHex);
-    root.style.setProperty('--faiza-accent-2', meta.secondaryHex);
-    root.style.setProperty('--faiza-accent-glow', meta.glowRgba);
-    root.style.setProperty('--faiza-accent-soft', meta.softRgba);
-    root.style.setProperty('--faiza-accent-contrast', meta.contrastText);
-  }, [preferences.accentColor]);
+    const vars = buildThemeCssVars(meta.id, mode);
+    for (const [key, value] of Object.entries(vars)) {
+      root.style.setProperty(key, value);
+    }
+
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', mode === 'light' ? '#F4F7FB' : '#070911');
+    }
+
+    try {
+      localStorage.setItem(
+        'faiza_appearance_cache',
+        JSON.stringify({ theme: mode, accentColor: meta.id })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [preferences.theme, preferences.accentColor]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1685,6 +1876,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             'companion',
             'islamic',
             'business',
+            'savage',
+            'nokia-games',
             'tools',
             'browser',
             'vision',
@@ -1839,12 +2032,34 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const updatePreferences = useCallback(async (patch: Partial<UserPreferences>) => {
-    setPreferences((prev) => ({ ...prev, ...patch }));
+    setPreferences((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(
+          'faiza_appearance_cache',
+          JSON.stringify({ theme: next.theme, accentColor: next.accentColor })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
     if (patch.quietMode !== undefined) {
       setJarvisState(patch.quietMode ? 'QUIET_MODE' : 'READY');
     }
-    const updated = await apiClient.updatePreferences(patch);
-    setPreferences((prev) => ({ ...prev, ...updated }));
+    try {
+      const updated = await apiClient.updatePreferences(patch);
+      setPreferences((prev) => ({ ...prev, ...updated }));
+    } catch (err) {
+      const isAppearanceOnly =
+        Object.keys(patch).length > 0 &&
+        Object.keys(patch).every((k) =>
+          ['theme', 'accentColor', 'uiDesign', 'hudIntensity', 'animationIntensity', 'fontSize', 'reducedMotion'].includes(k)
+        );
+      if (!isAppearanceOnly) {
+        throw err;
+      }
+    }
   }, []);
 
   const createNewConversation = useCallback(async () => {
@@ -3679,6 +3894,21 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }): Promise<{ text: string; emotion?: EmotionSignal | null } | null> => {
       if (isStreaming) return null;
 
+      // Detect voice/text Nokia Retro Arcade & Gaming Ecosystem commands immediately
+      const nokiaCmd = !params.attachments?.length
+        ? detectNokiaGameCommand(params.text)
+        : null;
+      if (nokiaCmd) {
+        const reply = handleNokiaVoiceCommand(nokiaCmd, params.text);
+        const speakBack =
+          !prefsRef.current.quietMode &&
+          Boolean(params.speakResponse ?? (params.isVoiceOrCallMode || prefsRef.current.autoSpeak));
+        if (speakBack) {
+          void speakTextRef.current(reply);
+        }
+        return { text: reply };
+      }
+
       // Detect voice/text Business Mood activation or deactivation commands immediately
       const businessVoiceCmd = !params.attachments?.length
         ? detectBusinessVoiceCommand(params.text)
@@ -4005,9 +4235,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       activateBusinessMode,
       activeConversationId,
       deactivateBusinessMode,
+      dispatchNokiaControl,
       executeClientAction,
       isStreaming,
       messages,
+      openNokiaGames,
       preferences.autoSpeak,
       preferences.quietMode,
       refreshAssistantItems,
@@ -4175,6 +4407,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           void emergencyStopAll('Voice command: Faiza stop');
           return;
         }
+        const nokiaCmd = detectNokiaGameCommand(text);
+        if (nokiaCmd) {
+          handleNokiaVoiceCommand(nokiaCmd, text);
+        }
         const businessCmd = detectBusinessVoiceCommand(text);
         if (businessCmd === 'activate') {
           activateBusinessMode({ switchAvatar: true });
@@ -4268,6 +4504,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     deactivateBusinessMode,
     emergencyStopAll,
     executeClientAction,
+    handleNokiaVoiceCommand,
     refreshAssistantItems,
     startVadFallbackContinuousVoice,
     stopContinuousVoice,
@@ -4341,6 +4578,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       // Skip routing duplicate commands if live WebView continuous call is already handling mic audio
       if (continuousActiveRef.current || callModeOpenRef.current) return;
+
+      const nokiaCmd = detectNokiaGameCommand(text);
+      if (nokiaCmd) {
+        const reply = handleNokiaVoiceCommand(nokiaCmd, text);
+        if (!prefsRef.current.quietMode) {
+          void speakTextRef.current(reply);
+        }
+        return;
+      }
 
       const businessCmd = detectBusinessVoiceCommand(text);
       if (businessCmd === 'activate') {
@@ -4557,6 +4803,24 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setPublicApisModalOpen,
         publicApisSeed,
         openPublicApisHub,
+        nokiaSelectedGame,
+        nokiaLaunchNonce,
+        nokiaControlCommand,
+        nokiaControlNonce,
+        nokiaActiveTab,
+        setNokiaActiveTab,
+        openNokiaGames,
+        openNokiaSection,
+        dispatchNokiaControl,
+        nokiaTelemetry,
+        setNokiaTelemetry,
+        nokiaCompanionSignal,
+        triggerNokiaCompanion,
+        nokiaCompanionMuted,
+        setNokiaCompanionMuted,
+        arcadeProfile,
+        setArcadeProfile,
+        refreshArcadeProfile,
         conversations,
         activeConversationId,
         selectConversation,

@@ -7,24 +7,46 @@
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --font-script: 'Caveat', cursive;
+    --faiza-bg: #F4F7FB;
+    --faiza-surface: #FFFFFF;
+    --faiza-surface-2: #EEF2F8;
+    --faiza-border: rgba(15, 23, 42, 0.10);
+    --faiza-primary: #0284C7;
+    --faiza-primary-2: #0369A1;
+    --faiza-secondary: #6D28D9;
+    --faiza-secondary-2: #7C3AED;
+    --faiza-text: #0F172A;
+    --faiza-text-secondary: #475569;
+    --faiza-text-muted: #64748B;
+    --faiza-accent: #B78CFF;
+    --faiza-accent-2: #77DDF7;
+    --faiza-accent-text: #6D28D9;
+    --faiza-accent-2-text: #0284C7;
+    --faiza-accent-glow: rgba(183, 140, 255, 0.36);
+    --faiza-accent-soft: rgba(183, 140, 255, 0.14);
+    --faiza-accent-contrast: #070911;
+    --faiza-accent-gradient: linear-gradient(135deg, #77DDF7 0%, #B78CFF 100%);
+    --faiza-surface-tint: rgba(109, 40, 217, 0.07);
+    --app-height: 100%;
+    --vv-offset-top: 0px;
+    --faiza-font-scale: 1;
+  }
+
+  html.dark {
     --faiza-bg: #070810;
-    --faiza-surface: #0A0D16;
-    --faiza-surface-2: #101421;
+    --faiza-surface: #0B101D;
+    --faiza-surface-2: #11182B;
+    --faiza-border: rgba(255, 255, 255, 0.09);
     --faiza-primary: #67DFFF;
     --faiza-primary-2: #56B7FF;
     --faiza-secondary: #9870FF;
     --faiza-secondary-2: #C4A5FF;
     --faiza-text: #F4F6FF;
-    --faiza-text-secondary: #A2A8BC;
+    --faiza-text-secondary: #9EA7BE;
     --faiza-text-muted: #6F768C;
-    --faiza-accent: #9870FF;
-    --faiza-accent-2: #67DFFF;
-    --faiza-accent-glow: rgba(103, 223, 255, 0.34);
-    --faiza-accent-soft: rgba(152, 112, 255, 0.16);
-    --faiza-accent-contrast: #070810;
-    --app-height: 100%;
-    --vv-offset-top: 0px;
-    --faiza-font-scale: 1;
+    --faiza-accent-text: var(--faiza-accent);
+    --faiza-accent-2-text: var(--faiza-accent-2);
+    --faiza-surface-tint: rgba(152, 112, 255, 0.12);
   }
 
   html,
@@ -81,6 +103,31 @@
   .font-mono {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .faiza-theme-btn {
+    background: var(--faiza-accent-gradient);
+    color: var(--faiza-accent-contrast);
+    box-shadow: 0 6px 22px var(--faiza-accent-glow);
+  }
+
+  .faiza-theme-card {
+    background-color: color-mix(in srgb, var(--faiza-surface) 92%, transparent);
+    border-color: var(--faiza-border);
+  }
+
+  .faiza-theme-pill {
+    background-color: var(--faiza-accent-soft);
+    color: var(--faiza-accent-text);
+    border-color: color-mix(in srgb, var(--faiza-accent) 42%, transparent);
+  }
+
+  .faiza-theme-active-row {
+    background-color: var(--faiza-accent-soft);
+    border-color: color-mix(in srgb, var(--faiza-accent) 48%, transparent);
+    color: var(--faiza-text);
   }
 }
 

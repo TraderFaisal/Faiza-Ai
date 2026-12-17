@@ -50,7 +50,9 @@ import { readNativeDeviceStatus } from '../../../utils/mobileControl.ts';
 import { HologramStage } from '../../Avatar/HologramStage.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
+import { ThemeStudioPopover } from '../ThemeStudioPopover.tsx';
 import { UI_DESIGN_OPTIONS } from '../hudHelpers.ts';
+import { NokiaPhoneIcon } from '../../Nokia/NokiaPhoneIcon.tsx';
 
 interface LayoutProps {
   compactPreview?: boolean;
@@ -146,10 +148,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
   } = useFaiza();
 
   const themeMeta = getThemeColorMeta(preferences.accentColor);
-  const primaryAccent =
-    preferences.accentColor === 'violet' ? '#9870FF' : themeMeta.primaryHex || '#9870FF';
-  const secondaryAccent =
-    preferences.accentColor === 'violet' ? '#67DFFF' : themeMeta.secondaryHex || '#67DFFF';
+  const isDarkCanvas = preferences.theme !== 'light';
+  const primaryAccent = themeMeta.primaryHex;
+  const secondaryAccent = themeMeta.secondaryHex;
+  const textAccent = isDarkCanvas ? themeMeta.primaryHex : themeMeta.lightPrimaryHex;
+  const secondaryTextAccent = isDarkCanvas ? themeMeta.secondaryHex : themeMeta.lightSecondaryHex;
 
   const isAdminUser = Boolean(
     userProfile?.isAdmin || firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
@@ -507,6 +510,16 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
       },
     },
     {
+      id: 'nokia-games',
+      label: 'Nokia Arcade',
+      icon: NokiaPhoneIcon,
+      active: activePage === 'nokia-games',
+      onClick: () => {
+        setActivePage('nokia-games');
+        setMobileMenuOpen(false);
+      },
+    },
+    {
       id: 'apps',
       label: 'Apps',
       icon: AppWindow,
@@ -624,13 +637,19 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
   return (
     <div
-      className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#070810] text-[#F4F6FF] select-none"
+      className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#F4F7FB] dark:bg-[#070810] text-slate-900 dark:text-[#F4F6FF] select-none transition-colors duration-200"
       style={{
-        backgroundImage: `
-          radial-gradient(circle at 52% 42%, rgba(103, 223, 255, 0.08) 0%, rgba(152, 112, 255, 0.07) 32%, rgba(7, 8, 16, 1) 76%),
-          linear-gradient(to right, rgba(152, 112, 255, 0.04) 1px, transparent 1px),
-          linear-gradient(to bottom, rgba(152, 112, 255, 0.04) 1px, transparent 1px)
-        `,
+        backgroundImage: isDarkCanvas
+          ? `
+            radial-gradient(circle at 52% 40%, ${themeMeta.surfaceTintDark} 0%, rgba(7, 8, 16, 0.96) 72%),
+            linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px)
+          `
+          : `
+            radial-gradient(circle at 52% 36%, ${themeMeta.surfaceTintLight} 0%, rgba(244, 247, 251, 0.98) 74%),
+            linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px)
+          `,
         backgroundSize: '100% 100%, 56px 56px, 56px 56px',
       }}
     >
@@ -638,7 +657,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
       <header
         className={`${
           compactPreview ? 'h-9 px-2.5' : 'h-14 px-3 sm:px-5'
-        } relative z-20 shrink-0 border-b border-white/[0.08] bg-[#070810]/92 backdrop-blur-md flex items-center justify-between gap-2`}
+        } relative z-20 shrink-0 border-b border-slate-200/90 dark:border-white/[0.08] bg-white/88 dark:bg-[#070810]/90 backdrop-blur-xl flex items-center justify-between gap-2`}
       >
         <div className="flex items-center gap-2.5 min-w-0 shrink-0">
           {!compactPreview && (
@@ -646,7 +665,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle FAIZA Navigation"
-              className="lg:hidden inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-xl border border-white/10 bg-[#0A0D16] text-[#F4F6FF] hover:border-[#67DFFF]/50"
+              className="lg:hidden inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B101D] text-slate-700 dark:text-[#F4F6FF] hover:border-[var(--faiza-accent)]"
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -662,7 +681,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
             <div
               className={`${
                 compactPreview ? 'w-6 h-6 rounded-md' : 'w-9 h-9 rounded-xl'
-              } overflow-hidden flex items-center justify-center border border-[#B78CFF]/45 shadow-[0_0_12px_rgba(183,140,255,0.3)] shrink-0`}
+              } overflow-hidden flex items-center justify-center border shrink-0`}
+              style={{
+                borderColor: `${primaryAccent}77`,
+                boxShadow: `0 0 12px ${themeMeta.glowRgba}`,
+              }}
             >
               <img
                 src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
@@ -672,14 +695,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
             </div>
             <div className="min-w-0">
               <p
-                className={`font-display font-semibold tracking-[0.26em] text-[#F4F6FF] truncate ${
+                className={`font-display font-semibold tracking-[0.26em] text-slate-900 dark:text-[#F4F6FF] truncate ${
                   compactPreview ? 'text-[10px]' : 'text-sm sm:text-[15px]'
                 }`}
               >
                 FAIZA
               </p>
               {!compactPreview && (
-                <p className="hidden sm:block font-mono text-[9px] tracking-[0.2em] text-[#A2A8BC] truncate">
+                <p className="hidden sm:block font-mono text-[9px] tracking-[0.2em] text-slate-500 dark:text-[#9EA7BE] truncate">
                   AI COMPANION 2.0
                 </p>
               )}
@@ -693,17 +716,22 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               aria-label="Search or run commands"
-              className="inline-flex items-center justify-center md:justify-start gap-2 min-w-[40px] min-h-[40px] md:min-h-[36px] px-2.5 md:px-3 py-1.5 rounded-xl border border-white/10 bg-[#0A0D16] text-xs text-[#A2A8BC] hover:text-[#F4F6FF] hover:border-[#67DFFF]/45 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center md:justify-start gap-2 min-w-[40px] min-h-[40px] md:min-h-[36px] px-2.5 md:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] text-xs text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:border-[var(--faiza-accent)] transition-colors whitespace-nowrap shrink-0"
             >
-              <Search className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#67DFFF]" />
+              <Search className="w-4 h-4 md:w-3.5 md:h-3.5" style={{ color: textAccent }} />
               <span className="hidden md:inline">Search &amp; commands...</span>
-              <span className="hidden xl:inline font-mono text-[10px] text-[#6F768C]">Ctrl+K</span>
+              <span className="hidden xl:inline font-mono text-[10px] text-slate-400 dark:text-[#6F768C]">Ctrl+K</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActivePage('companion')}
-              className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#9870FF]/35 bg-[#101421] text-xs font-medium text-[#C4A5FF] hover:border-[#67DFFF] transition-colors whitespace-nowrap shrink-0"
+              style={{
+                borderColor: `${primaryAccent}55`,
+                color: textAccent,
+                backgroundColor: isDarkCanvas ? '#101421' : '#FFFFFF',
+              }}
+              className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
             >
               <HeartHandshake className="w-3.5 h-3.5" />
               <span>Companion</span>
@@ -714,7 +742,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               onClick={() => setSessionDrawerOpen(true)}
               aria-label="Conversation History"
               title="Conversations & History"
-              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-[36px] md:min-h-[36px] rounded-xl border border-white/10 bg-[#0A0D16] text-[#A2A8BC] hover:text-[#F4F6FF] hover:border-[#67DFFF]/50 transition-colors"
+              className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-[36px] md:min-h-[36px] rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:border-[var(--faiza-accent)] transition-colors"
             >
               <History className="w-4 h-4 md:w-3.5 md:h-3.5" />
             </button>
@@ -724,7 +752,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               onClick={() => openGmailHub('inbox')}
               aria-label="Open Gmail Hub"
               title="Gmail Assistant"
-              className="hidden sm:inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-xl border border-white/10 bg-[#0A0D16] text-[#A2A8BC] hover:text-[#67DFFF] hover:border-[#67DFFF]/50 transition-colors"
+              className="hidden sm:inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] text-slate-600 dark:text-[#A2A8BC] hover:border-[var(--faiza-accent)] transition-colors"
             >
               <Mail className="w-3.5 h-3.5" />
             </button>
@@ -735,14 +763,15 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
                 setCallModeOpen(true);
               }}
-              className="inline-flex items-center gap-2 min-h-[40px] md:min-h-[36px] px-3 py-1.5 rounded-xl border border-white/15 bg-[#0A0D16] text-left hover:border-[#67DFFF]/60 whitespace-nowrap shrink-0"
+              style={{ borderColor: `${primaryAccent}55` }}
+              className="inline-flex items-center gap-2 min-h-[40px] md:min-h-[36px] px-3 py-1.5 rounded-xl border bg-white/95 dark:bg-[#0B101D] text-left hover:opacity-90 whitespace-nowrap shrink-0 transition-opacity"
             >
-              <PhoneCall className="w-3.5 h-3.5 text-[#67DFFF] shrink-0" />
+              <PhoneCall className="w-3.5 h-3.5 shrink-0" style={{ color: textAccent }} />
               <span className="hidden sm:block leading-tight">
-                <span className="block text-[11px] font-medium text-[#F4F6FF]">
+                <span className="block text-[11px] font-medium text-slate-900 dark:text-[#F4F6FF]">
                   {isOnlineReady ? 'AI ONLINE' : 'OFFLINE'}
                 </span>
-                <span className="block text-[9px] text-[#A2A8BC]">
+                <span className="block text-[9px] text-slate-500 dark:text-[#9EA7BE]">
                   {getReadableStateLabel(jarvisState, continuousVoiceActive)}
                 </span>
               </span>
@@ -755,13 +784,16 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 onClick={() => setUiPopoverOpen((v) => !v)}
                 aria-label="Choose UI Layout"
                 title="Switch UI Architecture"
-                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-[36px] md:min-h-[36px] rounded-xl border border-white/10 bg-[#0A0D16] text-[#F4F6FF] hover:border-[#67DFFF]/50"
+                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] md:min-w-[36px] md:min-h-[36px] rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] text-slate-700 dark:text-[#F4F6FF] hover:border-[var(--faiza-accent)]"
               >
-                <LayoutGrid className="w-4 h-4 md:w-3.5 md:h-3.5" style={{ color: secondaryAccent }} />
+                <LayoutGrid className="w-4 h-4 md:w-3.5 md:h-3.5" style={{ color: secondaryTextAccent }} />
               </button>
               {uiPopoverOpen && (
-                <div className="absolute right-0 mt-2 w-64 rounded-xl border border-[#9870FF]/35 bg-[#0A0D16] shadow-2xl p-1.5 z-50 space-y-1">
-                  <div className="px-2.5 py-1 flex items-center justify-between text-[10px] font-mono text-[#A2A8BC]">
+                <div
+                  className="absolute right-0 mt-2 w-64 rounded-2xl border bg-white dark:bg-[#0B101D] shadow-2xl p-1.5 z-50 space-y-1"
+                  style={{ borderColor: `${primaryAccent}45` }}
+                >
+                  <div className="px-2.5 py-1 flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-[#A2A8BC]">
                     <span>CHOOSE UI LAYOUT</span>
                     <button
                       type="button"
@@ -769,7 +801,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                         setUiPopoverOpen(false);
                         setActivePage('designlab');
                       }}
-                      className="text-[#67DFFF] hover:underline"
+                      style={{ color: textAccent }}
+                      className="hover:underline"
                     >
                       Design Lab
                     </button>
@@ -784,14 +817,22 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                           setUiPopoverOpen(false);
                           void updatePreferences({ uiDesign: opt.id as UiDesignId });
                         }}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                        style={
                           selected
-                            ? 'bg-[#101421] text-[#F4F6FF] border border-[#67DFFF]/50'
-                            : 'text-[#A2A8BC] hover:bg-white/5 hover:text-[#F4F6FF]'
+                            ? {
+                                backgroundColor: 'var(--faiza-accent-soft)',
+                                borderColor: `${primaryAccent}66`,
+                              }
+                            : undefined
+                        }
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors border ${
+                          selected
+                            ? 'text-slate-900 dark:text-[#F4F6FF] font-medium'
+                            : 'border-transparent text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-[#F4F6FF]'
                         }`}
                       >
                         <p className="font-medium truncate">{opt.name}</p>
-                        <p className="text-[10px] text-[#6F768C] truncate">{opt.tagline}</p>
+                        <p className="text-[10px] opacity-70 truncate">{opt.tagline}</p>
                       </button>
                     );
                   })}
@@ -799,16 +840,19 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               )}
             </div>
 
+            {/* Quick 10-Theme Color & Dark/Light Studio */}
+            <ThemeStudioPopover compact />
+
             <button
               type="button"
               aria-label="Toggle Light/Dark Theme"
-              title="Toggle Brightness / Canvas Theme"
+              title="Quick Toggle Dark / Light Mode"
               onClick={() =>
                 void updatePreferences({
                   theme: preferences.theme === 'dark' ? 'light' : 'dark',
                 })
               }
-              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-white/10 bg-[#0A0D16] text-[#A2A8BC] hover:text-[#F4F6FF] hover:border-[#9870FF]/50"
+              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:border-[var(--faiza-accent)]"
             >
               {preferences.theme === 'dark' ? (
                 <Moon className="w-3.5 h-3.5" />
@@ -817,8 +861,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               )}
             </button>
 
-            <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-white/10 bg-[#0A0D16]">
-              <Volume2 className="w-3.5 h-3.5 text-[#A2A8BC]" />
+            <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D]">
+              <Volume2 className="w-3.5 h-3.5 text-slate-500 dark:text-[#A2A8BC]" />
               <input
                 type="range"
                 min={0}
@@ -830,7 +874,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     voiceVolume: (Number(e.target.value) / 100).toFixed(2),
                   })
                 }
-                className="w-16 accent-[#67DFFF]"
+                style={{ accentColor: primaryAccent }}
+                className="w-16"
               />
             </div>
 
@@ -840,18 +885,18 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               title="Account & Settings"
               className="hidden md:block text-right leading-tight pl-1 hover:opacity-85"
             >
-              <p className="font-mono text-xs font-medium tabular-nums text-[#F4F6FF]">
+              <p className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-[#F4F6FF]">
                 {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </p>
-              <p className="font-mono text-[10px] text-[#6F768C]">
+              <p className="font-mono text-[10px] text-slate-500 dark:text-[#6F768C]">
                 {now.toLocaleDateString([], { month: 'short', day: 'numeric' })}
               </p>
             </button>
           </div>
         ) : (
-          <div className="flex items-center gap-2 text-[9px] font-mono text-[#A2A8BC]">
-            <span className="px-1.5 py-0.5 rounded border border-white/10">Ctrl+K</span>
-            <span className="text-[#67DFFF]">FAIZA 2.0</span>
+          <div className="flex items-center gap-2 text-[9px] font-mono text-slate-500 dark:text-[#A2A8BC]">
+            <span className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-white/10">Ctrl+K</span>
+            <span style={{ color: textAccent }}>FAIZA 2.0</span>
           </div>
         )}
       </header>
@@ -874,7 +919,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               : `${
                   mobileMenuOpen ? 'fixed inset-y-14 left-0 z-40 flex w-64 shadow-2xl' : 'hidden'
                 } lg:static lg:flex lg:w-[184px] py-2.5 px-2`
-          } shrink-0 flex-col gap-0.5 border-r border-white/[0.08] bg-[#070810]/98 overflow-y-auto`}
+          } shrink-0 flex-col gap-0.5 border-r border-slate-200 dark:border-white/[0.08] bg-white/95 dark:bg-[#070810]/98 backdrop-blur-md overflow-y-auto`}
         >
           {(compactPreview ? navItems.slice(0, 8) : navItems).map((item) => {
             const Icon = item.icon;
@@ -886,9 +931,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 style={
                   item.active
                     ? {
-                        borderColor: `${primaryAccent}88`,
-                        background:
-                          'linear-gradient(90deg, rgba(103,223,255,0.12) 0%, rgba(16,20,33,0.9) 100%)',
+                        borderColor: `${primaryAccent}77`,
+                        background: `linear-gradient(90deg, ${themeMeta.softRgba} 0%, transparent 100%)`,
                       }
                     : undefined
                 }
@@ -898,11 +942,18 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     : 'min-h-[42px] lg:min-h-[34px] px-3 py-2 lg:py-1.5 text-sm lg:text-xs'
                 } ${
                   item.active
-                    ? 'text-[#F4F6FF] font-medium'
-                    : 'border-transparent text-[#A2A8BC] hover:text-[#F4F6FF] hover:bg-white/[0.04]'
+                    ? 'text-slate-900 dark:text-[#F4F6FF] font-semibold'
+                    : 'border-transparent text-slate-600 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-100 dark:hover:bg-white/[0.04]'
                 }`}
               >
-                <Icon className={compactPreview ? 'w-2.5 h-2.5 shrink-0' : 'w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0'} />
+                <span
+                  className="inline-flex shrink-0"
+                  style={item.active ? { color: textAccent } : undefined}
+                >
+                  <Icon
+                    className={compactPreview ? 'w-2.5 h-2.5 shrink-0' : 'w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0'}
+                  />
+                </span>
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -911,12 +962,13 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
         {/* IF USER OPENED LIVE CHAT VIEW (Both Mobile & Desktop Central View) */}
         {hudChatOpen && !compactPreview ? (
-          <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#070810]/90">
-            <div className="shrink-0 px-4 py-2.5 border-b border-white/10 bg-[#0A0D16]/90 flex items-center justify-between gap-2">
+          <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white/75 dark:bg-[#070810]/90">
+            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0B101D]/90 flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setHudChatOpen(false)}
-                className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-mono text-[#67DFFF] hover:underline"
+                style={{ color: textAccent }}
+                className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-mono hover:underline"
               >
                 ← Hologram Home
               </button>
@@ -924,11 +976,12 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 <button
                   type="button"
                   onClick={() => setActivePage('companion')}
-                  className="text-xs text-[#C4A5FF] hover:underline"
+                  style={{ color: secondaryTextAccent }}
+                  className="text-xs hover:underline"
                 >
                   Companion Mode
                 </button>
-                <span className="font-mono text-[10px] text-[#6F768C] hidden sm:inline">
+                <span className="font-mono text-[10px] text-slate-400 dark:text-[#6F768C] hidden sm:inline">
                   LIVE CONVERSATION
                 </span>
               </div>
@@ -956,14 +1009,17 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               <div className="flex-1 lg:hidden overflow-y-auto px-4 sm:px-6 pt-3 pb-7 space-y-4">
                 {/* Greeting & Availability */}
                 <section className="text-center space-y-1">
-                  <p className="font-mono text-[10px] tracking-[0.2em] text-[#67DFFF] uppercase">
+                  <p
+                    className="font-mono text-[10px] tracking-[0.2em] uppercase"
+                    style={{ color: textAccent }}
+                  >
                     {now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ·{' '}
                     {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </p>
-                  <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#F4F6FF]">
+                  <h1 className="font-display text-xl sm:text-2xl font-semibold text-slate-900 dark:text-[#F4F6FF]">
                     {getTimeGreeting(now, firstName)}
                   </h1>
-                  <p className="text-xs text-[#A2A8BC]">
+                  <p className="text-xs text-slate-500 dark:text-[#A2A8BC]">
                     {isOnlineReady
                       ? `FAIZA is online · ${getReadableStateLabel(jarvisState, continuousVoiceActive)}`
                       : 'FAIZA is currently offline — reconnect when ready'}
@@ -996,7 +1052,12 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     <button
                       type="button"
                       onClick={() => setCallModeOpen(true)}
-                      className="min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070810] text-sm font-semibold"
+                      style={{
+                        background: 'var(--faiza-accent-gradient)',
+                        color: themeMeta.contrastText,
+                        boxShadow: `0 6px 20px ${themeMeta.glowRgba}`,
+                      }}
+                      className="min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold hover:opacity-95 transition-opacity"
                     >
                       <PhoneCall className="w-4 h-4" />
                       <span>Talk to FAIZA</span>
@@ -1004,13 +1065,22 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     <button
                       type="button"
                       onClick={() => void toggleContinuousVoice()}
+                      style={
+                        continuousVoiceActive
+                          ? {
+                              borderColor: primaryAccent,
+                              backgroundColor: themeMeta.softRgba,
+                              color: textAccent,
+                            }
+                          : undefined
+                      }
                       className={`min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
                         continuousVoiceActive
-                          ? 'border-[#67DFFF] bg-[#67DFFF]/15 text-[#67DFFF]'
-                          : 'border-white/15 bg-[#0A0D16] text-[#F4F6FF]'
+                          ? ''
+                          : 'border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B101D] text-slate-900 dark:text-[#F4F6FF]'
                       }`}
                     >
-                      <Mic className="w-4 h-4 text-[#9870FF]" />
+                      <Mic className="w-4 h-4" style={{ color: secondaryTextAccent }} />
                       <span>{continuousVoiceActive ? 'Stop Mic' : 'Hands-Free'}</span>
                     </button>
                   </div>
@@ -1020,13 +1090,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 <section className="max-w-xl mx-auto w-full space-y-3">
                   <form
                     onSubmit={(e) => void handleQuickAskSubmit(e)}
-                    className="flex items-center gap-2 rounded-2xl border border-white/15 bg-[#0A0D16] px-3 py-1.5 focus-within:border-[#67DFFF]"
+                    className="flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B101D] shadow-sm dark:shadow-none px-3 py-1.5 focus-within:border-[var(--faiza-accent)] transition-colors"
                   >
                     <button
                       type="button"
                       onClick={() => void toggleContinuousVoice()}
                       aria-label="Toggle voice input"
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#67DFFF] shrink-0"
+                      style={{ color: textAccent }}
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0"
                     >
                       <AudioLines className="w-5 h-5" />
                     </button>
@@ -1035,14 +1106,15 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       value={quickPrompt}
                       onChange={(e) => setQuickPrompt(e.target.value)}
                       placeholder="Ask FAIZA anything..."
-                      className="flex-1 min-h-[44px] bg-transparent text-sm text-[#F4F6FF] placeholder:text-[#6F768C] focus:outline-none min-w-0"
+                      className="flex-1 min-h-[44px] bg-transparent text-sm text-slate-900 dark:text-[#F4F6FF] placeholder:text-slate-400 dark:placeholder:text-[#6F768C] focus:outline-none min-w-0"
                     />
                     <button
                       type="submit"
                       aria-label="Send message"
-                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#070810] shrink-0"
+                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center shrink-0 hover:opacity-95 transition-opacity"
                       style={{
-                        background: `linear-gradient(135deg, ${secondaryAccent}, ${primaryAccent})`,
+                        background: 'var(--faiza-accent-gradient)',
+                        color: themeMeta.contrastText,
                       }}
                     >
                       <ArrowRight className="w-4 h-4" />
@@ -1053,9 +1125,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     <button
                       type="button"
                       onClick={() => setHudChatOpen(true)}
-                      className="w-full text-left p-3.5 rounded-2xl border border-white/10 bg-[#0A0D16] space-y-1.5 hover:border-[#67DFFF]/40 transition-colors"
+                      className="w-full text-left p-3.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] space-y-1.5 hover:border-[var(--faiza-accent)] transition-colors shadow-sm dark:shadow-none"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono text-[#67DFFF]">
+                      <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: textAccent }}>
                         <span>
                           {continuousVoiceActive
                             ? `HANDS-FREE · ${getReadableStateLabel(jarvisState, continuousVoiceActive).toUpperCase()}`
@@ -1064,11 +1136,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                         <span>Open Chat →</span>
                       </div>
                       {liveUserTranscript && (
-                        <p className="text-xs text-[#67DFFF]/90 italic truncate">
+                        <p className="text-xs italic truncate" style={{ color: secondaryTextAccent }}>
                           You: &ldquo;{liveUserTranscript}&rdquo;
                         </p>
                       )}
-                      <p className="text-sm text-[#A2A8BC] line-clamp-2 leading-relaxed">
+                      <p className="text-sm text-slate-600 dark:text-[#A2A8BC] line-clamp-2 leading-relaxed">
                         {lastAssistantReply || 'Speak naturally — FAIZA is listening...'}
                       </p>
                     </button>
@@ -1077,7 +1149,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
                 {/* 6 Suggested Shortcuts (2-col Mobile, 3-col Tablet) */}
                 <section className="max-w-2xl mx-auto w-full space-y-2.5">
-                  <p className="font-mono text-[11px] tracking-[0.18em] text-[#6F768C] uppercase">
+                  <p className="font-mono text-[11px] tracking-[0.18em] text-slate-500 dark:text-[#6F768C] uppercase">
                     Suggested Shortcuts
                   </p>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
@@ -1088,9 +1160,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                           key={s.id}
                           type="button"
                           onClick={s.action}
-                          className="min-h-[48px] px-3.5 py-2.5 rounded-xl border border-white/10 bg-[#0A0D16] hover:border-[#67DFFF]/50 flex items-center gap-2.5 text-left text-sm font-medium text-[#F4F6FF] transition-colors"
+                          className="min-h-[48px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] hover:border-[var(--faiza-accent)] flex items-center gap-2.5 text-left text-sm font-medium text-slate-800 dark:text-[#F4F6FF] transition-colors shadow-xs dark:shadow-none"
                         >
-                          <Icon className="w-4 h-4 text-[#67DFFF] shrink-0" />
+                          <span className="inline-flex shrink-0" style={{ color: textAccent }}>
+                            <Icon className="w-4 h-4 shrink-0" />
+                          </span>
                           <span className="truncate">{s.label}</span>
                         </button>
                       );
@@ -1101,13 +1175,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 {/* Today's Overview (Weather, Tasks & Reminders, Daily Insight) */}
                 <section className="max-w-2xl mx-auto w-full space-y-3">
                   <div className="flex items-center justify-between">
-                    <p className="font-mono text-[11px] tracking-[0.18em] text-[#6F768C] uppercase">
+                    <p className="font-mono text-[11px] tracking-[0.18em] text-slate-500 dark:text-[#6F768C] uppercase">
                       Today&apos;s Overview
                     </p>
                     <button
                       type="button"
                       onClick={() => setActivePage('tasks')}
-                      className="text-xs text-[#67DFFF] hover:underline"
+                      style={{ color: textAccent }}
+                      className="text-xs hover:underline"
                     >
                       Manage Tasks
                     </button>
@@ -1115,54 +1190,55 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {/* Weather Card */}
-                    <div className="rounded-2xl border border-white/10 bg-[#0A0D16] p-4 flex items-center justify-between gap-3">
+                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] p-4 flex items-center justify-between gap-3 shadow-xs dark:shadow-none">
                       <div className="space-y-0.5 min-w-0">
-                        <p className="font-mono text-[10px] tracking-[0.16em] text-[#6F768C]">
+                        <p className="font-mono text-[10px] tracking-[0.16em] text-slate-400 dark:text-[#6F768C]">
                           WEATHER
                         </p>
-                        <p className="font-display text-2xl font-semibold tabular-nums text-[#F4F6FF]">
+                        <p className="font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-[#F4F6FF]">
                           {weather ? `${weather.temperatureC.toFixed(1)}°C` : 'Unavailable'}
                         </p>
-                        <p className="text-xs text-[#A2A8BC] truncate">
+                        <p className="text-xs text-slate-500 dark:text-[#A2A8BC] truncate">
                           {weather
                             ? `${weather.location} · ${weather.condition}`
                             : 'Allow location or check later'}
                         </p>
                       </div>
-                      <CloudSun className="w-8 h-8 text-[#67DFFF] shrink-0" />
+                      <CloudSun className="w-8 h-8 shrink-0" style={{ color: textAccent }} />
                     </div>
 
                     {/* Daily Insight Card */}
                     <button
                       type="button"
                       onClick={() => setInsightIdx((i) => (i + 1) % CONTEXTUAL_INSIGHTS.length)}
-                      className="rounded-2xl border border-white/10 bg-[#0A0D16] p-4 text-left space-y-1.5 hover:border-[#9870FF]/45 transition-colors"
+                      className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] p-4 text-left space-y-1.5 hover:border-[var(--faiza-accent)] transition-colors shadow-xs dark:shadow-none"
                     >
-                      <p className="font-mono text-[10px] tracking-[0.16em] text-[#9870FF]">
+                      <p className="font-mono text-[10px] tracking-[0.16em]" style={{ color: secondaryTextAccent }}>
                         DAILY INSIGHT · TAP TO CYCLE
                       </p>
-                      <p className="text-sm text-[#F4F6FF] leading-relaxed">
+                      <p className="text-sm text-slate-800 dark:text-[#F4F6FF] leading-relaxed">
                         {CONTEXTUAL_INSIGHTS[insightIdx]}
                       </p>
                     </button>
                   </div>
 
                   {/* Tasks & Reminders Card */}
-                  <div className="rounded-2xl border border-white/10 bg-[#0A0D16] p-4 space-y-3">
+                  <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] p-4 space-y-3 shadow-xs dark:shadow-none">
                     <div className="flex items-center justify-between">
-                      <p className="font-mono text-[10px] tracking-[0.16em] text-[#6F768C]">
+                      <p className="font-mono text-[10px] tracking-[0.16em] text-slate-400 dark:text-[#6F768C]">
                         TASKS &amp; REMINDERS ({pendingTasks.length})
                       </p>
                       <button
                         type="button"
                         onClick={() => setHudToolModal('reminder')}
-                        className="text-xs text-[#C4A5FF] hover:underline"
+                        style={{ color: textAccent }}
+                        className="text-xs hover:underline"
                       >
                         + Reminder
                       </button>
                     </div>
                     {pendingTasks.length === 0 ? (
-                      <p className="text-sm text-[#A2A8BC]">
+                      <p className="text-sm text-slate-500 dark:text-[#A2A8BC]">
                         No pending tasks or reminders right now.
                       </p>
                     ) : (
@@ -1172,12 +1248,12 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                             key={item.id}
                             type="button"
                             onClick={() => void toggleItem(item.id, item.completed)}
-                            className="w-full min-h-[40px] flex items-center gap-2.5 text-left text-sm text-[#F4F6FF] hover:text-[#67DFFF]"
+                            className="w-full min-h-[40px] flex items-center gap-2.5 text-left text-sm text-slate-800 dark:text-[#F4F6FF] hover:text-[var(--faiza-accent-text)]"
                           >
                             {item.completed ? (
-                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                             ) : (
-                              <Circle className="w-4 h-4 text-[#A2A8BC] shrink-0" />
+                              <Circle className="w-4 h-4 text-slate-400 dark:text-[#A2A8BC] shrink-0" />
                             )}
                             <span className="truncate">{item.title}</span>
                           </button>
@@ -1202,12 +1278,13 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 } shrink-0 flex-col overflow-y-auto`}
               >
                 <section
+                  style={{ borderColor: `${primaryAccent}33` }}
                   className={`${
-                    compactPreview ? 'p-2 rounded-lg space-y-1.5' : 'p-3.5 rounded-xl space-y-3'
-                  } border border-[#9870FF]/25 bg-[#0A0D16]/90`}
+                    compactPreview ? 'p-2 rounded-lg space-y-1.5' : 'p-3.5 rounded-2xl space-y-3'
+                  } border bg-white/90 dark:bg-[#0B101D]/90 backdrop-blur-md shadow-xs dark:shadow-none`}
                 >
                   <p
-                    className={`font-mono tracking-[0.18em] text-[#A2A8BC] ${
+                    className={`font-mono tracking-[0.18em] text-slate-500 dark:text-[#A2A8BC] ${
                       compactPreview ? 'text-[7px]' : 'text-[10px]'
                     }`}
                   >
@@ -1228,21 +1305,22 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                             compactPreview ? 'text-[7px]' : 'text-[11px]'
                           }`}
                         >
-                          <span className="flex items-center gap-1.5 text-[#F4F6FF] truncate">
+                          <span className="flex items-center gap-1.5 text-slate-800 dark:text-[#F4F6FF] truncate">
                             <Icon
                               className={compactPreview ? 'w-2.5 h-2.5 shrink-0' : 'w-3 h-3 shrink-0'}
+                              style={{ color: textAccent }}
                             />
                             <span className="truncate">{row.label}</span>
                           </span>
                           <span
                             className={`font-mono tabular-nums shrink-0 ${
-                              isAvailable ? 'text-[#F4F6FF]' : 'text-[#6F768C]'
+                              isAvailable ? 'text-slate-900 dark:text-[#F4F6FF]' : 'text-slate-400 dark:text-[#6F768C]'
                             }`}
                           >
                             {isAvailable ? `${row.pct}%` : 'Unavailable'}
                           </span>
                         </div>
-                        <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                        <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/[0.08] overflow-hidden">
                           {isAvailable && (
                             <div
                               className="h-full rounded-full transition-all duration-500"
@@ -1262,7 +1340,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       compactPreview ? 'text-[7px]' : 'text-[11px]'
                     }`}
                   >
-                    <span className="flex items-center gap-1.5 text-[#F4F6FF]">
+                    <span className="flex items-center gap-1.5 text-slate-800 dark:text-[#F4F6FF]">
                       <Database
                         className={compactPreview ? 'w-2.5 h-2.5 shrink-0' : 'w-3 h-3 shrink-0'}
                       />
@@ -1270,8 +1348,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     </span>
                     <span
                       className={`font-mono text-[10px] truncate ${
-                        metrics.networkConnected ? 'text-[#67DFFF]' : 'text-rose-400'
+                        metrics.networkConnected ? '' : 'text-rose-500 dark:text-rose-400'
                       }`}
+                      style={metrics.networkConnected ? { color: textAccent } : undefined}
                     >
                       {metrics.networkLabel}
                     </span>
@@ -1279,13 +1358,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 </section>
 
                 <section
+                  style={{ borderColor: `${primaryAccent}33` }}
                   className={`${
-                    compactPreview ? 'p-2 rounded-lg space-y-1' : 'p-3.5 rounded-xl space-y-2'
-                  } border border-[#9870FF]/25 bg-[#0A0D16]/90`}
+                    compactPreview ? 'p-2 rounded-lg space-y-1' : 'p-3.5 rounded-2xl space-y-2'
+                  } border bg-white/90 dark:bg-[#0B101D]/90 backdrop-blur-md shadow-xs dark:shadow-none`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p
-                      className={`font-mono tracking-[0.18em] text-[#A2A8BC] ${
+                      className={`font-mono tracking-[0.18em] text-slate-500 dark:text-[#A2A8BC] ${
                         compactPreview ? 'text-[7px]' : 'text-[10px]'
                       }`}
                     >
@@ -1295,7 +1375,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       <button
                         type="button"
                         onClick={() => setCommandPaletteOpen(true)}
-                        className="text-[10px] text-[#67DFFF] hover:underline whitespace-nowrap"
+                        style={{ color: textAccent }}
+                        className="text-[10px] hover:underline whitespace-nowrap"
                       >
                         All commands
                       </button>
@@ -1347,16 +1428,13 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                           key={cmd.label}
                           type="button"
                           onClick={cmd.onClick}
-                          className={`w-full flex items-center gap-2 rounded-lg text-left transition-colors hover:bg-white/[0.05] text-[#F4F6FF] ${
+                          className={`w-full flex items-center gap-2 rounded-lg text-left transition-colors hover:bg-slate-100 dark:hover:bg-white/[0.05] text-slate-800 dark:text-[#F4F6FF] ${
                             compactPreview ? 'px-1 py-0.5 text-[7px]' : 'px-2 py-1.5 text-xs'
                           }`}
                         >
                           <Icon
-                            className={
-                              compactPreview
-                                ? 'w-2.5 h-2.5 text-[#67DFFF] shrink-0'
-                                : 'w-3.5 h-3.5 text-[#67DFFF] shrink-0'
-                            }
+                            className={compactPreview ? 'w-2.5 h-2.5 shrink-0' : 'w-3.5 h-3.5 shrink-0'}
+                            style={{ color: textAccent }}
                           />
                           <span className="truncate">{cmd.label}</span>
                         </button>
@@ -1390,7 +1468,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
                 <div className="text-center space-y-1">
                   <p
-                    className={`font-display font-semibold tracking-[0.42em] text-[#F4F6FF] ${
+                    className={`font-display font-semibold tracking-[0.42em] text-slate-900 dark:text-[#F4F6FF] ${
                       compactPreview ? 'text-[11px]' : 'text-lg xl:text-xl'
                     }`}
                   >
@@ -1400,16 +1478,16 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     className={`font-mono tracking-[0.26em] ${
                       compactPreview ? 'text-[6px]' : 'text-[10px]'
                     }`}
-                    style={{ color: secondaryAccent }}
+                    style={{ color: secondaryTextAccent }}
                   >
                     OBSERVE &nbsp;/&nbsp; ANALYZE &nbsp;/&nbsp; ASSIST &nbsp;/&nbsp; PROTECT
                   </p>
                 </div>
 
                 {!compactPreview && (continuousVoiceActive || liveUserTranscript || lastAssistantReply) && (
-                  <div className="w-full max-w-lg px-4 py-2.5 rounded-xl border border-white/10 bg-[#0A0D16]/90 space-y-1">
+                  <div className="w-full max-w-lg px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D]/90 backdrop-blur-md space-y-1 shadow-sm dark:shadow-none">
                     <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-mono text-[#67DFFF]">
+                      <span className="font-mono" style={{ color: textAccent }}>
                         {continuousVoiceActive
                           ? `HANDS-FREE · ${getReadableStateLabel(jarvisState, continuousVoiceActive).toUpperCase()}`
                           : 'FAIZA RESPONSE'}
@@ -1417,17 +1495,18 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       <button
                         type="button"
                         onClick={() => setHudChatOpen(true)}
-                        className="text-[#67DFFF] hover:underline"
+                        style={{ color: textAccent }}
+                        className="hover:underline"
                       >
                         Open Chat →
                       </button>
                     </div>
                     {liveUserTranscript && (
-                      <p className="text-[11px] text-[#67DFFF]/90 italic truncate">
+                      <p className="text-[11px] italic truncate" style={{ color: secondaryTextAccent }}>
                         You: &ldquo;{liveUserTranscript}&rdquo;
                       </p>
                     )}
-                    <p className="text-xs text-[#A2A8BC] line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-slate-600 dark:text-[#A2A8BC] line-clamp-2 leading-relaxed">
                       {lastAssistantReply || 'Speak naturally — FAIZA is listening...'}
                     </p>
                   </div>
@@ -1442,26 +1521,27 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               >
                 {/* Greeting, Quick Composer & 6 Suggested Shortcuts */}
                 <section
+                  style={{ borderColor: `${primaryAccent}33` }}
                   className={`${
-                    compactPreview ? 'p-2 rounded-lg space-y-1.5' : 'p-4 rounded-xl space-y-3'
-                  } border border-[#9870FF]/25 bg-[#0A0D16]/90`}
+                    compactPreview ? 'p-2 rounded-lg space-y-1.5' : 'p-4 rounded-2xl space-y-3'
+                  } border bg-white/90 dark:bg-[#0B101D]/90 backdrop-blur-md shadow-xs dark:shadow-none`}
                 >
                   <div className="space-y-0.5">
                     <h2
-                      className={`font-display font-semibold text-[#F4F6FF] ${
+                      className={`font-display font-semibold text-slate-900 dark:text-[#F4F6FF] ${
                         compactPreview ? 'text-[10px]' : 'text-lg xl:text-xl'
                       }`}
                     >
                       {getTimeGreeting(now, firstName)}
                     </h2>
-                    <p className={`text-[#A2A8BC] ${compactPreview ? 'text-[7px]' : 'text-xs'}`}>
+                    <p className={`text-slate-500 dark:text-[#A2A8BC] ${compactPreview ? 'text-[7px]' : 'text-xs'}`}>
                       I&apos;m FAIZA. How can I help you today?
                     </p>
                   </div>
 
                   <form
                     onSubmit={(e) => void handleQuickAskSubmit(e)}
-                    className={`flex items-center gap-2 border border-white/15 bg-[#070810] focus-within:border-[#67DFFF] ${
+                    className={`flex items-center gap-2 border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070810] focus-within:border-[var(--faiza-accent)] transition-colors ${
                       compactPreview ? 'px-2 py-1 rounded-full' : 'px-3 py-1.5 rounded-full'
                     }`}
                   >
@@ -1471,7 +1551,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                         if (!compactPreview) void toggleContinuousVoice();
                       }}
                       aria-label="Voice capture"
-                      style={{ color: continuousVoiceActive ? '#67DFFF' : secondaryAccent }}
+                      style={{ color: continuousVoiceActive ? textAccent : secondaryTextAccent }}
                     >
                       <AudioLines className={compactPreview ? 'w-2.5 h-2.5' : 'w-4 h-4'} />
                     </button>
@@ -1481,7 +1561,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       value={quickPrompt}
                       onChange={(e) => setQuickPrompt(e.target.value)}
                       placeholder="Ask FAIZA anything..."
-                      className={`flex-1 bg-transparent text-[#F4F6FF] placeholder:text-[#6F768C] focus:outline-none min-w-0 ${
+                      className={`flex-1 bg-transparent text-slate-900 dark:text-[#F4F6FF] placeholder:text-slate-400 dark:placeholder:text-[#6F768C] focus:outline-none min-w-0 ${
                         compactPreview ? 'text-[7px]' : 'text-xs'
                       }`}
                     />
@@ -1491,9 +1571,10 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       aria-label="Send prompt"
                       className={`${
                         compactPreview ? 'w-4 h-4' : 'w-7 h-7'
-                      } rounded-full flex items-center justify-center text-[#070810] shrink-0 transition-transform hover:scale-105`}
+                      } rounded-full flex items-center justify-center shrink-0 transition-transform hover:scale-105`}
                       style={{
                         background: `linear-gradient(135deg, ${secondaryAccent}, ${primaryAccent})`,
+                        color: themeMeta.contrastText,
                       }}
                     >
                       <ArrowRight className={compactPreview ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5'} />
@@ -1506,7 +1587,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                         key={btn.id}
                         type="button"
                         onClick={btn.action}
-                        className={`rounded-lg border border-white/12 bg-[#101421] hover:border-[#67DFFF]/55 text-[#F4F6FF] transition-colors whitespace-nowrap ${
+                        className={`rounded-lg border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#11182B] hover:border-[var(--faiza-accent)] text-slate-800 dark:text-[#F4F6FF] transition-colors whitespace-nowrap ${
                           compactPreview ? 'px-1.5 py-0.5 text-[6px]' : 'px-2.5 py-1 text-[11px]'
                         }`}
                       >
@@ -1518,13 +1599,14 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
                 {/* TODAY'S OVERVIEW */}
                 <section
+                  style={{ borderColor: `${primaryAccent}33` }}
                   className={`${
-                    compactPreview ? 'p-2 rounded-lg space-y-1' : 'p-3.5 rounded-xl space-y-2.5'
-                  } border border-[#9870FF]/25 bg-[#0A0D16]/90 min-h-[112px]`}
+                    compactPreview ? 'p-2 rounded-lg space-y-1' : 'p-3.5 rounded-2xl space-y-2.5'
+                  } border bg-white/90 dark:bg-[#0B101D]/90 backdrop-blur-md shadow-xs dark:shadow-none min-h-[112px]`}
                 >
                   <div className="flex items-center justify-between">
                     <p
-                      className={`font-mono tracking-[0.18em] text-[#A2A8BC] ${
+                      className={`font-mono tracking-[0.18em] text-slate-500 dark:text-[#A2A8BC] ${
                         compactPreview ? 'text-[7px]' : 'text-[10px]'
                       }`}
                     >
@@ -1534,7 +1616,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       <button
                         type="button"
                         onClick={() => setActivePage('tasks')}
-                        className="text-[11px] text-[#67DFFF] hover:underline"
+                        style={{ color: textAccent }}
+                        className="text-[11px] hover:underline"
                       >
                         Manage
                       </button>
@@ -1542,7 +1625,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   </div>
 
                   {pendingTasks.length === 0 ? (
-                    <p className={`text-[#6F768C] ${compactPreview ? 'text-[7px]' : 'text-xs'}`}>
+                    <p className={`text-slate-400 dark:text-[#6F768C] ${compactPreview ? 'text-[7px]' : 'text-xs'}`}>
                       No upcoming tasks or reminders.
                     </p>
                   ) : (
@@ -1552,12 +1635,12 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                           key={item.id}
                           type="button"
                           onClick={() => void toggleItem(item.id, item.completed)}
-                          className="w-full flex items-center gap-2 text-left text-xs text-[#F4F6FF] hover:text-[#67DFFF]"
+                          className="w-full flex items-center gap-2 text-left text-xs text-slate-800 dark:text-[#F4F6FF] hover:text-[var(--faiza-accent-text)]"
                         >
                           {item.completed ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                           ) : (
-                            <Circle className="w-3.5 h-3.5 text-[#A2A8BC] shrink-0" />
+                            <Circle className="w-3.5 h-3.5 text-slate-400 dark:text-[#A2A8BC] shrink-0" />
                           )}
                           <span className="truncate">{item.title}</span>
                         </button>
@@ -1568,35 +1651,36 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
                 {/* QUICK INFO (Live Weather + Daily Insight) */}
                 <section
+                  style={{ borderColor: `${primaryAccent}33` }}
                   className={`${
-                    compactPreview ? 'p-2 rounded-lg space-y-1' : 'p-3.5 rounded-xl space-y-2'
-                  } border border-[#9870FF]/25 bg-[#0A0D16]/90`}
+                    compactPreview ? 'p-2 rounded-lg space-y-1' : 'p-3.5 rounded-2xl space-y-2'
+                  } border bg-white/90 dark:bg-[#0B101D]/90 backdrop-blur-md shadow-xs dark:shadow-none`}
                 >
                   <p
-                    className={`font-mono tracking-[0.18em] text-[#A2A8BC] ${
+                    className={`font-mono tracking-[0.18em] text-slate-500 dark:text-[#A2A8BC] ${
                       compactPreview ? 'text-[7px]' : 'text-[10px]'
                     }`}
                   >
                     QUICK INFO
                   </p>
                   <div className="grid grid-cols-2 gap-3 items-center">
-                    <div className="space-y-0.5 pr-2 border-r border-white/10 min-w-0">
+                    <div className="space-y-0.5 pr-2 border-r border-slate-200 dark:border-white/10 min-w-0">
                       <p
-                        className={`font-display font-semibold tabular-nums text-[#F4F6FF] ${
+                        className={`font-display font-semibold tabular-nums text-slate-900 dark:text-[#F4F6FF] ${
                           compactPreview ? 'text-xs' : 'text-xl'
                         }`}
                       >
                         {weather ? `${weather.temperatureC.toFixed(1)}°C` : 'N/A'}
                       </p>
                       <p
-                        className={`text-[#A2A8BC] truncate ${
+                        className={`text-slate-500 dark:text-[#A2A8BC] truncate ${
                           compactPreview ? 'text-[7px]' : 'text-[11px]'
                         }`}
                       >
                         {weather ? `${weather.location}: ${weather.condition}` : 'Weather unavailable'}
                       </p>
                       {!compactPreview && weather && (
-                        <p className="text-[10px] text-[#6F768C] leading-snug">
+                        <p className="text-[10px] text-slate-400 dark:text-[#6F768C] leading-snug">
                           Feels {weather.feelsLikeC.toFixed(1)}° · Humidity {weather.humidity}% · Wind{' '}
                           {weather.windKmh} km/h
                         </p>
@@ -1610,7 +1694,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       title="Cycle daily insight"
                     >
                       <p
-                        className={`${compactPreview ? 'text-[7px]' : 'text-[11px]'} leading-relaxed text-[#C4A5FF]`}
+                        className={`${compactPreview ? 'text-[7px]' : 'text-[11px]'} leading-relaxed`}
+                        style={{ color: textAccent }}
                       >
                         {CONTEXTUAL_INSIGHTS[insightIdx]}
                       </p>
@@ -1627,15 +1712,15 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
       <footer
         className={`${
           compactPreview ? 'h-7 px-2.5 text-[7px] flex' : 'hidden lg:flex h-10 px-5 text-xs'
-        } relative z-20 shrink-0 border-t border-white/[0.08] bg-[#070810]/95 items-center justify-between gap-3`}
+        } relative z-20 shrink-0 border-t border-slate-200 dark:border-white/[0.08] bg-white/90 dark:bg-[#070810]/95 backdrop-blur-md items-center justify-between gap-3`}
       >
         <div className="flex items-center gap-3 min-w-0">
-          <span className="font-mono tracking-wider text-[#F4F6FF] whitespace-nowrap">
+          <span className="font-mono tracking-wider text-slate-900 dark:text-[#F4F6FF] whitespace-nowrap">
             • FAIZA RUNNING
           </span>
           {!compactPreview && (
-            <span className="font-mono text-[10px] text-[#6F768C] truncate">
-              {isOnlineReady ? 'API Connected' : 'Offline Mode'}
+            <span className="font-mono text-[10px] text-slate-500 dark:text-[#6F768C] truncate">
+              {isOnlineReady ? 'API Connected' : 'Offline Mode'} · {themeMeta.name}
             </span>
           )}
         </div>
@@ -1643,9 +1728,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
         <div className="flex items-center gap-2 font-medium">
           <AudioLines
             className={compactPreview ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5'}
-            style={{ color: isListening || isSpeaking ? '#67DFFF' : '#9870FF' }}
+            style={{ color: isListening || isSpeaking ? textAccent : secondaryTextAccent }}
           />
-          <span className={isListening || isSpeaking ? 'text-[#67DFFF]' : 'text-[#C4A5FF]'}>
+          <span style={{ color: isListening || isSpeaking ? textAccent : secondaryTextAccent }}>
             {getReadableStateLabel(jarvisState, continuousVoiceActive)}
           </span>
         </div>
@@ -1657,7 +1742,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               onClick={() => setCallModeOpen(true)}
               aria-label="Open Voice Call Mode"
               title="Voice Call Mode"
-              className="w-8 h-8 rounded-full border border-white/15 bg-[#0A0D16] flex items-center justify-center text-[#A2A8BC] hover:border-[#67DFFF] hover:text-[#F4F6FF] transition-colors"
+              className="w-8 h-8 rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B101D] flex items-center justify-center text-slate-600 dark:text-[#A2A8BC] hover:border-[var(--faiza-accent)] hover:text-slate-900 dark:hover:text-[#F4F6FF] transition-colors"
             >
               <PhoneCall className="w-3.5 h-3.5" />
             </button>
@@ -1666,10 +1751,19 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               onClick={() => void toggleContinuousVoice()}
               aria-label="Toggle Hands-Free Voice Activity"
               title="Hands-Free Voice Activity"
+              style={
+                continuousVoiceActive
+                  ? {
+                      borderColor: primaryAccent,
+                      backgroundColor: themeMeta.softRgba,
+                      color: textAccent,
+                    }
+                  : undefined
+              }
               className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
                 continuousVoiceActive
-                  ? 'border-[#67DFFF] bg-[#67DFFF]/15 text-[#67DFFF]'
-                  : 'border-white/15 bg-[#0A0D16] text-[#A2A8BC] hover:border-[#9870FF] hover:text-[#F4F6FF]'
+                  ? ''
+                  : 'border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B101D] text-slate-600 dark:text-[#A2A8BC] hover:border-[var(--faiza-accent)] hover:text-slate-900 dark:hover:text-[#F4F6FF]'
               }`}
             >
               <Activity className="w-3.5 h-3.5" />
@@ -1679,7 +1773,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               onClick={() => setActivePage('settings')}
               aria-label="Open Settings"
               title="Settings"
-              className="w-8 h-8 rounded-full border border-white/15 bg-[#0A0D16] flex items-center justify-center text-[#A2A8BC] hover:border-[#67DFFF] hover:text-[#F4F6FF] transition-colors"
+              className="w-8 h-8 rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B101D] flex items-center justify-center text-slate-600 dark:text-[#A2A8BC] hover:border-[var(--faiza-accent)] hover:text-slate-900 dark:hover:text-[#F4F6FF] transition-colors"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>

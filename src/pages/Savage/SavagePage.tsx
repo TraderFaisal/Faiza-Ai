@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
+  Copy,
   Flame,
   MessageSquare,
   MessageSquarePlus,
@@ -8,6 +10,7 @@ import {
   PhoneCall,
   Power,
   RotateCcw,
+  Send,
   Sparkles,
   Volume2,
   VolumeX,
@@ -29,15 +32,25 @@ import {
 } from '../../constants/savageConfig.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { useMobileKeyboardViewport } from '../../hooks/useMobileKeyboardViewport.ts';
+import { apiClient } from '../../services/apiClient.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import type {
   ChatMessage,
+  SavageComebackOption,
+  SavageComebackVibe,
   SavageExpression,
   SavageQuickActionId,
   SavageRoastIntensity,
   SavageRoastStyle,
   SavageVoicePersonality,
 } from '../../types/faiza.ts';
+
+const COMEBACK_VIBES: SavageComebackVibe[] = [
+  'Smart & Sharp',
+  'Playful Tease',
+  'Calm Shutdown',
+  'Bengali Adda',
+];
 
 export const SavagePage: React.FC = () => {
   const {
@@ -50,6 +63,7 @@ export const SavagePage: React.FC = () => {
     streamingText,
     isStreaming,
     isSpeaking,
+    speakText,
     stopSpeaking,
     sendMessage,
     createNewConversation,
@@ -76,6 +90,13 @@ export const SavagePage: React.FC = () => {
   const [draftText, setDraftText] = useState('');
   const [clearingMemory, setClearingMemory] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [comebackInput, setComebackInput] = useState('');
+  const [comebackVibe, setComebackVibe] = useState<SavageComebackVibe>('Smart & Sharp');
+  const [comebackLoading, setComebackLoading] = useState(false);
+  const [comebackError, setComebackError] = useState<string | null>(null);
+  const [comebackNotice, setComebackNotice] = useState<string | null>(null);
+  const [comebacks, setComebacks] = useState<SavageComebackOption[]>([]);
+  const [copiedComebackId, setCopiedComebackId] = useState<string | null>(null);
 
   const savageGloballyEnabled = featureFlags.savageEngine && savageAdminConfig.enabled;
   const savageEnabledInSettings = savageGloballyEnabled && preferences.savageModeEnabled !== false;
@@ -166,6 +187,45 @@ export const SavagePage: React.FC = () => {
       setMemoryNotice(err instanceof Error ? err.message : 'Unable to clear comedy memory.');
     } finally {
       setClearingMemory(false);
+    }
+  };
+
+  const handleGenerateComebacks = async () => {
+    const clean = comebackInput.trim();
+    if (!clean || comebackLoading) return;
+    hapticTap(10);
+    setComebackLoading(true);
+    setComebackError(null);
+    setComebackNotice(null);
+    try {
+      const res = await apiClient.generateSavageComebacks({
+        incomingText: clean,
+        vibe: comebackVibe,
+        intensity: activeIntensity,
+        style: activeStyle,
+      });
+      setComebacks(res.comebacks || []);
+      if (res.safetyNotice) {
+        setComebackNotice(res.safetyNotice);
+      } else if (res.comebacks?.[0]?.expression && autoExpressionEnabled) {
+        setSavageExpressionOverride(res.comebacks[0].expression);
+      }
+    } catch (err) {
+      setComebackError(err instanceof Error ? err.message : 'Unable to generate comebacks.');
+    } finally {
+      setComebackLoading(false);
+    }
+  };
+
+  const handleCopyComeback = async (option: SavageComebackOption) => {
+    try {
+      await navigator.clipboard.writeText(option.reply);
+      setCopiedComebackId(option.id);
+      setTimeout(() => {
+        setCopiedComebackId((prev) => (prev === option.id ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard blocked in restricted frame
     }
   };
 
@@ -402,6 +462,140 @@ export const SavagePage: React.FC = () => {
               </button>
             ))}
           </div>
+        </section>
+
+        {/* Savage Comeback Lab */}
+        <section className="rounded-2xl border border-rose-500/30 bg-[#0D0618]/90 p-3.5 space-y-2.5 shadow-[0_0_20px_rgba(244,63,94,0.12)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-rose-400" />
+              <h2 className="text-[11px] font-mono tracking-[0.16em] text-rose-300 uppercase">
+                Savage Comeback Lab
+              </h2>
+            </div>
+            <span className="text-[10px] font-mono text-fuchsia-300/80">3 ANGLES</span>
+          </div>
+
+          <textarea
+            value={comebackInput}
+            onChange={(e) => setComebackInput(e.target.value)}
+            rows={2}
+            maxLength={600}
+            placeholder="Paste a friend's excuse, boast, or tease..."
+            className="w-full rounded-xl border border-fuchsia-500/25 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-fuchsia-200/45 focus:outline-none focus:border-rose-400 resize-none"
+          />
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {COMEBACK_VIBES.map((vibeOpt) => {
+              const selected = comebackVibe === vibeOpt;
+              return (
+                <button
+                  key={vibeOpt}
+                  type="button"
+                  onClick={() => setComebackVibe(vibeOpt)}
+                  className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors truncate ${
+                    selected
+                      ? 'border-rose-400 bg-rose-600/25 text-white'
+                      : 'border-white/10 bg-black/40 text-fuchsia-200/75 hover:text-white'
+                  }`}
+                >
+                  {vibeOpt}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={comebackLoading || !comebackInput.trim()}
+            onClick={() => void handleGenerateComebacks()}
+            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-rose-600 hover:from-fuchsia-500 hover:to-rose-500 disabled:opacity-45 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>{comebackLoading ? 'Cooking 3 Comebacks...' : 'Generate 3 Comebacks'}</span>
+          </button>
+
+          {comebackError && (
+            <p className="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-500/35 rounded-lg px-2.5 py-1.5">
+              {comebackError}
+            </p>
+          )}
+          {comebackNotice && (
+            <p className="text-[11px] text-amber-200 bg-amber-950/40 border border-amber-400/35 rounded-lg px-2.5 py-1.5">
+              {comebackNotice}
+            </p>
+          )}
+
+          {comebacks.length > 0 && (
+            <div className="space-y-2 pt-1">
+              {comebacks.map((opt) => (
+                <div
+                  key={opt.id}
+                  className="rounded-xl border border-fuchsia-400/25 bg-black/55 p-2.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                    <span className="text-rose-300 font-semibold uppercase truncate">{opt.angle}</span>
+                    <span className="text-fuchsia-300/75 truncate">{opt.styleUsed}</span>
+                  </div>
+                  <p className="text-xs text-fuchsia-50 leading-relaxed">{opt.reply}</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyComeback(opt)}
+                      className="min-h-[30px] px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 hover:border-fuchsia-400/60 text-[11px] text-fuchsia-100 inline-flex items-center gap-1"
+                    >
+                      {copiedComebackId === opt.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!preferences.quietMode) faizaVoicePlayer.unlockAudio();
+                        setSavageExpressionOverride(opt.expression);
+                        void speakText(opt.reply, currentEmotion, true);
+                      }}
+                      className="min-h-[30px] px-2.5 py-1 rounded-lg border border-fuchsia-400/35 bg-fuchsia-950/40 hover:border-fuchsia-300 text-[11px] text-fuchsia-100 inline-flex items-center gap-1"
+                    >
+                      <Volume2 className="w-3 h-3 text-rose-300" />
+                      <span>Speak</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => {
+                        setMobilePanel('chat');
+                        void sendMessage({
+                          text: `Improve or follow up on this comeback against "${comebackInput.trim()}": "${opt.reply}"`,
+                          companionContext: {
+                            mode: 'savage',
+                            mood: 'savage',
+                            savageIntensity: activeIntensity,
+                            savageStyle: opt.styleUsed,
+                            savageAction: 'savage_reply',
+                            savageVoicePersonality: activeVoicePersonality,
+                            savageComedyMemory: comedyMemoryEnabled,
+                          },
+                        });
+                      }}
+                      className="min-h-[30px] px-2.5 py-1 rounded-lg border border-rose-400/35 bg-rose-950/35 hover:border-rose-300 text-[11px] text-rose-100 inline-flex items-center gap-1 disabled:opacity-45"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Use in Chat</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* D. Roast Intensity Selector (1 to 5, Default Level 3) */}

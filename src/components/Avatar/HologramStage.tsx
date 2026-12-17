@@ -178,8 +178,13 @@ export const HologramStage: React.FC<HologramStageProps> = ({
     if (mode === 'anime_hologram') {
       return (
         <div
-          className="relative flex items-center justify-center rounded-full overflow-hidden border border-[#9870FF]/40 bg-[#070810]/80 shadow-[0_0_28px_rgba(152,112,255,0.28)]"
-          style={{ width: innerSize, height: innerSize }}
+          className="relative flex items-center justify-center rounded-full overflow-hidden border bg-[#070810]/80"
+          style={{
+            width: innerSize,
+            height: innerSize,
+            borderColor: `${themeMeta.primaryHex}66`,
+            boxShadow: `0 0 28px ${themeMeta.glowRgba}`,
+          }}
         >
           <div className="scale-[0.82] -mb-3">
             <FaizaAnimeAvatar

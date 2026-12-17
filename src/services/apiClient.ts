@@ -10,6 +10,12 @@ import type {
   ApiFailoverLogItem,
   ApiKeyControlsSettings,
   ApiKeyProvider,
+  ArcadeCompanionCommentResponse,
+  ArcadeDailyChallengeHistoryItem,
+  ArcadeDailyChallengeState,
+  ArcadeLeaderboardResponse,
+  ArcadePlayerProfileData,
+  ArcadeSessionSubmitResponse,
   AssistantItem,
   AssistantRepeatRule,
   AutomationTaskRecord,
@@ -58,7 +64,11 @@ import type {
   RedeemCodeStatus,
   RoutingTier,
   SavageAnalyticsSnapshot,
+  SavageComebackResponse,
+  SavageComebackVibe,
   SavageEngineAdminConfig,
+  SavageRoastIntensity,
+  SavageRoastStyle,
   ScreenCaptureMode,
   ScreenShareSessionRecord,
   ScreenVisionAnalysis,
@@ -1803,6 +1813,17 @@ export const apiClient = {
       method: 'DELETE',
     }),
 
+  generateSavageComebacks: (payload: {
+    incomingText: string;
+    vibe?: SavageComebackVibe;
+    intensity?: SavageRoastIntensity;
+    style?: SavageRoastStyle;
+  }) =>
+    apiRequest<SavageComebackResponse>('/api/savage/comeback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getAdminFeatureFlags: () =>
     apiRequest<{ flags: FeatureFlagsConfig }>('/api/admin/features'),
 
@@ -1922,6 +1943,106 @@ export const apiClient = {
     apiRequest<{ deleted: boolean }>(`/api/founder/memories/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
+  // ---------------- NOKIA RETRO ARCADE ADVANCED ECOSYSTEM ----------------
+  getArcadeProfile: () =>
+    apiRequest<{ profile: ArcadePlayerProfileData }>('/api/arcade/profile'),
+
+  updateArcadeProfile: (
+    patch: Partial<{
+      username: string;
+      favoriteGameId: string | null;
+      companionEnabled: boolean;
+      companionFrequency: 'low' | 'normal' | 'high';
+      companionLanguage: string;
+    }>
+  ) =>
+    apiRequest<{ profile: ArcadePlayerProfileData }>('/api/arcade/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  getArcadeLeaderboard: (params: {
+    period?: 'all' | 'weekly' | 'monthly';
+    gameId?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.period) qs.set('period', params.period);
+    if (params.gameId) qs.set('gameId', params.gameId);
+    if (params.search) qs.set('search', params.search);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    return apiRequest<ArcadeLeaderboardResponse>(
+      `/api/arcade/leaderboard${qs.toString() ? `?${qs.toString()}` : ''}`
+    );
+  },
+
+  startArcadeSession: (payload: {
+    gameId: string;
+    difficulty: 'easy' | 'normal' | 'hard';
+    mode?: 'solo' | 'multiplayer';
+  }) =>
+    apiRequest<{ sessionId: string; sessionToken: string; startedAt: string; expiresAt: string }>(
+      '/api/arcade/session/start',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  submitArcadeSession: (payload: {
+    sessionToken: string | null;
+    gameId: string;
+    difficulty: 'easy' | 'normal' | 'hard';
+    score: number;
+    won: boolean;
+    durationSec: number;
+    livesRemaining?: number | null;
+    levelsCleared?: number;
+  }) =>
+    apiRequest<ArcadeSessionSubmitResponse>('/api/arcade/session/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getArcadeDailyChallenges: () =>
+    apiRequest<
+      ArcadeDailyChallengeState & {
+        dailyStreak: number;
+        longestStreak: number;
+        completedTotal: number;
+        history: ArcadeDailyChallengeHistoryItem[];
+      }
+    >('/api/arcade/daily-challenges'),
+
+  getArcadeCompanionComment: (payload: {
+    gameId: string;
+    trigger: string;
+    score: number;
+    lives?: number | null;
+    level?: number | null;
+    difficulty: 'easy' | 'normal' | 'hard';
+    playerMessage?: string;
+    language?: string;
+  }) =>
+    apiRequest<ArcadeCompanionCommentResponse>('/api/arcade/companion/comment', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getArcadeMultiplayerSnapshot: () =>
+    apiRequest<{
+      onlinePlayers: Array<{
+        userId: number;
+        username: string;
+        avatarUrl: string | null;
+        level: number;
+        inRoomCode: string | null;
+      }>;
+      openRooms: unknown[];
+      totalOnline: number;
+    }>('/api/arcade/multiplayer/snapshot'),
 };
-
-

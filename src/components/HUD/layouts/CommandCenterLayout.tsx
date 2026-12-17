@@ -91,7 +91,10 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
             />
           )}
           <div>
-            <p className="font-mono text-xs tracking-[0.16em] text-[#77DDF7]">
+            <p
+              className="font-mono text-xs tracking-[0.16em]"
+              style={{ color: 'var(--faiza-accent-text)' }}
+            >
               {getJarvisStatusText(jarvisState)}
             </p>
             <p className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2] mt-0.5">
@@ -105,7 +108,7 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
           <button
             type="button"
             onClick={() => setCallModeOpen(true)}
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-[#122033] text-[#77DDF7] border border-[#77DDF7]/45 hover:border-[#77DDF7]"
+            className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium faiza-theme-pill border hover:opacity-90 transition-opacity"
           >
             <PhoneCall className="w-3.5 h-3.5" />
             <span>Voice Comms</span>
@@ -201,7 +204,10 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 flex flex-col items-center">
             <div className="my-auto w-full max-w-2xl space-y-4">
               <div className="space-y-1">
-                <p className="font-mono text-[11px] tracking-[0.2em] text-[#77DDF7]">
+                <p
+                  className="font-mono text-[11px] tracking-[0.2em]"
+                  style={{ color: 'var(--faiza-accent-text)' }}
+                >
                   COMMAND CENTER · OPTION D
                 </p>
                 <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-[#EAF0FA]">
@@ -219,7 +225,7 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
                       key={prompt}
                       type="button"
                       onClick={() => void sendMessage({ text: prompt })}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B111E] border border-slate-200 dark:border-white/10 hover:border-[#77DDF7]/50 text-left text-xs text-slate-700 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] transition-colors"
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B111E] border border-slate-200 dark:border-white/10 hover:border-[var(--faiza-accent)] text-left text-xs text-slate-700 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-[#EAF0FA] transition-colors"
                     >
                       {prompt}
                     </button>
@@ -255,13 +261,17 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
         <aside className="hidden xl:flex w-80 shrink-0 flex-col border-l border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B111E] overflow-y-auto p-4 space-y-5">
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="font-mono text-[11px] tracking-wider text-[#77DDF7]">
+              <h3
+                className="font-mono text-[11px] tracking-wider"
+                style={{ color: 'var(--faiza-accent-2-text)' }}
+              >
                 TASK CENTER ({assistantItems.filter((i) => !i.completed).length})
               </h3>
               <button
                 type="button"
                 onClick={() => setActivePage('tasks')}
-                className="text-xs text-[#77DDF7] hover:underline"
+                style={{ color: 'var(--faiza-accent-text)' }}
+                className="text-xs hover:underline"
               >
                 Manage
               </button>
@@ -311,13 +321,17 @@ export const CommandCenterLayout: React.FC<LayoutProps> = ({ compactPreview = fa
 
           <section className="space-y-2.5 border-t border-slate-200 dark:border-white/10 pt-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-mono text-[11px] tracking-wider text-[#B78CFF]">
+              <h3
+                className="font-mono text-[11px] tracking-wider"
+                style={{ color: 'var(--faiza-accent-text)' }}
+              >
                 MEMORY VAULT ({memories.length})
               </h3>
               <button
                 type="button"
                 onClick={() => setActivePage('memory')}
-                className="text-xs text-[#B78CFF] hover:underline"
+                style={{ color: 'var(--faiza-accent-text)' }}
+                className="text-xs hover:underline"
               >
                 View All
               </button>

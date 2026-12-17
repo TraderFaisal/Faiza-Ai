@@ -741,48 +741,109 @@ class FaizaVoicePlayer {
       for (const r of list) r();
     };
 
+    const MAX_CONCURRENT_TTS_PREFETCH = 2;
+    let activePrefetches = 0;
+    const pendingPrefetches: QueuedUtterance[] = [];
+
     const cleanup = () => {
       cancelled = true;
+      pendingPrefetches.length = 0;
+      for (const item of utterances) {
+        item.fetchDone = true;
+        item.notify?.();
+      }
       resolveDoneWaiters();
     };
     this.activeQueueCleanups.add(cleanup);
 
-    const startPrefetch = (item: QueuedUtterance) => {
-      const emotion = getEmotion?.() ?? null;
-      const styleHint = getStyleOverride?.() || styleOverride || this.buildStyleHint(emotion);
-      const abortCtrl = new AbortController();
-      this.activeAbortControllers.add(abortCtrl);
+    const runSinglePrefetch = async (item: QueuedUtterance) => {
+      if (cancelled || playToken !== this.activePlayToken) {
+        item.fetchDone = true;
+        item.notify?.();
+        return;
+      }
 
-      void apiClient
-        .speakTextStream({
-          text: item.text,
-          voiceId,
-          style: styleHint,
-          emotion: emotion?.emotion,
-          intensity: emotion?.intensity,
-          signal: abortCtrl.signal,
-          onPcmChunk: (pcm, sampleRate) => {
-            if (cancelled || playToken !== this.activePlayToken) return;
-            item.chunks.push({ pcm, sampleRate });
-            item.notify?.();
-          },
-        })
-        .then((ok) => {
+      const executeAttempt = async () => {
+        const emotion = getEmotion?.() ?? null;
+        const styleHint = getStyleOverride?.() || styleOverride || this.buildStyleHint(emotion);
+        const abortCtrl = new AbortController();
+        this.activeAbortControllers.add(abortCtrl);
+        try {
+          return await apiClient.speakTextStream({
+            text: item.text,
+            voiceId,
+            style: styleHint,
+            emotion: emotion?.emotion,
+            intensity: emotion?.intensity,
+            signal: abortCtrl.signal,
+            onPcmChunk: (pcm, sampleRate) => {
+              if (cancelled || playToken !== this.activePlayToken) return;
+              item.chunks.push({ pcm, sampleRate });
+              item.notify?.();
+            },
+          });
+        } finally {
           this.activeAbortControllers.delete(abortCtrl);
-          if (!ok && item.chunks.length === 0) {
-            item.fetchError = true;
+        }
+      };
+
+      try {
+        let ok = false;
+        try {
+          ok = await executeAttempt();
+        } catch (err) {
+          const status = (err as { status?: number })?.status;
+          const msg = err instanceof Error ? err.message : String(err);
+          const isRateLimit = status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+          if (isRateLimit && item.chunks.length === 0 && !cancelled && playToken === this.activePlayToken) {
+            await new Promise((r) => setTimeout(r, 450));
+            if (!cancelled && playToken === this.activePlayToken) {
+              ok = await executeAttempt();
+            }
+          } else {
+            throw err;
           }
-          item.fetchDone = true;
-          item.notify?.();
-        })
-        .catch(() => {
-          this.activeAbortControllers.delete(abortCtrl);
-          if (item.chunks.length === 0) {
-            item.fetchError = true;
+        }
+        if (!ok && item.chunks.length === 0) {
+          item.fetchError = true;
+        }
+      } catch {
+        if (item.chunks.length === 0) {
+          item.fetchError = true;
+        }
+      } finally {
+        item.fetchDone = true;
+        item.notify?.();
+      }
+    };
+
+    const pumpPrefetchQueue = () => {
+      while (
+        !cancelled &&
+        playToken === this.activePlayToken &&
+        activePrefetches < MAX_CONCURRENT_TTS_PREFETCH &&
+        pendingPrefetches.length > 0
+      ) {
+        const nextItem = pendingPrefetches.shift();
+        if (!nextItem) break;
+        activePrefetches += 1;
+        void runSinglePrefetch(nextItem).finally(() => {
+          activePrefetches = Math.max(0, activePrefetches - 1);
+          if (!cancelled && playToken === this.activePlayToken) {
+            pumpPrefetchQueue();
           }
-          item.fetchDone = true;
-          item.notify?.();
         });
+      }
+    };
+
+    const startPrefetch = (item: QueuedUtterance) => {
+      if (cancelled || playToken !== this.activePlayToken) {
+        item.fetchDone = true;
+        item.notify?.();
+        return;
+      }
+      pendingPrefetches.push(item);
+      pumpPrefetchQueue();
     };
 
     const schedulePcm = (pcmB64: string, sampleRate: number, effectiveSpeed: number) => {
