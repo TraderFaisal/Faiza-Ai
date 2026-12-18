@@ -7,14 +7,20 @@ import { getTextFallbackChain, markModelUnsupported, runWithGeminiFailover } fro
 
 const VALID_CATEGORIES = new Set([
   'PROFILE',
+  'USER_IDENTITY',
   'PREFERENCES',
+  'PERSONAL_INFO',
   'GOALS',
   'INTERESTS',
   'PROJECTS',
+  'CONVERSATIONS',
   'LEARNING_PROGRESS',
   'IMPORTANT_CONTEXT',
+  'IMPORTANT_FACTS',
   'COMMUNICATION_STYLE',
+  'BEHAVIORAL_INSTRUCTIONS',
   'COMEDY',
+  'OTHER_MEMORIES',
 ]);
 
 const SENSITIVE_PATTERN =

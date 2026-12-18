@@ -289,14 +289,20 @@ export type ClientActionCommand =
 
 export type MemoryCategory =
   | 'PROFILE'
+  | 'USER_IDENTITY'
   | 'PREFERENCES'
+  | 'PERSONAL_INFO'
   | 'GOALS'
   | 'INTERESTS'
   | 'PROJECTS'
+  | 'CONVERSATIONS'
   | 'LEARNING_PROGRESS'
   | 'IMPORTANT_CONTEXT'
+  | 'IMPORTANT_FACTS'
   | 'COMMUNICATION_STYLE'
-  | 'COMEDY';
+  | 'BEHAVIORAL_INSTRUCTIONS'
+  | 'COMEDY'
+  | 'OTHER_MEMORIES';
 
 export type ScaleLevel = 'Low' | 'Balanced' | 'High';
 export type LengthLevel = 'Short' | 'Balanced' | 'Detailed';

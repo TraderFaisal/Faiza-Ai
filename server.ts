@@ -2839,16 +2839,23 @@ ${transcriptSnippet || '(Call just started)'}`,
       }
 
       const { title, memoryType, memoryContent, importance = 3, isPinned = false } = req.body || {};
-      if (!title || !memoryContent) {
+      const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 120) : '';
+      const cleanContent = typeof memoryContent === 'string' ? memoryContent.trim().slice(0, 1000) : '';
+      if (!cleanTitle || !cleanContent) {
         return res.status(400).json({ error: 'Memory title and content are required.' });
       }
+      const cleanType =
+        typeof memoryType === 'string' && memoryType.trim()
+          ? memoryType.trim().slice(0, 64)
+          : 'IMPORTANT_CONTEXT';
+
       const [created] = await db
         .insert(memories)
         .values({
           userId,
-          title: String(title).trim().slice(0, 120),
-          memoryType: String(memoryType || 'IMPORTANT_CONTEXT'),
-          memoryContent: String(memoryContent).trim().slice(0, 1000),
+          title: cleanTitle,
+          memoryType: cleanType,
+          memoryContent: cleanContent,
           importance: Math.min(5, Math.max(1, Number(importance) || 3)),
           isPinned: Boolean(isPinned),
         })
@@ -2864,10 +2871,18 @@ ${transcriptSnippet || '(Call just started)'}`,
       const userId = req.dbUser!.id;
       const id = String(req.params.id);
       const b = req.body || {};
+      if (typeof b.title === 'string' && !b.title.trim()) {
+        return res.status(400).json({ error: 'Memory title cannot be empty.' });
+      }
+      if (typeof b.memoryContent === 'string' && !b.memoryContent.trim()) {
+        return res.status(400).json({ error: 'Memory content cannot be empty.' });
+      }
       const patch: Partial<typeof memories.$inferInsert> = { updatedAt: new Date() };
-      if (typeof b.title === 'string' && b.title.trim()) patch.title = b.title.trim().slice(0, 120);
-      if (typeof b.memoryType === 'string') patch.memoryType = b.memoryType;
-      if (typeof b.memoryContent === 'string' && b.memoryContent.trim()) {
+      if (typeof b.title === 'string') patch.title = b.title.trim().slice(0, 120);
+      if (typeof b.memoryType === 'string' && b.memoryType.trim()) {
+        patch.memoryType = b.memoryType.trim().slice(0, 64);
+      }
+      if (typeof b.memoryContent === 'string') {
         patch.memoryContent = b.memoryContent.trim().slice(0, 1000);
       }
       if (b.importance !== undefined) patch.importance = Math.min(5, Math.max(1, Number(b.importance) || 3));
