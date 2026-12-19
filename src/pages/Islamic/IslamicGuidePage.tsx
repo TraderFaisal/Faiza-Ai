@@ -159,7 +159,7 @@ export const IslamicGuidePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#070810] text-[#F4F6FF]">
+    <div className="flex-1 flex flex-col lg:flex-row min-w-0 min-h-0 faiza-mobile-scroll lg:overflow-hidden bg-[#070810] text-[#F4F6FF]">
       {/* Left / Top Islamic Guide Controls Rail */}
       <div
         onFocusCapture={() => setControlsFocused(true)}
@@ -168,7 +168,7 @@ export const IslamicGuidePage: React.FC = () => {
             setControlsFocused(false);
           }
         }}
-        className={`w-full lg:w-[390px] xl:w-[420px] shrink-0 overflow-y-auto overscroll-contain border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0A0D16]/90 p-4 sm:p-5 space-y-5 max-h-[44dvh] lg:max-h-none ${
+        className={`w-full lg:w-[390px] xl:w-[420px] shrink-0 lg:overflow-y-auto lg:overscroll-contain border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0A0D16]/90 p-4 sm:p-5 space-y-5 lg:max-h-none ${
           controlsFocused ? '' : "max-lg:[[data-keyboard-open='true']_&]:hidden"
         }`}
       >
@@ -333,7 +333,7 @@ export const IslamicGuidePage: React.FC = () => {
       </div>
 
       {/* Right Main Islamic Guidance Thread */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#070810]">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 max-lg:min-h-[68dvh] bg-[#070810]">
         <div className="shrink-0 px-4 sm:px-6 py-3 border-b border-white/10 bg-[#0A0D16]/85 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-base font-semibold text-[#F4F6FF] truncate">
@@ -369,7 +369,7 @@ export const IslamicGuidePage: React.FC = () => {
         </div>
 
         {/* Quick Questions Bar */}
-        <div className="shrink-0 px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#0A0D16]/45 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="shrink-0 px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#0A0D16]/45 flex items-center gap-2 overflow-x-auto touch-pan-x no-scrollbar">
           <span className="text-xs font-medium text-emerald-300 shrink-0 whitespace-nowrap">
             Ask:
           </span>
@@ -387,21 +387,24 @@ export const IslamicGuidePage: React.FC = () => {
         </div>
 
         <ChatStream
+          mobileUnbounded
           onStartEdit={(msg) => {
             setEditingMessage(msg);
             setDraftText(msg.content);
           }}
         />
 
-        <ChatComposer
-          editingMessage={editingMessage}
-          onCancelEdit={() => {
-            setEditingMessage(null);
-            setDraftText('');
-          }}
-          draftText={draftText}
-          setDraftText={setDraftText}
-        />
+        <div className="shrink-0 max-lg:sticky max-lg:bottom-0 max-lg:z-20">
+          <ChatComposer
+            editingMessage={editingMessage}
+            onCancelEdit={() => {
+              setEditingMessage(null);
+              setDraftText('');
+            }}
+            draftText={draftText}
+            setDraftText={setDraftText}
+          />
+        </div>
       </div>
     </div>
   );

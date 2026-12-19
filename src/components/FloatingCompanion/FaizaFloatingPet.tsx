@@ -59,10 +59,35 @@ export const FaizaFloatingPet: React.FC = () => {
     runDeviceCommand,
     isIslamicModeActive,
     isBusinessModeActive,
+    avatarMode,
     deactivateBusinessMode,
     restorePreviousAvatarMode,
     featureFlags,
   } = useFaiza();
+
+  const [gfFloatingEnabled, setGfFloatingEnabled] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem('faiza_gf_ultra_settings_v1');
+      if (!raw) return true;
+      const parsed = JSON.parse(raw) as { floatingCompanionEnabled?: boolean };
+      return parsed.floatingCompanionEnabled !== false;
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPref = (ev: Event) => {
+      const next = (ev as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+      if (typeof next === 'boolean') setGfFloatingEnabled(next);
+    };
+    window.addEventListener('faiza-gf-floating-pref', onPref);
+    return () => window.removeEventListener('faiza-gf-floating-pref', onPref);
+  }, []);
+
+  const isGirlfriendFloatingMode =
+    avatarMode === 'girlfriend' && !isIslamicModeActive && !isBusinessModeActive;
 
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -697,6 +722,7 @@ export const FaizaFloatingPet: React.FC = () => {
 
   if (
     !featureFlags.floatingCompanion ||
+    !gfFloatingEnabled ||
     callModeOpen ||
     (keyboardOpen && !expanded && viewport.w < 768)
   ) {
@@ -837,6 +863,7 @@ export const FaizaFloatingPet: React.FC = () => {
           micActive={isListening}
           isIslamicMode={isIslamicModeActive}
           isBusinessMode={isBusinessModeActive}
+          isGirlfriendMode={isGirlfriendFloatingMode}
         />
       </button>
     </div>

@@ -32,6 +32,7 @@ import {
 import { HUMAN_HOLOGRAM_IMAGE_SRC } from '../../components/Avatar/FaizaHumanHologram.tsx';
 import { ISLAMIC_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaIslamicHologram.tsx';
 import { BUSINESSMAN_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaBusinessmanHologram.tsx';
+import { GIRLFRIEND_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaGirlfriendAvatar.tsx';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import { VOICE_EMOTION_PRESETS } from '../../services/gemini/emotionAnalyzer.ts';
@@ -790,11 +791,11 @@ export const SettingsPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                   {[
                     {
-                      label: 'Enable Savage Mode',
-                      desc: 'Allow Savage Mode card, avatar & prompts',
+                      label: 'Savage Personality',
+                      desc: 'Enable Savage 2.0 persona, avatar & prompts',
                       active: preferences.savageModeEnabled !== false,
                       onToggle: () => {
                         const nextEnabled = !(preferences.savageModeEnabled !== false);
@@ -805,8 +806,8 @@ export const SettingsPage: React.FC = () => {
                       },
                     },
                     {
-                      label: 'Character Animation',
-                      desc: 'Floating, embers & reactive glow transforms',
+                      label: 'Emotion Animation',
+                      desc: 'Floating, embers, tear & glow transforms',
                       active: preferences.savageAnimationEnabled !== false,
                       onToggle: () =>
                         void updatePreferences({
@@ -814,8 +815,8 @@ export const SettingsPage: React.FC = () => {
                         }),
                     },
                     {
-                      label: 'Auto Expression Switching',
-                      desc: 'Sync 9 facial moods with AI state & reply',
+                      label: 'Auto Emotion Detection',
+                      desc: 'Sync 5 emotions & expressions with AI reply',
                       active: preferences.savageAutoExpression !== false,
                       onToggle: () =>
                         void updatePreferences({
@@ -823,8 +824,17 @@ export const SettingsPage: React.FC = () => {
                         }),
                     },
                     {
+                      label: 'Profanity',
+                      desc: 'Optional mild playful slang in roasts (safe)',
+                      active: preferences.savageProfanityEnabled === true,
+                      onToggle: () =>
+                        void updatePreferences({
+                          savageProfanityEnabled: !(preferences.savageProfanityEnabled === true),
+                        }),
+                    },
+                    {
                       label: 'Savage Comedy Memory',
-                      desc: 'Use inside jokes & personal context in roasts',
+                      desc: 'Use inside jokes & context in roasts',
                       active: preferences.savageComedyMemory !== false,
                       onToggle: () =>
                         void updatePreferences({
@@ -857,10 +867,48 @@ export const SettingsPage: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
-                    Default Roast Intensity
-                  </label>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
+                      Savage Intensity (Playful / Medium / Extreme)
+                    </label>
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/30 bg-[#0D0618] p-0.5">
+                      {(
+                        [
+                          { tier: 'Playful', level: 2 },
+                          { tier: 'Medium', level: 4 },
+                          { tier: 'Extreme', level: 5 },
+                        ] as const
+                      ).map((opt) => {
+                        const currentLvl =
+                          preferences.savageIntensity ??
+                          savageAdminConfig.defaultIntensity ??
+                          DEFAULT_SAVAGE_INTENSITY;
+                        const activeTier =
+                          (opt.tier === 'Playful' && currentLvl <= 2) ||
+                          (opt.tier === 'Medium' && currentLvl >= 3 && currentLvl <= 4) ||
+                          (opt.tier === 'Extreme' && currentLvl >= 5);
+                        return (
+                          <button
+                            key={opt.tier}
+                            type="button"
+                            onClick={() =>
+                              void updatePreferences({
+                                savageIntensity: opt.level as SavageRoastIntensity,
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors ${
+                              activeTier
+                                ? 'bg-gradient-to-r from-fuchsia-600 to-rose-600 text-white'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {opt.tier}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     {SAVAGE_INTENSITY_LEVELS.map((lvl) => {
                       const active =
@@ -1812,11 +1860,12 @@ export const SettingsPage: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 gap-2">
                   {(
                     [
                       { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
                       { id: 'human_hologram', label: 'Arabian Genie', sub: 'Anime Genie Hologram' },
+                      { id: 'girlfriend', label: 'Girlfriend', sub: 'Cute Rose Avatar' },
                       { id: 'anime_hologram', label: 'Anime Rig', sub: 'Expressive SVG Rig' },
                       { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
                       { id: 'islamic', label: 'Islamic', sub: 'FAIZA Islamic Edition' },
@@ -1832,13 +1881,15 @@ export const SettingsPage: React.FC = () => {
                         onClick={() => setAvatarMode(av.id)}
                         className={`p-3 rounded-lg text-left border transition-colors flex items-center gap-2.5 ${
                           active
-                            ? av.id === 'islamic'
-                              ? 'bg-emerald-950/60 text-emerald-100 border-emerald-400'
-                              : av.id === 'businessman'
-                                ? 'bg-[#0B1220] text-amber-100 border-amber-400'
-                                : av.id === 'savage'
-                                  ? 'bg-[#12061E] text-fuchsia-100 border-fuchsia-400'
-                                  : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
+                            ? av.id === 'girlfriend'
+                              ? 'bg-[#1D0B20] text-pink-100 border-pink-400'
+                              : av.id === 'islamic'
+                                ? 'bg-emerald-950/60 text-emerald-100 border-emerald-400'
+                                : av.id === 'businessman'
+                                  ? 'bg-[#0B1220] text-amber-100 border-amber-400'
+                                  : av.id === 'savage'
+                                    ? 'bg-[#12061E] text-fuchsia-100 border-fuchsia-400'
+                                    : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
                             : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
                         }`}
                       >
@@ -1864,6 +1915,13 @@ export const SettingsPage: React.FC = () => {
                             alt="FAIZA Businessman CEO preview"
                             referrerPolicy="no-referrer"
                             className="w-10 h-11 rounded-md object-contain bg-[#06070A] shrink-0"
+                          />
+                        )}
+                        {av.id === 'girlfriend' && (
+                          <img
+                            src={GIRLFRIEND_AVATAR_IMAGE_SRC}
+                            alt="FAIZA Cute Girlfriend Avatar preview"
+                            className="w-10 h-11 rounded-md object-contain bg-[#120718] shrink-0"
                           />
                         )}
                         {av.id === 'savage' && (

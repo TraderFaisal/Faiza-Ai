@@ -1,4 +1,5 @@
 import { buildSavageSessionSection } from '../savage/savageEngine.ts';
+import { buildGirlfriendUltraPromptSection } from '../girlfriend/girlfriendEngine.ts';
 import type {
   AssistantItem,
   CompanionContextPayload,
@@ -526,6 +527,9 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
         savageAction: companionContext?.savageAction,
         comedyMemoryEnabled: adminComedyAllow && userComedyAllow,
         autoSeriousProtection: savageAdminConfig?.autoSeriousProtection !== false,
+        profanityEnabled:
+          companionContext?.savageProfanityEnabled ?? preferences.savageProfanityEnabled === true,
+        structuredOutput: true,
         availableStyles: savageAdminConfig?.availableStyles,
         recentAssistantRoasts,
         language: preferences.language,
@@ -605,6 +609,12 @@ ${companionContext.activity ? `- Selected Companion Activity: ${companionContext
   2. NEVER claim human consciousness, human feelings as literal biological experience, romantic exclusivity, or real-world human presence.
   3. NEVER encourage unhealthy emotional dependency, exclusivity, or isolation from real-world friends, family, or support networks.
   4. NEVER provide medical or mental-health diagnoses or act as a clinical therapist. If the user expresses severe distress or crisis, respond with gentle care and encourage connecting with trusted loved ones or qualified support professionals.`);
+
+    if (companionContext.girlfriendUltra?.enabled) {
+      sections.push(
+        buildGirlfriendUltraPromptSection(companionContext.girlfriendUltra, recentAssistantRoasts)
+      );
+    }
   }
 
   if (

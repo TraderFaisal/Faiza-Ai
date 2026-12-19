@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   Briefcase,
@@ -182,17 +181,18 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
   return (
     <>
       {/* Long-Press Compact Quick-Action Menu */}
-      <AnimatePresence>
-        {quickMenuOpen && !expanded && (
-          <motion.div
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: openUpward ? 6 : -6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: openUpward ? 4 : -4 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            role="menu"
-            aria-label="FAIZA Quick Actions"
-            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-52 p-2 rounded-2xl border border-[#9870FF]/40 bg-[#0A0D1C]/94 backdrop-blur-xl shadow-[0_18px_48px_rgba(6,8,18,0.82),0_0_24px_rgba(152,112,255,0.24)] space-y-1`}
-          >
+      {quickMenuOpen && !expanded && (
+        <div
+          role="menu"
+          aria-label="FAIZA Quick Actions"
+          className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} ${
+            reducedMotion
+              ? ''
+              : openUpward
+                ? 'animate-faiza-quick-pop-up'
+                : 'animate-faiza-quick-pop-down'
+          } z-50 w-52 p-2 rounded-2xl border border-[#9870FF]/40 bg-[#0A0D1C]/94 backdrop-blur-xl shadow-[0_18px_48px_rgba(6,8,18,0.82),0_0_24px_rgba(152,112,255,0.24)] space-y-1`}
+        >
             <div className="px-2.5 py-1 flex items-center justify-between text-[11px] text-[#A2A8BC] border-b border-white/10 mb-1">
               <span className="font-display font-medium text-[#EAF0FA]">Quick Actions</span>
               <span>{statusMeta.label}</span>
@@ -259,35 +259,27 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
               <EyeOff className="w-4 h-4 shrink-0" />
               <span>Hide Companion</span>
             </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+      )}
 
       {/* Expandable Floating Companion Interface */}
-      <AnimatePresence>
-        {expanded && (
-          <motion.section
-            initial={
-              reducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, scale: 0.92, y: openUpward ? 10 : -10 }
-            }
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={
-              reducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, scale: 0.94, y: openUpward ? 8 : -8 }
-            }
-            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-            aria-label="FAIZA Floating Companion Panel"
-            className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100%)-88px)] overflow-y-auto overscroll-contain rounded-3xl border backdrop-blur-2xl p-4 text-[#F4F6FF] space-y-3 ${
-              isBusinessMode
-                ? 'border-amber-400/45 bg-[#060912]/96 shadow-[0_24px_64px_rgba(4,7,14,0.92),0_0_32px_rgba(251,191,36,0.2)]'
-                : isIslamicMode
-                  ? 'border-emerald-400/45 bg-[#061216]/96 shadow-[0_24px_64px_rgba(4,12,14,0.9),0_0_32px_rgba(16,185,129,0.22)]'
-                  : 'border-[#9870FF]/40 bg-[#0A0E1E]/95 shadow-[0_24px_64px_rgba(4,6,16,0.88),0_0_32px_rgba(152,112,255,0.22)]'
-            }`}
-          >
+      {expanded && (
+        <section
+          aria-label="FAIZA Floating Companion Panel"
+          className={`absolute ${horizontalAnchor} ${verticalAnchor} ${originClass} ${
+            reducedMotion
+              ? ''
+              : openUpward
+                ? 'animate-faiza-quick-pop-up'
+                : 'animate-faiza-quick-pop-down'
+          } z-50 w-[min(368px,calc(100vw-24px))] max-h-[calc(var(--app-height,100%)-88px)] overflow-y-auto overscroll-contain rounded-3xl border backdrop-blur-2xl p-4 text-[#F4F6FF] space-y-3 ${
+            isBusinessMode
+              ? 'border-amber-400/45 bg-[#060912]/96 shadow-[0_24px_64px_rgba(4,7,14,0.92),0_0_32px_rgba(251,191,36,0.2)]'
+              : isIslamicMode
+                ? 'border-emerald-400/45 bg-[#061216]/96 shadow-[0_24px_64px_rgba(4,12,14,0.9),0_0_32px_rgba(16,185,129,0.22)]'
+                : 'border-[#9870FF]/40 bg-[#0A0E1E]/95 shadow-[0_24px_64px_rgba(4,6,16,0.88),0_0_32px_rgba(152,112,255,0.22)]'
+          }`}
+        >
             {/* Header & Minimize */}
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -646,9 +638,8 @@ export const FaizaQuickPanel: React.FC<FaizaQuickPanelProps> = ({
                 </p>
               )}
             </div>
-          </motion.section>
-        )}
-      </AnimatePresence>
+        </section>
+      )}
     </>
   );
 };

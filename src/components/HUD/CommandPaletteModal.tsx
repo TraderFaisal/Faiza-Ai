@@ -414,6 +414,7 @@ export const CommandPaletteModal: React.FC = () => {
     const avatarCommands: CommandItem[] = (
       [
         { id: 'human_hologram', label: 'Arabian Genie Hologram', sub: 'Anime Genie volumetric projection' },
+        { id: 'girlfriend', label: 'Cute Girlfriend Avatar', sub: 'Transparent rose avatar with 13 emotions' },
         { id: 'ai_mask', label: 'AI Mask Hologram', sub: 'Cybernetic visor stage' },
         { id: 'anime_hologram', label: 'Anime Rig Hologram', sub: 'Expressive animated avatar' },
         { id: 'ai_orb', label: 'AI Core Orb', sub: 'Luminous neural sphere' },
@@ -428,7 +429,7 @@ export const CommandPaletteModal: React.FC = () => {
       section: 'Avatar Visual',
       label: `Visual: ${av.label}`,
       subtitle: av.sub,
-      keywords: `avatar hologram mask orb anime genie arabian islamic businessman ceo business ${av.label}`,
+      keywords: `avatar hologram mask orb anime genie arabian girlfriend rose cute islamic businessman ceo business ${av.label}`,
       isActive: avatarMode === av.id,
       icon: Sparkles,
       run: () => setAvatarMode(av.id),

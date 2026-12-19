@@ -688,7 +688,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
               }}
             >
               <img
-                src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
+                src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.jpg"
                 alt="FAIZA AI"
                 className="w-full h-full object-cover"
               />
@@ -1006,7 +1006,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
           <>
             {/* MOBILE & TABLET FIRST-CLASS HOME EXPERIENCE (< lg when not compactPreview) */}
             {!compactPreview && (
-              <div className="flex-1 lg:hidden overflow-y-auto px-4 sm:px-6 pt-3 pb-7 space-y-4">
+              <div className="flex-1 min-h-0 min-w-0 lg:hidden faiza-mobile-scroll px-3.5 sm:px-6 pt-3 pb-[max(2.75rem,env(safe-area-inset-bottom))] sm:pb-8 space-y-4">
                 {/* Greeting & Availability */}
                 <section className="text-center space-y-1">
                   <p
@@ -1027,7 +1027,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 </section>
 
                 {/* Centered Hologram 2.0 Stage (~45-55% usable mobile height) */}
-                <section className="flex flex-col items-center gap-3">
+                <section className="w-full min-w-0 flex flex-col items-center gap-3">
                   <HologramStage
                     mode={avatarMode}
                     state={jarvisState}
@@ -1125,22 +1125,29 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     <button
                       type="button"
                       onClick={() => setHudChatOpen(true)}
-                      className="w-full text-left p-3.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D] space-y-1.5 hover:border-[var(--faiza-accent)] transition-colors shadow-sm dark:shadow-none"
+                      className="w-full min-w-0 min-h-[92px] h-auto text-left p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#0B101D]/95 space-y-2 hover:border-[var(--faiza-accent)] transition-colors shadow-sm dark:shadow-[0_0_24px_rgba(152,112,255,0.12)]"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: textAccent }}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono" style={{ color: textAccent }}>
                         <span>
                           {continuousVoiceActive
                             ? `HANDS-FREE · ${getReadableStateLabel(jarvisState, continuousVoiceActive).toUpperCase()}`
                             : 'LATEST REPLY'}
                         </span>
-                        <span>Open Chat →</span>
+                        <span className="shrink-0">Open Chat →</span>
                       </div>
                       {liveUserTranscript && (
-                        <p className="text-xs italic truncate" style={{ color: secondaryTextAccent }}>
+                        <p
+                          dir="auto"
+                          className="text-[13px] italic faiza-multilingual-text whitespace-pre-wrap"
+                          style={{ color: secondaryTextAccent }}
+                        >
                           You: &ldquo;{liveUserTranscript}&rdquo;
                         </p>
                       )}
-                      <p className="text-sm text-slate-600 dark:text-[#A2A8BC] line-clamp-2 leading-relaxed">
+                      <p
+                        dir="auto"
+                        className="text-[15px] sm:text-base text-slate-800 dark:text-[#F1F5FF] faiza-multilingual-text whitespace-pre-wrap"
+                      >
                         {lastAssistantReply || 'Speak naturally — FAIZA is listening...'}
                       </p>
                     </button>
@@ -1216,7 +1223,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       <p className="font-mono text-[10px] tracking-[0.16em]" style={{ color: secondaryTextAccent }}>
                         DAILY INSIGHT · TAP TO CYCLE
                       </p>
-                      <p className="text-sm text-slate-800 dark:text-[#F4F6FF] leading-relaxed">
+                      <p dir="auto" className="text-sm text-slate-800 dark:text-[#F4F6FF] faiza-multilingual-text">
                         {CONTEXTUAL_INSIGHTS[insightIdx]}
                       </p>
                     </button>
@@ -1485,8 +1492,8 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 </div>
 
                 {!compactPreview && (continuousVoiceActive || liveUserTranscript || lastAssistantReply) && (
-                  <div className="w-full max-w-lg px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B101D]/90 backdrop-blur-md space-y-1 shadow-sm dark:shadow-none">
-                    <div className="flex items-center justify-between text-[10px]">
+                  <div className="w-full max-w-xl min-h-[76px] max-h-[30dvh] overflow-y-auto overscroll-y-contain px-4 py-3.5 rounded-2xl border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#0B101D]/92 backdrop-blur-md space-y-1.5 shadow-sm dark:shadow-none">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
                       <span className="font-mono" style={{ color: textAccent }}>
                         {continuousVoiceActive
                           ? `HANDS-FREE · ${getReadableStateLabel(jarvisState, continuousVoiceActive).toUpperCase()}`
@@ -1496,17 +1503,24 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                         type="button"
                         onClick={() => setHudChatOpen(true)}
                         style={{ color: textAccent }}
-                        className="hover:underline"
+                        className="hover:underline shrink-0"
                       >
                         Open Chat →
                       </button>
                     </div>
                     {liveUserTranscript && (
-                      <p className="text-[11px] italic truncate" style={{ color: secondaryTextAccent }}>
+                      <p
+                        dir="auto"
+                        className="text-xs italic faiza-multilingual-text whitespace-pre-wrap"
+                        style={{ color: secondaryTextAccent }}
+                      >
                         You: &ldquo;{liveUserTranscript}&rdquo;
                       </p>
                     )}
-                    <p className="text-xs text-slate-600 dark:text-[#A2A8BC] line-clamp-2 leading-relaxed">
+                    <p
+                      dir="auto"
+                      className="text-[13.5px] text-slate-800 dark:text-[#F1F5FF] faiza-multilingual-text whitespace-pre-wrap"
+                    >
                       {lastAssistantReply || 'Speak naturally — FAIZA is listening...'}
                     </p>
                   </div>

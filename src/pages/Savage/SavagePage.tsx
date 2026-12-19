@@ -23,11 +23,15 @@ import {
   DEFAULT_SAVAGE_INTENSITY,
   SAVAGE_EXPRESSIONS,
   SAVAGE_INTENSITY_LEVELS,
+  SAVAGE_INTENSITY_TIERS,
   SAVAGE_QUICK_ACTIONS,
   SAVAGE_ROAST_STYLES,
   SAVAGE_VOICE_PERSONALITIES,
+  getIntensityTierFromLevel,
   getSavageIntensityMeta,
+  mapFaizaEmotionToVoiceStyle,
   normalizeSavageStyle,
+  resolveFaizaEmotion,
   resolveSavageExpression,
 } from '../../constants/savageConfig.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -36,6 +40,7 @@ import { apiClient } from '../../services/apiClient.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import type {
   ChatMessage,
+  FaizaEmotion,
   SavageComebackOption,
   SavageComebackVibe,
   SavageExpression,
@@ -109,6 +114,8 @@ export const SavagePage: React.FC = () => {
   const autoExpressionEnabled = preferences.savageAutoExpression !== false;
   const comedyMemoryEnabled =
     savageAdminConfig.comedyMemoryEnabled && preferences.savageComedyMemory !== false;
+  const profanityEnabled = preferences.savageProfanityEnabled === true;
+  const activeTier = getIntensityTierFromLevel(activeIntensity);
 
   const visibleStyles = useMemo(() => {
     const allowed = new Set(savageAdminConfig.availableStyles || []);
@@ -126,6 +133,22 @@ export const SavagePage: React.FC = () => {
     }
     return '';
   }, [messages, streamingText]);
+
+  const currentFaizaEmotion: FaizaEmotion = useMemo(
+    () =>
+      resolveFaizaEmotion({
+        latestText: latestAssistantReply,
+        jarvisState,
+        emotionSignal: currentEmotion,
+        autoDetect: autoExpressionEnabled,
+      }),
+    [autoExpressionEnabled, currentEmotion, jarvisState, latestAssistantReply]
+  );
+
+  const currentVoiceStyle = useMemo(
+    () => mapFaizaEmotionToVoiceStyle(currentFaizaEmotion),
+    [currentFaizaEmotion]
+  );
 
   const currentExpression: SavageExpression = useMemo(() => {
     if (savageExpressionOverride) return savageExpressionOverride;
@@ -166,6 +189,7 @@ export const SavagePage: React.FC = () => {
         savageAction: actionId,
         savageVoicePersonality: activeVoicePersonality,
         savageComedyMemory: comedyMemoryEnabled,
+        savageProfanityEnabled: profanityEnabled,
       },
     });
     if (autoExpressionEnabled) {
@@ -362,12 +386,27 @@ export const SavagePage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/35 font-mono text-fuchsia-200">
-              <Sparkles className="w-3 h-3 text-rose-400" />
-              Expression: {currentExpression}
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-mono uppercase ${
+                currentFaizaEmotion === 'rage'
+                  ? 'bg-red-500/20 border-red-400/50 text-red-200'
+                  : currentFaizaEmotion === 'sad'
+                    ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                    : currentFaizaEmotion === 'happy'
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                      : currentFaizaEmotion === 'affectionate'
+                        ? 'bg-pink-500/20 border-pink-400/50 text-pink-200'
+                        : 'bg-fuchsia-500/15 border-fuchsia-400/35 text-fuchsia-200'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              Mood: {currentFaizaEmotion}
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-500/15 border border-purple-400/30 font-mono text-purple-200">
-              Style: {activeStyle}
+              Voice: {currentVoiceStyle}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 border border-white/15 font-mono text-slate-200">
+              {activeTier} · {activeStyle}
             </span>
           </div>
         </section>
@@ -378,6 +417,7 @@ export const SavagePage: React.FC = () => {
             <FaizaSavageHologram
               state={jarvisState}
               emotion={currentEmotion}
+              faizaEmotion={currentFaizaEmotion}
               audioLevel={audioLevel}
               latestReplyText={latestAssistantReply}
               expressionOverride={savageExpressionOverride}
@@ -583,6 +623,7 @@ export const SavagePage: React.FC = () => {
                             savageAction: 'savage_reply',
                             savageVoicePersonality: activeVoicePersonality,
                             savageComedyMemory: comedyMemoryEnabled,
+                            savageProfanityEnabled: profanityEnabled,
                           },
                         });
                       }}
@@ -598,15 +639,35 @@ export const SavagePage: React.FC = () => {
           )}
         </section>
 
-        {/* D. Roast Intensity Selector (1 to 5, Default Level 3) */}
+        {/* D. Roast Intensity Selector (Playful / Medium / Extreme + 1 to 5) */}
         <section className="rounded-2xl border border-fuchsia-500/25 bg-[#0C0617]/85 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[11px] font-mono tracking-[0.16em] text-fuchsia-300 uppercase">
               Roast Intensity
             </h2>
             <span className="font-mono text-xs font-semibold text-rose-300">
-              Level {activeIntensity} · {intensityMeta.label}
+              {activeTier} · Lv.{activeIntensity}
             </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {SAVAGE_INTENSITY_TIERS.map((tierOpt) => {
+              const selected = activeTier === tierOpt.tier;
+              return (
+                <button
+                  key={tierOpt.tier}
+                  type="button"
+                  onClick={() => void updatePreferences({ savageIntensity: tierOpt.level })}
+                  className={`min-h-[38px] px-2 py-1 rounded-xl border text-center transition-all ${
+                    selected
+                      ? 'border-fuchsia-400 bg-gradient-to-r from-fuchsia-600/40 to-rose-600/40 text-white'
+                      : 'border-white/10 bg-black/40 text-fuchsia-200/75 hover:border-fuchsia-400/50 hover:text-white'
+                  }`}
+                >
+                  <span className="block text-[11px] font-semibold">{tierOpt.tier}</span>
+                  <span className="block font-mono text-[9px] opacity-75">{tierOpt.range}</span>
+                </button>
+              );
+            })}
           </div>
           <div className="grid grid-cols-5 gap-1.5">
             {SAVAGE_INTENSITY_LEVELS.map((lvl) => {
@@ -697,6 +758,33 @@ export const SavagePage: React.FC = () => {
             {memoryNotice && (
               <p className="w-full text-[11px] text-emerald-300 font-mono">{memoryNotice}</p>
             )}
+          </div>
+
+          {/* Safe Profanity Toggle */}
+          <div className="pt-2.5 border-t border-fuchsia-500/20 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-fuchsia-100">
+                Profanity: {profanityEnabled ? 'ON' : 'OFF'}
+              </p>
+              <p className="text-[10px] text-fuchsia-200/65">
+                Optional mild playful slang only — zero hate, abuse, or roasting when upset
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void updatePreferences({
+                  savageProfanityEnabled: !profanityEnabled,
+                })
+              }
+              className={`min-h-[34px] px-3 py-1 rounded-lg border text-[11px] font-mono shrink-0 transition-colors ${
+                profanityEnabled
+                  ? 'border-rose-400/70 bg-rose-600/25 text-rose-100'
+                  : 'border-white/15 bg-black/40 text-slate-300 hover:border-fuchsia-400/45'
+              }`}
+            >
+              {profanityEnabled ? 'ON' : 'OFF'}
+            </button>
           </div>
         </section>
 
@@ -835,6 +923,10 @@ export const SavagePage: React.FC = () => {
                   );
                 })}
               </div>
+              <p className="text-[10px] text-fuchsia-200/60 leading-snug pt-0.5">
+                Emotion voice style ({currentVoiceStyle}) is sent via Gemini TTS metadata; browser
+                speech fallback uses standard rate/pitch without full vocal-emotion modulation.
+              </p>
             </div>
           </section>
         )}
@@ -854,7 +946,7 @@ export const SavagePage: React.FC = () => {
               <span className="truncate">FAIZA SAVAGE MODE</span>
             </h1>
             <p className="text-xs text-fuchsia-200/80 truncate">
-              Lv.{activeIntensity} {intensityMeta.label} · {activeStyle} · {currentExpression}
+              {activeTier} (Lv.{activeIntensity}) · {activeStyle} · Mood: {currentFaizaEmotion}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

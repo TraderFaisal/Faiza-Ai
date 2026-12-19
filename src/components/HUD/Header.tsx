@@ -105,7 +105,7 @@ export const Header: React.FC<HeaderProps> = ({
           className="inline-flex items-center gap-2 font-display text-lg font-semibold tracking-[0.2em] text-slate-900 dark:text-[#F4F6FF] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--faiza-accent)] rounded"
         >
           <img
-            src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
+            src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.jpg"
             alt="FAIZA AI"
             className="w-7 h-7 rounded-lg object-cover border shadow-sm"
             style={{ borderColor: 'color-mix(in srgb, var(--faiza-accent) 45%, transparent)' }}

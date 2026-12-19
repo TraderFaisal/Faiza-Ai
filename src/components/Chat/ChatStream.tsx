@@ -59,12 +59,14 @@ interface ChatStreamProps {
   onStartEdit: (msg: ChatMessage) => void;
   themeVariant?: 'default' | 'savage';
   savageReactionLabel?: string;
+  mobileUnbounded?: boolean;
 }
 
 export const ChatStream: React.FC<ChatStreamProps> = ({
   onStartEdit,
   themeVariant = 'default',
   savageReactionLabel,
+  mobileUnbounded = false,
 }) => {
   const {
     messages,
@@ -357,7 +359,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 space-y-5"
+      className={`flex-1 min-w-0 min-h-0 px-3.5 sm:px-6 py-4 space-y-5 ${
+        mobileUnbounded
+          ? 'overflow-x-clip overflow-y-visible lg:overflow-y-auto lg:overflow-x-clip lg:overscroll-y-contain lg:touch-pan-y lg:[-webkit-overflow-scrolling:touch]'
+          : 'faiza-mobile-scroll'
+      }`}
     >
       {messages.length > 0 && (
         <div className="space-y-2">
@@ -587,7 +593,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
             className={`group flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
           >
             <div
-              className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed ${
+              className={`min-w-0 max-w-[94%] sm:max-w-[82%] rounded-xl px-4 py-3.5 text-[15.5px] sm:text-[15px] faiza-multilingual-text ${
                 isUser
                   ? useSavageStyle
                     ? 'bg-[#170924] border border-fuchsia-400/30 text-[#F8F3FF]'
@@ -650,9 +656,11 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
               )}
 
               {isUser ? (
-                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                <p dir="auto" className="whitespace-pre-wrap break-words faiza-multilingual-text">
+                  {msg.content}
+                </p>
               ) : (
-                <div className="prose prose-sm dark:prose-invert max-w-none">
+                <div dir="auto" className="prose prose-sm dark:prose-invert max-w-none faiza-chat-prose">
                   <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                     {msg.content}
                   </ReactMarkdown>
@@ -945,7 +953,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
       {isStreaming && (
         <div className="flex flex-col items-start">
           <div
-            className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-4 py-3 text-[15px] leading-relaxed ${
+            className={`min-w-0 max-w-[94%] sm:max-w-[82%] rounded-xl px-4 py-3.5 text-[15.5px] sm:text-[15px] faiza-multilingual-text ${
               useSavageStyle
                 ? 'bg-gradient-to-br from-[#0B0514] to-[#16071E] border border-fuchsia-400/45 text-[#F4F0FF]'
                 : 'bg-white dark:bg-[#0C1220] border text-slate-900 dark:text-[#EAF0FA]'
@@ -953,7 +961,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
             style={!useSavageStyle ? { borderColor: `${themeMeta.primaryHex}55` } : undefined}
           >
             {streamingText ? (
-              <div className="prose prose-sm dark:prose-invert max-w-none">
+              <div dir="auto" className="prose prose-sm dark:prose-invert max-w-none faiza-chat-prose">
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                   {streamingText}
                 </ReactMarkdown>

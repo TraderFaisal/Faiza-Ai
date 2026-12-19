@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Brain,
@@ -21,15 +21,49 @@ import {
   Wind,
 } from 'lucide-react';
 import { HologramStage } from '../../components/Avatar/HologramStage.tsx';
+import { FaizaVirtualRoom } from '../../components/Girlfriend/FaizaVirtualRoom.tsx';
+import { GirlfriendUltraPanel } from '../../components/Girlfriend/GirlfriendUltraPanel.tsx';
 import { ChatComposer } from '../../components/Chat/ChatComposer.tsx';
 import { ChatStream } from '../../components/Chat/ChatStream.tsx';
 import { SavageMoodCard } from '../../components/Savage/SavageMoodCard.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import {
+  GirlfriendEmotionController,
+  mapUltraEmotionToEmotionSignal,
+} from '../../services/girlfriend/emotionController.ts';
+import {
+  DEFAULT_GIRLFRIEND_ULTRA_SETTINGS,
+  GIRLFRIEND_AFFECTION_ACTIONS,
+  GIRLFRIEND_RITUALS,
+  GIRLFRIEND_VOICE_STYLE_PRESETS,
+  getDayPeriodInTimezone,
+  resolveRoomTimeOfDay,
+  runGirlfriendPipeline,
+} from '../../services/girlfriend/girlfriendEngine.ts';
+import {
+  loadGirlfriendEmotionHistory,
+  loadGirlfriendGameHistory,
+  loadGirlfriendGameScores,
+  loadGirlfriendUltraSettings,
+  saveGirlfriendEmotionHistory,
+  saveGirlfriendGameHistory,
+  saveGirlfriendGameScores,
+  saveGirlfriendUltraSettings,
+} from '../../services/girlfriend/storage.ts';
+import type { MiniGameDifficulty, MiniGameHistoryEntry } from '../../services/girlfriend/miniGamesEngine.ts';
 import type {
   AvatarAnimationState15,
+  AvatarVisualMode,
   ChatMessage,
   CompanionMoodId,
   CompanionPersonalityId,
+  GirlfriendAffectionActionId,
+  GirlfriendEmotionHistoryEntry,
+  GirlfriendEmotionState,
+  GirlfriendMiniGameId,
+  GirlfriendRitualId,
+  GirlfriendUltraEmotionId,
+  GirlfriendUltraSettings,
 } from '../../types/faiza.ts';
 
 const AVATAR_15_STATES: AvatarAnimationState15[] = [
@@ -209,8 +243,9 @@ export const CompanionPage: React.FC = () => {
     jarvisState,
     currentEmotion,
     audioLevel,
+    isSpeaking,
+    messages,
     avatarGesture,
-    avatarMode,
     setAvatarMode,
     restorePreviousAvatarMode,
     setCallModeOpen,
@@ -235,6 +270,8 @@ export const CompanionPage: React.FC = () => {
     proactiveSuggestions,
     proactiveSuppressedReason,
     refreshProactive,
+    speakText,
+    stopSpeaking,
   } = useFaiza();
 
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
@@ -246,7 +283,190 @@ export const CompanionPage: React.FC = () => {
   const [savedBanner, setSavedBanner] = useState(false);
   const [controlsFocused, setControlsFocused] = useState(false);
   const [overrideAvatarState, setOverrideAvatarState] = useState<AvatarAnimationState15 | null>(null);
+  const [girlfriendEmotionOverride, setGirlfriendEmotionOverride] =
+    useState<GirlfriendEmotionState | null>(null);
+  const [companionAvatarMode, setCompanionAvatarMode] = useState<AvatarVisualMode>('girlfriend');
   const [refreshingProactive, setRefreshingProactive] = useState(false);
+
+  // Cute Girlfriend Mode Ultra state & centralized EmotionController
+  const [gfSettings, setGfSettings] = useState<GirlfriendUltraSettings>(() =>
+    loadGirlfriendUltraSettings()
+  );
+  const emotionControllerRef = useRef<GirlfriendEmotionController | null>(null);
+  if (!emotionControllerRef.current) {
+    emotionControllerRef.current = new GirlfriendEmotionController(loadGirlfriendEmotionHistory());
+  }
+  const [gfEmotionOverride, setGfEmotionOverride] = useState<GirlfriendUltraEmotionId | null>(null);
+  const [gfActiveEmotion, setGfActiveEmotion] = useState<GirlfriendUltraEmotionId>('NEUTRAL');
+  const [gfActiveIntensity, setGfActiveIntensity] = useState<number>(35);
+  const [gfEmotionHistory, setGfEmotionHistory] = useState<GirlfriendEmotionHistoryEntry[]>(() =>
+    loadGirlfriendEmotionHistory()
+  );
+  const [gfGameScores, setGfGameScores] = useState<Record<string, number>>(() =>
+    loadGirlfriendGameScores()
+  );
+  const [gfGameHistory, setGfGameHistory] = useState<MiniGameHistoryEntry[]>(() =>
+    loadGirlfriendGameHistory()
+  );
+  const lastAnalyzedMsgIdRef = useRef<string | null>(null);
+
+  const effectiveStageMode: AvatarVisualMode = isBusinessModeActive
+    ? 'businessman'
+    : isSavageModeActive
+      ? 'savage'
+      : companionAvatarMode;
+
+  const recentAssistantTexts = useMemo(
+    () =>
+      messages
+        .filter((m) => m.role === 'assistant' && m.content.trim())
+        .slice(-4)
+        .map((m) => m.content),
+    [messages]
+  );
+
+  const applyGirlfriendEmotion = useCallback(
+    (
+      nextEmotion: GirlfriendUltraEmotionId,
+      options: { intensity?: number; reason?: string; force?: boolean } = {}
+    ) => {
+      const ctrl = emotionControllerRef.current;
+      if (!ctrl) return;
+      const result = ctrl.transitionTo(nextEmotion, options);
+      setGfActiveEmotion(result.emotion);
+      setGfActiveIntensity(result.intensity);
+      const nextHistory = ctrl.getState().history;
+      setGfEmotionHistory(nextHistory);
+      saveGirlfriendEmotionHistory(nextHistory);
+    },
+    []
+  );
+
+  const updateGfSettings = useCallback((patch: Partial<GirlfriendUltraSettings>) => {
+    setGfSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveGirlfriendUltraSettings(next);
+      if (typeof patch.floatingCompanionEnabled === 'boolean' && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('faiza-gf-floating-pref', {
+            detail: { enabled: patch.floatingCompanionEnabled },
+          })
+        );
+      }
+      return next;
+    });
+  }, []);
+
+  const resetGfSettings = useCallback(() => {
+    const next: GirlfriendUltraSettings = {
+      ...DEFAULT_GIRLFRIEND_ULTRA_SETTINGS,
+      enabledRituals: { ...DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.enabledRituals },
+    };
+    setGfSettings(next);
+    saveGirlfriendUltraSettings(next);
+    setGfEmotionOverride(null);
+    emotionControllerRef.current?.reset();
+    setGfActiveEmotion('NEUTRAL');
+    setGfActiveIntensity(35);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('faiza-gf-floating-pref', { detail: { enabled: true } })
+      );
+    }
+  }, []);
+
+  const buildUltraContextPayload = useCallback(
+    (ritualId?: GirlfriendRitualId) => {
+      const { period } = getDayPeriodInTimezone(gfSettings.timezone, new Date(), {
+        morningStartHour: gfSettings.morningStartHour,
+        afternoonStartHour: gfSettings.afternoonStartHour,
+        eveningStartHour: gfSettings.eveningStartHour,
+        nightStartHour: gfSettings.nightStartHour,
+      });
+      return {
+        enabled: gfSettings.enabled && effectiveStageMode === 'girlfriend',
+        nickname: gfSettings.nickname || 'jaan',
+        activeEmotion: gfEmotionOverride || gfActiveEmotion,
+        emotionIntensity: gfActiveIntensity,
+        dayPeriod: period,
+        timezone: gfSettings.timezone,
+        proactiveLevel: preferences.quietMode ? 'OFF' : gfSettings.proactiveLevel,
+        scoldingLevel: gfSettings.scoldingLevel,
+        affectionLevel: gfSettings.affectionLevel,
+        jealousyLevel: gfSettings.jealousyLevel,
+        humorLevel: gfSettings.humorLevel,
+        playfulnessLevel: gfSettings.playfulnessLevel,
+        personalityPreset: gfSettings.personalityPreset,
+        personalityIntensity: gfSettings.personalityIntensity,
+        customPersonalityDesc: gfSettings.customPersonalityDesc,
+        roomTheme: gfSettings.roomTheme,
+        ritualId,
+      };
+    },
+    [
+      effectiveStageMode,
+      gfActiveEmotion,
+      gfActiveIntensity,
+      gfEmotionOverride,
+      gfSettings,
+      preferences.quietMode,
+    ]
+  );
+
+  // Live pipeline updates EmotionController when new user messages arrive in Girlfriend Mode
+  useEffect(() => {
+    if (effectiveStageMode !== 'girlfriend' || gfEmotionOverride) return;
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user' && m.content.trim());
+    if (!lastUser || lastUser.id === lastAnalyzedMsgIdRef.current) return;
+    lastAnalyzedMsgIdRef.current = lastUser.id;
+    const pipeline = runGirlfriendPipeline({
+      text: lastUser.content,
+      settings: gfSettings,
+      quietMode: preferences.quietMode,
+      recentAssistantTexts,
+    });
+    applyGirlfriendEmotion(pipeline.emotion, {
+      intensity: pipeline.intensity,
+      reason: `${pipeline.intent} (${pipeline.dayPeriod})`,
+      force: pipeline.intent === 'serious_distress' || pipeline.intent === 'emergency_stop',
+    });
+  }, [
+    applyGirlfriendEmotion,
+    effectiveStageMode,
+    gfEmotionOverride,
+    gfSettings,
+    messages,
+    preferences.quietMode,
+    recentAssistantTexts,
+  ]);
+
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant' && messages[i].content.trim()) {
+        return messages[i];
+      }
+    }
+    return null;
+  }, [messages]);
+  const latestAssistantText = latestAssistantMessage?.content || '';
+
+  const resolvedRoomTime = useMemo(
+    () =>
+      resolveRoomTimeOfDay(gfSettings.roomTimeMode, gfSettings.timezone, new Date(), {
+        morningStartHour: gfSettings.morningStartHour,
+        afternoonStartHour: gfSettings.afternoonStartHour,
+        eveningStartHour: gfSettings.eveningStartHour,
+        nightStartHour: gfSettings.nightStartHour,
+      }),
+    [
+      gfSettings.afternoonStartHour,
+      gfSettings.eveningStartHour,
+      gfSettings.morningStartHour,
+      gfSettings.nightStartHour,
+      gfSettings.roomTimeMode,
+      gfSettings.timezone,
+    ]
+  );
 
   const firstName = useMemo(() => {
     const raw = userProfile?.displayName || firebaseUser?.displayName || 'Friend';
@@ -306,6 +526,7 @@ export const CompanionPage: React.FC = () => {
           customNote: preferences.companionCustomPrompt || '',
           mood: moodId,
           activity: activeCompanionActivity || undefined,
+          girlfriendUltra: buildUltraContextPayload(),
         },
       });
     }
@@ -322,14 +543,77 @@ export const CompanionPage: React.FC = () => {
           customNote: preferences.companionCustomPrompt || '',
           mood: activeCompanionMood || undefined,
           activity: activityLabel,
+          girlfriendUltra: buildUltraContextPayload(),
         },
       });
     }
   };
 
+  const handleAffectionAction = (actionId: GirlfriendAffectionActionId, sendToChat: boolean) => {
+    const act = GIRLFRIEND_AFFECTION_ACTIONS.find((a) => a.id === actionId);
+    if (!act) return;
+    setGfEmotionOverride(null);
+    applyGirlfriendEmotion(act.emotion, { reason: `Affection: ${act.label}`, force: true });
+    if (sendToChat && !isStreaming) {
+      void sendMessage({
+        text: act.prompt(gfSettings.nickname || 'jaan'),
+        companionContext: {
+          mode: 'companion',
+          personality: activePersonality,
+          customNote: preferences.companionCustomPrompt || '',
+          girlfriendUltra: buildUltraContextPayload(),
+        },
+      });
+    }
+  };
+
+  const handleTriggerRitual = (ritualId: GirlfriendRitualId, sendToChat: boolean) => {
+    const ritual = GIRLFRIEND_RITUALS.find((r) => r.id === ritualId);
+    if (!ritual) return;
+    setGfEmotionOverride(null);
+    applyGirlfriendEmotion(ritual.emotion, { reason: `Ritual: ${ritual.label}`, force: true });
+    if (sendToChat && !isStreaming) {
+      void sendMessage({
+        text: ritual.prompt(gfSettings.nickname || 'jaan'),
+        companionContext: {
+          mode: 'companion',
+          personality: activePersonality,
+          customNote: preferences.companionCustomPrompt || '',
+          girlfriendUltra: buildUltraContextPayload(ritual.id),
+        },
+      });
+    }
+  };
+
+  const handleRecordGameResult = (
+    gameId: GirlfriendMiniGameId,
+    title: string,
+    score: number,
+    difficulty: MiniGameDifficulty
+  ) => {
+    setGfGameScores((prev) => {
+      const next = { ...prev, [gameId]: Math.max(prev[gameId] || 0, score) };
+      saveGirlfriendGameScores(next);
+      return next;
+    });
+    setGfGameHistory((prev) => {
+      const entry: MiniGameHistoryEntry = {
+        id: `gm-${Date.now()}`,
+        gameId,
+        title,
+        score,
+        difficulty,
+        playedAt: new Date().toISOString(),
+      };
+      const next = [entry, ...prev].slice(0, 20);
+      saveGirlfriendGameHistory(next);
+      return next;
+    });
+  };
+
   return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#070810] text-[#F4F6FF]">
-      {/* Left / Top Companion Controls Rail (Scrollable on Mobile, Side Panel on Desktop) */}
+    <div className="flex-1 flex flex-col lg:flex-row min-w-0 min-h-0 faiza-mobile-scroll lg:overflow-hidden bg-[#070810] text-[#F4F6FF]">
+      {/* Left / Top Companion Controls Rail (Natural Flow on Mobile, Side Panel on Desktop) */}
       <div
         onFocusCapture={() => setControlsFocused(true)}
         onBlurCapture={(e) => {
@@ -337,15 +621,25 @@ export const CompanionPage: React.FC = () => {
             setControlsFocused(false);
           }
         }}
-        className={`w-full lg:w-[410px] xl:w-[440px] shrink-0 overflow-y-auto overscroll-contain border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0A0D16]/90 p-4 sm:p-5 space-y-5 max-h-[44dvh] lg:max-h-none ${
+        className={`w-full lg:w-[410px] xl:w-[440px] shrink-0 lg:overflow-y-auto lg:overscroll-contain border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0A0D16]/90 p-4 sm:p-5 space-y-5 lg:max-h-none ${
           controlsFocused ? '' : "max-lg:[[data-keyboard-open='true']_&]:hidden"
         }`}
       >
-        {/* Companion Hero Stage */}
-        <section className="rounded-2xl border border-white/10 bg-[#101421]/85 p-4 flex flex-col items-center text-center gap-3">
+        {/* Companion / Girlfriend Mode Hero Stage */}
+        <section
+          className={`rounded-2xl border p-4 flex flex-col items-center text-center gap-3 transition-colors ${
+            effectiveStageMode === 'girlfriend'
+              ? 'border-pink-400/35 bg-gradient-to-b from-[#170B1E]/95 via-[#100A19]/92 to-[#0B0914]/95 shadow-[0_0_28px_rgba(244,114,182,0.14)]'
+              : 'border-white/10 bg-[#101421]/85'
+          }`}
+        >
           <div className="w-full flex items-center justify-between gap-2 text-xs">
-            <span className="font-mono text-[11px] tracking-[0.18em] text-[#67DFFF]">
-              COMPANION MODE
+            <span
+              className={`font-mono text-[11px] tracking-[0.18em] ${
+                effectiveStageMode === 'girlfriend' ? 'text-pink-300' : 'text-[#67DFFF]'
+              }`}
+            >
+              {effectiveStageMode === 'girlfriend' ? 'GIRLFRIEND MODE 🌹' : 'COMPANION MODE'}
             </span>
             <button
               type="button"
@@ -354,7 +648,9 @@ export const CompanionPage: React.FC = () => {
               }
               className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-mono transition-colors ${
                 companionMemoryOn
-                  ? 'border-[#67DFFF]/45 bg-[#67DFFF]/10 text-[#67DFFF]'
+                  ? effectiveStageMode === 'girlfriend'
+                    ? 'border-pink-400/45 bg-pink-500/12 text-pink-200'
+                    : 'border-[#67DFFF]/45 bg-[#67DFFF]/10 text-[#67DFFF]'
                   : 'border-white/10 bg-[#070810] text-[#A2A8BC]'
               }`}
             >
@@ -362,38 +658,88 @@ export const CompanionPage: React.FC = () => {
             </button>
           </div>
 
-          <HologramStage
-            mode={avatarMode}
-            state={jarvisState}
-            emotion={currentEmotion}
-            audioLevel={audioLevel}
-            gesture={avatarGesture}
-            overrideAvatarState={overrideAvatarState}
-            batterySaver={preferences.batteryOptimizationMode === 'Saver'}
-            accentColor={preferences.accentColor}
-            animationIntensity={preferences.animationIntensity}
-            sizePx={190}
-            heightCss="clamp(210px, 32dvh, 270px)"
-            showStateBadge
-            showModeSwitcher
-            onChangeMode={setAvatarMode}
-            onOpenIslamicGuide={() => setActivePage('islamic')}
-            onOpenBusinessDashboard={() => setActivePage('business')}
-            onOpenSavageStudio={() => setActivePage('savage')}
-            onReturnPreviousMode={restorePreviousAvatarMode}
-            onClick={() => setCallModeOpen(true)}
-            subtitle={
-              isBusinessModeActive
-                ? `Business Brain Active — Executive & Financial Mode`
-                : `Here with you, ${firstName} — ${activePersonality} tone`
+          {(() => {
+            const stageEl = (
+              <HologramStage
+                mode={effectiveStageMode}
+                state={jarvisState}
+                emotion={currentEmotion}
+                audioLevel={audioLevel}
+                isSpeaking={isSpeaking}
+                latestReplyText={latestAssistantText}
+                girlfriendEmotionOverride={girlfriendEmotionOverride}
+                girlfriendUltraEmotion={gfEmotionOverride || gfActiveEmotion}
+                girlfriendUltraIntensity={gfActiveIntensity}
+                girlfriendBlushIntensity={gfSettings.blushIntensity}
+                girlfriendOutfitStyle={gfSettings.outfitStyle}
+                girlfriendAvatarScalePct={gfSettings.avatarScalePct}
+                girlfriendAnimationEnabled={
+                  gfSettings.avatarAnimationEnabled && !gfSettings.reducedMotion
+                }
+                gesture={avatarGesture}
+                overrideAvatarState={overrideAvatarState}
+                batterySaver={preferences.batteryOptimizationMode === 'Saver'}
+                accentColor={preferences.accentColor}
+                animationIntensity={preferences.animationIntensity}
+                sizePx={210}
+                heightCss="clamp(225px, 34dvh, 295px)"
+                showStateBadge
+                showModeSwitcher
+                onChangeMode={(nextMode) => {
+                  setCompanionAvatarMode(nextMode);
+                  if (
+                    nextMode === 'islamic' ||
+                    nextMode === 'businessman' ||
+                    nextMode === 'savage'
+                  ) {
+                    setAvatarMode(nextMode);
+                  }
+                }}
+                onOpenIslamicGuide={() => setActivePage('islamic')}
+                onOpenBusinessDashboard={() => setActivePage('business')}
+                onOpenSavageStudio={() => setActivePage('savage')}
+                onReturnPreviousMode={() => {
+                  setCompanionAvatarMode('girlfriend');
+                  restorePreviousAvatarMode();
+                }}
+                onClick={() => setCallModeOpen(true)}
+                subtitle={
+                  isBusinessModeActive
+                    ? 'Business Brain Active — Executive & Financial Mode'
+                    : effectiveStageMode === 'girlfriend'
+                      ? `Here with you, ${firstName} — ${gfSettings.personalityPreset.replace(/_/g, ' ')}`
+                      : `Here with you, ${firstName} — ${activePersonality} tone`
+                }
+              />
+            );
+            if (effectiveStageMode === 'girlfriend' && gfSettings.virtualRoomEnabled) {
+              return (
+                <FaizaVirtualRoom
+                  roomTheme={gfSettings.roomTheme}
+                  timeOfDay={resolvedRoomTime}
+                  wardrobeTheme={gfSettings.wardrobeTheme}
+                  accentHex={gfSettings.wardrobeAccentHex}
+                  reducedMotion={
+                    gfSettings.reducedMotion || preferences.batteryOptimizationMode === 'Saver'
+                  }
+                  onQuickSwitchRoom={(next) => updateGfSettings({ roomTheme: next })}
+                >
+                  {stageEl}
+                </FaizaVirtualRoom>
+              );
             }
-          />
+            return stageEl;
+          })()}
 
           <div className="w-full grid grid-cols-2 gap-2 pt-1">
             <button
               type="button"
               onClick={() => setCallModeOpen(true)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070810] text-xs font-semibold hover:opacity-95 transition-opacity"
+              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold hover:opacity-95 transition-opacity ${
+                effectiveStageMode === 'girlfriend'
+                  ? 'bg-gradient-to-r from-[#F472B6] to-[#C084FC] text-[#140718]'
+                  : 'bg-gradient-to-r from-[#67DFFF] to-[#9870FF] text-[#070810]'
+              }`}
             >
               <PhoneCall className="w-4 h-4" />
               <span>Voice Call</span>
@@ -403,15 +749,125 @@ export const CompanionPage: React.FC = () => {
               onClick={() => void toggleContinuousVoice()}
               className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-medium transition-colors ${
                 continuousVoiceActive
-                  ? 'border-[#67DFFF] bg-[#67DFFF]/15 text-[#67DFFF]'
-                  : 'border-white/15 bg-[#0A0D16] text-[#F4F6FF] hover:border-[#9870FF]/60'
+                  ? 'border-pink-400 bg-pink-500/15 text-pink-200'
+                  : 'border-white/15 bg-[#0A0D16] text-[#F4F6FF] hover:border-pink-400/60'
               }`}
             >
-              <MessageCircle className="w-4 h-4 text-[#9870FF]" />
+              <MessageCircle className="w-4 h-4 text-purple-300" />
               <span>{continuousVoiceActive ? 'Stop Mic' : 'Hands-Free'}</span>
             </button>
           </div>
         </section>
+
+        {/* Cute Girlfriend Mode Ultra 2.0 Studio */}
+        {effectiveStageMode === 'girlfriend' && (
+          <GirlfriendUltraPanel
+            settings={gfSettings}
+            onUpdateSettings={updateGfSettings}
+            onResetSettings={resetGfSettings}
+            quietMode={Boolean(preferences.quietMode)}
+            onToggleQuietMode={() => void updatePreferences({ quietMode: !preferences.quietMode })}
+            activeEmotion={gfEmotionOverride || gfActiveEmotion}
+            activeIntensity={gfActiveIntensity}
+            emotionOverride={gfEmotionOverride}
+            onSelectEmotion={(next) => {
+              setGfEmotionOverride(next);
+              setGirlfriendEmotionOverride(null);
+              if (next) {
+                applyGirlfriendEmotion(next, { reason: 'manual selection', force: true });
+              }
+            }}
+            emotionHistory={gfEmotionHistory}
+            onClearEmotionHistory={() => {
+              emotionControllerRef.current?.clearHistory();
+              setGfEmotionHistory([]);
+              saveGirlfriendEmotionHistory([]);
+            }}
+            onAffectionAction={handleAffectionAction}
+            onTriggerRitual={handleTriggerRitual}
+            onTriggerProactive={(prompt, emotion) => {
+              applyGirlfriendEmotion(emotion, { reason: 'proactive check-in', force: true });
+              if (!isStreaming && !preferences.quietMode) {
+                void sendMessage({
+                  text: prompt,
+                  companionContext: {
+                    mode: 'companion',
+                    personality: activePersonality,
+                    customNote: preferences.companionCustomPrompt || '',
+                    girlfriendUltra: buildUltraContextPayload(),
+                  },
+                });
+              }
+            }}
+            onSendChatPrompt={(prompt, emotion, reason) => {
+              applyGirlfriendEmotion(emotion, { reason, force: true });
+              if (!isStreaming) {
+                void sendMessage({
+                  text: prompt,
+                  companionContext: {
+                    mode: 'companion',
+                    personality: activePersonality,
+                    customNote: preferences.companionCustomPrompt || '',
+                    girlfriendUltra: buildUltraContextPayload(),
+                  },
+                });
+              }
+            }}
+            onMiniGameReaction={(emotion, reason) => {
+              setGfEmotionOverride(null);
+              applyGirlfriendEmotion(emotion, { reason, force: true });
+            }}
+            onPreviewVoice={(text, emotion) => {
+              const voicePreset =
+                GIRLFRIEND_VOICE_STYLE_PRESETS.find((v) => v.id === gfSettings.voiceStylePreset) ||
+                GIRLFRIEND_VOICE_STYLE_PRESETS[0];
+              const signal = mapUltraEmotionToEmotionSignal(
+                emotion,
+                gfActiveIntensity,
+                'voice preview'
+              );
+              signal.speedFactor = Number(
+                Math.max(
+                  0.75,
+                  Math.min(
+                    1.32,
+                    signal.speedFactor * voicePreset.speedMult * (gfSettings.voiceSpeedPct / 100)
+                  )
+                ).toFixed(3)
+              );
+              signal.pitchFactor = Number(
+                Math.max(
+                  0.84,
+                  Math.min(1.28, signal.pitchFactor + gfSettings.pitchOffset + voicePreset.pitchDelta * 0.5)
+                ).toFixed(3)
+              );
+              void speakText(text, signal, true);
+            }}
+            onStopVoice={() => stopSpeaking()}
+            canRegenerateLastReply={Boolean(latestAssistantMessage)}
+            onRegenerateLastReply={() => {
+              if (!latestAssistantMessage || isStreaming) return;
+              void sendMessage({
+                text: latestAssistantMessage.content,
+                regenerateFromMessageId: latestAssistantMessage.id,
+                companionContext: {
+                  mode: 'companion',
+                  personality: activePersonality,
+                  customNote: preferences.companionCustomPrompt || '',
+                  girlfriendUltra: buildUltraContextPayload(),
+                },
+              });
+            }}
+            onOpenNokiaArcade={() => setActivePage('nokia-games')}
+            floatingSide={preferences.floatingSide === 'left' ? 'left' : 'right'}
+            onChangeFloatingSide={(side) => void updatePreferences({ floatingSide: side })}
+            gameScores={gfGameScores}
+            gameHistory={gfGameHistory}
+            onRecordGameResult={handleRecordGameResult}
+            recentAssistantTexts={recentAssistantTexts}
+            isStreaming={isStreaming}
+          />
+        )}
 
         {/* 15-State Avatar Showcase */}
         <section className="rounded-2xl border border-white/10 bg-[#101421]/75 p-3.5 space-y-2.5">
@@ -438,7 +894,10 @@ export const CompanionPage: React.FC = () => {
                 <button
                   key={st}
                   type="button"
-                  onClick={() => setOverrideAvatarState((prev) => (prev === st ? null : st))}
+                  onClick={() => {
+                    setGirlfriendEmotionOverride(null);
+                    setOverrideAvatarState((prev) => (prev === st ? null : st));
+                  }}
                   className={`px-2 py-1 rounded-md text-[10px] font-mono border transition-colors ${
                     selected
                       ? 'border-[#67DFFF] bg-[#67DFFF]/20 text-[#67DFFF]'
@@ -688,7 +1147,7 @@ export const CompanionPage: React.FC = () => {
       </div>
 
       {/* Right Main Companion Conversation Thread */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#070810]">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 max-lg:min-h-[68dvh] bg-[#070810]">
         {/* Compact Conversation Subheader */}
         <div className="shrink-0 px-4 sm:px-6 py-3 border-b border-white/10 bg-[#0A0D16]/85 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
@@ -723,7 +1182,7 @@ export const CompanionPage: React.FC = () => {
         </div>
 
         {/* Daily Prompt Starters Row */}
-        <div className="shrink-0 px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#0A0D16]/45 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="shrink-0 px-4 sm:px-6 py-2.5 border-b border-white/[0.06] bg-[#0A0D16]/45 flex items-center gap-2 overflow-x-auto touch-pan-x no-scrollbar">
           <span className="text-[11px] font-mono text-[#9870FF] shrink-0">PROMPTS:</span>
           {DAILY_CONVERSATION_PROMPTS.map((prompt) => (
             <button
@@ -739,6 +1198,7 @@ export const CompanionPage: React.FC = () => {
                     customNote: preferences.companionCustomPrompt || '',
                     mood: activeCompanionMood || undefined,
                     activity: activeCompanionActivity || undefined,
+                    girlfriendUltra: buildUltraContextPayload(),
                   },
                 })
               }
@@ -750,21 +1210,24 @@ export const CompanionPage: React.FC = () => {
         </div>
 
         <ChatStream
+          mobileUnbounded
           onStartEdit={(msg) => {
             setEditingMessage(msg);
             setDraftText(msg.content);
           }}
         />
 
-        <ChatComposer
-          editingMessage={editingMessage}
-          onCancelEdit={() => {
-            setEditingMessage(null);
-            setDraftText('');
-          }}
-          draftText={draftText}
-          setDraftText={setDraftText}
-        />
+        <div className="shrink-0 max-lg:sticky max-lg:bottom-0 max-lg:z-20">
+          <ChatComposer
+            editingMessage={editingMessage}
+            onCancelEdit={() => {
+              setEditingMessage(null);
+              setDraftText('');
+            }}
+            draftText={draftText}
+            setDraftText={setDraftText}
+          />
+        </div>
       </div>
     </div>
   );

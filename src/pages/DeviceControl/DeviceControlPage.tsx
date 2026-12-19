@@ -689,7 +689,7 @@ export const DeviceControlPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <img
-                      src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.png"
+                      src="/assets/aistudio/file_00000000289c8211bafe6406d72f496c_bf21b3ee.jpg"
                       alt="FAIZA AI App Icon"
                       className="w-8 h-8 rounded-lg object-cover border border-[#B78CFF]/40 shrink-0"
                     />

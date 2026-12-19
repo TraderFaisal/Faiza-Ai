@@ -42,13 +42,13 @@ export interface PlatformFloatingCapability {
 }
 
 export const FAIZA_MASCOT_ASSET_PATH =
-  '/assets/aistudio/file_000000009c2c8211a2a23cbc282c812b_ca5fd928.png';
+  '/assets/aistudio/file_000000009c2c8211a2a23cbc282c812b_ca5fd928.webp';
 
 export const ISLAMIC_MASCOT_ASSET_PATH =
-  '/assets/aistudio/file_0000000077d8821186eaded27c610b3d_50524518.png';
+  '/assets/aistudio/file_0000000077d8821186eaded27c610b3d_50524518.webp';
 
 export const BUSINESSMAN_MASCOT_ASSET_PATH =
-  '/assets/aistudio/file_000000007a088211b97bba8cb89c1f07_ac5c38da.png';
+  '/assets/aistudio/file_000000007a088211b97bba8cb89c1f07_ac5c38da.webp';
 
 export const PET_INACTIVITY_SLEEP_MS = 45_000;
 const PET_STORAGE_KEY = 'faiza_floating_pet_pos_v1';

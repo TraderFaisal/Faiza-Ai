@@ -318,7 +318,219 @@ export type AvatarVisualMode =
   | 'ai_orb'
   | 'islamic'
   | 'businessman'
-  | 'savage';
+  | 'savage'
+  | 'girlfriend';
+
+export type GirlfriendEmotionState =
+  | 'Idle'
+  | 'Happy'
+  | 'Shy'
+  | 'Blushing'
+  | 'Cute Angry'
+  | 'Pouting'
+  | 'Sleepy'
+  | 'Laughing'
+  | 'Sad'
+  | 'Thinking'
+  | 'Speaking'
+  | 'Listening'
+  | 'Excited';
+
+export type GirlfriendUltraEmotionId =
+  | 'NEUTRAL'
+  | 'HAPPY'
+  | 'JOYFUL'
+  | 'EXCITED'
+  | 'AFFECTIONATE'
+  | 'SHY'
+  | 'BLUSHING'
+  | 'GIGGLING'
+  | 'LAUGHING'
+  | 'SAD'
+  | 'CRYING'
+  | 'WORRIED'
+  | 'CARING'
+  | 'COMFORTING'
+  | 'PLAYFUL'
+  | 'TEASING'
+  | 'CUTE_ANGRY'
+  | 'PLAYFUL_SCOLDING'
+  | 'POUTING'
+  | 'FAKE_DISAPPOINTMENT'
+  | 'PLAYFUL_JEALOUSY'
+  | 'CURIOUS'
+  | 'SURPRISED'
+  | 'THINKING'
+  | 'SLEEPY'
+  | 'CALM'
+  | 'PROUD'
+  | 'CONFUSED'
+  | 'BORED'
+  | 'GRATEFUL'
+  | 'MOTIVATED'
+  | 'CELEBRATING'
+  | 'EMBARRASSED'
+  | 'WHISPERING'
+  | 'FLIRTY_CUTE'
+  | 'SERIOUS'
+  | 'LISTENING'
+  | 'SPEAKING'
+  | 'DREAMY'
+  | 'COMFORTABLE'
+  // Emotion Engine 2.0 additions
+  | 'MISCHEVIOUS'
+  | 'DRAMATIC'
+  | 'NERVOUS'
+  | 'CONFIDENT'
+  | 'CURIOUS_EXCITED'
+  | 'DEEPLY_CARING'
+  | 'SOFT_HAPPY'
+  | 'PLAYFUL_SURPRISE'
+  | 'AWKWARD'
+  | 'RELAXED'
+  | 'ENERGETIC'
+  | 'SASSY'
+  | 'MOTIVATIONAL'
+  | 'PEACEFUL'
+  | 'GENTLE'
+  | 'WITTY'
+  | 'SUPPORTIVE'
+  | 'FOCUSED'
+  | 'CELEBRATORY';
+
+export type GirlfriendFrequencyLevel = 'OFF' | 'LOW' | 'MEDIUM' | 'HIGH';
+export type GirlfriendDayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
+export type GirlfriendRoomThemeId = 'bedroom' | 'study' | 'gaming' | 'relaxation';
+export type GirlfriendRoomTimeMode = 'auto' | 'day' | 'evening' | 'night';
+export type GirlfriendWardrobeTheme = 'cute' | 'elegant' | 'futuristic' | 'anime';
+export type GirlfriendPersonalityPresetId =
+  | 'cute'
+  | 'caring'
+  | 'funny'
+  | 'savage'
+  | 'calm'
+  | 'motivational'
+  | 'study_partner'
+  | 'gaming_companion'
+  | 'custom';
+export type GirlfriendVoiceStylePreset = 'sweet' | 'soft' | 'playful' | 'energetic' | 'calm';
+
+export type GirlfriendOutfitStyle =
+  | 'classic_rose'
+  | 'pastel_lavender'
+  | 'midnight_velvet'
+  | 'peach_blossom'
+  | 'starlight_pink';
+
+export type GirlfriendMiniGameId =
+  | 'truth_or_dare'
+  | 'guess_number'
+  | 'emoji_guess'
+  | 'riddle_game'
+  | 'quiz_battle'
+  | 'would_you_rather'
+  | 'word_chain'
+  | 'rock_paper_scissors'
+  | 'compliment_battle'
+  | 'story_building'
+  | 'memory_challenge'
+  | 'cute_challenge'
+  | 'rapid_fire'
+  | 'guess_my_answer'
+  | 'daily_challenge';
+
+export type GirlfriendRitualId =
+  | 'good_morning'
+  | 'good_night'
+  | 'welcome_back'
+  | 'celebration'
+  | 'study_motivation'
+  | 'gaming_companion'
+  | 'relaxation'
+  | 'comfort_mode'
+  | 'cute_surprise'
+  | 'daily_question'
+  | 'daily_minigame';
+
+export type GirlfriendAffectionActionId =
+  | 'virtual_hug'
+  | 'virtual_kiss'
+  | 'comfort_me'
+  | 'sweet_compliment'
+  | 'good_morning'
+  | 'good_night'
+  | 'celebrate_win';
+
+export interface GirlfriendEmotionHistoryEntry {
+  id: string;
+  emotion: GirlfriendUltraEmotionId;
+  intensity: number; // 0..100
+  reason: string;
+  timestamp: string;
+}
+
+export interface GirlfriendUltraSettings {
+  enabled: boolean;
+  nickname: string;
+  proactiveLevel: GirlfriendFrequencyLevel;
+  scoldingLevel: GirlfriendFrequencyLevel;
+  affectionLevel: GirlfriendFrequencyLevel;
+  jealousyLevel: GirlfriendFrequencyLevel;
+  humorLevel: GirlfriendFrequencyLevel;
+  playfulnessLevel: GirlfriendFrequencyLevel;
+  personalityPreset: GirlfriendPersonalityPresetId;
+  personalityIntensity: number; // 0..100
+  customPersonalityDesc: string;
+  voiceEnabled: boolean;
+  voiceStylePreset: GirlfriendVoiceStylePreset;
+  voiceSpeedPct: number; // 75..130
+  voiceVolumePct: number; // 0..100
+  avatarAnimationEnabled: boolean;
+  memoryEnabled: boolean;
+  dayNightEnabled: boolean;
+  timezone: string;
+  morningStartHour: number;
+  afternoonStartHour: number;
+  eveningStartHour: number;
+  nightStartHour: number;
+  blushIntensity: number; // 0..100
+  outfitStyle: GirlfriendOutfitStyle;
+  wardrobeTheme: GirlfriendWardrobeTheme;
+  wardrobeAccentHex: string;
+  virtualRoomEnabled: boolean;
+  roomTheme: GirlfriendRoomThemeId;
+  roomTimeMode: GirlfriendRoomTimeMode;
+  floatingCompanionEnabled: boolean;
+  reducedMotion: boolean;
+  expressionStyle: 'cute' | 'soft' | 'playful';
+  avatarScalePct: number; // 85..118
+  pitchOffset: number; // -0.15..0.15
+  enabledRituals: Record<GirlfriendRitualId, boolean>;
+}
+
+export interface GirlfriendUltraContextPayload {
+  enabled: boolean;
+  nickname?: string;
+  activeEmotion?: GirlfriendUltraEmotionId;
+  emotionIntensity?: number; // 0..100
+  dayPeriod?: GirlfriendDayPeriod;
+  timezone?: string;
+  proactiveLevel?: GirlfriendFrequencyLevel;
+  scoldingLevel?: GirlfriendFrequencyLevel;
+  affectionLevel?: GirlfriendFrequencyLevel;
+  jealousyLevel?: GirlfriendFrequencyLevel;
+  humorLevel?: GirlfriendFrequencyLevel;
+  playfulnessLevel?: GirlfriendFrequencyLevel;
+  personalityPreset?: GirlfriendPersonalityPresetId;
+  personalityIntensity?: number;
+  customPersonalityDesc?: string;
+  roomTheme?: GirlfriendRoomThemeId;
+  ritualId?: GirlfriendRitualId;
+  detectedLanguage?: 'Bangla' | 'Banglish' | 'English';
+  detectedIntent?: string;
+  topicHint?: string;
+}
+
 export type AccentColorId =
   | 'violet'
   | 'cyan'
@@ -389,6 +601,19 @@ export type SavageExpression =
   | 'Supportive Face'
   | 'Thinking'
   | 'Idle';
+
+export type FaizaEmotion = 'happy' | 'sad' | 'rage' | 'savage' | 'affectionate';
+
+export type FaizaVoiceStyle = 'cheerful' | 'gentle' | 'intense' | 'sarcastic' | 'caring';
+
+export type SavageIntensityTier = 'Playful' | 'Medium' | 'Extreme';
+
+export interface SavageStructuredOutput {
+  reply: string;
+  emotion: FaizaEmotion;
+  voiceStyle: FaizaVoiceStyle;
+  parsedFromAi: boolean;
+}
 
 export type SavageQuickActionId =
   | 'roast_me'
@@ -495,6 +720,8 @@ export interface CompanionContextPayload {
   savageAction?: SavageQuickActionId;
   savageVoicePersonality?: SavageVoicePersonality;
   savageComedyMemory?: boolean;
+  savageProfanityEnabled?: boolean;
+  girlfriendUltra?: GirlfriendUltraContextPayload;
 }
 
 export type AppPage =
@@ -732,6 +959,7 @@ export interface UserPreferences {
   savageAnimationEnabled?: boolean;
   savageAutoExpression?: boolean;
   savageComedyMemory?: boolean;
+  savageProfanityEnabled?: boolean;
 }
 
 export interface Conversation {

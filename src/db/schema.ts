@@ -478,6 +478,7 @@ export const userPreferences = pgTable('user_preferences', {
   savageAnimationEnabled: boolean('savage_animation_enabled').default(true).notNull(),
   savageAutoExpression: boolean('savage_auto_expression').default(true).notNull(),
   savageComedyMemory: boolean('savage_comedy_memory').default(true).notNull(),
+  savageProfanityEnabled: boolean('savage_profanity_enabled').default(false).notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

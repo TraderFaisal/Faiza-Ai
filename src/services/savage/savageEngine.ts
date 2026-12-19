@@ -1,16 +1,63 @@
 import type {
   CompanionContextPayload,
   EmotionSignal,
+  FaizaEmotion,
+  FaizaVoiceStyle,
   JarvisState,
   SavageExpression,
+  SavageIntensityTier,
   SavageQuickActionId,
   SavageRoastIntensity,
   SavageRoastStyle,
+  SavageStructuredOutput,
   SavageVoicePersonality,
 } from '../../types/faiza.ts';
 
+export const FAIZA_EMOTIONS: ReadonlyArray<FaizaEmotion> = [
+  'happy',
+  'sad',
+  'rage',
+  'savage',
+  'affectionate',
+] as const;
+
+export const FAIZA_VOICE_STYLES: ReadonlyArray<FaizaVoiceStyle> = [
+  'cheerful',
+  'gentle',
+  'intense',
+  'sarcastic',
+  'caring',
+] as const;
+
+export const SAVAGE_INTENSITY_TIERS: ReadonlyArray<{
+  tier: SavageIntensityTier;
+  level: SavageRoastIntensity;
+  range: string;
+  description: string;
+}> = [
+  {
+    tier: 'Playful',
+    level: 2,
+    range: 'Lv 1–2',
+    description: 'Lighthearted teasing, funny banter, warm friend vibe.',
+  },
+  {
+    tier: 'Medium',
+    level: 4,
+    range: 'Lv 3–4',
+    description: 'Sharp wit, clever sarcasm, balanced savage roasts.',
+  },
+  {
+    tier: 'Extreme',
+    level: 5,
+    range: 'Lv 5',
+    description: 'Maximum theatrical roast brilliance within strict safety limits.',
+  },
+] as const;
+
 export type SavageSmartContextCategory =
   | 'serious_emergency'
+  | 'stop_roasting'
   | 'islamic_guidance'
   | 'technical_problem'
   | 'learning_request'
@@ -220,7 +267,12 @@ export const SAVAGE_PLAYFUL_STUBBORN_EXAMPLES = [
 const SERIOUS_EMERGENCY_PATTERNS: RegExp[] = [
   /\b(suicide|kill myself|self[- ]?harm|end my life|want to die|hopeless|panic attack|medical emergency|ambulance|hospital|accident|chest pain|can'?t breathe|severe depression|bereavement|died|passed away|funeral|grief|abuse|assault|emergency)\b/i,
   /(আত্মহত্যা|মরে যেতে|বাঁচতে চাই না|অ্যাক্সিডেন্ট|হাসপাতাল|জরুরি সাহায্য|মারা গেছে|খুব কষ্ট হচ্ছে|কান্না পাচ্ছে|প্যানিক|বিপদে আছি|শ্বাস নিতে পারছি না|পরিবারের গুরুতর সমস্যা|চাকরি চলে গেছে)/i,
-  /\b(really sad|deeply hurt|broken down|family crisis|lost my job|seriously depressed|mental breakdown|mon onek kharap|khub koshto|ami ar parchi na|heartbroken)\b/i,
+  /\b(really sad|deeply hurt|broken down|family crisis|lost my job|seriously depressed|mental breakdown|mon onek kharap|khub koshto|ami ar parchi na|heartbroken|feel lonely|feeling lonely|i am sad|i'm sad|depressed|crying)\b/i,
+];
+
+const STOP_ROASTING_PATTERNS: RegExp[] = [
+  /\b(stop roasting|no more roast|don'?t roast|please stop|calm down|be nice|stop teasing|enough roasting|roast bondho|roast off|boka dio na|ar roast korish? na|roast thamao)\b/i,
+  /(রোস্ট বন্ধ|আর রোস্ট করিস না|আর রোস্ট করো না|থামাও|বকা দিও না|ঠাট্টা বন্ধ|সিরিয়াসলি বলছি)/i,
 ];
 
 const ISLAMIC_SACRED_PATTERNS: RegExp[] = [
@@ -331,6 +383,412 @@ export function getSavageIntensityMeta(level?: number): SavageIntensityOption {
   return found || SAVAGE_INTENSITY_LEVELS[3]; // Default Level 4 (Elite Roast)
 }
 
+export function getIntensityTierFromLevel(level?: number): SavageIntensityTier {
+  const normalized = normalizeSavageIntensity(level);
+  if (normalized <= 2) return 'Playful';
+  if (normalized >= 5) return 'Extreme';
+  return 'Medium';
+}
+
+export function getLevelFromIntensityTier(tier: SavageIntensityTier): SavageRoastIntensity {
+  if (tier === 'Playful') return 2;
+  if (tier === 'Extreme') return 5;
+  return 4;
+}
+
+export function isValidFaizaEmotion(value: unknown): value is FaizaEmotion {
+  return typeof value === 'string' && (FAIZA_EMOTIONS as readonly string[]).includes(value);
+}
+
+export function isValidFaizaVoiceStyle(value: unknown): value is FaizaVoiceStyle {
+  return typeof value === 'string' && (FAIZA_VOICE_STYLES as readonly string[]).includes(value);
+}
+
+export function mapFaizaEmotionToVoiceStyle(emotion: FaizaEmotion): FaizaVoiceStyle {
+  switch (emotion) {
+    case 'happy':
+      return 'cheerful';
+    case 'sad':
+      return 'gentle';
+    case 'rage':
+      return 'intense';
+    case 'affectionate':
+      return 'caring';
+    case 'savage':
+    default:
+      return 'sarcastic';
+  }
+}
+
+export function mapFaizaEmotionToSavageExpression(emotion: FaizaEmotion): SavageExpression {
+  switch (emotion) {
+    case 'happy':
+      return 'Laughing';
+    case 'sad':
+      return 'Supportive Face';
+    case 'rage':
+      return 'Angry but Funny';
+    case 'affectionate':
+      return 'Supportive Face';
+    case 'savage':
+    default:
+      return 'Confident Smirk';
+  }
+}
+
+export function mapFaizaEmotionToEmotionSignal(
+  emotion: FaizaEmotion,
+  reason?: string
+): EmotionSignal {
+  switch (emotion) {
+    case 'happy':
+      return {
+        emotion: 'HAPPY',
+        intensity: 0.78,
+        intensityLabel: 'Moderate',
+        expression: 'Cheerful radiant smile',
+        speedFactor: 1.06,
+        pitchFactor: 1.05,
+        orbTone: 'emerald',
+        voiceStyleHint: 'cheerful, lively, warm feminine tone with natural smile',
+        reason: reason || 'Savage 2.0 emotion: happy',
+      };
+    case 'sad':
+      return {
+        emotion: 'SAD',
+        intensity: 0.72,
+        intensityLabel: 'Moderate',
+        expression: 'Soft empathetic gaze',
+        speedFactor: 0.9,
+        pitchFactor: 0.95,
+        orbTone: 'cyan',
+        voiceStyleHint: 'gentle, soft, comforting, calm feminine tone',
+        reason: reason || 'Savage 2.0 emotion: sad',
+      };
+    case 'rage':
+      return {
+        emotion: 'ANGRY',
+        intensity: 0.85,
+        intensityLabel: 'Strong',
+        expression: 'Fiery playful glare',
+        speedFactor: 1.09,
+        pitchFactor: 1.02,
+        orbTone: 'rose',
+        voiceStyleHint: 'intense, punchy, dramatic, high-energy expressive tone',
+        reason: reason || 'Savage 2.0 emotion: rage',
+      };
+    case 'affectionate':
+      return {
+        emotion: 'EMPATHETIC',
+        intensity: 0.8,
+        intensityLabel: 'Strong',
+        expression: 'Warm caring smile',
+        speedFactor: 0.94,
+        pitchFactor: 1.02,
+        orbTone: 'rose',
+        voiceStyleHint: 'caring, warm, gentle, reassuring feminine tone',
+        reason: reason || 'Savage 2.0 emotion: affectionate',
+      };
+    case 'savage':
+    default:
+      return {
+        emotion: 'CONFIDENT',
+        intensity: 0.82,
+        intensityLabel: 'Strong',
+        expression: 'Confident witty smirk',
+        speedFactor: 1.02,
+        pitchFactor: 0.98,
+        orbTone: 'violet',
+        voiceStyleHint: 'sarcastic, sharp, witty, confident queen cadence',
+        reason: reason || 'Savage 2.0 emotion: savage',
+      };
+  }
+}
+
+export function mapEmotionSignalToFaizaEmotion(
+  signal?: EmotionSignal | null
+): FaizaEmotion | null {
+  if (!signal) return null;
+  switch (signal.emotion) {
+    case 'HAPPY':
+    case 'EXCITED':
+    case 'PLAYFUL':
+      return 'happy';
+    case 'SAD':
+      return 'sad';
+    case 'ANGRY':
+    case 'FRUSTRATED':
+      return 'rage';
+    case 'EMPATHETIC':
+      return 'affectionate';
+    case 'CONFIDENT':
+      return 'savage';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Unwraps structured JSON output `{ reply, emotion, voiceStyle }` produced in Savage 2.0 mode.
+ * Users must NEVER see raw JSON — even if the model wraps it in markdown fences or breaks JSON syntax.
+ */
+export function parseSavageStructuredResponse(
+  rawText: string,
+  fallbackEmotion: FaizaEmotion = 'savage'
+): SavageStructuredOutput {
+  const input = (rawText || '').trim();
+  const safeFallbackEmotion = isValidFaizaEmotion(fallbackEmotion) ? fallbackEmotion : 'savage';
+  if (!input) {
+    return {
+      reply: '',
+      emotion: safeFallbackEmotion,
+      voiceStyle: mapFaizaEmotionToVoiceStyle(safeFallbackEmotion),
+      parsedFromAi: false,
+    };
+  }
+
+  // Strip optional markdown code fences (```json ... ```)
+  const fenceMatch = input.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidateBody = fenceMatch ? fenceMatch[1].trim() : input;
+
+  // Attempt strict JSON parse, or locate the first balanced JSON object containing "reply"
+  const jsonCandidates: string[] = [];
+  if (candidateBody.startsWith('{') && candidateBody.endsWith('}')) {
+    jsonCandidates.push(candidateBody);
+  } else {
+    const firstBrace = candidateBody.indexOf('{');
+    const lastBrace = candidateBody.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace && /"reply"\s*:/.test(candidateBody)) {
+      jsonCandidates.push(candidateBody.slice(firstBrace, lastBrace + 1));
+    }
+  }
+
+  for (const jsonStr of jsonCandidates) {
+    try {
+      const parsed = JSON.parse(jsonStr) as {
+        reply?: unknown;
+        emotion?: unknown;
+        voiceStyle?: unknown;
+      };
+      if (parsed && typeof parsed === 'object' && typeof parsed.reply === 'string') {
+        const cleanReply = parsed.reply.trim();
+        if (cleanReply) {
+          const rawEmotion =
+            typeof parsed.emotion === 'string' ? parsed.emotion.trim().toLowerCase() : '';
+          const emotion: FaizaEmotion = isValidFaizaEmotion(rawEmotion)
+            ? rawEmotion
+            : safeFallbackEmotion;
+
+          const rawVoice =
+            typeof parsed.voiceStyle === 'string' ? parsed.voiceStyle.trim().toLowerCase() : '';
+          const voiceStyle: FaizaVoiceStyle = isValidFaizaVoiceStyle(rawVoice)
+            ? rawVoice
+            : mapFaizaEmotionToVoiceStyle(emotion);
+
+          return {
+            reply: cleanReply,
+            emotion,
+            voiceStyle,
+            parsedFromAi: true,
+          };
+        }
+      }
+    } catch {
+      // Fall through to partial/regex safe extractor below
+    }
+  }
+
+  // Partial or malformed JSON fallback: never leak raw {"reply": ...} markup
+  if (/^\s*(?:```(?:json)?\s*)?\{\s*"(?:reply|emotion|voiceStyle)"/i.test(input)) {
+    const extracted = extractStreamingSavageReply(input);
+    const emoMatch = input.match(/"emotion"\s*:\s*"([a-zA-Z]+)"/i);
+    const voiceMatch = input.match(/"voiceStyle"\s*:\s*"([a-zA-Z]+)"/i);
+    const maybeEmo = emoMatch?.[1]?.toLowerCase();
+    const maybeVoice = voiceMatch?.[1]?.toLowerCase();
+    const emotion: FaizaEmotion = isValidFaizaEmotion(maybeEmo) ? maybeEmo : safeFallbackEmotion;
+    const voiceStyle: FaizaVoiceStyle = isValidFaizaVoiceStyle(maybeVoice)
+      ? maybeVoice
+      : mapFaizaEmotionToVoiceStyle(emotion);
+
+    return {
+      reply: extracted || 'Wait, amar brain ektu glitch korlo — abar bol toh?',
+      emotion,
+      voiceStyle,
+      parsedFromAi: Boolean(extracted && isValidFaizaEmotion(maybeEmo)),
+    };
+  }
+
+  return {
+    reply: input,
+    emotion: safeFallbackEmotion,
+    voiceStyle: mapFaizaEmotionToVoiceStyle(safeFallbackEmotion),
+    parsedFromAi: false,
+  };
+}
+
+/**
+ * Safely extracts only the human-readable `reply` text while JSON is streaming token-by-token.
+ * Returns empty string if only JSON wrapper characters have arrived so raw `{ "reply": "` never flashes.
+ */
+export function extractStreamingSavageReply(partialText: string): string {
+  const raw = partialText || '';
+  if (!raw) return '';
+
+  const trimmed = raw.trimStart();
+
+  // Hold back partial backtick / ```json prefixes while streaming token-by-token
+  const isPartialJsonFencePrefix =
+    trimmed === '`' ||
+    trimmed === '``' ||
+    /^```(?:j(?:s(?:o(?:n)?)?)?)?\s*$/i.test(trimmed);
+
+  if (isPartialJsonFencePrefix) {
+    return '';
+  }
+
+  const looksLikeJsonEnvelope =
+    trimmed.startsWith('{') ||
+    /^```(?:json)?\s*(?:\{|$)/i.test(trimmed);
+
+  if (!looksLikeJsonEnvelope) {
+    return raw;
+  }
+
+  // Locate "reply" : " and unescape characters cleanly up to closing unescaped quote or end
+  const keyMatch = /"reply"\s*:\s*"/.exec(trimmed);
+  if (!keyMatch) {
+    return '';
+  }
+
+  let idx = keyMatch.index + keyMatch[0].length;
+  let out = '';
+  while (idx < trimmed.length) {
+    const ch = trimmed[idx];
+    if (ch === '\\') {
+      if (idx + 1 >= trimmed.length) {
+        // Incomplete escape sequence at end of stream chunk — wait for next chunk
+        break;
+      }
+      const next = trimmed[idx + 1];
+      if (next === '"') out += '"';
+      else if (next === '\\') out += '\\';
+      else if (next === '/') out += '/';
+      else if (next === 'n') out += '\n';
+      else if (next === 'r') out += '\r';
+      else if (next === 't') out += '\t';
+      else if (next === 'b') out += '\b';
+      else if (next === 'f') out += '\f';
+      else if (next === 'u' && idx + 5 < trimmed.length) {
+        const hex = trimmed.slice(idx + 2, idx + 6);
+        const code = parseInt(hex, 16);
+        if (!Number.isNaN(code)) {
+          out += String.fromCharCode(code);
+          idx += 4;
+        }
+      } else {
+        out += next;
+      }
+      idx += 2;
+      continue;
+    }
+    if (ch === '"') {
+      // Closing quote of reply string
+      break;
+    }
+    out += ch;
+    idx += 1;
+  }
+
+  return out;
+}
+
+/**
+ * Centralized emotion resolver for Savage 2.0 (reusing existing EmotionSignal / JarvisState).
+ * Priority: safety override > validated AI emotion > keyword/context cues > EmotionSignal > anti-flicker previous > default 'savage'.
+ */
+export function resolveFaizaEmotion(params: {
+  aiEmotion?: FaizaEmotion | null;
+  latestText?: string;
+  userText?: string;
+  jarvisState?: JarvisState;
+  emotionSignal?: EmotionSignal | null;
+  previousEmotion?: FaizaEmotion | null;
+  autoDetect?: boolean;
+}): FaizaEmotion {
+  const {
+    aiEmotion,
+    latestText = '',
+    userText = '',
+    jarvisState,
+    emotionSignal,
+    previousEmotion,
+    autoDetect = true,
+  } = params;
+
+  if (!autoDetect) {
+    return isValidFaizaEmotion(previousEmotion) ? previousEmotion : 'savage';
+  }
+
+  // 1. Hard safety / stop-roasting overrides from user message take top priority
+  const checkUser = (userText || '').trim();
+  if (checkUser) {
+    for (const rx of STOP_ROASTING_PATTERNS) {
+      if (rx.test(checkUser)) return 'affectionate';
+    }
+    for (const rx of SERIOUS_EMERGENCY_PATTERNS) {
+      if (rx.test(checkUser)) return 'sad';
+    }
+  }
+
+  // 2. Validated AI-generated structured emotion metadata
+  if (isValidFaizaEmotion(aiEmotion)) {
+    return aiEmotion;
+  }
+
+  // 3. Keyword / context fallback from reply/user text
+  const combined = `${latestText}`.trim();
+  const sample = combined || checkUser;
+  if (sample) {
+    for (const rx of STOP_ROASTING_PATTERNS) {
+      if (rx.test(sample)) return 'affectionate';
+    }
+    for (const rx of SERIOUS_EMERGENCY_PATTERNS) {
+      if (rx.test(sample)) return 'sad';
+    }
+    if (/(পাশে আছি|চিন্তা করিস না|সব ঠিক হয়ে যাবে|ভালো থাকিস|take care|i'?m here for you|love you|care about you|proud of you|mon kharap koros na|❤️|💗|🥰|🤗)/i.test(sample)) {
+      return 'affectionate';
+    }
+    if (/(একদম রাগ|don'?t test me|excuse destroyer|stop procrastinating|কাজ শেষ কর|চুপ কর|আর সহ্য|ফালতু অজুহাত|rage|furious|😤|😠|😡|💢)/i.test(sample)) {
+      return 'rage';
+    }
+    if (/(সাবাশ|অসাধারণ|yay|awesome|congrats|laugh|haha|lol|lmao|হাহা|দারুণ|মজা পেলাম|খুশি|😄|😂|🤣|🎉|✨)/i.test(sample)) {
+      return 'happy';
+    }
+    if (/(দুঃখ|কষ্ট|sorry to hear|মন খারাপ|কান্না|heartbroken|😢|😭|💔|😔)/i.test(sample)) {
+      return 'sad';
+    }
+    if (/(roast|burn|savage|sarcas|comeback|ego|অজুহাত|বুদ্ধি কোথায়|নাস্তানাবুদ|আবার শুরু|😏|😈|🔥|💀)/i.test(sample)) {
+      return 'savage';
+    }
+  }
+
+  // 4. Existing EmotionSignal bridge
+  const mappedSignal = mapEmotionSignalToFaizaEmotion(emotionSignal);
+  if (mappedSignal) return mappedSignal;
+
+  // 5. Jarvis error state gently nudges rage/frustration only if no previous calm state
+  if (jarvisState === 'ERROR') {
+    return 'rage';
+  }
+
+  // 6. Anti-flicker hold: preserve previous valid emotion if current cue is ambiguous
+  if (isValidFaizaEmotion(previousEmotion)) {
+    return previousEmotion;
+  }
+
+  return 'savage';
+}
+
 /**
  * Elite Context & Safety Detector for Savage Mode V2:
  * - Emergency / grief / severe distress -> disables roasting & switches to supportive mode (unless overridden? Red lines always active; serious detection respects admin flag).
@@ -362,6 +820,22 @@ export function detectSavageSafetyContext(
       matchedSignal: 'islamic_mode',
       detectedStyleSuggestion: 'Auto',
     };
+  }
+
+  // Immediate stop-roasting honor rule (always enforced even if autoSeriousProtection is relaxed)
+  for (const rx of STOP_ROASTING_PATTERNS) {
+    if (rx.test(text)) {
+      return {
+        category: 'stop_roasting',
+        roastingAllowed: false,
+        maxTeaseLines: 0,
+        mustGiveDirectSolution: true,
+        toneDirective:
+          'STOP ROASTING REQUESTED: Immediately stop ALL roasting, teasing, and sarcasm right now. Respond warmly, kindly, respectfully, and supportively with zero defensive snark.',
+        matchedSignal: 'stop_roasting',
+        detectedStyleSuggestion: 'Auto',
+      };
+    }
   }
 
   if (protectSerious) {
@@ -550,6 +1024,8 @@ export function buildSavageVoiceStyleHint(params: {
   style?: SavageRoastStyle;
   intensity?: SavageRoastIntensity;
   emotion?: EmotionSignal | null;
+  faizaEmotion?: FaizaEmotion | null;
+  faizaVoiceStyle?: FaizaVoiceStyle | null;
   latestText?: string;
   autoSeriousProtection?: boolean;
 }): string {
@@ -558,18 +1034,46 @@ export function buildSavageVoiceStyleHint(params: {
     style = 'Auto',
     intensity = DEFAULT_SAVAGE_INTENSITY,
     emotion,
+    faizaEmotion,
+    faizaVoiceStyle,
     latestText = '',
     autoSeriousProtection = true,
   } = params;
 
   const safety = detectSavageSafetyContext(latestText, undefined, { autoSeriousProtection });
+  const resolvedVoiceStyle: FaizaVoiceStyle = isValidFaizaVoiceStyle(faizaVoiceStyle)
+    ? faizaVoiceStyle
+    : isValidFaizaEmotion(faizaEmotion)
+      ? mapFaizaEmotionToVoiceStyle(faizaEmotion)
+      : !safety.roastingAllowed || emotion?.emotion === 'SAD' || emotion?.emotion === 'EMPATHETIC'
+        ? safety.category === 'stop_roasting'
+          ? 'caring'
+          : 'gentle'
+        : emotion?.emotion === 'HAPPY' || emotion?.emotion === 'EXCITED' || emotion?.emotion === 'PLAYFUL'
+          ? 'cheerful'
+          : emotion?.emotion === 'ANGRY' || emotion?.emotion === 'FRUSTRATED'
+            ? 'intense'
+            : 'sarcastic';
+
   if (
     !safety.roastingAllowed ||
+    resolvedVoiceStyle === 'gentle' ||
+    resolvedVoiceStyle === 'caring' ||
     emotion?.emotion === 'SAD' ||
     emotion?.emotion === 'EMPATHETIC'
   ) {
-    return 'Warm, gentle, calm, reassuring and grounded feminine voice without sarcasm';
+    return resolvedVoiceStyle === 'caring'
+      ? 'Warm, affectionate, caring, soft, reassuring feminine voice with zero sarcasm (style: caring)'
+      : 'Warm, gentle, calm, reassuring and grounded feminine voice without sarcasm (style: gentle)';
   }
+
+  const faizaStyleCueMap: Record<FaizaVoiceStyle, string> = {
+    cheerful: 'cheerful, bright, energetic, smiling cadence',
+    gentle: 'soft, gentle, calm, comforting pace',
+    intense: 'intense, punchy, dramatic, fiery emphasis',
+    sarcastic: 'sarcastic, sharp, witty, poised smirk cadence',
+    caring: 'warm, affectionate, caring, reassuring tone',
+  };
 
   const personaMap: Record<SavageVoicePersonality, string> = {
     'Savage Queen':
@@ -590,7 +1094,9 @@ export function buildSavageVoiceStyleHint(params: {
     SAVAGE_STYLE_GUIDES['Savage Comedy'].voiceDirective;
 
   const laughCue =
-    /(😂|🤣|haha|lol|হাহা|হাসতে)/i.test(latestText) || emotion?.emotion === 'PLAYFUL'
+    /(😂|🤣|haha|lol|হাহা|হাসতে)/i.test(latestText) ||
+    emotion?.emotion === 'PLAYFUL' ||
+    resolvedVoiceStyle === 'cheerful'
       ? '; light natural amused chuckle where fitting'
       : '';
 
@@ -601,7 +1107,7 @@ export function buildSavageVoiceStyleHint(params: {
         ? 'soft playful tease, light grin in voice'
         : 'witty teasing attitude, conversational rhythm';
 
-  return `Expressive feminine voice (${personaMap[voicePersonality] || personaMap['Savage Queen']}; style: ${resolvedStyle} — ${styleVoiceHint}; ${levelBoost}${laughCue}; natural Bengali/Banglish cadence and pronunciation; dramatic comedic pauses)`;
+  return `Expressive feminine voice (${personaMap[voicePersonality] || personaMap['Savage Queen']}; voiceStyle: ${resolvedVoiceStyle} — ${faizaStyleCueMap[resolvedVoiceStyle]}; style: ${resolvedStyle} — ${styleVoiceHint}; ${levelBoost}${laughCue}; natural Bengali/Banglish cadence and pronunciation; dramatic comedic pauses)`;
 }
 
 export function buildSavageSessionSection(params: {
@@ -611,6 +1117,8 @@ export function buildSavageSessionSection(params: {
   savageAction?: SavageQuickActionId;
   comedyMemoryEnabled?: boolean;
   autoSeriousProtection?: boolean;
+  profanityEnabled?: boolean;
+  structuredOutput?: boolean;
   availableStyles?: SavageRoastStyle[];
   recentAssistantRoasts?: string[];
   language?: string;
@@ -621,10 +1129,13 @@ export function buildSavageSessionSection(params: {
 }): string {
   const intensity = normalizeSavageIntensity(params.intensity);
   const intensityMeta = getSavageIntensityMeta(intensity);
+  const intensityTier = getIntensityTierFromLevel(intensity);
   const requestedStyle = normalizeSavageStyle(params.style || 'Auto');
   const voicePersona = params.voicePersonality || 'Savage Queen';
   const comedyMemory = params.comedyMemoryEnabled !== false;
   const autoSeriousProtection = params.autoSeriousProtection !== false;
+  const profanityEnabled = params.profanityEnabled === true;
+  const structuredOutput = params.structuredOutput === true;
   const safety = detectSavageSafetyContext(params.latestUserMessage || '', undefined, {
     autoSeriousProtection,
   });
@@ -674,22 +1185,37 @@ export function buildSavageSessionSection(params: {
     .map((line, i) => `  ${i + 1}. "${line.replace(/\s+/g, ' ').trim().slice(0, 140)}"`)
     .join('\n');
 
-  return `SAVAGE ENGINE V2 SESSION CONTROLS:
-- Roasting Active: ${safety.roastingAllowed ? 'YES' : 'PAUSED BY SERIOUS/SACRED CONTEXT PROTECTION'}
+  const profanityRule = !profanityEnabled
+    ? 'OFF — Keep language sharp and funny with ZERO profanity or swear words.'
+    : safety.roastingAllowed
+      ? 'ON (User-enabled, tasteful sharp banter) — You may use occasional mild, playful slang/attitude in Bangla/Banglish/English only when naturally funny, NEVER forced, NEVER abusive, NEVER hateful, and NEVER during serious/sad/distress moments.'
+      : 'PAUSED BY SAFETY/CONTEXT — Zero profanity or teasing allowed on this turn.';
+
+  const structuredOutputBlock = structuredOutput
+    ? `\n- STRUCTURED EMOTION OUTPUT (SAVAGE 2.0):
+  Return ONLY a single valid JSON object (no markdown code fences, no extra prose before/after) in this exact format:
+  {"reply":"Your natural conversational response in Bangla/Banglish/English matching the user","emotion":"happy|sad|rage|savage|affectionate","voiceStyle":"cheerful|gentle|intense|sarcastic|caring"}
+  Rules: Pick "emotion" accurately (${safety.category === 'serious_emergency' ? 'use "sad" or "affectionate"' : safety.category === 'stop_roasting' ? 'use "affectionate"' : 'match the real mood of your reply'}) and pair with matching "voiceStyle" (happy->cheerful, sad->gentle, rage->intense, savage->sarcastic, affectionate->caring). Never put JSON syntax inside "reply".`
+    : '';
+
+  return `SAVAGE ENGINE 2.0 SESSION CONTROLS:
+- Roasting Active: ${safety.roastingAllowed ? 'YES' : 'PAUSED BY SERIOUS/SACRED/STOP-ROASTING PROTECTION'}
 - Auto Serious-Context Protection: ${autoSeriousProtection ? 'ON' : 'RELAXED (Hard safety red lines STILL enforced)'}
 - ${addresseeRule}
-- Intensity: ${intensityMeta.promptDirective}
+- Intensity Tier: ${intensityTier} (Level ${intensity}/5) — ${intensityMeta.promptDirective}
+- Profanity Setting: ${profanityRule}
+- Strict Safety Guardrails (NON-NEGOTIABLE): Never target protected characteristics; never encourage threats, violence, or self-harm; never use sexual harassment or severe humiliation; never roast when user is sad, distressed, or facing serious problems; immediately stop roasting when asked; always remain truthful and genuinely helpful.
 - Active Roast Style: ${activeStyle}${requestedStyle === 'Auto' ? ' (Auto-selected from context)' : ' (User-selected)'} — ${styleMeta?.promptFlavor || ''}
 - Voice Personality: ${voicePersona}
 - Comedy Memory: ${comedyMemory ? 'ENABLED — Callback naturally to verified harmless running jokes/habits in stored memories without inventing unstored facts or touching private/sensitive pain.' : 'DISABLED — Do NOT reference past jokes or comedy history.'}
-- Language Mode: ${params.language || 'Auto'} (Match Bangla / Banglish / English seamlessly with lively natural spoken Bengali cadence)
+- Language Mode: ${params.language || 'Auto'} (Match Bangla / Banglish / English / mixed Bangla-English seamlessly with lively natural spoken Bengali cadence)
 - Response Length: ${params.responseLength || 'Balanced'} (Keep pure roasts crisp in 1-4 beat cadence unless explaining technical/learning solutions)
 - Context Diagnosis: [${safety.category}] ${safety.toneDirective}
 ${effectiveAction && actionGuideMap[effectiveAction] ? `- ${actionGuideMap[effectiveAction]}` : ''}${
     antiRepeatLines
       ? `\n- ANTI-REPETITION GUARD (Do NOT reuse punchlines, openings, or angles from your recent replies):\n${antiRepeatLines}`
       : ''
-  }`;
+  }${structuredOutputBlock}`;
 }
 
 export function resolveSavageExpression(params: {
@@ -725,7 +1251,12 @@ export function resolveSavageExpression(params: {
   const text = rawText.toLowerCase();
 
   if (text) {
-    // Serious / supportive context -> Supportive Face
+    // Stop-roasting / serious / supportive context -> Supportive Face
+    for (const rx of STOP_ROASTING_PATTERNS) {
+      if (rx.test(rawText)) {
+        return 'Supportive Face';
+      }
+    }
     for (const rx of SERIOUS_EMERGENCY_PATTERNS) {
       if (rx.test(rawText)) {
         return 'Supportive Face';

@@ -4,6 +4,7 @@ import { FaizaCore } from '../../AIOrb/FaizaCore.tsx';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
 import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
+import { FaizaGirlfriendAvatar } from '../../Avatar/FaizaGirlfriendAvatar.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
@@ -101,7 +102,18 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
       {!hasMessages ? (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center px-4 py-6">
           <div className="my-auto w-full max-w-xl space-y-4 text-center flex flex-col items-center">
-            {avatarMode === 'businessman' ? (
+            {avatarMode === 'girlfriend' ? (
+              <FaizaGirlfriendAvatar
+                state={jarvisState}
+                emotion={currentEmotion}
+                audioLevel={audioLevel}
+                isSpeaking={jarvisState === 'SPEAKING'}
+                sizePx={compactPreview ? 132 : 210}
+                compactPreview={compactPreview}
+                animationIntensity={preferences.animationIntensity}
+                onClick={() => setCallModeOpen(true)}
+              />
+            ) : avatarMode === 'businessman' ? (
               <FaizaBusinessmanHologram
                 state={jarvisState}
                 emotion={currentEmotion}

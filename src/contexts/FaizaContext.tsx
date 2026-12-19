@@ -44,7 +44,12 @@ import {
   DEFAULT_SAVAGE_INTENSITY,
   SAVAGE_15_STYLES,
   buildSavageVoiceStyleHint,
+  extractStreamingSavageReply,
+  mapEmotionSignalToFaizaEmotion,
+  mapFaizaEmotionToEmotionSignal,
   normalizeSavageStyle,
+  parseSavageStructuredResponse,
+  resolveFaizaEmotion,
 } from '../services/savage/savageEngine.ts';
 import { getStoredDeviceCredentials } from '../services/deviceClient.ts';
 import { getNativeServerUrl } from '../utils/nativeRuntime.ts';
@@ -232,6 +237,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   savageAnimationEnabled: true,
   savageAutoExpression: true,
   savageComedyMemory: true,
+  savageProfanityEnabled: false,
 };
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlagsConfig = {
@@ -940,7 +946,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saved === 'ai_orb' ||
         saved === 'islamic' ||
         saved === 'businessman' ||
-        saved === 'savage'
+        saved === 'savage' ||
+        saved === 'girlfriend'
       ) {
         return saved;
       }
@@ -950,7 +957,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'human_hologram';
   });
   const [previousAvatarMode, setPreviousAvatarModeState] = useState<
-    Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage'>
+    Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage' | 'girlfriend'>
   >(() => {
     try {
       const saved = localStorage.getItem('faiza_prev_avatar_mode');
@@ -1062,7 +1069,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (mode: AvatarVisualMode) => {
       const current = avatarModeRef.current;
       if (mode === 'islamic') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -1072,11 +1079,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         persistBusinessModeFlag(false);
         persistSavageModeFlag(false);
+        setSavageExpressionOverride(null);
         setActiveCompanionMood((prev) =>
           prev === 'business' || prev === 'savage' ? null : prev
         );
       } else if (mode === 'businessman') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -1086,9 +1094,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         setIslamicModeGlobal(false);
         persistSavageModeFlag(false);
+        setSavageExpressionOverride(null);
         setActiveCompanionMood((prev) => (prev === 'savage' ? null : prev));
       } else if (mode === 'savage') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -1099,11 +1108,28 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setIslamicModeGlobal(false);
         persistBusinessModeFlag(false);
         setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
+      } else if (mode === 'girlfriend') {
+        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
+          setPreviousAvatarModeState(current);
+          try {
+            localStorage.setItem('faiza_prev_avatar_mode', current);
+          } catch {
+            // ignore
+          }
+        }
+        setIslamicModeGlobal(false);
+        persistBusinessModeFlag(false);
+        persistSavageModeFlag(false);
+        setSavageExpressionOverride(null);
+        setActiveCompanionMood((prev) =>
+          prev === 'business' || prev === 'savage' ? null : prev
+        );
       } else {
         setPreviousAvatarModeState(mode);
         setIslamicModeGlobal(false);
         persistBusinessModeFlag(false);
         persistSavageModeFlag(false);
+        setSavageExpressionOverride(null);
         setActiveCompanionMood((prev) =>
           prev === 'business' || prev === 'savage' ? null : prev
         );
@@ -2175,6 +2201,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               savageAdminConfigRef.current.defaultIntensity ??
               DEFAULT_SAVAGE_INTENSITY,
             emotion: resolvedEmotion,
+            faizaEmotion: mapEmotionSignalToFaizaEmotion(resolvedEmotion),
             latestText: text,
             autoSeriousProtection: savageAdminConfigRef.current.autoSeriousProtection,
           })
@@ -4058,6 +4085,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   savageComedyMemory:
                     savageAdminConfigRef.current.comedyMemoryEnabled &&
                     prefsRef.current.savageComedyMemory !== false,
+                  savageProfanityEnabled: prefsRef.current.savageProfanityEnabled === true,
                 }
               : activePageRef.current === 'companion'
                 ? {
@@ -4166,9 +4194,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setCurrentEmotion(emotion);
           },
           onChunk: (chunkText) => {
+            const prevVisible = savageEffective ? extractStreamingSavageReply(accumulated) : accumulated;
             accumulated += chunkText;
-            setStreamingText(accumulated);
-            speechQueue?.pushDelta(chunkText);
+            const nextVisible = savageEffective ? extractStreamingSavageReply(accumulated) : accumulated;
+            setStreamingText(nextVisible);
+            if (nextVisible.length > prevVisible.length) {
+              speechQueue?.pushDelta(nextVisible.slice(prevVisible.length));
+            }
           },
           onTool: (tool) => {
             setActiveTools((prev) => [...prev, tool]);
@@ -4182,8 +4214,31 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setStreamingText('');
             if (payload.routingTier) setLastRoutingTier(payload.routingTier);
             if (payload.message) {
-              finalResponseText = payload.message.content;
-              setMessages((prev) => [...prev, payload.message!]);
+              let cleanMessage = payload.message;
+              if (savageEffective) {
+                const parsed = parseSavageStructuredResponse(payload.message.content);
+                cleanMessage =
+                  parsed.reply && parsed.reply !== payload.message.content
+                    ? { ...payload.message, content: parsed.reply }
+                    : payload.message;
+                if (prefsRef.current.savageAutoExpression !== false) {
+                  const nextEmo = resolveFaizaEmotion({
+                    aiEmotion: parsed.parsedFromAi ? parsed.emotion : null,
+                    latestText: cleanMessage.content,
+                    userText: params.text,
+                    emotionSignal: detectedEmotion,
+                    autoDetect: true,
+                  });
+                  const mappedSignal = mapFaizaEmotionToEmotionSignal(
+                    nextEmo,
+                    `Savage 2.0 (${parsed.parsedFromAi ? 'structured' : 'auto'})`
+                  );
+                  detectedEmotion = mappedSignal;
+                  setCurrentEmotion(mappedSignal);
+                }
+              }
+              finalResponseText = cleanMessage.content;
+              setMessages((prev) => [...prev, cleanMessage]);
               setConversations((prev) =>
                 prev.map((c) =>
                   c.id === payload.conversationId

@@ -50,9 +50,9 @@ function makeEmotion(emotion: EmotionSignal['emotion']): EmotionSignal {
 test('Savage V2 assets, 15 roast styles, quick actions & 12 avatar expressions are configured', () => {
   assert.equal(
     SAVAGE_AVATAR_IMAGE_SRC,
-    '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.png'
+    '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.webp'
   );
-  assert.equal(SAVAGE_AVATAR_FALLBACK_SRC, '/assets/faiza-savage-character.png');
+  assert.equal(SAVAGE_AVATAR_FALLBACK_SRC, '/assets/faiza-savage-character.webp');
   assert.equal(SAVAGE_CHARACTER_ASPECT_RATIO, '1024 / 1536');
 
   assert.equal(SAVAGE_15_STYLES.length, 15);

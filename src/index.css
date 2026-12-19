@@ -3,8 +3,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-display: 'Outfit', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'Noto Naskh Arabic', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --font-script: 'Caveat', cursive;
     --faiza-bg: #F4F7FB;
@@ -57,6 +57,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overflow-x: clip;
+    max-width: 100%;
     overscroll-behavior: none;
   }
 
@@ -128,6 +130,66 @@
     background-color: var(--faiza-accent-soft);
     border-color: color-mix(in srgb, var(--faiza-accent) 48%, transparent);
     color: var(--faiza-text);
+  }
+
+  .faiza-mobile-scroll {
+    overflow-y: auto;
+    overflow-x: clip;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+  }
+
+  .faiza-multilingual-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.85;
+    font-family: var(--font-sans);
+  }
+
+  .faiza-chat-prose {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.82;
+    font-family: var(--font-sans);
+  }
+
+  .faiza-chat-prose p,
+  .faiza-chat-prose li,
+  .faiza-chat-prose blockquote {
+    line-height: 1.85;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .faiza-chat-prose p + p,
+  .faiza-chat-prose ul,
+  .faiza-chat-prose ol,
+  .faiza-chat-prose blockquote {
+    margin-top: 0.65rem;
+  }
+
+  .faiza-chat-prose pre {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .faiza-chat-prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .faiza-chat-prose [dir='rtl'],
+  .faiza-arabic-text {
+    font-family: 'Noto Naskh Arabic', 'Amiri', 'Traditional Arabic', serif;
+    line-height: 2.05;
+    direction: rtl;
+    unicode-bidi: isolate;
   }
 }
 
@@ -743,6 +805,468 @@
   will-change: transform;
 }
 
+@keyframes faiza-savage-happy {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.022);
+  }
+}
+
+@keyframes faiza-savage-sad {
+  0%, 100% {
+    transform: translate3d(0, 3px, 0) rotate(-0.8deg) scale(0.99);
+  }
+  50% {
+    transform: translate3d(0, 6px, 0) rotate(0.4deg) scale(0.985);
+  }
+}
+
+@keyframes faiza-savage-rage {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) scale(1.015);
+  }
+  20% {
+    transform: translate3d(-2px, -3px, 0) rotate(-0.6deg) scale(1.024);
+  }
+  40% {
+    transform: translate3d(2px, -2px, 0) rotate(0.6deg) scale(1.02);
+  }
+  60% {
+    transform: translate3d(-1.5px, -3px, 0) rotate(-0.4deg) scale(1.022);
+  }
+  80% {
+    transform: translate3d(1.5px, -2px, 0) rotate(0.4deg) scale(1.018);
+  }
+}
+
+@keyframes faiza-savage-affectionate {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-0.7deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(0.7deg) scale(1.014);
+  }
+}
+
+@keyframes faiza-savage-tear {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.7);
+  }
+  20% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.7;
+    transform: translate3d(0, 24px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 32px, 0) scale(0.8);
+  }
+}
+
+.animate-faiza-savage-happy {
+  animation: faiza-savage-happy 1.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-sad {
+  animation: faiza-savage-sad 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-rage {
+  animation: faiza-savage-rage 0.85s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-affectionate {
+  animation: faiza-savage-affectionate 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-savage-tear {
+  animation: faiza-savage-tear 2.8s ease-in infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes faiza-quick-pop-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes faiza-quick-pop-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-faiza-quick-pop-up {
+  animation: faiza-quick-pop-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-faiza-quick-pop-down {
+  animation: faiza-quick-pop-down 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Cute Girlfriend Avatar — 13 Smooth Emotion Animations (compositor-only, non-distorting) */
+@keyframes faiza-gf-idle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes faiza-gf-happy {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  45% {
+    transform: translate3d(0, -7px, 0) scale(1.018);
+  }
+}
+
+@keyframes faiza-gf-shy {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.4deg);
+  }
+  50% {
+    transform: translate3d(2px, -3px, 0) rotate(1.1deg);
+  }
+}
+
+@keyframes faiza-gf-blushing {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(-0.8deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.015) rotate(0.9deg);
+  }
+}
+
+@keyframes faiza-gf-angry {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(-2.5px, -1px, 0) rotate(-1.1deg);
+  }
+  40% {
+    transform: translate3d(2.5px, -1px, 0) rotate(1.1deg);
+  }
+  60% {
+    transform: translate3d(-1.8px, 0, 0) rotate(-0.7deg);
+  }
+  80% {
+    transform: translate3d(1.8px, 0, 0) rotate(0.7deg);
+  }
+}
+
+@keyframes faiza-gf-pouting {
+  0%, 100% {
+    transform: translate3d(0, 2px, 0) rotate(-1.4deg) scale(0.992);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0) rotate(-2.1deg) scale(0.988);
+  }
+}
+
+@keyframes faiza-gf-sleepy {
+  0%, 100% {
+    transform: translate3d(0, 1px, 0) rotate(-0.9deg) scale(0.994);
+  }
+  50% {
+    transform: translate3d(0, -3.5px, 0) rotate(0.7deg) scale(1);
+  }
+}
+
+@keyframes faiza-gf-laughing {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.8deg) scale(1);
+  }
+  25% {
+    transform: translate3d(0, -6px, 0) rotate(1deg) scale(1.018);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(-0.9deg) scale(1.008);
+  }
+  75% {
+    transform: translate3d(0, -5px, 0) rotate(0.9deg) scale(1.016);
+  }
+}
+
+@keyframes faiza-gf-sad {
+  0%, 100% {
+    transform: translate3d(0, 2px, 0) scale(0.992);
+  }
+  50% {
+    transform: translate3d(0, 6px, 0) scale(0.986);
+  }
+}
+
+@keyframes faiza-gf-thinking {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-2deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(1.8deg);
+  }
+}
+
+@keyframes faiza-gf-speaking {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.4deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3.5px, 0) rotate(0.45deg) scale(1.01);
+  }
+}
+
+@keyframes faiza-gf-listening {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.016);
+  }
+}
+
+@keyframes faiza-gf-excited {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(-0.6deg);
+  }
+  40% {
+    transform: translate3d(0, -8.5px, 0) scale(1.022) rotate(0.8deg);
+  }
+  70% {
+    transform: translate3d(0, -2px, 0) scale(1.006) rotate(-0.4deg);
+  }
+}
+
+@keyframes faiza-gf-blush-glow {
+  0%, 100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes faiza-gf-crying {
+  0%, 100% {
+    transform: translate3d(0, 1px, 0) rotate(-0.6deg);
+  }
+  25% {
+    transform: translate3d(-1.5px, 3px, 0) rotate(-1.1deg);
+  }
+  50% {
+    transform: translate3d(0, 2px, 0) rotate(0.4deg);
+  }
+  75% {
+    transform: translate3d(1.5px, 3.2px, 0) rotate(0.9deg);
+  }
+}
+
+@keyframes faiza-gf-scolding {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(-2.5px, -2px, 0) rotate(-1.8deg);
+  }
+  40% {
+    transform: translate3d(2.5px, -1px, 0) rotate(1.8deg);
+  }
+  60% {
+    transform: translate3d(-1.5px, -2px, 0) rotate(-1.1deg);
+  }
+  80% {
+    transform: translate3d(1.5px, 0, 0) rotate(1.1deg);
+  }
+}
+
+@keyframes faiza-gf-jealous {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2.2deg);
+  }
+  50% {
+    transform: translate3d(-3px, 1.5px, 0) rotate(-3.4deg);
+  }
+}
+
+@keyframes faiza-gf-dreamy {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.8deg) scale(1);
+  }
+  50% {
+    transform: translate3d(2px, -6px, 0) rotate(1.1deg) scale(1.012);
+  }
+}
+
+@keyframes faiza-gf-celebrating {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  22% {
+    transform: translate3d(0, -10px, 0) scale(1.028) rotate(-1.6deg);
+  }
+  48% {
+    transform: translate3d(0, -2px, 0) scale(1.005) rotate(0.6deg);
+  }
+  72% {
+    transform: translate3d(0, -8px, 0) scale(1.022) rotate(1.6deg);
+  }
+}
+
+@keyframes faiza-gf-tear-drop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.75);
+  }
+  25% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(1.05);
+  }
+}
+
+@keyframes faiza-gf-zzz-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.8);
+  }
+  40% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(10px, -22px, 0) scale(1.18);
+  }
+}
+
+.animate-faiza-gf-idle {
+  animation: faiza-gf-idle 4.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-happy {
+  animation: faiza-gf-happy 2.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-shy {
+  animation: faiza-gf-shy 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-blushing {
+  animation: faiza-gf-blushing 3.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-angry {
+  animation: faiza-gf-angry 0.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-pouting {
+  animation: faiza-gf-pouting 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-sleepy {
+  animation: faiza-gf-sleepy 6.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-laughing {
+  animation: faiza-gf-laughing 1.45s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-sad {
+  animation: faiza-gf-sad 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-thinking {
+  animation: faiza-gf-thinking 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-speaking {
+  animation: faiza-gf-speaking 1.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-listening {
+  animation: faiza-gf-listening 2.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-excited {
+  animation: faiza-gf-excited 1.35s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-blush-glow {
+  animation: faiza-gf-blush-glow 2.4s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.animate-faiza-gf-crying {
+  animation: faiza-gf-crying 1.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-scolding {
+  animation: faiza-gf-scolding 1.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-jealous {
+  animation: faiza-gf-jealous 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-dreamy {
+  animation: faiza-gf-dreamy 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-celebrating {
+  animation: faiza-gf-celebrating 1.25s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-faiza-gf-tear-drop {
+  animation: faiza-gf-tear-drop 1.8s ease-in infinite;
+  will-change: transform, opacity;
+}
+
+.animate-faiza-gf-zzz-float {
+  animation: faiza-gf-zzz-float 2.8s ease-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-faiza-spin,
   .animate-faiza-spin-fast,
@@ -780,7 +1304,35 @@
   .animate-faiza-savage-shocked,
   .animate-faiza-savage-think,
   .animate-faiza-savage-wideeyes,
-  .animate-faiza-savage-supportive {
+  .animate-faiza-savage-supportive,
+  .animate-faiza-savage-happy,
+  .animate-faiza-savage-sad,
+  .animate-faiza-savage-rage,
+  .animate-faiza-savage-affectionate,
+  .animate-faiza-savage-tear,
+  .animate-faiza-quick-pop-up,
+  .animate-faiza-quick-pop-down,
+  .animate-faiza-gf-idle,
+  .animate-faiza-gf-happy,
+  .animate-faiza-gf-shy,
+  .animate-faiza-gf-blushing,
+  .animate-faiza-gf-angry,
+  .animate-faiza-gf-pouting,
+  .animate-faiza-gf-sleepy,
+  .animate-faiza-gf-laughing,
+  .animate-faiza-gf-sad,
+  .animate-faiza-gf-thinking,
+  .animate-faiza-gf-speaking,
+  .animate-faiza-gf-listening,
+  .animate-faiza-gf-excited,
+  .animate-faiza-gf-blush-glow,
+  .animate-faiza-gf-crying,
+  .animate-faiza-gf-scolding,
+  .animate-faiza-gf-jealous,
+  .animate-faiza-gf-dreamy,
+  .animate-faiza-gf-celebrating,
+  .animate-faiza-gf-tear-drop,
+  .animate-faiza-gf-zzz-float {
     animation: none !important;
   }
 }

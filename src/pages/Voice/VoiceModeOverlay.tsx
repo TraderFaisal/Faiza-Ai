@@ -504,7 +504,7 @@ export const VoiceModeOverlay: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-label="FAIZA Live Call Mode"
-      className="fixed inset-0 z-50 bg-[#070911] text-[#EAF0FA] flex flex-col justify-between p-5 sm:p-8 overflow-hidden"
+      className="fixed inset-0 z-50 bg-[#070911] text-[#EAF0FA] flex flex-col justify-between gap-2 p-3.5 sm:p-8 faiza-mobile-scroll"
     >
       {/* Atmospheric Radial Illumination */}
       <div
@@ -605,12 +605,13 @@ export const VoiceModeOverlay: React.FC = () => {
       </div>
 
       {/* Central Reactive Hologram 2.0 Stage */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-4 py-2 min-h-0">
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 sm:gap-4 py-1 sm:py-2 min-w-0 min-h-0">
         <HologramStage
           mode={avatarMode}
           state={isDisconnected ? 'OFFLINE' : jarvisState}
           emotion={currentEmotion}
           audioLevel={audioLevel}
+          isSpeaking={isSpeaking || liveSpeaking}
           gesture={avatarGesture}
           accentColor={preferences.accentColor}
           animationIntensity={preferences.animationIntensity}
@@ -678,7 +679,7 @@ export const VoiceModeOverlay: React.FC = () => {
         </div>
 
         {/* Status, Active Tools & Captions */}
-        <div className="text-center max-w-2xl px-4 space-y-2.5 overflow-y-auto max-h-44">
+        <div className="w-full max-w-2xl px-4 py-3.5 sm:py-4 rounded-2xl border border-white/10 bg-[#0B101D]/80 backdrop-blur-md text-center space-y-2.5 min-h-[84px] max-h-[38dvh] sm:max-h-[34dvh] faiza-mobile-scroll">
           <p className="font-mono text-xs tracking-[0.2em] text-[#77DDF7]">
             {getCallStateLabel(jarvisState)}
           </p>
@@ -698,11 +699,13 @@ export const VoiceModeOverlay: React.FC = () => {
           )}
 
           {showCaptions && userTranscript && (
-            <p className="text-sm text-[#8E9BB2] italic">"{userTranscript}"</p>
+            <p dir="auto" className="text-sm text-[#A2A8BC] italic faiza-multilingual-text whitespace-pre-wrap">
+              &ldquo;{userTranscript}&rdquo;
+            </p>
           )}
 
           {showCaptions && (streamingText || faizaCaption) && (
-            <p className="text-base sm:text-lg text-[#EAF0FA] leading-relaxed">
+            <p dir="auto" className="text-[15.5px] sm:text-lg text-[#F4F6FF] faiza-multilingual-text whitespace-pre-wrap">
               {streamingText || faizaCaption}
             </p>
           )}

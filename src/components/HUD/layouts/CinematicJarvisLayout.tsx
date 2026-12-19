@@ -44,6 +44,7 @@ import type { ChatMessage, EmotionSignal } from '../../../types/faiza.ts';
 import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
 import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
+import { FaizaGirlfriendAvatar } from '../../Avatar/FaizaGirlfriendAvatar.tsx';
 import { FaizaPortraitBadge } from '../../Avatar/FaizaPortraitBadge.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
@@ -808,13 +809,13 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
         {/* CENTER AVATAR STAGE (Always preserves full-body head-to-feet visibility) */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
           {/* Upper Stage: Speech Bubble + Full-Body Avatar */}
-          <div className="flex-1 min-h-0 relative flex items-center justify-center">
-            {/* Floating FAIZA Speech Bubble (upper-left of avatar like photo) */}
+          <div className="flex-1 min-h-0 relative flex flex-col sm:flex-row items-center justify-start sm:justify-center gap-2 sm:gap-0 pt-1 sm:pt-0 overflow-y-auto sm:overflow-visible overflow-x-clip touch-pan-y overscroll-y-contain">
+            {/* Floating FAIZA Speech Bubble (full-width stacked on mobile, upper-left overlay on tablet/desktop) */}
             {!compactPreview && (
               <button
                 type="button"
                 onClick={() => setHudChatOpen(true)}
-                className="absolute top-1 left-1 sm:top-4 sm:left-3 lg:left-6 z-20 max-w-[215px] sm:max-w-[290px] text-left p-2.5 sm:p-3.5 rounded-2xl bg-[#0B1226]/82 backdrop-blur-md border transition-all group"
+                className="relative sm:absolute sm:top-4 sm:left-3 lg:left-6 z-20 w-full sm:w-auto max-w-full sm:max-w-[320px] min-h-[84px] max-h-[34dvh] sm:max-h-[42dvh] overflow-y-auto overscroll-y-contain touch-pan-y shrink-0 text-left p-3.5 sm:p-4 rounded-2xl bg-[#0B1226]/90 backdrop-blur-md border transition-all group"
                 style={{
                   borderColor: `${activeTheme.secondaryHex}77`,
                   boxShadow: `0 0 24px ${activeTheme.softRgba}`,
@@ -826,13 +827,16 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     mood={moodMeta.badge}
                     isIslamic={avatarMode === 'islamic'}
                     isBusinessman={avatarMode === 'businessman'}
+                    isGirlfriend={avatarMode === 'girlfriend'}
                   />
                   <span className="font-display text-xs font-semibold text-[#EAF0FA]">
-                    {avatarMode === 'businessman'
-                      ? 'FAIZA Business'
-                      : avatarMode === 'islamic'
-                        ? 'FAIZA Islamic'
-                        : 'FAIZA'}
+                    {avatarMode === 'girlfriend'
+                      ? 'FAIZA'
+                      : avatarMode === 'businessman'
+                        ? 'FAIZA Business'
+                        : avatarMode === 'islamic'
+                          ? 'FAIZA Islamic'
+                          : 'FAIZA'}
                   </span>
                   {/* Mini animated waveform bars */}
                   <span className="flex items-center gap-0.5 h-3 ml-1" aria-hidden="true">
@@ -851,11 +855,18 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     ))}
                   </span>
                 </div>
-                <p className="text-xs sm:text-[13px] text-[#DCE6FA] leading-snug line-clamp-3">
+                <p
+                  dir="auto"
+                  className="text-[14.5px] sm:text-[13.5px] text-[#F1F5FF] faiza-multilingual-text whitespace-pre-wrap"
+                >
                   {latestAssistantMessage}
                 </p>
                 {continuousVoiceActive && liveUserTranscript && (
-                  <p className="mt-1 text-[10px] font-mono truncate" style={{ color: activeTheme.primaryHex }}>
+                  <p
+                    dir="auto"
+                    className="mt-1.5 text-xs font-mono faiza-multilingual-text whitespace-pre-wrap"
+                    style={{ color: activeTheme.primaryHex }}
+                  >
                     You: &ldquo;{liveUserTranscript}&rdquo;
                   </p>
                 )}
@@ -870,8 +881,29 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
             )}
 
             {/* Permanent Full-Body Layered Animated Avatar */}
-            <div className="relative z-10 h-full w-full flex items-center justify-center py-1">
-              {avatarMode === 'businessman' ? (
+            <div className="relative z-10 w-full flex-1 sm:h-full min-h-[220px] flex items-center justify-center py-1">
+              {avatarMode === 'girlfriend' ? (
+                <FaizaGirlfriendAvatar
+                  state={jarvisState}
+                  emotion={currentEmotion}
+                  audioLevel={audioLevel}
+                  isSpeaking={isSpeaking || jarvisState === 'SPEAKING'}
+                  animationIntensity={preferences.animationIntensity}
+                  sizePx={compactPreview ? 156 : 360}
+                  heightCss={compactPreview ? '160px' : 'clamp(280px, 54dvh, 480px)'}
+                  compactPreview={compactPreview}
+                  showStatusHud={!compactPreview}
+                  onClick={() => {
+                    faizaVoicePlayer.unlockAudio();
+                    if (jarvisState === 'SPEAKING') {
+                      stopSpeaking();
+                    } else {
+                      setCallModeOpen(true);
+                    }
+                  }}
+                  label="FAIZA Cute Girlfriend Avatar with Rose"
+                />
+              ) : avatarMode === 'businessman' ? (
                 <FaizaBusinessmanHologram
                   state={jarvisState}
                   emotion={currentEmotion}
@@ -1050,6 +1082,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   mood={moodMeta.badge}
                   isIslamic={avatarMode === 'islamic'}
                   isBusinessman={avatarMode === 'businessman'}
+                  isGirlfriend={avatarMode === 'girlfriend'}
                 />
                 <div className="min-w-[118px]">
                   <p className="text-[11px] font-medium text-[#9EB0D1]">FAIZA&apos;s Mood</p>
@@ -1441,6 +1474,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     mood={moodMeta.badge}
                     isIslamic={avatarMode === 'islamic'}
                     isBusinessman={avatarMode === 'businessman'}
+                    isGirlfriend={avatarMode === 'girlfriend'}
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
@@ -1509,6 +1543,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                 mood={moodMeta.badge}
                 isIslamic={avatarMode === 'islamic'}
                 isBusinessman={avatarMode === 'businessman'}
+                isGirlfriend={avatarMode === 'girlfriend'}
               />
               <div className="min-w-0">
                 <p className="font-display text-sm font-semibold text-white truncate">

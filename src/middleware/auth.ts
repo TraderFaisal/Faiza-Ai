@@ -59,8 +59,15 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
   }
 
   const token = authHeader.split('Bearer ')[1];
+  let decodedToken: DecodedIdToken;
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    decodedToken = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Error verifying Firebase ID token:', error);
+    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
+  }
+
+  try {
     req.user = decodedToken;
 
     const email = decodedToken.email || `${decodedToken.uid}@faiza.local`;
@@ -132,8 +139,8 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
 
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    return res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
+    console.error('Database/session sync failed in requireAuth:', error);
+    return res.status(500).json({ error: 'Failed to synchronize user account.' });
   }
 };
 

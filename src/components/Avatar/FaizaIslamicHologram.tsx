@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { EmotionSignal, JarvisState, ScaleLevel } from '../../types/faiza.ts';
 
 export const ISLAMIC_AVATAR_IMAGE_SRC =
-  '/assets/aistudio/file_0000000077d8821186eaded27c610b3d_50524518.png';
+  '/assets/aistudio/file_0000000077d8821186eaded27c610b3d_50524518.webp';
 
 export type IslamicAvatarAnimState =
   | 'IDLE'

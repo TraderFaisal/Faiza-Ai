@@ -77,7 +77,11 @@ import { buildFaizaSystemPrompt } from './src/services/gemini/promptBuilder.ts';
 import {
   SAVAGE_15_STYLES,
   detectSavageSafetyContext,
+  extractStreamingSavageReply,
+  mapFaizaEmotionToEmotionSignal,
   normalizeSavageStyle,
+  parseSavageStructuredResponse,
+  resolveFaizaEmotion,
 } from './src/services/savage/savageEngine.ts';
 import { ensureFounderBrainSeeded, getActiveFounderBrainContext } from './src/services/founder/founderBrainService.ts';
 import { executeFaizaTool, faizaFunctionDeclarations } from './src/services/gemini/tools.ts';
@@ -296,6 +300,7 @@ async function startServer() {
       needColumn('user_preferences', 'savage_animation_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_animation_enabled BOOLEAN NOT NULL DEFAULT true`);
       needColumn('user_preferences', 'savage_auto_expression', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_auto_expression BOOLEAN NOT NULL DEFAULT true`);
       needColumn('user_preferences', 'savage_comedy_memory', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_comedy_memory BOOLEAN NOT NULL DEFAULT true`);
+      needColumn('user_preferences', 'savage_profanity_enabled', `ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS savage_profanity_enabled BOOLEAN NOT NULL DEFAULT false`);
 
       needColumn('conversations', 'is_archived', `ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT false`);
       needColumn('usage_logs', 'key_id', `ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS key_id UUID`);
@@ -938,6 +943,9 @@ async function startServer() {
       if (typeof b.savageComedyMemory === 'boolean') {
         updateValues.savageComedyMemory = b.savageComedyMemory;
       }
+      if (typeof b.savageProfanityEnabled === 'boolean') {
+        updateValues.savageProfanityEnabled = b.savageProfanityEnabled;
+      }
 
       const [updated] = await db
         .update(userPreferences)
@@ -1560,6 +1568,12 @@ async function startServer() {
                         .savageComedyMemory === 'boolean'
                         ? (companionContext as { savageComedyMemory: boolean }).savageComedyMemory
                         : undefined,
+                    savageProfanityEnabled:
+                      typeof (companionContext as { savageProfanityEnabled?: unknown })
+                        .savageProfanityEnabled === 'boolean'
+                        ? (companionContext as { savageProfanityEnabled: boolean })
+                            .savageProfanityEnabled
+                        : undefined,
                   }
                 : undefined;
 
@@ -1816,7 +1830,17 @@ async function startServer() {
                 if (textChunk) {
                   emittedAnyOutput = true;
                   assistantText += textChunk;
-                  sendEvent('chunk', { text: textChunk });
+                  if (effectiveCompanionContext?.mode === 'savage') {
+                    const prevVisible = extractStreamingSavageReply(
+                      assistantText.slice(0, -textChunk.length)
+                    );
+                    const nextVisible = extractStreamingSavageReply(assistantText);
+                    if (nextVisible.length > prevVisible.length) {
+                      sendEvent('chunk', { text: nextVisible.slice(prevVisible.length) });
+                    }
+                  } else {
+                    sendEvent('chunk', { text: textChunk });
+                  }
                 }
 
                 const candParts = chunk.candidates?.[0]?.content?.parts;
@@ -1986,6 +2010,40 @@ async function startServer() {
       }
 
       if (!abortController.signal.aborted && assistantText.trim()) {
+        const isSavageTurn = effectiveCompanionContext?.mode === 'savage';
+        let finalReplyText = assistantText;
+        let finalEmotionSignal = emotionSignal;
+        let savageMeta: { faizaEmotion?: string; voiceStyle?: string; parsedFromAi?: boolean } | undefined;
+
+        if (isSavageTurn) {
+          const fallbackFaizaEmotion = resolveFaizaEmotion({
+            userText: effectiveUserPrompt,
+            emotionSignal,
+            autoDetect: true,
+          });
+          const parsed = parseSavageStructuredResponse(assistantText, fallbackFaizaEmotion);
+          const resolvedFaizaEmotion = resolveFaizaEmotion({
+            aiEmotion: parsed.parsedFromAi ? parsed.emotion : null,
+            latestText: parsed.reply,
+            userText: effectiveUserPrompt,
+            emotionSignal,
+            autoDetect: true,
+          });
+          finalReplyText = parsed.reply || assistantText;
+          savageMeta = {
+            faizaEmotion: resolvedFaizaEmotion,
+            voiceStyle: parsed.voiceStyle,
+            parsedFromAi: parsed.parsedFromAi,
+          };
+          if (prefs.savageAutoExpression !== false) {
+            finalEmotionSignal = mapFaizaEmotionToEmotionSignal(
+              resolvedFaizaEmotion,
+              `Savage 2.0 (${parsed.parsedFromAi ? 'ai-json' : 'context-fallback'})`
+            );
+            sendEvent('emotion', finalEmotionSignal);
+          }
+        }
+
         const groundingSources = Array.from(groundingMap.values());
         const [savedAssistant] = await db
           .insert(messages)
@@ -1993,11 +2051,12 @@ async function startServer() {
             conversationId,
             userId,
             role: 'assistant',
-            content: assistantText,
+            content: finalReplyText,
             metadata: {
               model: activeModel,
               routingTier: route.tier,
-              emotion: emotionSignal,
+              emotion: finalEmotionSignal,
+              ...(savageMeta ? { savage: savageMeta } : {}),
               toolCalls: executedTools.length > 0 ? executedTools : undefined,
               groundingSources: groundingSources.length > 0 ? groundingSources : undefined,
             },
@@ -2012,11 +2071,10 @@ async function startServer() {
         sendEvent('done', {
           message: savedAssistant,
           conversationId,
-          emotion: emotionSignal,
+          emotion: finalEmotionSignal,
           routingTier: route.tier,
         });
 
-        const isSavageTurn = effectiveCompanionContext?.mode === 'savage';
         await logUsage({
           userId,
           keyId: activeKeyCandidate?.source === 'MANAGED' ? activeKeyCandidate.id ?? null : null,
@@ -2031,7 +2089,7 @@ async function startServer() {
           void extractAndPersistMemories({
             userId,
             userMessage: effectiveUserPrompt,
-            assistantMessage: assistantText,
+            assistantMessage: finalReplyText,
             allowComedyMemory:
               isSavageTurn &&
               savageAdminConfig.comedyMemoryEnabled &&

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { JarvisState, ScaleLevel } from '../../types/faiza.ts';
 
 export const GENIE_HOLOGRAM_IMAGE_SRC =
-  '/assets/aistudio/Neon_Genie_Hologram_Assistant_052a6ff4.png';
+  '/assets/aistudio/Neon_Genie_Hologram_Assistant_052a6ff4.webp';
 
 interface FaizaGenieHologramProps {
   state: JarvisState;

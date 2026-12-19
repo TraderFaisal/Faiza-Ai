@@ -6,6 +6,7 @@ import {
   ISLAMIC_MASCOT_ASSET_PATH,
   type PetAnimationState,
 } from './FaizaFloatingController.ts';
+import { GIRLFRIEND_AVATAR_IMAGE_SRC } from '../Avatar/FaizaGirlfriendAvatar.tsx';
 
 interface FaizaPetAnimationsProps {
   state: PetAnimationState;
@@ -17,6 +18,7 @@ interface FaizaPetAnimationsProps {
   micActive: boolean;
   isIslamicMode?: boolean;
   isBusinessMode?: boolean;
+  isGirlfriendMode?: boolean;
 }
 
 export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
@@ -29,10 +31,11 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
   micActive,
   isIslamicMode = false,
   isBusinessMode = false,
+  isGirlfriendMode = false,
 }) => {
   const clampedLevel = Math.max(0, Math.min(1, audioLevel));
   const voiceBoost = state === 'SPEAKING' || state === 'LISTENING' ? clampedLevel : 0;
-  const isCharacterPortrait = isBusinessMode || isIslamicMode;
+  const isCharacterPortrait = isBusinessMode || isIslamicMode || isGirlfriendMode;
 
   const isCalmRest = state === 'SLEEPING' || state === 'SAD';
   const isWarmComfort = state === 'COMFORTING' || state === 'SAD';
@@ -311,24 +314,46 @@ export const FaizaPetAnimations: React.FC<FaizaPetAnimationsProps> = ({
               className={`relative w-full h-full rounded-full overflow-hidden border flex items-end justify-center ${
                 isBusinessMode
                   ? 'bg-gradient-to-b from-[#0C1426] via-[#070B14] to-[#04060A]'
-                  : 'bg-gradient-to-b from-[#081322] via-[#07181B] to-[#050A14]'
+                  : isGirlfriendMode
+                    ? 'bg-gradient-to-b from-[#2A102A] via-[#190B22] to-[#0D0614]'
+                    : 'bg-gradient-to-b from-[#081322] via-[#07181B] to-[#050A14]'
               }`}
               style={{
-                borderColor: ringBorderColor,
+                borderColor: isGirlfriendMode ? 'rgba(244, 114, 182, 0.72)' : ringBorderColor,
                 boxShadow:
                   state === 'SPEAKING'
-                    ? '0 0 18px rgba(251,191,36,0.42), inset 0 0 12px rgba(52,211,153,0.28)'
-                    : isBusinessMode
-                      ? '0 8px 22px rgba(4,8,18,0.82), inset 0 1px 1px rgba(251,191,36,0.22)'
-                      : '0 8px 20px rgba(4,16,20,0.75), inset 0 1px 1px rgba(255,255,255,0.18)',
+                    ? isGirlfriendMode
+                      ? '0 0 18px rgba(244,114,182,0.55), inset 0 0 12px rgba(192,132,252,0.32)'
+                      : '0 0 18px rgba(251,191,36,0.42), inset 0 0 12px rgba(52,211,153,0.28)'
+                    : isGirlfriendMode
+                      ? '0 8px 22px rgba(24,6,28,0.82), inset 0 1px 1px rgba(249,168,212,0.28)'
+                      : isBusinessMode
+                        ? '0 8px 22px rgba(4,8,18,0.82), inset 0 1px 1px rgba(251,191,36,0.22)'
+                        : '0 8px 20px rgba(4,16,20,0.75), inset 0 1px 1px rgba(255,255,255,0.18)',
               }}
             >
               <img
-                src={isBusinessMode ? BUSINESSMAN_MASCOT_ASSET_PATH : ISLAMIC_MASCOT_ASSET_PATH}
-                alt={isBusinessMode ? 'FAIZA Businessman CEO' : 'FAIZA Islamic Companion'}
+                src={
+                  isBusinessMode
+                    ? BUSINESSMAN_MASCOT_ASSET_PATH
+                    : isGirlfriendMode
+                      ? GIRLFRIEND_AVATAR_IMAGE_SRC
+                      : ISLAMIC_MASCOT_ASSET_PATH
+                }
+                alt={
+                  isBusinessMode
+                    ? 'FAIZA Businessman CEO'
+                    : isGirlfriendMode
+                      ? 'FAIZA Cute Girlfriend Companion'
+                      : 'FAIZA Islamic Companion'
+                }
                 draggable={false}
                 referrerPolicy="no-referrer"
-                className="w-[104%] h-[104%] object-cover object-[50%_10%] pointer-events-none select-none transition-[filter] duration-200"
+                className={
+                  isGirlfriendMode
+                    ? 'w-full h-full object-contain pointer-events-none select-none transition-[filter] duration-200 p-0.5'
+                    : 'w-[104%] h-[104%] object-cover object-[50%_10%] pointer-events-none select-none transition-[filter] duration-200'
+                }
                 style={{
                   filter:
                     state === 'SLEEPING'

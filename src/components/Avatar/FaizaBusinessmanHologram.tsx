@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { EmotionSignal, JarvisState, ScaleLevel } from '../../types/faiza.ts';
 
 export const BUSINESSMAN_AVATAR_IMAGE_SRC =
-  '/assets/aistudio/file_000000007a088211b97bba8cb89c1f07_ac5c38da.png';
+  '/assets/aistudio/file_000000007a088211b97bba8cb89c1f07_ac5c38da.webp';
 
 export type BusinessmanAvatarAnimState =
   | 'IDLE'

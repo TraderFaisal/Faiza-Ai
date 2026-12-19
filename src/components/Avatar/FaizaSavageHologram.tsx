@@ -3,10 +3,12 @@ import {
   SAVAGE_AVATAR_FALLBACK_SRC,
   SAVAGE_AVATAR_IMAGE_SRC,
   SAVAGE_CHARACTER_ASPECT_RATIO,
+  resolveFaizaEmotion,
   resolveSavageExpression,
 } from '../../constants/savageConfig.ts';
 import type {
   EmotionSignal,
+  FaizaEmotion,
   JarvisState,
   SavageExpression,
   ScaleLevel,
@@ -39,10 +41,15 @@ function createFireEmberParticles(count: number): SavageParticle[] {
 
 function getExpressionAnimationClass(
   expression: SavageExpression,
+  faizaEmotion: FaizaEmotion,
   allowMotion: boolean,
   compactPreview: boolean
 ): string {
   if (!allowMotion || compactPreview) return '';
+  if (faizaEmotion === 'sad') return 'animate-faiza-savage-sad';
+  if (faizaEmotion === 'rage') return 'animate-faiza-savage-rage';
+  if (faizaEmotion === 'affectionate') return 'animate-faiza-savage-affectionate';
+  if (faizaEmotion === 'happy') return 'animate-faiza-savage-happy';
   switch (expression) {
     case 'Laughing':
       return 'animate-faiza-savage-laugh';
@@ -73,6 +80,7 @@ function getExpressionAnimationClass(
 export interface FaizaSavageHologramProps {
   state: JarvisState;
   emotion?: EmotionSignal | null;
+  faizaEmotion?: FaizaEmotion | null;
   audioLevel?: number;
   latestReplyText?: string;
   expressionOverride?: SavageExpression | null;
@@ -90,6 +98,7 @@ export interface FaizaSavageHologramProps {
 export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
   state,
   emotion = null,
+  faizaEmotion = null,
   audioLevel = 0,
   latestReplyText = '',
   expressionOverride = null,
@@ -125,6 +134,15 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
         })
       : 'Idle');
 
+  const activeFaizaEmotion: FaizaEmotion =
+    faizaEmotion ||
+    resolveFaizaEmotion({
+      latestText: latestReplyText,
+      jarvisState: state,
+      emotionSignal: emotion,
+      autoDetect: autoExpression,
+    });
+
   const isListening = state === 'LISTENING' || state === 'USER_SPEAKING';
   const isSpeaking = state === 'SPEAKING';
   const isThinking =
@@ -145,6 +163,7 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
     isDimmed,
     motionAmp,
     expression: activeExpression,
+    faizaEmotion: activeFaizaEmotion,
   });
   liveRef.current = {
     audioLevel: clampedAudio,
@@ -155,6 +174,7 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
     isDimmed,
     motionAmp,
     expression: activeExpression,
+    faizaEmotion: activeFaizaEmotion,
   };
 
   useEffect(() => {
@@ -227,13 +247,28 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
 
         ctx.beginPath();
         ctx.arc(px, py, p.radius * dpr, 0, Math.PI * 2);
-        ctx.fillStyle = s.isError
-          ? `rgba(244, 63, 94, ${alpha})`
-          : p.tone === 'crimson'
-            ? `rgba(244, 63, 94, ${alpha})`
-            : p.tone === 'magenta'
-              ? `rgba(232, 121, 249, ${alpha})`
-              : `rgba(168, 85, 247, ${alpha})`;
+        ctx.fillStyle =
+          s.isError || s.faizaEmotion === 'rage'
+            ? p.tone === 'magenta'
+              ? `rgba(251, 113, 133, ${alpha})`
+              : `rgba(239, 68, 68, ${alpha})`
+            : s.faizaEmotion === 'sad'
+              ? p.tone === 'crimson'
+                ? `rgba(96, 165, 250, ${alpha})`
+                : `rgba(103, 223, 255, ${alpha})`
+              : s.faizaEmotion === 'happy'
+                ? p.tone === 'crimson'
+                  ? `rgba(250, 204, 21, ${alpha})`
+                  : `rgba(52, 211, 153, ${alpha})`
+                : s.faizaEmotion === 'affectionate'
+                  ? p.tone === 'purple'
+                    ? `rgba(244, 114, 182, ${alpha})`
+                    : `rgba(251, 146, 189, ${alpha})`
+                  : p.tone === 'crimson'
+                    ? `rgba(244, 63, 94, ${alpha})`
+                    : p.tone === 'magenta'
+                      ? `rgba(232, 121, 249, ${alpha})`
+                      : `rgba(168, 85, 247, ${alpha})`;
         ctx.fill();
       }
 
@@ -250,19 +285,29 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
   }, [allowMotion, compactPreview]);
 
   const containerHeight = heightCss || `${Math.round(sizePx)}px`;
-  const motionClass = getExpressionAnimationClass(activeExpression, allowMotion, compactPreview);
+  const motionClass = getExpressionAnimationClass(
+    activeExpression,
+    activeFaizaEmotion,
+    allowMotion,
+    compactPreview
+  );
   const speakLift = allowMotion && isSpeaking ? -Math.round(clampedAudio * 4) : 0;
   const speakScale = allowMotion && isSpeaking ? 1 + clampedAudio * 0.032 : 1;
 
-  const auraGradient = isError
-    ? 'radial-gradient(ellipse 68% 76% at 50% 52%, rgba(244, 63, 94, 0.34) 0%, rgba(168, 85, 247, 0.16) 52%, transparent 78%)'
-    : activeExpression === 'Supportive Face'
-      ? 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(103, 223, 255, 0.24) 0%, rgba(168, 85, 247, 0.22) 48%, transparent 80%)'
-      : activeExpression === 'Angry but Funny'
-        ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(244, 63, 94, 0.32) 0%, rgba(192, 38, 211, 0.24) 46%, rgba(88, 28, 135, 0.2) 68%, transparent 82%)'
-        : isSpeaking || isListening
-          ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(192, 38, 211, 0.34) 0%, rgba(244, 63, 94, 0.22) 44%, rgba(126, 34, 206, 0.24) 68%, transparent 82%)'
-          : 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(168, 85, 247, 0.32) 0%, rgba(232, 121, 249, 0.18) 44%, rgba(244, 63, 94, 0.14) 66%, transparent 80%)';
+  const auraGradient =
+    isError || activeFaizaEmotion === 'rage'
+      ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(239, 68, 68, 0.38) 0%, rgba(225, 29, 72, 0.24) 45%, rgba(127, 29, 29, 0.18) 70%, transparent 84%)'
+      : activeFaizaEmotion === 'sad'
+        ? 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(56, 189, 248, 0.28) 0%, rgba(99, 102, 241, 0.22) 48%, transparent 82%)'
+        : activeFaizaEmotion === 'happy'
+          ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(250, 204, 21, 0.26) 0%, rgba(52, 211, 153, 0.22) 46%, rgba(168, 85, 247, 0.16) 70%, transparent 82%)'
+          : activeFaizaEmotion === 'affectionate'
+            ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(244, 114, 182, 0.34) 0%, rgba(232, 121, 249, 0.22) 48%, rgba(251, 113, 133, 0.14) 70%, transparent 82%)'
+            : activeExpression === 'Supportive Face'
+              ? 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(103, 223, 255, 0.24) 0%, rgba(168, 85, 247, 0.22) 48%, transparent 80%)'
+              : isSpeaking || isListening
+                ? 'radial-gradient(ellipse 72% 80% at 50% 52%, rgba(192, 38, 211, 0.34) 0%, rgba(244, 63, 94, 0.22) 44%, rgba(126, 34, 206, 0.24) 68%, transparent 82%)'
+                : 'radial-gradient(ellipse 70% 78% at 50% 52%, rgba(168, 85, 247, 0.32) 0%, rgba(232, 121, 249, 0.18) 44%, rgba(244, 63, 94, 0.14) 66%, transparent 80%)';
 
   return (
     <div
@@ -368,6 +413,26 @@ export const FaizaSavageHologram: React.FC<FaizaSavageHologramProps> = ({
           </div>
         )}
       </div>
+
+      {/* Layer 2b: Subtle ambient tear droplet shimmer during sad state (never crops character) */}
+      {!compactPreview && activeFaizaEmotion === 'sad' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[28%] left-[44%] z-20 flex gap-6"
+        >
+          <span
+            className={`block w-1.5 h-2.5 rounded-full bg-gradient-to-b from-sky-200 to-cyan-400/80 shadow-[0_0_8px_rgba(56,189,248,0.85)] ${
+              allowMotion ? 'animate-faiza-savage-tear' : 'opacity-70'
+            }`}
+          />
+          <span
+            className={`block w-1.5 h-2.5 rounded-full bg-gradient-to-b from-sky-200 to-cyan-400/75 shadow-[0_0_8px_rgba(56,189,248,0.75)] ${
+              allowMotion ? 'animate-faiza-savage-tear' : 'opacity-60'
+            }`}
+            style={allowMotion ? { animationDelay: '1.1s' } : undefined}
+          />
+        </div>
+      )}
 
       {/* Layer 3: Subtle Ambient Flame Particles */}
       {!compactPreview && (

@@ -6,12 +6,24 @@ import type {
 } from '../types/faiza.ts';
 import {
   DEFAULT_SAVAGE_INTENSITY,
+  FAIZA_EMOTIONS,
+  FAIZA_VOICE_STYLES,
   SAVAGE_15_STYLES,
   SAVAGE_INTENSITY_LEVELS,
+  SAVAGE_INTENSITY_TIERS,
   SAVAGE_STYLE_GUIDES,
+  extractStreamingSavageReply,
+  getIntensityTierFromLevel,
+  getLevelFromIntensityTier,
   getSavageIntensityMeta,
+  mapEmotionSignalToFaizaEmotion,
+  mapFaizaEmotionToEmotionSignal,
+  mapFaizaEmotionToSavageExpression,
+  mapFaizaEmotionToVoiceStyle,
   normalizeSavageIntensity,
   normalizeSavageStyle,
+  parseSavageStructuredResponse,
+  resolveFaizaEmotion,
   resolveSavageExpression,
 } from '../services/savage/savageEngine.ts';
 import type { SavageIntensityOption } from '../services/savage/savageEngine.ts';
@@ -21,18 +33,30 @@ import type { SavageIntensityOption } from '../services/savage/savageEngine.ts';
  * Preserves original RGBA transparency and 1024x1536 proportions (object-contain).
  */
 export const SAVAGE_AVATAR_IMAGE_SRC =
-  '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.png';
-export const SAVAGE_AVATAR_FALLBACK_SRC = '/assets/faiza-savage-character.png';
+  '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.webp';
+export const SAVAGE_AVATAR_FALLBACK_SRC = '/assets/faiza-savage-character.webp';
 
 export const SAVAGE_CHARACTER_ASPECT_RATIO = '1024 / 1536';
 
 export {
   DEFAULT_SAVAGE_INTENSITY,
+  FAIZA_EMOTIONS,
+  FAIZA_VOICE_STYLES,
   SAVAGE_15_STYLES,
   SAVAGE_INTENSITY_LEVELS,
+  SAVAGE_INTENSITY_TIERS,
+  extractStreamingSavageReply,
+  getIntensityTierFromLevel,
+  getLevelFromIntensityTier,
   getSavageIntensityMeta,
+  mapEmotionSignalToFaizaEmotion,
+  mapFaizaEmotionToEmotionSignal,
+  mapFaizaEmotionToSavageExpression,
+  mapFaizaEmotionToVoiceStyle,
   normalizeSavageIntensity,
   normalizeSavageStyle,
+  parseSavageStructuredResponse,
+  resolveFaizaEmotion,
   resolveSavageExpression,
 };
 export type { SavageIntensityOption };
