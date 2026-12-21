@@ -2,7 +2,8 @@ import { Type } from '@google/genai';
 import { desc, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { memories } from '../../db/schema.ts';
-import type { MemoryItem } from '../../types/faiza.ts';
+import type { FaizaPersonalityMode, MemoryItem } from '../../types/faiza.ts';
+import { tagMemoryContentForMode } from '../girlfriend/modeIsolation.ts';
 import { getTextFallbackChain, markModelUnsupported, runWithGeminiFailover } from './serverClient.ts';
 
 const VALID_CATEGORIES = new Set([
@@ -61,8 +62,15 @@ export async function extractAndPersistMemories(params: {
   userMessage: string;
   assistantMessage: string;
   allowComedyMemory?: boolean;
+  mode?: FaizaPersonalityMode;
 }) {
-  const { userId, userMessage, assistantMessage, allowComedyMemory = false } = params;
+  const {
+    userId,
+    userMessage,
+    assistantMessage,
+    allowComedyMemory = false,
+    mode = 'normal',
+  } = params;
   if (!userMessage || userMessage.trim().length < 10) return;
   if (SENSITIVE_PATTERN.test(userMessage)) return;
 
@@ -175,11 +183,22 @@ FAIZA: ${assistantMessage}`,
 
     for (const item of parsed.slice(0, 3)) {
       if (!item || typeof item !== 'object') continue;
-      const memoryType = VALID_CATEGORIES.has(item.memoryType)
+      const rawType = VALID_CATEGORIES.has(item.memoryType)
         ? item.memoryType
         : 'IMPORTANT_CONTEXT';
+      // Never persist Savage COMEDY memories outside Savage Mode
+      if (rawType === 'COMEDY' && !allowComedyMemory) continue;
+      const memoryType = rawType;
       const title = String(item.title || '').trim().slice(0, 120);
-      const memoryContent = String(item.memoryContent || '').trim().slice(0, 800);
+      const rawContent = String(item.memoryContent || '').trim().slice(0, 760);
+      const isModeScopedType =
+        memoryType === 'COMEDY' ||
+        memoryType === 'COMMUNICATION_STYLE' ||
+        memoryType === 'BEHAVIORAL_INSTRUCTIONS' ||
+        memoryType === 'CONVERSATIONS';
+      const memoryContent = isModeScopedType
+        ? tagMemoryContentForMode(rawContent, mode)
+        : rawContent;
       const importance = Math.min(5, Math.max(1, Number(item.importance) || 3));
 
       if (!title || !memoryContent) continue;

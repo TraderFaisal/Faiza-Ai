@@ -138,6 +138,10 @@ export function createAdminApiKeyAndUserRouter(): Router {
         allowUserBringOwnKey:
           typeof b.allowUserBringOwnKey === 'boolean' ? b.allowUserBringOwnKey : undefined,
         maintenanceMode: typeof b.maintenanceMode === 'boolean' ? b.maintenanceMode : undefined,
+        openRouterEnabled:
+          typeof b.openRouterEnabled === 'boolean' ? b.openRouterEnabled : undefined,
+        openAiCompatEnabled:
+          typeof b.openAiCompatEnabled === 'boolean' ? b.openAiCompatEnabled : undefined,
         rotationStrategy: typeof b.rotationStrategy === 'string' ? (b.rotationStrategy as import('../types/faiza.ts').ApiRotationStrategy) : undefined,
         cooldownSeconds: b.cooldownSeconds !== undefined ? Number(b.cooldownSeconds) : undefined,
       });

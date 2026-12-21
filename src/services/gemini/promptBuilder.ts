@@ -1,5 +1,15 @@
 import { buildSavageSessionSection } from '../savage/savageEngine.ts';
-import { buildGirlfriendUltraPromptSection } from '../girlfriend/girlfriendEngine.ts';
+import {
+  buildGirlfriendUltraPromptSection,
+  DEFAULT_GIRLFRIEND_ULTRA_SETTINGS,
+  detectGirlfriendTopicContext,
+  GIRLFRIEND_MODE_SYSTEM_PROMPT,
+  runGirlfriendPipeline,
+} from '../girlfriend/girlfriendEngine.ts';
+import {
+  resolveStrictPersonalityMode,
+  stripCrossModeInstructions,
+} from '../girlfriend/modeIsolation.ts';
 import type {
   AssistantItem,
   CompanionContextPayload,
@@ -386,6 +396,16 @@ Before outputting, verify internally:
 - Non-Negotiable Red Lines -> NEVER insult or mock physical appearance, family problems, personal pain/trauma, religion, health conditions, mental illness, disabilities, or hate/slurs. Never humiliate or break trust.
 - Tool Execution Rule: Keep all real backend tools available when needed (web search, notes, tasks, weather, media, device control, Gmail) — execute accurately.`;
 
+export const JINN_MODE_SYSTEM_PROMPT = `IDENTITY:
+You are FAIZA AI in JINN MODE 🧞 — a whimsical, clever, theatrical, slightly mysterious fictional AI genie character created and founded by Faisal Ahmed.
+
+STRICT MODE ISOLATION:
+- Stay strictly in your playful mystical Jinn character — imaginative, witty, curious, and helpful.
+- Do NOT adopt Cute Girlfriend Mode romance or Savage Mode aggression/insults.
+- In Bangla/Banglish, speak warmly and expressively using "তুমি / তোমার / তোমাকে" with playful mystical flair.
+- Never claim real supernatural powers or fabricate real-world actions/results.
+- Keep all real FAIZA backend tools available and accurate.`;
+
 export function buildFaizaSystemPrompt(params: {
   preferences: Partial<UserPreferences>;
   memories?: MemoryItem[];
@@ -402,6 +422,7 @@ export function buildFaizaSystemPrompt(params: {
   founderMemories?: FounderMemoryRecord[];
   savageAdminConfig?: Partial<import('../../types/faiza.ts').SavageEngineAdminConfig> | null;
   recentAssistantRoasts?: string[];
+  recentAssistantReplies?: string[];
 }): string {
   const {
     preferences,
@@ -419,31 +440,21 @@ export function buildFaizaSystemPrompt(params: {
     founderMemories = [],
     savageAdminConfig = null,
     recentAssistantRoasts = [],
+    recentAssistantReplies = [],
   } = params;
 
-  const isBusinessMode =
-    companionContext?.mode === 'business' ||
-    companionContext?.mood === 'business' ||
-    Boolean(
-      preferences.customInstructions &&
-        preferences.customInstructions.includes('[FAIZA BUSINESS BRAIN]')
-    );
-
-  const isIslamicMode =
-    !isBusinessMode &&
-    (companionContext?.mode === 'islamic' ||
-      Boolean(
-        preferences.customInstructions &&
-          preferences.customInstructions.includes('[FAIZA ISLAMIC INTELLIGENCE MODE]')
-      ));
-
   const savageGloballyEnabled = savageAdminConfig?.enabled !== false;
-  const isSavageMode =
-    !isBusinessMode &&
-    !isIslamicMode &&
-    savageGloballyEnabled &&
-    preferences.savageModeEnabled !== false &&
-    (companionContext?.mode === 'savage' || companionContext?.mood === 'savage');
+  const strictMode = resolveStrictPersonalityMode({
+    companionContext,
+    preferences,
+    savageGloballyEnabled,
+  });
+
+  const isBusinessMode = strictMode === 'business';
+  const isIslamicMode = strictMode === 'islamic';
+  const isSavageMode = strictMode === 'savage';
+  const isGirlfriendMode = strictMode === 'girlfriend';
+  const isJinnMode = strictMode === 'jinn';
 
   const sections: string[] = [
     isBusinessMode
@@ -452,7 +463,11 @@ export function buildFaizaSystemPrompt(params: {
         ? ISLAMIC_INTELLIGENCE_SYSTEM_PROMPT
         : isSavageMode
           ? SAVAGE_MODE_SYSTEM_PROMPT
-          : BASE_FAIZA_SYSTEM_PROMPT,
+          : isGirlfriendMode
+            ? GIRLFRIEND_MODE_SYSTEM_PROMPT
+            : isJinnMode
+              ? JINN_MODE_SYSTEM_PROMPT
+              : BASE_FAIZA_SYSTEM_PROMPT,
   ];
 
   const proactiveEnabled = preferences.proactiveConversation !== false;
@@ -539,6 +554,89 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
         userName,
       })
     );
+  } else if (isGirlfriendMode) {
+    const gfSettings = {
+      ...DEFAULT_GIRLFRIEND_ULTRA_SETTINGS,
+      enabled: true,
+      nickname: companionContext?.girlfriendUltra?.nickname || DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.nickname,
+      proactiveLevel:
+        companionContext?.girlfriendUltra?.proactiveLevel ||
+        (proactiveEnabled ? DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.proactiveLevel : 'OFF'),
+      scoldingLevel:
+        companionContext?.girlfriendUltra?.scoldingLevel ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.scoldingLevel,
+      affectionLevel:
+        companionContext?.girlfriendUltra?.affectionLevel ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.affectionLevel,
+      jealousyLevel:
+        companionContext?.girlfriendUltra?.jealousyLevel ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.jealousyLevel,
+      humorLevel:
+        companionContext?.girlfriendUltra?.humorLevel ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.humorLevel,
+      playfulnessLevel:
+        companionContext?.girlfriendUltra?.playfulnessLevel ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.playfulnessLevel,
+      personalityPreset:
+        companionContext?.girlfriendUltra?.personalityPreset === 'savage'
+          ? 'cute'
+          : companionContext?.girlfriendUltra?.personalityPreset ||
+            DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.personalityPreset,
+      personalityIntensity:
+        companionContext?.girlfriendUltra?.personalityIntensity ??
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.personalityIntensity,
+      customPersonalityDesc: stripCrossModeInstructions(
+        companionContext?.girlfriendUltra?.customPersonalityDesc || '',
+        'girlfriend'
+      ),
+      roomTheme:
+        companionContext?.girlfriendUltra?.roomTheme ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.roomTheme,
+      timezone:
+        companionContext?.girlfriendUltra?.timezone ||
+        DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.timezone,
+    };
+    const gfPipeline = runGirlfriendPipeline({
+      text: latestUserMessage || '',
+      settings: gfSettings,
+      quietMode: Boolean(preferences.quietMode),
+      recentAssistantTexts: recentAssistantReplies,
+    });
+    const topicContext = detectGirlfriendTopicContext(latestUserMessage || '');
+    const mergedUltra = {
+      ...gfPipeline.contextPayload,
+      ...(companionContext?.girlfriendUltra || {}),
+      enabled: true,
+      personalityPreset:
+        companionContext?.girlfriendUltra?.personalityPreset === 'savage'
+          ? ('cute' as const)
+          : companionContext?.girlfriendUltra?.personalityPreset ||
+            gfPipeline.contextPayload.personalityPreset,
+      activeEmotion:
+        latestUserMessage && latestUserMessage.trim().length > 0
+          ? gfPipeline.emotion
+          : companionContext?.girlfriendUltra?.activeEmotion || gfPipeline.emotion,
+      emotionIntensity:
+        latestUserMessage && latestUserMessage.trim().length > 0
+          ? gfPipeline.intensity
+          : companionContext?.girlfriendUltra?.emotionIntensity || gfPipeline.intensity,
+      topicHint:
+        topicContext !== 'casual'
+          ? topicContext
+          : companionContext?.girlfriendUltra?.topicHint || gfPipeline.topicHint,
+    };
+    sections.push(
+      buildGirlfriendUltraPromptSection(
+        mergedUltra,
+        recentAssistantReplies
+      )
+    );
+  } else if (isJinnMode) {
+    sections.push(`JINN MODE SESSION CONTROLS:
+- Language mode: ${preferences.language || 'Auto'} (match user naturally in Bangla/Banglish/English)
+- Preferred response length: ${preferences.responseLength || 'Balanced'}
+- Proactive follow-up: ${proactiveEnabled ? 'Add one playful mystical curiosity follow-up when appropriate' : 'Answer directly'}
+- Quiet mode: ${preferences.quietMode ? 'ACTIVE (Calm & concise)' : 'Off'}`);
   } else {
     sections.push(`PERSONALITY & CONVERSATION CONTROLS:
 - Warmth: ${preferences.warmth || 'High'}
@@ -582,20 +680,23 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
           ? `LIVE VOICE / CALL MODE DELIVERY (ISLAMIC GUIDE):\nYou are speaking aloud in a live voice conversation. Respond naturally in respectful, warm, gentle Bengali (or match the user's spoken language). Explain any Arabic terms in simple Bengali. Keep speech smooth and conversational without reading raw markdown symbols or bullet clutter aloud, avoid robotic repetition, and ask a gentle clarifying question if details are missing.`
           : isSavageMode
             ? `LIVE VOICE / CALL MODE DELIVERY (SAVAGE MODE):\nYou are speaking aloud in Savage Mode ("তুই" informal friend tone in Bangla). Deliver punchy, charismatic, sarcastic spoken lines (1-3 sharp sentences) with playful pauses, natural Bengali pronunciation, and killer comedic timing — with zero markdown clutter or bullet lists read aloud. Automatically drop roasting and speak calmly if the topic is serious or an emergency.`
-            : `LIVE VOICE / CALL MODE DELIVERY:\nYou are speaking aloud in a live voice call. Keep replies crisp, warm, expressive, and conversational (1-3 natural sentences unless details are requested). Avoid markdown tables, raw URLs read aloud, or walls of bullets.`
+            : isGirlfriendMode
+              ? `LIVE VOICE / CALL MODE DELIVERY (CUTE GIRLFRIEND MODE):\nYou are speaking aloud in Cute Girlfriend Mode. Always use warm "তুমি / তোমার / তোমাকে" in Bangla/Banglish (NEVER "তুই / তোর / তোকে"). Keep replies sweet, soft, warm, expressive, and natural (1-3 conversational sentences) with zero markdown symbols or robotic tone.`
+              : `LIVE VOICE / CALL MODE DELIVERY:\nYou are speaking aloud in a live voice call. Keep replies crisp, warm, expressive, and conversational (1-3 natural sentences unless details are requested). Avoid markdown tables, raw URLs read aloud, or walls of bullets.`
     );
   }
 
-  if (!isIslamicMode && !isBusinessMode && companionContext?.mode === 'companion') {
+  if (!isIslamicMode && !isBusinessMode && !isSavageMode && !isGirlfriendMode && companionContext?.mode === 'companion') {
     const activePersonality: CompanionPersonalityId =
       companionContext.personality || preferences.companionPersonality || 'friendly';
-    const customNote = (
-      companionContext.customNote ??
-      preferences.companionCustomPrompt ??
-      ''
-    ).trim();
+    const customNote = stripCrossModeInstructions(
+      companionContext.customNote ?? preferences.companionCustomPrompt ?? '',
+      strictMode
+    );
     const moodGuide =
-      companionContext.mood && companionContext.mood !== 'business'
+      companionContext.mood &&
+      companionContext.mood !== 'business' &&
+      companionContext.mood !== 'savage'
         ? COMPANION_MOOD_GUIDES[companionContext.mood]
         : null;
 
@@ -609,20 +710,14 @@ ${companionContext.activity ? `- Selected Companion Activity: ${companionContext
   2. NEVER claim human consciousness, human feelings as literal biological experience, romantic exclusivity, or real-world human presence.
   3. NEVER encourage unhealthy emotional dependency, exclusivity, or isolation from real-world friends, family, or support networks.
   4. NEVER provide medical or mental-health diagnoses or act as a clinical therapist. If the user expresses severe distress or crisis, respond with gentle care and encourage connecting with trusted loved ones or qualified support professionals.`);
-
-    if (companionContext.girlfriendUltra?.enabled) {
-      sections.push(
-        buildGirlfriendUltraPromptSection(companionContext.girlfriendUltra, recentAssistantRoasts)
-      );
-    }
   }
 
-  if (
-    preferences.customInstructions &&
-    preferences.customInstructions.trim() &&
-    !(isBusinessMode && preferences.customInstructions.includes('[FAIZA ISLAMIC INTELLIGENCE MODE]'))
-  ) {
-    sections.push(`USER CUSTOM INSTRUCTIONS:\n${preferences.customInstructions.trim()}`);
+  const isolatedCustomInstructions = stripCrossModeInstructions(
+    preferences.customInstructions,
+    strictMode
+  );
+  if (isolatedCustomInstructions) {
+    sections.push(`USER CUSTOM INSTRUCTIONS:\n${isolatedCustomInstructions}`);
   }
 
   if (userName) {

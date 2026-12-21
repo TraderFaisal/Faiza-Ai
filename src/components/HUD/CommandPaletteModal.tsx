@@ -15,8 +15,11 @@ import {
   Mail,
   MessageSquare,
   MessageSquarePlus,
+  MessageSquareText,
+  Mic,
   Monitor,
   Moon,
+  Network,
   OctagonAlert,
   Palette,
   PhoneCall,
@@ -34,6 +37,7 @@ import {
 import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts';
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { dispatchOpenHandyDictation } from '../../services/voice/handyDictation.ts';
 import type { AvatarVisualMode } from '../../types/faiza.ts';
 import { NokiaPhoneIcon } from '../Nokia/NokiaPhoneIcon.tsx';
 
@@ -219,6 +223,26 @@ export const CommandPaletteModal: React.FC = () => {
         isActive: activePage === 'business',
         icon: Briefcase,
         run: closeAndRun(() => setActivePage('business')),
+      },
+      {
+        id: 'nav-agents',
+        section: 'Navigation',
+        label: 'FAIZA Multi-Agent Mode',
+        subtitle: '8-agent autonomous team with parallel DAG execution & verification',
+        keywords: 'multi agent team orchestrator master planner research developer qa security analyst writer',
+        isActive: activePage === 'agents',
+        icon: Network,
+        run: closeAndRun(() => setActivePage('agents')),
+      },
+      {
+        id: 'nav-retro-sms',
+        section: 'Navigation',
+        label: 'FAIZA Retro SMS Studio',
+        subtitle: 'Vintage curved orange Nokia Bengali SMS wallpaper editor',
+        keywords: 'retro sms nokia orange bengali vintage wallpaper studio tukutuku',
+        isActive: activePage === 'retro-sms',
+        icon: MessageSquareText,
+        run: closeAndRun(() => setActivePage('retro-sms')),
       },
       {
         id: 'nav-nokia-games',
@@ -592,6 +616,15 @@ export const CommandPaletteModal: React.FC = () => {
         keywords: 'tools youtube calculator reminder',
         icon: Wrench,
         run: closeAndRun(() => setHudToolModal('tools')),
+      },
+      {
+        id: 'act-quick-dictation',
+        section: 'Quick Actions',
+        label: 'Open Quick Dictation (Handy Mode)',
+        subtitle: 'Shortcut dictation with Hold/Toggle mode, auto-insert & copy',
+        keywords: 'dictation handy voice speech to text stt push to talk shortcut alt space',
+        icon: Mic,
+        run: closeAndRun(() => dispatchOpenHandyDictation({ openPanel: true })),
       },
       {
         id: 'act-dark-light',

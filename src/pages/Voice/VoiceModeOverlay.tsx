@@ -29,6 +29,7 @@ import {
   type LiveVoiceController,
 } from '../../services/voice/liveVoiceSession.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
+import { loadGirlfriendUltraSettings } from '../../services/girlfriend/storage.ts';
 import type { JarvisState } from '../../types/faiza.ts';
 
 function getCallStateLabel(state: JarvisState): string {
@@ -148,6 +149,7 @@ export const VoiceModeOverlay: React.FC = () => {
   const isIslamicModeRef = useRef(isIslamicModeActive);
   const isBusinessModeRef = useRef(isBusinessModeActive);
   const isSavageModeRef = useRef(isSavageModeActive);
+  const avatarModeRef = useRef(avatarMode);
   const madhhabRef = useRef(madhhabPreference);
   const islamicTranslitRef = useRef(islamicIncludeTransliteration);
 
@@ -165,6 +167,7 @@ export const VoiceModeOverlay: React.FC = () => {
   isIslamicModeRef.current = isIslamicModeActive;
   isBusinessModeRef.current = isBusinessModeActive;
   isSavageModeRef.current = isSavageModeActive;
+  avatarModeRef.current = avatarMode;
   madhhabRef.current = madhhabPreference;
   islamicTranslitRef.current = islamicIncludeTransliteration;
 
@@ -343,16 +346,28 @@ export const VoiceModeOverlay: React.FC = () => {
       });
     };
 
+    const gfSettings = loadGirlfriendUltraSettings();
+    const isLiveSavage =
+      !isBusinessModeRef.current &&
+      !isIslamicModeRef.current &&
+      prefsRef.current.savageModeEnabled !== false &&
+      isSavageModeRef.current;
+    const isLiveGirlfriend =
+      !isBusinessModeRef.current &&
+      !isIslamicModeRef.current &&
+      !isLiveSavage &&
+      avatarModeRef.current === 'girlfriend' &&
+      gfSettings.enabled !== false;
+
     void connectLiveVoiceSession({
       conversationId: activeConvRef.current,
       quietMode: prefsRef.current.quietMode,
       businessMode: isBusinessModeRef.current,
       islamicMode: !isBusinessModeRef.current && isIslamicModeRef.current,
-      savageMode:
-        !isBusinessModeRef.current &&
-        !isIslamicModeRef.current &&
-        prefsRef.current.savageModeEnabled !== false &&
-        isSavageModeRef.current,
+      savageMode: isLiveSavage,
+      girlfriendMode: isLiveGirlfriend,
+      gfNickname: isLiveGirlfriend ? gfSettings.nickname : undefined,
+      gfPreset: isLiveGirlfriend ? gfSettings.personalityPreset : undefined,
       savageIntensity: prefsRef.current.savageIntensity ?? 4,
       savageStyle: prefsRef.current.savageStyle,
       savageVoicePersonality: prefsRef.current.savageVoicePersonality ?? 'Savage Queen',

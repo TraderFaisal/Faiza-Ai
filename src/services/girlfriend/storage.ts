@@ -30,6 +30,10 @@ export function loadGirlfriendUltraSettings(): GirlfriendUltraSettings {
     return {
       ...DEFAULT_GIRLFRIEND_ULTRA_SETTINGS,
       ...parsed,
+      personalityPreset:
+        parsed.personalityPreset === 'savage'
+          ? 'cute'
+          : parsed.personalityPreset || DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.personalityPreset,
       blushIntensity: Math.max(
         0,
         Math.min(100, Number(parsed.blushIntensity ?? DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.blushIntensity))

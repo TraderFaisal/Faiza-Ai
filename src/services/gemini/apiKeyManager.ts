@@ -50,6 +50,8 @@ export const DEFAULT_API_KEY_CONTROLS: ApiKeyControlsSettings = {
   autoRotateOnQuota: true,
   allowUserBringOwnKey: true,
   maintenanceMode: false,
+  openRouterEnabled: false,
+  openAiCompatEnabled: false,
   rotationStrategy: 'HEALTH_BASED_PRIORITY',
   cooldownSeconds: 60,
 };
@@ -437,6 +439,8 @@ export async function getApiKeyControls(): Promise<ApiKeyControlsSettings> {
     allowUserBringOwnKey:
       val.allowUserBringOwnKey !== undefined ? Boolean(val.allowUserBringOwnKey) : true,
     maintenanceMode: val.maintenanceMode !== undefined ? Boolean(val.maintenanceMode) : false,
+    openRouterEnabled: val.openRouterEnabled === true,
+    openAiCompatEnabled: val.openAiCompatEnabled === true,
     rotationStrategy: strategy,
     cooldownSeconds,
   };
@@ -472,6 +476,14 @@ export async function updateApiKeyControls(
         : current.allowUserBringOwnKey,
     maintenanceMode:
       typeof patch.maintenanceMode === 'boolean' ? patch.maintenanceMode : current.maintenanceMode,
+    openRouterEnabled:
+      typeof patch.openRouterEnabled === 'boolean'
+        ? patch.openRouterEnabled
+        : current.openRouterEnabled === true,
+    openAiCompatEnabled:
+      typeof patch.openAiCompatEnabled === 'boolean'
+        ? patch.openAiCompatEnabled
+        : current.openAiCompatEnabled === true,
     rotationStrategy: nextStrategy,
     cooldownSeconds: nextCooldown,
   };

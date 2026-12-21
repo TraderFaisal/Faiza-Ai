@@ -13,6 +13,7 @@ import { HudWorkspace } from './pages/Dashboard/HudWorkspace.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
+import { HandyDictationOverlay } from './components/Voice/HandyDictationOverlay.tsx';
 import { useMobileKeyboardViewport } from './hooks/useMobileKeyboardViewport.ts';
 import {
   Camera,
@@ -92,6 +93,14 @@ const SavagePage = React.lazy(() =>
 );
 const NokiaGamesPage = React.lazy(() =>
   import('./pages/NokiaGames/NokiaGamesPage.tsx').then((m) => ({ default: m.NokiaGamesPage }))
+);
+const AgentModePage = React.lazy(() =>
+  import('./pages/Agents/AgentModePage.tsx').then((m) => ({ default: m.AgentModePage }))
+);
+const RetroSmsStudioPage = React.lazy(() =>
+  import('./pages/RetroSms/RetroSmsStudioPage.tsx').then((m) => ({
+    default: m.RetroSmsStudioPage,
+  }))
 );
 
 const PageLoader: React.FC = () => (
@@ -461,6 +470,8 @@ const FaizaShell: React.FC = () => {
                 />
               ))}
             {activePage === 'savage' && <SavagePage />}
+            {activePage === 'agents' && <AgentModePage />}
+            {activePage === 'retro-sms' && <RetroSmsStudioPage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
             {activePage === 'tools' && <ToolsCenterPage />}
             {activePage === 'browser' && <BrowserPage />}
@@ -547,6 +558,7 @@ const FaizaShell: React.FC = () => {
 
       <MediaPlayerDock />
       {featureFlags.floatingCompanion && <FaizaFloatingPet />}
+      <HandyDictationOverlay />
       <CommandPaletteModal />
       <QuickToolModals />
       {featureFlags.gmailIntegration && <GmailModal />}

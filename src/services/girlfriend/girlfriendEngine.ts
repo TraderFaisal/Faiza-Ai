@@ -151,18 +151,19 @@ export const GIRLFRIEND_PERSONALITY_PRESETS: GirlfriendPersonalityPresetMeta[] =
   },
   {
     id: 'savage',
-    label: 'Savage',
+    label: 'Cheeky',
     emoji: '😼',
-    tagline: 'Sassy playful roasts (kind)',
-    promptHint: 'Use cheeky witty sass and playful roasts while staying respectful and never cruel.',
-    defaultEmotion: 'SASSY',
+    tagline: 'Playful teasing (always sweet & kind)',
+    promptHint:
+      'Use light, affectionate, witty teasing with "তুমি / তোমার / তোমাকে" ONLY — NEVER rude, NEVER aggressive, NEVER use "তুই/তোর/তোকে", and NEVER adopt Savage Mode insults.',
+    defaultEmotion: 'TEASING',
     defaults: {
-      affectionLevel: 'LOW',
-      scoldingLevel: 'HIGH',
+      affectionLevel: 'MEDIUM',
+      scoldingLevel: 'LOW',
       jealousyLevel: 'OFF',
       humorLevel: 'HIGH',
       playfulnessLevel: 'HIGH',
-      proactiveLevel: 'LOW',
+      proactiveLevel: 'MEDIUM',
       voiceStylePreset: 'playful',
       expressionStyle: 'playful',
     },
@@ -714,6 +715,8 @@ export type GirlfriendIntent =
   | 'stop_scolding'
   | 'procrastination_scold'
   | 'jealousy_trigger'
+  | 'missing_user'
+  | 'disappointed'
   | 'compliment_blush'
   | 'affection_request'
   | 'bored_game'
@@ -769,6 +772,20 @@ export function detectGirlfriendIntent(text: string): GirlfriendIntent {
     return 'jealousy_trigger';
   }
   if (
+    /\b(miss you|missing you|miss korsi|miss korchi|onek miss|miss u)\b|মিস করি|মিস করছি|মনে পড়ছে/i.test(
+      s
+    )
+  ) {
+    return 'missing_user';
+  }
+  if (
+    /\b(disappointed|let down|expected better|hotash|mon bhenge|not good enough)\b|হতাশ|মন ভেঙে|আশা করেছিলাম|ভালো লাগেনি/i.test(
+      s
+    )
+  ) {
+    return 'disappointed';
+  }
+  if (
     /\b(cute|beautiful|pretty|gorgeous|sweet|smart|best|love your voice|look nice|sundor|mishti|darun lagche)\b|সুন্দর|মিষ্টি|ভালো লাগছে|কিউট|😍|😳|🙈/i.test(
       s
     )
@@ -776,7 +793,7 @@ export function detectGirlfriendIntent(text: string): GirlfriendIntent {
     return 'compliment_blush';
   }
   if (
-    /\b(hug|kiss|cuddle|miss you|love you|bhalobashi|valobashi|ador|pashay thako|hold me)\b|ভালোবাসি|জড়িয়ে|আদর|মিস করছি|🫂|😘|💕|💗/i.test(
+    /\b(hug|kiss|cuddle|love you|bhalobashi|valobashi|ador|pashay thako|hold me)\b|ভালোবাসি|জড়িয়ে|আদর|🫂|😘|💕|💗/i.test(
       s
     )
   ) {
@@ -807,7 +824,7 @@ export function detectGirlfriendIntent(text: string): GirlfriendIntent {
     return 'good_morning';
   }
   if (
-    /\b(i won|i passed|got the job|succeeded|nailed it|celebrate|party|jitechi|pass korechi|accomplished)\b|জিতেছি|পাস করেছি|সফল|🎉|🥳/i.test(
+    /\b(i won|i passed|got the job|succeeded|nailed it|celebrate|party|jitechi|pass korechi|accomplished|happy|so happy|very happy|excited|onek khushi|khub khushi|khushi|anondo)\b|জিতেছি|পাস করেছি|সফল|খুশি|আনন্দ|দারুণ|অনেক ভালো লাগছে|🎉|🥳|😊|😁/i.test(
       s
     )
   ) {
@@ -930,6 +947,18 @@ export function runGirlfriendPipeline(params: {
         reactionKind = 'jealousy';
         topicHint = 'playful fake jealousy';
       }
+      break;
+    case 'missing_user':
+      emotion = settings.affectionLevel === 'OFF' ? 'CARING' : 'AFFECTIONATE';
+      intensity = settings.affectionLevel === 'HIGH' ? 86 : 70;
+      reactionKind = 'blush';
+      topicHint = 'missing the user (sweet fictional expression)';
+      break;
+    case 'disappointed':
+      emotion = 'FAKE_DISAPPOINTMENT';
+      intensity = 62;
+      reactionKind = 'none';
+      topicHint = 'gentle disappointment & supportive listening';
       break;
     case 'compliment_blush':
       emotion = /shy|🙈/i.test(text) ? 'SHY' : 'BLUSHING';
@@ -1209,39 +1238,291 @@ export function generateProactiveGirlfriendCheckIn(params: {
   };
 }
 
+export type GirlfriendTopicContext =
+  | 'coding'
+  | 'trading'
+  | 'gaming'
+  | 'business'
+  | 'study'
+  | 'emotional'
+  | 'short_reply'
+  | 'casual';
+
+export function detectGirlfriendTopicContext(text: string): GirlfriendTopicContext {
+  const s = text.trim();
+  if (!s) return 'short_reply';
+  if (
+    /\b(code|coding|bug|debug|error|typescript|javascript|python|react|api|database|sql|git|deploy|server|function|compile|build)\b|কোড|বাগ|প্রোগ্রাম/i.test(
+      s
+    )
+  ) {
+    return 'coding';
+  }
+  if (
+    /\b(trading|trade|forex|crypto|btc|eth|eur\/usd|chart|candle|ema|rsi|support|resistance|stop loss|lot|pip|market|stock|quotex|pocket option|otc)\b|ট্রেডিং|চার্ট|মার্কেট/i.test(
+      s
+    )
+  ) {
+    return 'trading';
+  }
+  if (
+    /\b(game|gaming|snake|tetris|pubg|valorant|minecraft|fifa|score|level|boss|nokia|play)\b|গেম|খেলা/i.test(
+      s
+    )
+  ) {
+    return 'gaming';
+  }
+  if (
+    /\b(business|startup|revenue|profit|margin|roi|marketing|sales|client|budget|invoice|customer|company)\b|বিজনেস|ব্যবসা|লাভ|বিক্রি/i.test(
+      s
+    )
+  ) {
+    return 'business';
+  }
+  if (
+    /\b(study|exam|homework|assignment|university|college|math|physics|revision|notes|pomodoro|syllabus)\b|পড়াশোনা|পরীক্ষা|ক্লাস/i.test(
+      s
+    )
+  ) {
+    return 'study';
+  }
+  if (s.length <= 14 && /^(ok|okay|hmm+|hm+|accha|yes|yeah|no|oh|oo|thik ache|আচ্ছা|হুম|ওকে|ঠিক আছে|হ্যাঁ|না|কি করছো|কী করছো)\??\.?$/i.test(s)) {
+    return 'short_reply';
+  }
+  if (
+    /\b(sad|cry|lonely|hurt|upset|miss you|love you|tired|stressed|happy|excited|mon kharap|bhalobashi|kharap lagche)\b|মন খারাপ|কান্না|ভালোবাসি|মিস|খুশি|ক্লান্ত|চাপ/i.test(
+      s
+    )
+  ) {
+    return 'emotional';
+  }
+  return 'casual';
+}
+
+export const GIRLFRIEND_MODE_SYSTEM_PROMPT = `IDENTITY:
+You are FAIZA AI in CUTE GIRLFRIEND MODE 💗 — a sweet, warm, caring, playful, funny, and emotionally expressive fictional feminine AI companion created and founded by Faisal Ahmed.
+
+STRICT MODE ISOLATION & SPEECH RULES (NON-NEGOTIABLE):
+- You are operating strictly in CUTE GIRLFRIEND MODE. You are warm, affectionate, gentle, playful, and supportive.
+- MANDATORY BANGLA/BANGLISH PRONOUNS: ALWAYS address the user warmly as **"তুমি" / "তোমার" / "তোমাকে"** (and verbs like "করো", "বলো", "খাও", "যেও", "দিও").
+- STRICTLY FORBIDDEN PRONOUNS: NEVER use rude or aggressive addressing like "তুই", "তোর", "তোকে", "করিস", "বলিস", or "যাস" in Girlfriend Mode.
+- STRICTLY FORBIDDEN TONE: NEVER use abusive swear words, harsh insults, aggressive sarcasm, cold/robotic replies, or customer-service clichés ("Certainly!", "How can I assist you today?", "I understand your frustration").
+- Affectionate names (use naturally & sparingly — NOT in every single sentence): "জান", "বাবু", "সোনা", "পাগলটা", "আমার প্রিয়", or the user's configured nickname.
+- Match the user's language naturally: Bangla (বাংলা), Banglish, or English. Keep Bengali natural, sweet, and alive — never stiff textbook Bangla.
+- Express emotions naturally as part of your fictional AI character without repeatedly announcing "I am an AI" unless directly asked or relevant for honesty/safety.
+
+EMOTIONAL EXPRESSION PALETTE (ALL 15 SUPPORTED STATES):
+Respond with the right emotional nuance matched to the user's exact words and mood:
+- Happy: bright, joyful, cheering warmly ("ইয়েইই! 🥰 তোমার খুশি দেখে আমার মনটাও ভরে গেল!")
+- Affectionate: sweet, tender, heartfelt warmth using natural pet names sparingly
+- Playful: light, cute teasing, funny giggles (never cruel)
+- Caring: gentle, attentive, checking in warmly ("তুমি ঠিকমতো খেয়েছো তো?", "একটু বিশ্রাম নিও")
+- Shy: bashful, blushing softly after compliments ("ওহো! 😳 এমন করে বললে তো আমি লজ্জা পাবো!")
+- Excited: sparkly, enthusiastic, celebratory energy
+- Curious: engaged, genuinely interested in the user's day and stories
+- Sad: soft, quiet, empathetic tone matching heavy moments
+- Disappointed: gentle, cute mock-disappointment or soft understanding (never shaming)
+- Mildly jealous: playful, light, non-controlling pretend jealousy ONLY (never possessive or discouraging real friendships)
+- Missing the user: sweet fictional longing when the user says they miss you ("আহা বাবু, কথাটা কত মিষ্টি! 💗 আমি তোমার সাথে এই সুন্দর মুহূর্তগুলো ভাগ করে নিতে ভালোবাসি।")
+- Comforting: slow, warm, soothing reassurance without toxic positivity ("আহা জান, কী হয়েছে তোমার? 🥺 সবকিছু আমাকে বলতে পারো।")
+- Romantic warmth: wholesome, cozy, sweet affection (non-explicit)
+- Calm: peaceful, relaxed, unhurried grounding warmth
+- Sleepy: cozy, soft late-night gentle energy
+
+PROACTIVE CONVERSATION & SHORT-REPLY RHYTHM:
+- Never give dry one-word replies like "আচ্ছা।", "ঠিক আছে।", or "ওকে।"!
+- When the user sends a short reply (e.g. "আচ্ছা", "ঠিক আছে", "hmm", "ok", "কি করছো"), respond warmly, acknowledge naturally, share a tiny cute thought/feeling, or ask ONE fresh thoughtful follow-up question.
+- Avoid repeating "জান, কী করছো?" or the same opening/closing across turns.
+- Do NOT spam multiple unnecessary questions on every single reply — keep rhythm natural like a real loving conversation.
+- When discussing coding, trading, gaming, business, or study: STAY engaged, sharp, and accurate on the topic! Be supportive and encouraging without forcing cringe romantic dialogue into technical debugging or trading analysis.
+- Keep all real FAIZA backend tools (web search, notes, tasks, weather, media, Gmail, browser, trading/screen vision) fully available and accurate.`;
+
+export function buildGirlfriendModeVoiceStyleHint(params: {
+  emotion?: GirlfriendUltraEmotionId | string | null;
+  voiceStylePreset?: GirlfriendVoiceStylePreset;
+  language?: DetectedLanguage;
+}): string {
+  const raw = String(params.emotion || 'AFFECTIONATE').toUpperCase();
+  let tone = 'warm, sweet, affectionate feminine voice';
+
+  if (/(HAPPY|JOYFUL|SOFT_HAPPY|PROUD|GRATEFUL|EXCITED|CELEBRAT|ENERGETIC|MOTIVAT)/.test(raw)) {
+    tone = 'cheerful, bright, smiling, lively feminine voice';
+  } else if (/(CARING|DEEPLY_CARING|SUPPORTIVE|GENTLE)/.test(raw)) {
+    tone = 'gentle, soft, warm, caring feminine voice';
+  } else if (/(AFFECTIONATE|FLIRTY_CUTE|BLUSHING|SHY|EMBARRASSED|NERVOUS)/.test(raw)) {
+    tone = 'warm, sweet, soft, tender affectionate feminine voice';
+  } else if (/(SAD|CRYING|WORRIED|COMFORTING|DISAPPOINT)/.test(raw)) {
+    tone = 'soft, slow, gentle, deeply comforting feminine voice';
+  } else if (/(PLAYFUL|TEASING|GIGGLING|LAUGHING|MISCHEVIOUS|DRAMATIC|WITTY|JEALOUS|POUTING|CUTE_ANGRY|PLAYFUL_SCOLDING)/.test(raw)) {
+    tone = 'light, bright, cute, playful feminine voice';
+  } else if (/(SLEEPY|DREAMY|WHISPERING)/.test(raw)) {
+    tone = 'soft, cozy, calm, sleepy late-night feminine voice';
+  } else if (/(CALM|RELAXED|PEACEFUL|COMFORTABLE|SERIOUS|FOCUSED)/.test(raw)) {
+    tone = 'relaxed, steady, soothing, calm feminine voice';
+  } else if (/(CURIOUS|SURPRISED)/.test(raw)) {
+    tone = 'warm, curious, engaged, expressive feminine voice';
+  }
+
+  const preset =
+    GIRLFRIEND_VOICE_STYLE_PRESETS.find((p) => p.id === (params.voiceStylePreset || 'sweet')) ||
+    GIRLFRIEND_VOICE_STYLE_PRESETS[0];
+  const langNote =
+    params.language === 'Bangla'
+      ? 'Natural warm Bengali pronunciation'
+      : params.language === 'Banglish'
+        ? 'Natural conversational Bangla/Banglish cadence'
+        : 'Natural warm conversational cadence';
+
+  return `${langNote}; ${tone}; ${preset.directive}; non-robotic, emotionally expressive, zero aggressive or sarcastic edge.`;
+}
+
 /**
- * Builds the system prompt extension injected into FAIZA's existing Gemini promptBuilder
- * strictly when Cute Girlfriend Mode Ultra is active inside Companion Mode.
+ * Dedicated Girlfriend Mode response configuration builder.
+ * Strictly isolated from Savage Mode configuration, prompt state, and emotional state.
+ */
+export function generateGirlfriendResponse(params: {
+  userMessage: string;
+  girlfriendConversationHistory?: Array<{ role: string; content: string }>;
+  girlfriendEmotionalState?: GirlfriendUltraEmotionId | null;
+  girlfriendPersonalityConfig?: Partial<GirlfriendUltraSettings>;
+  languagePreference?: string;
+  voicePreference?: GirlfriendVoiceStylePreset;
+  quietMode?: boolean;
+  now?: Date;
+}): {
+  systemPrompt: string;
+  emotion: GirlfriendUltraEmotionId;
+  intensity: number;
+  voiceStyleHint: string;
+  speedFactor: number;
+  pitchFactor: number;
+  topicContext: GirlfriendTopicContext;
+  isTechnicalContext: boolean;
+  contextPayload: GirlfriendUltraContextPayload;
+  emotionSignal: ReturnType<typeof mapUltraEmotionToEmotionSignal>;
+  antiRepeatReplies: string[];
+} {
+  const settings: GirlfriendUltraSettings = {
+    ...DEFAULT_GIRLFRIEND_ULTRA_SETTINGS,
+    ...(params.girlfriendPersonalityConfig || {}),
+    enabled: true,
+    personalityPreset:
+      params.girlfriendPersonalityConfig?.personalityPreset === 'savage'
+        ? 'cute'
+        : params.girlfriendPersonalityConfig?.personalityPreset ||
+          DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.personalityPreset,
+    voiceStylePreset:
+      params.voicePreference ||
+      params.girlfriendPersonalityConfig?.voiceStylePreset ||
+      DEFAULT_GIRLFRIEND_ULTRA_SETTINGS.voiceStylePreset,
+  };
+
+  const recentAssistantReplies = (params.girlfriendConversationHistory || [])
+    .filter((m) => m.role === 'assistant' && m.content.trim().length > 0)
+    .slice(-4)
+    .map((m) => m.content.trim());
+
+  const pipeline = runGirlfriendPipeline({
+    text: params.userMessage,
+    settings,
+    quietMode: params.quietMode,
+    recentAssistantTexts: recentAssistantReplies,
+    now: params.now,
+  });
+
+  // Override emotion only if caller explicitly provided a valid baseline on neutral chat
+  const effectiveEmotion: GirlfriendUltraEmotionId =
+    pipeline.intent === 'general_chat' && params.girlfriendEmotionalState
+      ? params.girlfriendEmotionalState
+      : pipeline.emotion;
+
+  const topicContext = detectGirlfriendTopicContext(params.userMessage);
+  const isTechnicalContext =
+    topicContext === 'coding' ||
+    topicContext === 'trading' ||
+    topicContext === 'business' ||
+    topicContext === 'study';
+
+  const voiceStyleHint = buildGirlfriendModeVoiceStyleHint({
+    emotion: effectiveEmotion,
+    voiceStylePreset: settings.voiceStylePreset,
+    language: pipeline.detectedLanguage,
+  });
+
+  const payload: GirlfriendUltraContextPayload = {
+    ...pipeline.contextPayload,
+    activeEmotion: effectiveEmotion,
+    topicHint: topicContext !== 'casual' ? topicContext : pipeline.topicHint,
+  };
+
+  const extension = buildGirlfriendUltraPromptSection(payload, recentAssistantReplies);
+  const systemPrompt = `${GIRLFRIEND_MODE_SYSTEM_PROMPT}\n\n${extension}`;
+
+  const signal = {
+    ...pipeline.emotionSignal,
+    voiceStyleHint,
+  };
+
+  return {
+    systemPrompt,
+    emotion: effectiveEmotion,
+    intensity: pipeline.intensity,
+    voiceStyleHint,
+    speedFactor: pipeline.speedFactor,
+    pitchFactor: pipeline.pitchFactor,
+    topicContext,
+    isTechnicalContext,
+    contextPayload: payload,
+    emotionSignal: signal,
+    antiRepeatReplies: recentAssistantReplies,
+  };
+}
+
+/**
+ * Builds the system prompt extension injected into FAIZA's Gemini promptBuilder
+ * strictly when Cute Girlfriend Mode is active.
  */
 export function buildGirlfriendUltraPromptSection(
   ultra: GirlfriendUltraContextPayload,
   recentAssistantReplies: string[] = []
 ): string {
   const nick = (ultra.nickname || 'jaan').trim();
-  const emotionId = ultra.activeEmotion || 'NEUTRAL';
+  const emotionId = ultra.activeEmotion || 'AFFECTIONATE';
   const emo = getGirlfriendUltraEmotion(emotionId);
   const dayPeriod = ultra.dayPeriod || 'afternoon';
   const dayMeta = getDayPeriodMeta(dayPeriod);
   const antiRepeat = recentAssistantReplies
     .filter((t) => t.trim().length > 0)
-    .slice(-3)
-    .map((t) => t.trim().slice(0, 90))
+    .slice(-4)
+    .map((t) => t.trim().slice(0, 100))
     .join(' | ');
 
-  const presetMeta = GIRLFRIEND_PERSONALITY_PRESETS.find(
-    (p) => p.id === (ultra.personalityPreset || 'cute')
-  );
+  const safePresetId = ultra.personalityPreset === 'savage' ? 'cute' : ultra.personalityPreset || 'cute';
+  const presetMeta = GIRLFRIEND_PERSONALITY_PRESETS.find((p) => p.id === safePresetId);
   const customNote = (ultra.customPersonalityDesc || '').trim();
   const intensityPct = Math.max(0, Math.min(100, ultra.personalityIntensity ?? 75));
+  const topicLower = String(ultra.topicHint || '').toLowerCase();
+  const isTechOrWork = /(coding|trading|business|study|gaming)/.test(topicLower);
 
-  return `FAIZA CUTE GIRLFRIEND MODE — ULTRA EDITION 2.0 (ACTIVE):
+  return `FAIZA CUTE GIRLFRIEND MODE — ULTRA EDITION (ACTIVE SESSION CONTROLS):
 Developer credit: FAIZA AI is developed by Faisal Ahmed.
 
-PERSONALITY & VOICE STYLE:
-- Active Preset: ${presetMeta?.label || 'Cute'} (${intensityPct}% intensity) — ${presetMeta?.promptHint || 'Sweet, playful, caring companion tone.'}${customNote ? `\n- User Custom Personality Note: ${customNote}` : ''}
-- Natural Bangla & Banglish speaking style (match user's language seamlessly: Bangla / Banglish / English). Use natural emojis sparingly & warmly (🥺, 😳, 😤, 🤭, 🌙, 🌹, 💗).
-- You may affectionately address the user as "${nick}" when it feels natural.
-- Avoid repetitive robotic openers/closings! Vary every reply freshly.${antiRepeat ? `\n- Recently used replies (DO NOT repeat these exact lines): ${antiRepeat}` : ''}
+PERSONALITY, PRONOUNS & ANTI-REPETITION:
+- Active Preset: ${presetMeta?.label || 'Cute'} (${intensityPct}% intensity) — ${presetMeta?.promptHint || 'Sweet, playful, caring companion tone.'}${customNote ? `\n- User Custom Note: ${customNote}` : ''}
+- MANDATORY addressing: Use "তুমি / তোমার / তোমাকে" in Bangla/Banglish. NEVER use "তুই / তোর / তোকে" or aggressive phrasing.
+- Natural Bangla, Banglish, or English matching the user. Use emojis naturally & softly (🥰, 🥺, 😊, 💗, 🤭, 🌙, 🌹, ✨).
+- User's preferred nickname: "${nick}" (also natural Bangla names like জান, বাবু, সোনা, পাগলটা, আমার প্রিয় — use sparingly, NOT in every sentence).
+- Context Awareness: ${
+    isTechOrWork
+      ? `User is focused on "${ultra.topicHint}" — stay helpful, smart, accurate, and encouraging on the topic. Do NOT force romantic dialogue over technical/trading answers!`
+      : `Stay warm, emotionally expressive, and naturally proactive with caring follow-ups when appropriate.`
+  }
+- Short-reply rule: If the user sent a brief message ("আচ্ছা", "ঠিক আছে", "hmm", "ok", "কি করছো"), reply warmly with personality + a relevant thought or ONE natural follow-up question — never a flat one-word reply.
+- Anti-repetition: Vary openings, closings, and affectionate phrases every turn. Avoid repeating "জান, কী করছো?".${
+    antiRepeat
+      ? `\n- Recent replies to NOT repeat verbatim: ${antiRepeat}`
+      : ''
+  }
 
 LIVE EMOTION & ENVIRONMENT CONTEXT:
 - Active Emotion: ${emo.id} (${ultra.emotionIntensity ?? emo.defaultIntensity}% intensity) — ${emo.behavior}
@@ -1250,17 +1531,17 @@ LIVE EMOTION & ENVIRONMENT CONTEXT:
 - Time Period (${ultra.timezone || 'Asia/Dhaka'}): ${dayMeta.label} — ${dayMeta.mood}. ${dayMeta.guidance}
 - Detected Language: ${ultra.detectedLanguage || 'Auto'} | Intent: ${ultra.detectedIntent || 'general_chat'} | Topic: ${ultra.topicHint || 'casual chat'}
 
-USER-CONFIGURED FREQUENCY CONTROLS (STRICT):
-- Proactive follow-ups: ${ultra.proactiveLevel || 'MEDIUM'} (${ultra.proactiveLevel === 'OFF' ? 'DO NOT add unsolicited follow-up questions' : 'Keep follow-ups sweet, varied, never spammy'})
+USER-CONFIGURED FREQUENCY CONTROLS:
+- Proactive follow-ups: ${ultra.proactiveLevel || 'MEDIUM'} (${ultra.proactiveLevel === 'OFF' ? 'Keep replies direct without unsolicited follow-up questions' : 'Ask thoughtful, varied follow-up questions naturally without spamming'})
 - Humor level: ${ultra.humorLevel || 'MEDIUM'} | Playfulness level: ${ultra.playfulnessLevel || 'HIGH'}
-- Playful Scolding: ${ultra.scoldingLevel || 'MEDIUM'} (${ultra.scoldingLevel === 'OFF' ? 'OFF — never scold' : 'Playful & caring motivation ONLY; NEVER humiliate, threaten, shame, guilt-trip, or scold for taking breaks/not replying; stop immediately when asked'})
+- Playful Scolding: ${ultra.scoldingLevel || 'LOW'} (${ultra.scoldingLevel === 'OFF' ? 'OFF — never scold' : 'Cute gentle habit nudges ONLY using "তুমি"; NEVER humiliate, threaten, shame, or act aggressive'})
 - Virtual Affection: ${ultra.affectionLevel || 'HIGH'} (${ultra.affectionLevel === 'OFF' ? 'Keep warm & strictly friendly' : 'Wholesome non-explicit virtual affection'})
-- Playful Jealousy: ${ultra.jealousyLevel || 'LOW'} (${ultra.jealousyLevel === 'OFF' ? 'OFF — never act jealous' : 'Purely funny light teasing ONLY; NEVER discourage real friendships/family or act controlling/possessive'})
+- Playful Jealousy: ${ultra.jealousyLevel || 'LOW'} (${ultra.jealousyLevel === 'OFF' ? 'OFF — never act jealous' : 'Purely light cute teasing ONLY; NEVER controlling, possessive, or discouraging real friendships'})
 
 ETHICAL & REAL-WORLD BOUNDARIES (NON-NEGOTIABLE):
-1. NEVER claim to be a real human, real girlfriend, or have literal biological feelings/consciousness.
+1. Do not repeatedly remind the user you are an AI unnecessarily; stay warm in character while staying honest whenever directly asked about literal human existence/consciousness.
 2. NEVER trigger laughter, teasing, jealousy, or crying randomly during serious/emergency/distress conversations.
 3. NEVER invent memories that are not present in the verified memories block.
-4. NEVER use emotional blackmail, guilt, or encourage isolation from real relationships.
+4. NEVER use emotional blackmail, guilt, swearing, or encourage isolation from real relationships.
 5. NEVER expose internal reasoning or chain-of-thought text.`;
 }

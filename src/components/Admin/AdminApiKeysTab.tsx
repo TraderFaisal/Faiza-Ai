@@ -40,6 +40,8 @@ const DEFAULT_CONTROLS: ApiKeyControlsSettings = {
   autoRotateOnQuota: true,
   allowUserBringOwnKey: true,
   maintenanceMode: false,
+  openRouterEnabled: false,
+  openAiCompatEnabled: false,
   rotationStrategy: 'HEALTH_BASED_PRIORITY',
   cooldownSeconds: 60,
 };
@@ -463,13 +465,23 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                 desc: 'Let users optionally save their own encrypted Gemini key in User Panel.',
               },
               {
+                key: 'openRouterEnabled',
+                title: 'Enable OpenRouter API',
+                desc: 'OFF by default — FAIZA runs normally on Gemini API. Turn ON whenever you want OpenRouter routing/failover.',
+              },
+              {
+                key: 'openAiCompatEnabled',
+                title: 'Enable OpenAI-Compatible API',
+                desc: 'OFF by default — keeps all requests on Gemini API unless you explicitly turn this ON.',
+              },
+              {
                 key: 'maintenanceMode',
                 title: 'AI Maintenance Lock',
                 desc: 'Temporarily pause all AI model calls across FAIZA without deleting keys.',
               },
             ] as Array<{ key: keyof ApiKeyControlsSettings; title: string; desc: string }>
           ).map((item) => {
-            const enabled = controls[item.key];
+            const enabled = Boolean(controls[item.key]);
             const isDanger = item.key === 'maintenanceMode' && enabled;
             return (
               <div

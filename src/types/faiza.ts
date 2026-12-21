@@ -704,8 +704,25 @@ export interface BusinessProfileContext {
   notes?: string;
 }
 
+export type FaizaPersonalityMode =
+  | 'girlfriend'
+  | 'savage'
+  | 'normal'
+  | 'islamic'
+  | 'business'
+  | 'jinn';
+
+export type FaizaMemoryNamespace =
+  | 'girlfriendMemory'
+  | 'savageMemory'
+  | 'normalMemory'
+  | 'businessMemory'
+  | 'islamicMemory'
+  | 'jinnMemory';
+
 export interface CompanionContextPayload {
-  mode: 'companion' | 'assistant' | 'islamic' | 'business' | 'savage';
+  mode: 'companion' | 'assistant' | 'islamic' | 'business' | 'savage' | 'girlfriend' | 'jinn';
+  memoryNamespace?: FaizaMemoryNamespace;
   personality?: CompanionPersonalityId;
   customNote?: string;
   mood?: CompanionMoodId;
@@ -726,11 +743,13 @@ export interface CompanionContextPayload {
 
 export type AppPage =
   | 'hud'
+  | 'agents'
   | 'companion'
   | 'islamic'
   | 'business'
   | 'savage'
   | 'nokia-games'
+  | 'retro-sms'
   | 'tools'
   | 'browser'
   | 'vision'
@@ -1093,7 +1112,13 @@ export interface SystemHealthStatus {
   timestamp: string;
 }
 
-export type ApiKeyProvider = 'GEMINI' | 'TWELVE_DATA' | 'YOUTUBE' | 'CUSTOM';
+export type ApiKeyProvider =
+  | 'GEMINI'
+  | 'OPENROUTER'
+  | 'OPENAI_COMPAT'
+  | 'TWELVE_DATA'
+  | 'YOUTUBE'
+  | 'CUSTOM';
 
 export type ApiRotationStrategy =
   | 'HEALTH_BASED_PRIORITY'
@@ -1147,6 +1172,8 @@ export interface ApiKeyControlsSettings {
   autoRotateOnQuota: boolean;
   allowUserBringOwnKey: boolean;
   maintenanceMode: boolean;
+  openRouterEnabled?: boolean;
+  openAiCompatEnabled?: boolean;
   rotationStrategy?: ApiRotationStrategy;
   cooldownSeconds?: number;
 }

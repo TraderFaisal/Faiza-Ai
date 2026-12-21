@@ -13,7 +13,9 @@ import {
   LayoutTemplate,
   Mail,
   MessageSquare,
+  MessageSquareText,
   Monitor,
+  Network,
   Pencil,
   Pin,
   Plus,
@@ -348,6 +350,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
         )}
 
         {[
+          { id: 'agents' as AppPage, label: 'Multi-Agent Mode', icon: Network, show: true },
+          { id: 'retro-sms' as AppPage, label: 'Retro SMS Studio', icon: MessageSquareText, show: true },
           { id: 'tools' as AppPage, label: 'Smart Tools Center', icon: Wrench, show: true },
           { id: 'nokia-games' as AppPage, label: 'Nokia Retro Arcade', icon: NokiaPhoneIcon, show: true },
           { id: 'browser' as AppPage, label: 'Inbuilt AI Browser', icon: Compass, show: true },

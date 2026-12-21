@@ -50,6 +50,8 @@ export function isSpeechRecognitionSupported(): boolean {
  */
 export async function startVoiceCapture(options: {
   language?: string;
+  disableAutoStop?: boolean;
+  maxDurationMs?: number;
   onInterim?: (text: string) => void;
   onTranscribingStart?: () => void;
   onTranscribingEnd?: () => void;
@@ -66,7 +68,7 @@ export async function startVoiceCapture(options: {
   // (never open getUserMedia concurrently with SpeechRecognition to prevent Android mic conflicts)
   if (!canUseMediaRecorder && SpeechCtor) {
     const recognition = new SpeechCtor();
-    recognition.continuous = false;
+    recognition.continuous = Boolean(options.disableAutoStop);
     recognition.interimResults = true;
     recognition.lang = options.language === 'Bangla' ? 'bn-BD' : 'en-US';
 
@@ -158,6 +160,7 @@ export async function startVoiceCapture(options: {
   let audioCtx: AudioContext | null = null;
   let meterRafId = 0;
   let silenceMonitorRaf = 0;
+  let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   let aborted = false;
   let cleanedUp = false;
@@ -172,6 +175,10 @@ export async function startVoiceCapture(options: {
     if (silenceMonitorRaf) {
       cancelAnimationFrame(silenceMonitorRaf);
       silenceMonitorRaf = 0;
+    }
+    if (maxDurationTimer) {
+      clearTimeout(maxDurationTimer);
+      maxDurationTimer = null;
     }
     if (audioCtx && audioCtx.state !== 'closed') {
       void audioCtx.close().catch(() => {});
@@ -269,8 +276,9 @@ export async function startVoiceCapture(options: {
   const resolvedMime = recorder.mimeType || mimeType || 'audio/webm';
   const chunks: BlobPart[] = [];
 
-  // Auto-stop single-turn capture smoothly after user finishes speaking (~1.15s silence after speech)
-  if (audioCtx) {
+  // Auto-stop single-turn capture smoothly after user finishes speaking (~680ms silence after speech).
+  // Skip VAD auto-stop when disableAutoStop is true (used by Handy Hold / Toggle dictation modes).
+  if (audioCtx && !options.disableAutoStop) {
     const vadSource = audioCtx.createMediaStreamSource(mediaStream);
     const vadAnalyser = audioCtx.createAnalyser();
     vadAnalyser.fftSize = 512;
@@ -371,6 +379,19 @@ export async function startVoiceCapture(options: {
 
   try {
     recorder.start(250);
+    const maxMs = options.maxDurationMs ?? (options.disableAutoStop ? 120_000 : 0);
+    if (maxMs > 0) {
+      maxDurationTimer = setTimeout(() => {
+        if (!stopped && !aborted && recorder.state !== 'inactive') {
+          stopped = true;
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }, maxMs);
+    }
   } catch {
     cleanupAudioMeter();
     options.onError('Could not start audio recording.');

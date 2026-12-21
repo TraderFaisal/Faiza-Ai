@@ -77,6 +77,10 @@ export async function connectLiveVoiceSession(options: {
   islamicMode?: boolean;
   businessMode?: boolean;
   savageMode?: boolean;
+  girlfriendMode?: boolean;
+  jinnMode?: boolean;
+  gfNickname?: string;
+  gfPreset?: string;
   savageIntensity?: number;
   savageStyle?: string;
   savageVoicePersonality?: string;
@@ -148,6 +152,12 @@ export async function connectLiveVoiceSession(options: {
     if (options.savageVoicePersonality) {
       params.set('savageVoicePersonality', options.savageVoicePersonality);
     }
+  } else if (options.girlfriendMode) {
+    params.set('girlfriendMode', '1');
+    if (options.gfNickname) params.set('gfNickname', options.gfNickname);
+    if (options.gfPreset) params.set('gfPreset', options.gfPreset);
+  } else if (options.jinnMode) {
+    params.set('jinnMode', '1');
   }
   const wsUrl = resolveWsUrl(`/ws/live?${params.toString()}`);
 

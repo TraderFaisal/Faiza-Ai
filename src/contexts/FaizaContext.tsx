@@ -51,6 +51,13 @@ import {
   parseSavageStructuredResponse,
   resolveFaizaEmotion,
 } from '../services/savage/savageEngine.ts';
+import {
+  buildGirlfriendModeVoiceStyleHint,
+  detectGirlfriendLanguage,
+  runGirlfriendPipeline,
+} from '../services/girlfriend/girlfriendEngine.ts';
+import { loadGirlfriendUltraSettings } from '../services/girlfriend/storage.ts';
+import { sanitizeGirlfriendReplyText } from '../services/girlfriend/modeIsolation.ts';
 import { getStoredDeviceCredentials } from '../services/deviceClient.ts';
 import { getNativeServerUrl } from '../utils/nativeRuntime.ts';
 import type {
@@ -1022,6 +1029,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const previousAvatarModeRef = useRef(previousAvatarMode);
   previousAvatarModeRef.current = previousAvatarMode;
   const previousNonBusinessMoodRef = useRef<CompanionMoodId | null>(null);
+  const modeEpochRef = useRef(0);
+  const cancelStreamRef = useRef<() => void>(() => {});
+  const cancelInFlightForModeSwitch = useCallback(() => {
+    modeEpochRef.current += 1;
+    cancelStreamRef.current();
+    setSavageExpressionOverride(null);
+    setCurrentEmotion(null);
+  }, []);
 
   const savageAllowed =
     featureFlags.savageEngine &&
@@ -1068,6 +1083,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const setAvatarMode = useCallback(
     (mode: AvatarVisualMode) => {
       const current = avatarModeRef.current;
+      if (mode !== current) {
+        cancelInFlightForModeSwitch();
+      }
       if (mode === 'islamic') {
         if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
           setPreviousAvatarModeState(current);
@@ -1146,11 +1164,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // ignore
       }
     },
-    [persistBusinessModeFlag, persistSavageModeFlag, setIslamicModeGlobal]
+    [cancelInFlightForModeSwitch, persistBusinessModeFlag, persistSavageModeFlag, setIslamicModeGlobal]
   );
 
   const activateBusinessMode = useCallback(
     (options?: { switchAvatar?: boolean; navigate?: boolean; topic?: string }) => {
+      cancelInFlightForModeSwitch();
       const currentMood = activeMoodRef.current;
       if (currentMood && currentMood !== 'business' && currentMood !== 'savage') {
         previousNonBusinessMoodRef.current = currentMood;
@@ -1169,10 +1188,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setActivePage('business');
       }
     },
-    [persistBusinessModeFlag, persistSavageModeFlag, setAvatarMode, setIslamicModeGlobal]
+    [
+      cancelInFlightForModeSwitch,
+      persistBusinessModeFlag,
+      persistSavageModeFlag,
+      setAvatarMode,
+      setIslamicModeGlobal,
+    ]
   );
 
   const deactivateBusinessMode = useCallback(() => {
+    cancelInFlightForModeSwitch();
     persistBusinessModeFlag(false);
     setBusinessTopic(null);
     setActiveCompanionMood(previousNonBusinessMoodRef.current);
@@ -1188,7 +1214,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (activePageRef.current === 'business') {
       setActivePage('hud');
     }
-  }, [persistBusinessModeFlag]);
+  }, [cancelInFlightForModeSwitch, persistBusinessModeFlag]);
 
   const setBusinessModeGlobal = useCallback(
     (enabled: boolean) => {
@@ -1208,6 +1234,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       intensity?: SavageRoastIntensity;
       style?: SavageRoastStyle;
     }) => {
+      cancelInFlightForModeSwitch();
       const currentMood = activeMoodRef.current;
       if (currentMood && currentMood !== 'business' && currentMood !== 'savage') {
         previousNonBusinessMoodRef.current = currentMood;
@@ -1223,10 +1250,17 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setActivePage('savage');
       }
     },
-    [persistBusinessModeFlag, persistSavageModeFlag, setAvatarMode, setIslamicModeGlobal]
+    [
+      cancelInFlightForModeSwitch,
+      persistBusinessModeFlag,
+      persistSavageModeFlag,
+      setAvatarMode,
+      setIslamicModeGlobal,
+    ]
   );
 
   const deactivateSavageMode = useCallback(() => {
+    cancelInFlightForModeSwitch();
     persistSavageModeFlag(false);
     setSavageExpressionOverride(null);
     setActiveCompanionMood((prev) =>
@@ -1244,7 +1278,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (activePageRef.current === 'savage') {
       setActivePage('hud');
     }
-  }, [persistSavageModeFlag]);
+  }, [cancelInFlightForModeSwitch, persistSavageModeFlag]);
 
   const setSavageModeGlobal = useCallback(
     (enabled: boolean) => {
@@ -1258,6 +1292,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const restorePreviousAvatarMode = useCallback(() => {
+    cancelInFlightForModeSwitch();
     const target = previousAvatarModeRef.current || 'human_hologram';
     setIslamicModeGlobal(false);
     persistBusinessModeFlag(false);
@@ -1279,7 +1314,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ) {
       setActivePage('hud');
     }
-  }, [persistBusinessModeFlag, persistSavageModeFlag, setIslamicModeGlobal]);
+  }, [
+    cancelInFlightForModeSwitch,
+    persistBusinessModeFlag,
+    persistSavageModeFlag,
+    setIslamicModeGlobal,
+  ]);
   const [requestedSettingsTab, setRequestedSettingsTab] = useState<string | null>(null);
   const openSettingsTab = useCallback((tab: string) => {
     setRequestedSettingsTab(tab);
@@ -1374,6 +1414,18 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  cancelStreamRef.current = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    faizaVoicePlayer.stop(setAudioLevel);
+    if (DeviceAutomationBridge.isNativeAndroid()) {
+      void DeviceAutomationBridge.stopNativeSpeech();
+    }
+    setIsStreaming(false);
+    setStreamingText('');
+    setIsSpeaking(false);
+    setActiveTools([]);
+  };
   const hasAppliedDefaultPage = useRef(false);
   const commandNonceRef = useRef(0);
 
@@ -2185,10 +2237,20 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activePageRef.current !== 'islamic' &&
         avatarModeRef.current !== 'businessman' &&
         avatarModeRef.current !== 'islamic' &&
+        avatarModeRef.current !== 'girlfriend' &&
         (savageModeGlobalRef.current ||
           activeMoodRef.current === 'savage' ||
           activePageRef.current === 'savage' ||
           avatarModeRef.current === 'savage');
+      const gfSettingsForVoice = loadGirlfriendUltraSettings();
+      const isGirlfriendVoiceActive =
+        !businessModeGlobalRef.current &&
+        !islamicModeGlobalRef.current &&
+        activePageRef.current !== 'business' &&
+        activePageRef.current !== 'islamic' &&
+        !isSavageVoiceActive &&
+        gfSettingsForVoice.enabled !== false &&
+        (avatarModeRef.current === 'girlfriend' || activePageRef.current === 'companion');
       const savageVoiceStyleOverride = isSavageVoiceActive
         ? buildSavageVoiceStyleHint({
             voicePersonality:
@@ -2205,9 +2267,15 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             latestText: text,
             autoSeriousProtection: savageAdminConfigRef.current.autoSeriousProtection,
           })
-        : undefined;
+        : isGirlfriendVoiceActive
+          ? buildGirlfriendModeVoiceStyleHint({
+              emotion: resolvedEmotion?.expression || resolvedEmotion?.emotion || 'AFFECTIONATE',
+              voiceStylePreset: gfSettingsForVoice.voiceStylePreset,
+              language: detectGirlfriendLanguage(text),
+            })
+          : undefined;
       await faizaVoicePlayer.speak({
-        text,
+        text: isGirlfriendVoiceActive ? sanitizeGirlfriendReplyText(text) : text,
         voiceId: preferences.voiceId,
         speed: Number(preferences.voiceSpeed) || 0.92,
         volume: Number(preferences.voiceVolume) ?? 1.0,
@@ -3995,6 +4063,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setIsStreaming(true);
       setJarvisState('ANALYZING');
 
+      const turnEpoch = modeEpochRef.current;
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -4048,10 +4117,33 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         !businessEffective &&
         !islamicEffective &&
         prefsRef.current.savageModeEnabled !== false &&
+        avatarModeRef.current !== 'girlfriend' &&
         (activePageRef.current === 'savage' ||
           savageModeGlobalRef.current ||
           activeMoodRef.current === 'savage' ||
           avatarModeRef.current === 'savage');
+
+      const gfSettingsForTurn = loadGirlfriendUltraSettings();
+      const girlfriendEffective =
+        !businessEffective &&
+        !islamicEffective &&
+        !savageEffective &&
+        (params.companionContext?.mode === 'girlfriend' ||
+          Boolean(params.companionContext?.girlfriendUltra?.enabled) ||
+          (gfSettingsForTurn.enabled !== false &&
+            (avatarModeRef.current === 'girlfriend' || activePageRef.current === 'companion')));
+
+      const gfPipelineResult = girlfriendEffective
+        ? runGirlfriendPipeline({
+            text: params.text,
+            settings: gfSettingsForTurn,
+            quietMode: prefsRef.current.quietMode,
+            recentAssistantTexts: messages
+              .filter((m) => m.role === 'assistant')
+              .slice(-4)
+              .map((m) => m.content),
+          })
+        : null;
 
       const resolvedCompanionContext: CompanionContextPayload | undefined =
         params.companionContext ||
@@ -4059,12 +4151,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? {
               mode: 'business',
               mood: 'business',
+              memoryNamespace: 'businessMemory',
               businessTopic: businessTopicRef.current || undefined,
               businessProfile: businessProfileRef.current,
             }
           : islamicEffective
             ? {
                 mode: 'islamic',
+                memoryNamespace: 'islamicMemory',
                 islamicTopic: islamicTopicRef.current || undefined,
                 madhhabPreference: madhhabRef.current,
                 includeTransliteration: islamicTranslitRef.current,
@@ -4073,6 +4167,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ? {
                   mode: 'savage',
                   mood: 'savage',
+                  memoryNamespace: 'savageMemory',
                   savageIntensity:
                     prefsRef.current.savageIntensity ??
                     savageAdminConfigRef.current.defaultIntensity ??
@@ -4087,15 +4182,53 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     prefsRef.current.savageComedyMemory !== false,
                   savageProfanityEnabled: prefsRef.current.savageProfanityEnabled === true,
                 }
-              : activePageRef.current === 'companion'
+              : girlfriendEffective && gfPipelineResult
                 ? {
-                    mode: 'companion',
+                    mode: 'girlfriend',
+                    memoryNamespace: 'girlfriendMemory',
                     personality: prefsRef.current.companionPersonality || 'friendly',
                     customNote: prefsRef.current.companionCustomPrompt || '',
-                    mood: activeMoodRef.current || undefined,
+                    mood:
+                      activeMoodRef.current &&
+                      activeMoodRef.current !== 'business' &&
+                      activeMoodRef.current !== 'savage'
+                        ? activeMoodRef.current
+                        : undefined,
                     activity: activeActivityRef.current || undefined,
+                    girlfriendUltra: {
+                      enabled: true,
+                      nickname: gfSettingsForTurn.nickname || 'jaan',
+                      activeEmotion: gfPipelineResult.emotion,
+                      emotionIntensity: gfPipelineResult.intensity,
+                      dayPeriod: gfPipelineResult.dayPeriod,
+                      timezone: gfSettingsForTurn.timezone,
+                      proactiveLevel: prefsRef.current.quietMode
+                        ? 'OFF'
+                        : gfSettingsForTurn.proactiveLevel,
+                      scoldingLevel: gfSettingsForTurn.scoldingLevel,
+                      affectionLevel: gfSettingsForTurn.affectionLevel,
+                      jealousyLevel: gfSettingsForTurn.jealousyLevel,
+                      humorLevel: gfSettingsForTurn.humorLevel,
+                      playfulnessLevel: gfSettingsForTurn.playfulnessLevel,
+                      personalityPreset: gfSettingsForTurn.personalityPreset,
+                      personalityIntensity: gfSettingsForTurn.personalityIntensity,
+                      customPersonalityDesc: gfSettingsForTurn.customPersonalityDesc,
+                      roomTheme: gfSettingsForTurn.roomTheme,
+                      detectedLanguage: gfPipelineResult.detectedLanguage,
+                      detectedIntent: gfPipelineResult.intent,
+                      topicHint: gfPipelineResult.topicHint,
+                    },
                   }
-                : undefined);
+                : activePageRef.current === 'companion'
+                  ? {
+                      mode: 'companion',
+                      memoryNamespace: 'normalMemory',
+                      personality: prefsRef.current.companionPersonality || 'friendly',
+                      customNote: prefsRef.current.companionCustomPrompt || '',
+                      mood: activeMoodRef.current || undefined,
+                      activity: activeActivityRef.current || undefined,
+                    }
+                  : undefined);
 
       const activeTradingContext: ActiveTradingContextPayload | null = marketSymbolRef.current
         ? {
@@ -4144,8 +4277,20 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   latestText: params.text,
                   autoSeriousProtection: savageAdminConfigRef.current.autoSeriousProtection,
                 })
-            : undefined,
+            : girlfriendEffective
+              ? () =>
+                  buildGirlfriendModeVoiceStyleHint({
+                    emotion:
+                      detectedEmotion?.expression ||
+                      detectedEmotion?.emotion ||
+                      gfPipelineResult?.emotion ||
+                      'AFFECTIONATE',
+                    voiceStylePreset: gfSettingsForTurn.voiceStylePreset,
+                    language: gfPipelineResult?.detectedLanguage,
+                  })
+              : undefined,
           onStart: () => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) return;
             setIsSpeaking(true);
             setJarvisState('SPEAKING');
           },
@@ -4179,37 +4324,60 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           companionContext: resolvedCompanionContext,
           signal: controller.signal,
           onConversation: (conv) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) {
+              speechQueue?.cancel();
+              return;
+            }
             resolvedConvId = conv.id;
             setActiveConversationId(conv.id);
             setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
           },
           onUserMessage: (userMsg) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) return;
             setMessages((prev) => [...prev, userMsg]);
           },
           onStatus: (state) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) return;
             setJarvisState(state);
           },
           onEmotion: (emotion) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) return;
             detectedEmotion = emotion;
             setCurrentEmotion(emotion);
           },
           onChunk: (chunkText) => {
-            const prevVisible = savageEffective ? extractStreamingSavageReply(accumulated) : accumulated;
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) {
+              speechQueue?.cancel();
+              return;
+            }
+            const formatVisible = (raw: string) =>
+              savageEffective
+                ? extractStreamingSavageReply(raw)
+                : girlfriendEffective
+                  ? sanitizeGirlfriendReplyText(raw)
+                  : raw;
+            const prevVisible = formatVisible(accumulated);
             accumulated += chunkText;
-            const nextVisible = savageEffective ? extractStreamingSavageReply(accumulated) : accumulated;
+            const nextVisible = formatVisible(accumulated);
             setStreamingText(nextVisible);
             if (nextVisible.length > prevVisible.length) {
               speechQueue?.pushDelta(nextVisible.slice(prevVisible.length));
             }
           },
           onTool: (tool) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) return;
             setActiveTools((prev) => [...prev, tool]);
             void refreshAssistantItems();
           },
           onAction: (action) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) return;
             executeClientAction(action);
           },
           onDone: (payload) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) {
+              speechQueue?.cancel();
+              return;
+            }
             setIsStreaming(false);
             setStreamingText('');
             if (payload.routingTier) setLastRoutingTier(payload.routingTier);
@@ -4236,6 +4404,11 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   detectedEmotion = mappedSignal;
                   setCurrentEmotion(mappedSignal);
                 }
+              } else if (girlfriendEffective) {
+                const sanitized = sanitizeGirlfriendReplyText(payload.message.content);
+                if (sanitized !== payload.message.content) {
+                  cleanMessage = { ...payload.message, content: sanitized };
+                }
               }
               finalResponseText = cleanMessage.content;
               setMessages((prev) => [...prev, cleanMessage]);
@@ -4253,6 +4426,10 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
           },
           onError: (errMsg) => {
+            if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) {
+              speechQueue?.cancel();
+              return;
+            }
             speechQueue?.cancel();
             speechQueue = null;
             setIsStreaming(false);
@@ -4262,10 +4439,20 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           },
         });
 
-        if (shouldStreamSpeak && speechQueue && finalResponseText && !controller.signal.aborted) {
+        if (
+          shouldStreamSpeak &&
+          speechQueue &&
+          finalResponseText &&
+          !controller.signal.aborted &&
+          turnEpoch === modeEpochRef.current
+        ) {
           await speechQueue.flushAndWait();
         } else {
           speechQueue?.cancel();
+        }
+
+        if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) {
+          return null;
         }
 
         return finalResponseText
@@ -4273,6 +4460,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : null;
       } catch (err) {
         speechQueue?.cancel();
+        if (turnEpoch !== modeEpochRef.current || controller.signal.aborted) {
+          return null;
+        }
         if ((err as Error)?.name !== 'AbortError') {
           setChatError(err instanceof Error ? err.message : 'Message failed.');
           setJarvisState('ERROR');
@@ -4281,7 +4471,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setStreamingText('');
         return null;
       } finally {
-        if (resolvedConvId && !activeConversationId) {
+        if (resolvedConvId && !activeConversationId && turnEpoch === modeEpochRef.current) {
           setActiveConversationId(resolvedConvId);
         }
       }
@@ -4429,11 +4619,19 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const liveSavageActive =
       !liveBusinessActive &&
       !liveIslamicActive &&
+      avatarModeRef.current !== 'girlfriend' &&
       prefsRef.current.savageModeEnabled !== false &&
       (activePageRef.current === 'savage' ||
         savageModeGlobalRef.current ||
         activeMoodRef.current === 'savage' ||
         avatarModeRef.current === 'savage');
+    const liveGfSettings = loadGirlfriendUltraSettings();
+    const liveGirlfriendActive =
+      !liveBusinessActive &&
+      !liveIslamicActive &&
+      !liveSavageActive &&
+      avatarModeRef.current === 'girlfriend' &&
+      liveGfSettings.enabled !== false;
     const liveRes = await connectLiveVoiceSession({
       conversationId: activeConvIdRef.current,
       quietMode: prefsRef.current.quietMode,
@@ -4443,6 +4641,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         liveSavageActive &&
         featureFlagsRef.current.savageEngine &&
         savageAdminConfigRef.current.enabled,
+      girlfriendMode: liveGirlfriendActive,
+      gfNickname: liveGirlfriendActive ? liveGfSettings.nickname : undefined,
+      gfPreset: liveGirlfriendActive ? liveGfSettings.personalityPreset : undefined,
       savageIntensity:
         prefsRef.current.savageIntensity ??
         savageAdminConfigRef.current.defaultIntensity ??

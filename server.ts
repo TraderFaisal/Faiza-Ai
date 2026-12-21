@@ -27,6 +27,12 @@ import { createBrowserRouter } from './src/routes/browserRoutes.ts';
 import { createVisionDeviceRouter } from './src/routes/visionDeviceRoutes.ts';
 import { createV3InfraAndFounderRouter, publishDueScheduledAnnouncements } from './src/routes/v3InfraAndFounderRoutes.ts';
 import { createArcadeRouter } from './src/routes/arcadeRoutes.ts';
+import { createMultiAgentRouter } from './src/routes/multiAgentRoutes.ts';
+import {
+  registerMultiAgentSocket,
+  unregisterMultiAgentSocket,
+} from './src/services/multiAgent/eventHub.ts';
+import { listUserMultiAgentRuns } from './src/services/multiAgent/persistence.ts';
 import { attachArcadeMultiplayerWebSocket } from './src/services/gaming/multiplayerServer.ts';
 import {
   authenticateAgentToken,
@@ -83,6 +89,16 @@ import {
   parseSavageStructuredResponse,
   resolveFaizaEmotion,
 } from './src/services/savage/savageEngine.ts';
+import {
+  filterMemoriesForMode,
+  resolveStrictPersonalityMode,
+  sanitizeGirlfriendReplyText,
+  sanitizeGirlfriendUltraPayload,
+} from './src/services/girlfriend/modeIsolation.ts';
+import {
+  buildGirlfriendModeVoiceStyleHint,
+  generateGirlfriendResponse,
+} from './src/services/girlfriend/girlfriendEngine.ts';
 import { ensureFounderBrainSeeded, getActiveFounderBrainContext } from './src/services/founder/founderBrainService.ts';
 import { executeFaizaTool, faizaFunctionDeclarations } from './src/services/gemini/tools.ts';
 import { extractAndPersistMemories, selectRelevantMemories } from './src/services/gemini/memoryExtractor.ts';
@@ -667,6 +683,7 @@ async function startServer() {
   app.use('/api', createVisionDeviceRouter(checkRateLimit));
   app.use('/api', createV3InfraAndFounderRouter());
   app.use('/api', createArcadeRouter(checkRateLimit));
+  app.use('/api', createMultiAgentRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -1507,8 +1524,38 @@ async function startServer() {
                   typeof (companionContext as { activity?: unknown }).activity === 'string'
                     ? (companionContext as { activity: string }).activity.slice(0, 120)
                     : undefined,
+                girlfriendUltra: sanitizeGirlfriendUltraPayload(
+                  (companionContext as { girlfriendUltra?: unknown }).girlfriendUltra
+                ),
               }
-            : rawCompanionMode === 'islamic'
+            : rawCompanionMode === 'girlfriend'
+              ? {
+                  mode: 'girlfriend',
+                  memoryNamespace: 'girlfriendMemory',
+                  personality: ALLOWED_PERSONALITIES.has(
+                    (companionContext as { personality?: CompanionPersonalityId }).personality!
+                  )
+                    ? (companionContext as { personality: CompanionPersonalityId }).personality
+                    : undefined,
+                  customNote:
+                    typeof (companionContext as { customNote?: unknown }).customNote === 'string'
+                      ? (companionContext as { customNote: string }).customNote.slice(0, 1500)
+                      : undefined,
+                  activity:
+                    typeof (companionContext as { activity?: unknown }).activity === 'string'
+                      ? (companionContext as { activity: string }).activity.slice(0, 120)
+                      : undefined,
+                  girlfriendUltra:
+                    sanitizeGirlfriendUltraPayload(
+                      (companionContext as { girlfriendUltra?: unknown }).girlfriendUltra
+                    ) || { enabled: true },
+                }
+              : rawCompanionMode === 'jinn'
+                ? {
+                    mode: 'jinn',
+                    memoryNamespace: 'jinnMemory',
+                  }
+                : rawCompanionMode === 'islamic'
               ? {
                   mode: 'islamic',
                   islamicTopic:
@@ -1579,7 +1626,9 @@ async function startServer() {
 
       const allowMemoriesForTurn =
         prefs.memoryEnabled &&
-        (parsedCompanionContext?.mode !== 'companion' || prefs.companionMemoryEnabled !== false) &&
+        ((parsedCompanionContext?.mode !== 'companion' &&
+          parsedCompanionContext?.mode !== 'girlfriend') ||
+          prefs.companionMemoryEnabled !== false) &&
         (parsedCompanionContext?.mode !== 'savage' ||
           (parsedCompanionContext.savageComedyMemory ?? prefs.savageComedyMemory) !== false);
 
@@ -1660,21 +1709,60 @@ async function startServer() {
               ? { mode: 'companion' as const }
               : parsedCompanionContext;
 
-      const filteredMemories =
-        effectiveCompanionContext?.mode === 'savage' && !savageAdminConfig.comedyMemoryEnabled
-          ? relevantMemories.filter((m) => m.memoryType !== 'COMEDY')
-          : relevantMemories;
+      const activeStrictMode = resolveStrictPersonalityMode({
+        companionContext: effectiveCompanionContext,
+        preferences: prefs as unknown as Partial<UserPreferences>,
+        savageGloballyEnabled: featureFlags.savageEngine && savageAdminConfig.enabled,
+      });
+
+      const filteredMemories = filterMemoriesForMode(relevantMemories, activeStrictMode, {
+        allowSavageComedyMemory:
+          savageAdminConfig.comedyMemoryEnabled &&
+          (effectiveCompanionContext?.savageComedyMemory ?? prefs.savageComedyMemory) !== false,
+      });
+
+      const recentAssistantReplies = historyRows
+        .filter((m) => m.role === 'assistant')
+        .slice(-4)
+        .map((m) => m.content);
 
       const recentAssistantRoasts =
-        effectiveCompanionContext?.mode === 'savage'
-          ? historyRows
-              .filter((m) => m.role === 'assistant')
-              .slice(-4)
-              .map((m) => m.content)
-          : [];
+        activeStrictMode === 'savage' ? recentAssistantReplies : [];
 
       const ownerVerified = isVerifiedOwnerAccount(req);
       const founderBrain = ownerVerified ? await getActiveFounderBrainContext() : null;
+
+      const girlfriendTurnConfig =
+        activeStrictMode === 'girlfriend'
+          ? generateGirlfriendResponse({
+              userMessage: effectiveUserPrompt,
+              girlfriendConversationHistory: historyRows.slice(-8).map((m) => ({
+                role: m.role,
+                content: m.content,
+              })),
+              girlfriendEmotionalState: effectiveCompanionContext?.girlfriendUltra?.activeEmotion,
+              girlfriendPersonalityConfig: effectiveCompanionContext?.girlfriendUltra
+                ? {
+                    nickname: effectiveCompanionContext.girlfriendUltra.nickname,
+                    proactiveLevel: effectiveCompanionContext.girlfriendUltra.proactiveLevel,
+                    scoldingLevel: effectiveCompanionContext.girlfriendUltra.scoldingLevel,
+                    affectionLevel: effectiveCompanionContext.girlfriendUltra.affectionLevel,
+                    jealousyLevel: effectiveCompanionContext.girlfriendUltra.jealousyLevel,
+                    humorLevel: effectiveCompanionContext.girlfriendUltra.humorLevel,
+                    playfulnessLevel: effectiveCompanionContext.girlfriendUltra.playfulnessLevel,
+                    personalityPreset: effectiveCompanionContext.girlfriendUltra.personalityPreset,
+                    personalityIntensity:
+                      effectiveCompanionContext.girlfriendUltra.personalityIntensity,
+                    customPersonalityDesc:
+                      effectiveCompanionContext.girlfriendUltra.customPersonalityDesc,
+                    roomTheme: effectiveCompanionContext.girlfriendUltra.roomTheme,
+                    timezone: effectiveCompanionContext.girlfriendUltra.timezone,
+                  }
+                : undefined,
+              languagePreference: prefs.language,
+              quietMode: Boolean(prefs.quietMode),
+            })
+          : null;
 
       const systemInstruction =
         buildFaizaSystemPrompt({
@@ -1684,7 +1772,7 @@ async function startServer() {
           conversationSummary,
           userName: req.dbUser?.displayName,
           latestUserMessage: effectiveUserPrompt,
-          emotionSignal,
+          emotionSignal: girlfriendTurnConfig?.emotionSignal ?? emotionSignal,
           routingTier: route.tier,
           isVoiceOrCallMode: Boolean(isVoiceOrCallMode),
           companionContext: effectiveCompanionContext,
@@ -1693,6 +1781,7 @@ async function startServer() {
           founderMemories: founderBrain?.memories ?? [],
           savageAdminConfig,
           recentAssistantRoasts,
+          recentAssistantReplies,
         }) +
         browserContextBlock +
         tradingContextBlock;
@@ -1830,7 +1919,7 @@ async function startServer() {
                 if (textChunk) {
                   emittedAnyOutput = true;
                   assistantText += textChunk;
-                  if (effectiveCompanionContext?.mode === 'savage') {
+                  if (activeStrictMode === 'savage') {
                     const prevVisible = extractStreamingSavageReply(
                       assistantText.slice(0, -textChunk.length)
                     );
@@ -1838,6 +1927,8 @@ async function startServer() {
                     if (nextVisible.length > prevVisible.length) {
                       sendEvent('chunk', { text: nextVisible.slice(prevVisible.length) });
                     }
+                  } else if (activeStrictMode === 'girlfriend') {
+                    sendEvent('chunk', { text: sanitizeGirlfriendReplyText(textChunk) });
                   } else {
                     sendEvent('chunk', { text: textChunk });
                   }
@@ -2010,10 +2101,19 @@ async function startServer() {
       }
 
       if (!abortController.signal.aborted && assistantText.trim()) {
-        const isSavageTurn = effectiveCompanionContext?.mode === 'savage';
+        const isSavageTurn = activeStrictMode === 'savage';
+        const isGirlfriendTurn = activeStrictMode === 'girlfriend';
         let finalReplyText = assistantText;
-        let finalEmotionSignal = emotionSignal;
+        let finalEmotionSignal = girlfriendTurnConfig?.emotionSignal ?? emotionSignal;
         let savageMeta: { faizaEmotion?: string; voiceStyle?: string; parsedFromAi?: boolean } | undefined;
+        let girlfriendMeta:
+          | {
+              activeEmotion: string;
+              intensity: number;
+              voiceStyleHint: string;
+              topicContext: string;
+            }
+          | undefined;
 
         if (isSavageTurn) {
           const fallbackFaizaEmotion = resolveFaizaEmotion({
@@ -2042,6 +2142,23 @@ async function startServer() {
             );
             sendEvent('emotion', finalEmotionSignal);
           }
+        } else if (isGirlfriendTurn && girlfriendTurnConfig) {
+          finalReplyText = sanitizeGirlfriendReplyText(assistantText);
+          const gfVoiceHint = buildGirlfriendModeVoiceStyleHint({
+            emotion: girlfriendTurnConfig.emotion,
+            language: girlfriendTurnConfig.contextPayload.detectedLanguage,
+          });
+          finalEmotionSignal = {
+            ...girlfriendTurnConfig.emotionSignal,
+            voiceStyleHint: gfVoiceHint,
+          };
+          girlfriendMeta = {
+            activeEmotion: girlfriendTurnConfig.emotion,
+            intensity: girlfriendTurnConfig.intensity,
+            voiceStyleHint: gfVoiceHint,
+            topicContext: girlfriendTurnConfig.topicContext,
+          };
+          sendEvent('emotion', finalEmotionSignal);
         }
 
         const groundingSources = Array.from(groundingMap.values());
@@ -2055,8 +2172,10 @@ async function startServer() {
             metadata: {
               model: activeModel,
               routingTier: route.tier,
+              mode: activeStrictMode,
               emotion: finalEmotionSignal,
               ...(savageMeta ? { savage: savageMeta } : {}),
+              ...(girlfriendMeta ? { girlfriend: girlfriendMeta } : {}),
               toolCalls: executedTools.length > 0 ? executedTools : undefined,
               groundingSources: groundingSources.length > 0 ? groundingSources : undefined,
             },
@@ -2080,7 +2199,11 @@ async function startServer() {
           keyId: activeKeyCandidate?.source === 'MANAGED' ? activeKeyCandidate.id ?? null : null,
           keyLabel: activeKeyCandidate?.label ?? null,
           model: activeModel,
-          endpoint: isSavageTurn ? '/api/chat/stream?mode=savage' : '/api/chat/stream',
+          endpoint: isSavageTurn
+            ? '/api/chat/stream?mode=savage'
+            : isGirlfriendTurn
+              ? '/api/chat/stream?mode=girlfriend'
+              : '/api/chat/stream',
           status: 'success',
           latencyMs: Date.now() - startTime,
         });
@@ -2090,6 +2213,7 @@ async function startServer() {
             userId,
             userMessage: effectiveUserPrompt,
             assistantMessage: finalReplyText,
+            mode: activeStrictMode,
             allowComedyMemory:
               isSavageTurn &&
               savageAdminConfig.comedyMemoryEnabled &&
@@ -3488,10 +3612,23 @@ ${transcriptSnippet || '(Call just started)'}`,
           ? ({ mode: 'companion' } as CompanionContextPayload)
           : body.companionContext;
 
+      const overlayStrictMode = resolveStrictPersonalityMode({
+        companionContext: effectiveOverlayCompanionContext,
+        preferences: prefs as unknown as Partial<UserPreferences>,
+        savageGloballyEnabled: overlayFlags.savageEngine && overlaySavageConfig.enabled,
+      });
+      const overlayFilteredMemories = filterMemoriesForMode(relevantMemories, overlayStrictMode, {
+        allowSavageComedyMemory: overlaySavageConfig.comedyMemoryEnabled,
+      });
+      const overlayRecentReplies = orderedHistory
+        .filter((m) => m.role === 'assistant')
+        .slice(-4)
+        .map((m) => m.content);
+
       const systemInstruction =
         buildFaizaSystemPrompt({
           preferences: prefs as unknown as Partial<UserPreferences>,
-          memories: relevantMemories,
+          memories: overlayFilteredMemories,
           assistantItems: userItems as unknown as AssistantItem[],
           userName: req.dbUser?.displayName,
           latestUserMessage: rawMessage,
@@ -3503,10 +3640,8 @@ ${transcriptSnippet || '(Call just started)'}`,
           founderProfile: overlayFounderBrain?.profile ?? null,
           founderMemories: overlayFounderBrain?.memories ?? [],
           savageAdminConfig: overlaySavageConfig,
-          recentAssistantRoasts: orderedHistory
-            .filter((m) => m.role === 'assistant')
-            .slice(-4)
-            .map((m) => m.content),
+          recentAssistantRoasts: overlayStrictMode === 'savage' ? overlayRecentReplies : [],
+          recentAssistantReplies: overlayRecentReplies,
         }) + overlayHint;
 
       const contents: Content[] = orderedHistory.map((m) => ({
@@ -3527,6 +3662,9 @@ ${transcriptSnippet || '(Call just started)'}`,
       );
 
       let replyText = (resp.text || '').trim();
+      if (overlayStrictMode === 'girlfriend' && replyText) {
+        replyText = sanitizeGirlfriendReplyText(replyText);
+      }
       const toolCalls: ToolExecutionRecord[] = [];
       const clientActions: unknown[] = [];
       const fCalls = (resp as unknown as { functionCalls?: Array<{ name?: string; args?: Record<string, unknown> }> }).functionCalls;
@@ -4191,6 +4329,7 @@ ${transcriptSnippet || '(Call just started)'}`,
   const liveWss = new WebSocketServer({ noServer: true });
   const agentWss = new WebSocketServer({ noServer: true });
   const arcadeWss = new WebSocketServer({ noServer: true });
+  const multiAgentWss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (request, socket, head) => {
     try {
@@ -4206,6 +4345,10 @@ ${transcriptSnippet || '(Call just started)'}`,
       } else if (reqUrl.pathname === '/ws/arcade') {
         arcadeWss.handleUpgrade(request, socket, head, (ws) => {
           arcadeWss.emit('connection', ws, request);
+        });
+      } else if (reqUrl.pathname === '/ws/multi-agent') {
+        multiAgentWss.handleUpgrade(request, socket, head, (ws) => {
+          multiAgentWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -4244,8 +4387,22 @@ ${transcriptSnippet || '(Call just started)'}`,
       let activeConvId = reqUrl.searchParams.get('conversationId') || '';
       const liveBusinessMode = reqUrl.searchParams.get('businessMode') === '1';
       const liveIslamicMode = !liveBusinessMode && reqUrl.searchParams.get('islamicMode') === '1';
+      const liveGirlfriendMode =
+        !liveBusinessMode && !liveIslamicMode && reqUrl.searchParams.get('girlfriendMode') === '1';
+      const liveJinnMode =
+        !liveBusinessMode &&
+        !liveIslamicMode &&
+        !liveGirlfriendMode &&
+        reqUrl.searchParams.get('jinnMode') === '1';
       const liveSavageMode =
-        !liveBusinessMode && !liveIslamicMode && reqUrl.searchParams.get('savageMode') === '1';
+        !liveBusinessMode &&
+        !liveIslamicMode &&
+        !liveGirlfriendMode &&
+        !liveJinnMode &&
+        reqUrl.searchParams.get('savageMode') === '1';
+      const liveGfNickname = (reqUrl.searchParams.get('gfNickname') || 'jaan').trim().slice(0, 32);
+      const liveGfPresetRaw = reqUrl.searchParams.get('gfPreset') || 'cute';
+      const liveGfPreset = liveGfPresetRaw === 'savage' ? 'cute' : liveGfPresetRaw;
       const liveSavageIntensityRaw = Number(reqUrl.searchParams.get('savageIntensity'));
       const liveSavageIntensity =
         Number.isFinite(liveSavageIntensityRaw) &&
@@ -4373,28 +4530,34 @@ ${transcriptSnippet || '(Call just started)'}`,
       const liveSavageEffective =
         liveSavageMode && liveFlags.savageEngine && liveSavageAdminConfig.enabled;
 
-      const systemInstruction =
-        buildFaizaSystemPrompt({
-          preferences: prefs as unknown as Partial<UserPreferences>,
-          memories: userMemories,
-          assistantItems: userItems,
-          userName: dbUser.displayName,
-          routingTier: 'FAST',
-          isVoiceOrCallMode: true,
-          isVerifiedOwner: liveOwnerVerified,
-          founderProfile: liveFounderBrain?.profile ?? null,
-          founderMemories: liveFounderBrain?.memories ?? [],
-          savageAdminConfig: liveSavageAdminConfig,
-          companionContext: liveBusinessMode
+      const liveCompanionContext: CompanionContextPayload | undefined = liveBusinessMode
+        ? {
+            mode: 'business',
+            mood: 'business',
+          }
+        : liveIslamicMode
+          ? {
+              mode: 'islamic',
+              madhhabPreference: liveMadhhab,
+              includeTransliteration: liveTranslit,
+            }
+          : liveGirlfriendMode
             ? {
-                mode: 'business',
-                mood: 'business',
+                mode: 'girlfriend',
+                memoryNamespace: 'girlfriendMemory',
+                girlfriendUltra: {
+                  enabled: true,
+                  nickname: liveGfNickname || 'jaan',
+                  personalityPreset:
+                    liveGfPreset as NonNullable<
+                      CompanionContextPayload['girlfriendUltra']
+                    >['personalityPreset'],
+                },
               }
-            : liveIslamicMode
+            : liveJinnMode
               ? {
-                  mode: 'islamic',
-                  madhhabPreference: liveMadhhab,
-                  includeTransliteration: liveTranslit,
+                  mode: 'jinn',
+                  memoryNamespace: 'jinnMemory',
                 }
               : liveSavageEffective
                 ? {
@@ -4406,7 +4569,30 @@ ${transcriptSnippet || '(Call just started)'}`,
                       : undefined,
                     savageVoicePersonality: liveSavageVoice,
                   }
-                : undefined,
+                : undefined;
+
+      const liveStrictMode = resolveStrictPersonalityMode({
+        companionContext: liveCompanionContext,
+        preferences: prefs as unknown as Partial<UserPreferences>,
+        savageGloballyEnabled: liveFlags.savageEngine && liveSavageAdminConfig.enabled,
+      });
+      const liveFilteredMemories = filterMemoriesForMode(userMemories, liveStrictMode, {
+        allowSavageComedyMemory: liveSavageAdminConfig.comedyMemoryEnabled,
+      });
+
+      const systemInstruction =
+        buildFaizaSystemPrompt({
+          preferences: prefs as unknown as Partial<UserPreferences>,
+          memories: liveFilteredMemories,
+          assistantItems: userItems,
+          userName: dbUser.displayName,
+          routingTier: 'FAST',
+          isVoiceOrCallMode: true,
+          isVerifiedOwner: liveOwnerVerified,
+          founderProfile: liveFounderBrain?.profile ?? null,
+          founderMemories: liveFounderBrain?.memories ?? [],
+          savageAdminConfig: liveSavageAdminConfig,
+          companionContext: liveCompanionContext,
         }) +
         (historySnippet ? `\n\nRECENT CONVERSATION CONTEXT:\n${historySnippet}` : '');
 
@@ -4793,6 +4979,103 @@ ${transcriptSnippet || '(Call just started)'}`,
   });
 
   attachArcadeMultiplayerWebSocket(arcadeWss);
+
+  // Authenticated Multi-Agent Live Orchestration Stream (/ws/multi-agent)
+  multiAgentWss.on('connection', async (clientWs: WebSocket, request: http.IncomingMessage) => {
+    let conn: ReturnType<typeof registerMultiAgentSocket> | null = null;
+    try {
+      const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      const token =
+        reqUrl.searchParams.get('token') ||
+        (typeof request.headers.authorization === 'string'
+          ? request.headers.authorization.replace(/^Bearer\s+/i, '').trim()
+          : '');
+
+      if (!token) {
+        clientWs.send(JSON.stringify({ type: 'error', timestamp: new Date().toISOString(), payload: { error: 'Unauthorized multi-agent stream.' } }));
+        clientWs.close(1008, 'Unauthorized');
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const email = decoded.email || `${decoded.uid}@faiza.local`;
+      const dbUser = await getOrCreateUser(
+        decoded.uid,
+        email,
+        typeof decoded.name === 'string' ? decoded.name : null
+      );
+
+      const profile = await ensureUserProfile(dbUser.id);
+      if (profile?.forceLogoutAfter && typeof decoded.auth_time === 'number') {
+        if (decoded.auth_time * 1000 < profile.forceLogoutAfter.getTime()) {
+          clientWs.send(JSON.stringify({ type: 'error', timestamp: new Date().toISOString(), payload: { error: 'Session terminated.' } }));
+          clientWs.close(1008, 'Session terminated');
+          return;
+        }
+      }
+      if (profile?.accountStatus === 'BANNED' || profile?.accountStatus === 'SUSPENDED') {
+        clientWs.send(JSON.stringify({ type: 'error', timestamp: new Date().toISOString(), payload: { error: 'Account access restricted.' } }));
+        clientWs.close(1008, 'Account restricted');
+        return;
+      }
+
+      conn = registerMultiAgentSocket(dbUser.id, clientWs);
+      clientWs.send(
+        JSON.stringify({
+          type: 'connected',
+          timestamp: new Date().toISOString(),
+          payload: { userId: dbUser.id },
+        })
+      );
+
+      try {
+        const recentRuns = await listUserMultiAgentRuns(dbUser.id, 10);
+        if (clientWs.readyState === clientWs.OPEN) {
+          clientWs.send(
+            JSON.stringify({
+              type: 'run:init',
+              timestamp: new Date().toISOString(),
+              payload: { runs: recentRuns },
+            })
+          );
+        }
+      } catch {
+        // non-fatal initial hydration failure
+      }
+
+      clientWs.on('message', (raw) => {
+        if (!conn) return;
+        try {
+          const msg = JSON.parse(raw.toString()) as { type?: string; runId?: string };
+          if (msg.type === 'subscribe' && typeof msg.runId === 'string') {
+            const cleaned = msg.runId.trim();
+            if (cleaned === '*' || /^[0-9a-f-]{8,64}$/i.test(cleaned)) {
+              conn.subscribedRunIds.add(cleaned);
+            }
+          } else if (msg.type === 'unsubscribe' && typeof msg.runId === 'string') {
+            conn.subscribedRunIds.delete(msg.runId.trim());
+          } else if (msg.type === 'ping') {
+            if (clientWs.readyState === clientWs.OPEN) {
+              clientWs.send(JSON.stringify({ type: 'connected', timestamp: new Date().toISOString() }));
+            }
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      });
+
+      clientWs.on('close', () => {
+        if (conn) unregisterMultiAgentSocket(conn);
+      });
+    } catch {
+      if (conn) unregisterMultiAgentSocket(conn);
+      try {
+        clientWs.close(1008, 'Authentication failed');
+      } catch {
+        // ignore close errors
+      }
+    }
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FAIZA server active on http://0.0.0.0:${PORT}`);

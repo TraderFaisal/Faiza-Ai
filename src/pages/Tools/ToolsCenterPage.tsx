@@ -17,6 +17,7 @@ import {
   HeartHandshake,
   Loader2,
   Mail,
+  Mic,
   Monitor,
   Play,
   Search,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { dispatchOpenHandyDictation } from '../../services/voice/handyDictation.ts';
 import { NokiaPhoneIcon } from '../../components/Nokia/NokiaPhoneIcon.tsx';
 
 type ToolCategory =
@@ -178,6 +180,18 @@ export const ToolsCenterPage: React.FC = () => {
         actionLabel: 'Start Voice Call',
         icon: AudioLines,
         onExecute: () => setCallModeOpen(true),
+      },
+      {
+        id: 'intel-quick-dictation',
+        category: 'INTELLIGENCE',
+        name: 'Quick Dictation (Handy Mode)',
+        description:
+          'Press Alt+Space (or Hold to Talk on mobile) to transcribe Bangla, Banglish, or English and auto-insert or copy to clipboard.',
+        statusLabel: 'Hold / Toggle',
+        statusTone: 'cyan',
+        actionLabel: 'Open Dictation Studio',
+        icon: Mic,
+        onExecute: () => dispatchOpenHandyDictation({ openPanel: true }),
       },
       {
         id: 'prod-tasks',

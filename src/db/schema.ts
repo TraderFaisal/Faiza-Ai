@@ -1277,6 +1277,154 @@ export const arcadeMultiplayerMatches = pgTable(
   ]
 );
 
+// ---------------- V5 Multi-Agent Orchestration Engine Tables ----------------
 
+export const multiAgentRuns = pgTable(
+  'multi_agent_runs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    prompt: text('prompt').notNull(),
+    dispatchMode: text('dispatch_mode').notNull().default('auto'), // auto | force_team | direct
+    activePersonality: text('active_personality').notNull().default('normal'),
+    status: text('status').notNull().default('QUEUED'), // QUEUED | PLANNING | RUNNING | AWAITING_CONFIRMATION | REVIEWING | COMPLETED | PARTIAL | FAILED | CANCELLED
+    requiresMultiAgent: boolean('requires_multi_agent').notNull().default(false),
+    complexity: text('complexity').notNull().default('simple'), // simple | moderate | complex
+    planReasoning: text('plan_reasoning').notNull().default(''),
+    planJson: jsonb('plan_json').$type<Record<string, unknown>>(),
+    finalResult: text('final_result'),
+    conflictsResolvedJson: jsonb('conflicts_resolved_json').$type<string[]>().notNull().default([]),
+    budgetJson: jsonb('budget_json').$type<Record<string, unknown>>().notNull(),
+    usageJson: jsonb('usage_json').$type<Record<string, unknown>>().notNull(),
+    totalRequests: integer('total_requests').notNull().default(0),
+    totalTokens: integer('total_tokens').notNull().default(0),
+    estimatedCostMicroUsd: integer('estimated_cost_micro_usd').notNull().default(0),
+    durationMs: integer('duration_ms').notNull().default(0),
+    errorMessage: text('error_message'),
+    startedAt: timestamp('started_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('multi_agent_runs_user_id_idx').on(table.userId),
+    index('multi_agent_runs_status_idx').on(table.status),
+    index('multi_agent_runs_created_at_idx').on(table.createdAt),
+  ]
+);
 
+export const multiAgentSteps = pgTable(
+  'multi_agent_steps',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    runId: uuid('run_id')
+      .references(() => multiAgentRuns.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    taskKey: text('task_key').notNull(),
+    agentId: text('agent_id').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    dependsOnJson: jsonb('depends_on_json').$type<string[]>().notNull().default([]),
+    waveIndex: integer('wave_index').notNull().default(0),
+    priority: text('priority').notNull().default('medium'),
+    expectedOutput: text('expected_output').notNull().default(''),
+    requestedTool: text('requested_tool'),
+    status: text('status').notNull().default('Waiting'), // Idle | Planning | Waiting | Working | Reviewing | Completed | Failed | Cancelled
+    retryCount: integer('retry_count').notNull().default(0),
+    maxRetries: integer('max_retries').notNull().default(2),
+    durationMs: integer('duration_ms').notNull().default(0),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    promptTokens: integer('prompt_tokens').notNull().default(0),
+    completionTokens: integer('completion_tokens').notNull().default(0),
+    estimatedCostMicroUsd: integer('estimated_cost_micro_usd').notNull().default(0),
+    outputJson: jsonb('output_json').$type<Record<string, unknown>>(),
+    toolOutputsJson: jsonb('tool_outputs_json')
+      .$type<Array<{ tool: string; summary: string; ok: boolean }>>()
+      .notNull()
+      .default([]),
+    confirmationRequired: boolean('confirmation_required').notNull().default(false),
+    confirmationApproved: boolean('confirmation_approved'),
+    confirmationReason: text('confirmation_reason'),
+    confirmationAction: text('confirmation_action'),
+    errorMessage: text('error_message'),
+    startedAt: timestamp('started_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('multi_agent_steps_run_task_uidx').on(table.runId, table.taskKey),
+    index('multi_agent_steps_run_id_idx').on(table.runId),
+    index('multi_agent_steps_user_id_idx').on(table.userId),
+    index('multi_agent_steps_status_idx').on(table.status),
+  ]
+);
 
+export const multiAgentWorkspaceEntries = pgTable(
+  'multi_agent_workspace_entries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    runId: uuid('run_id')
+      .references(() => multiAgentRuns.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    taskKey: text('task_key').notNull(),
+    authorAgentId: text('author_agent_id').notNull(),
+    title: text('title').notNull(),
+    summary: text('summary').notNull(),
+    evidenceJson: jsonb('evidence_json')
+      .$type<Array<{ source: string; title?: string; snippet: string; url?: string }>>()
+      .notNull()
+      .default([]),
+    confidence: integer('confidence_pct').notNull().default(80),
+    approved: boolean('approved').notNull().default(true),
+    visibleToAgentsJson: jsonb('visible_to_agents_json').$type<string[]>().notNull().default([]),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('multi_agent_workspace_run_id_idx').on(table.runId),
+    index('multi_agent_workspace_user_id_idx').on(table.userId),
+  ]
+);
+
+export const multiAgentRunsRelations = relations(multiAgentRuns, ({ one, many }) => ({
+  user: one(users, {
+    fields: [multiAgentRuns.userId],
+    references: [users.id],
+  }),
+  steps: many(multiAgentSteps),
+  workspaceEntries: many(multiAgentWorkspaceEntries),
+}));
+
+export const multiAgentStepsRelations = relations(multiAgentSteps, ({ one }) => ({
+  run: one(multiAgentRuns, {
+    fields: [multiAgentSteps.runId],
+    references: [multiAgentRuns.id],
+  }),
+  user: one(users, {
+    fields: [multiAgentSteps.userId],
+    references: [users.id],
+  }),
+}));
+
+export const multiAgentWorkspaceEntriesRelations = relations(
+  multiAgentWorkspaceEntries,
+  ({ one }) => ({
+    run: one(multiAgentRuns, {
+      fields: [multiAgentWorkspaceEntries.runId],
+      references: [multiAgentRuns.id],
+    }),
+    user: one(users, {
+      fields: [multiAgentWorkspaceEntries.userId],
+      references: [users.id],
+    }),
+  })
+);
