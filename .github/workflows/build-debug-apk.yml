@@ -27,16 +27,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       # 3. Verify Java
       - name: Verify Java
         run: java -version
 
-      # 4. Setup Node.js (No npm cache)
+      # 4. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.12.0'
 
       # 5. Verify Node and npm
       - name: Verify Node.js
