@@ -14,6 +14,7 @@ import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
 import { HandyDictationOverlay } from './components/Voice/HandyDictationOverlay.tsx';
+import { UltronFullscreenModal } from './components/Ultron/UltronFullscreenModal.tsx';
 import { useMobileKeyboardViewport } from './hooks/useMobileKeyboardViewport.ts';
 import {
   Camera,
@@ -102,6 +103,16 @@ const RetroSmsStudioPage = React.lazy(() =>
     default: m.RetroSmsStudioPage,
   }))
 );
+const UltronModePage = React.lazy(() =>
+  import('./pages/Ultron/UltronModePage.tsx').then((m) => ({
+    default: m.UltronModePage,
+  }))
+);
+const DoctorModePage = React.lazy(() =>
+  import('./pages/Doctor/DoctorModePage.tsx').then((m) => ({
+    default: m.DoctorModePage,
+  }))
+);
 
 const PageLoader: React.FC = () => (
   <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-[#F4F7FB] dark:bg-[#070911]">
@@ -176,6 +187,24 @@ const FaizaShell: React.FC = () => {
     dismissAgentPanel,
     isBusinessModeActive,
     isSavageModeActive,
+    isUltronModeActive,
+    ultronSettings,
+    updateUltronSettings,
+    resetUltronSettings,
+    ultronFullscreenOpen,
+    setUltronFullscreenOpen,
+    ultronSuccessActive,
+    audioLevel,
+    isStreaming,
+    isSpeaking,
+    chatError,
+    continuousVoiceActive,
+    liveUserTranscript,
+    toggleContinuousVoice,
+    stopGeneration,
+    stopSpeaking,
+    sendMessage,
+    messages,
   } = useFaiza();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
@@ -321,7 +350,9 @@ const FaizaShell: React.FC = () => {
           ? 'ring-1 ring-inset ring-amber-400/20'
           : isSavageModeActive || activePage === 'savage'
             ? 'ring-1 ring-inset ring-fuchsia-500/25'
-            : ''
+            : isUltronModeActive
+              ? 'ring-1 ring-inset ring-red-500/35'
+              : ''
       }`}
     >
       {isConnectionIssue && (
@@ -470,6 +501,8 @@ const FaizaShell: React.FC = () => {
                 />
               ))}
             {activePage === 'savage' && <SavagePage />}
+            {activePage === 'ultron' && <UltronModePage />}
+            {activePage === 'doctor' && <DoctorModePage />}
             {activePage === 'agents' && <AgentModePage />}
             {activePage === 'retro-sms' && <RetroSmsStudioPage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
@@ -568,6 +601,36 @@ const FaizaShell: React.FC = () => {
         <Suspense fallback={null}>
           <VoiceModeOverlay />
         </Suspense>
+      )}
+      {ultronFullscreenOpen && (
+        <UltronFullscreenModal
+          open={ultronFullscreenOpen}
+          onClose={() => setUltronFullscreenOpen(false)}
+          jarvisState={jarvisState}
+          audioLevel={audioLevel}
+          isStreaming={isStreaming}
+          isSpeaking={isSpeaking}
+          hasError={Boolean(chatError)}
+          successActive={ultronSuccessActive}
+          continuousVoiceActive={continuousVoiceActive}
+          liveUserTranscript={liveUserTranscript}
+          latestReplyText={
+            [...messages].reverse().find((m) => m.role === 'assistant')?.content || ''
+          }
+          errorText={chatError}
+          animationIntensity={preferences.animationIntensity}
+          settings={ultronSettings}
+          onUpdateSettings={updateUltronSettings}
+          onResetSettings={resetUltronSettings}
+          onToggleMic={() => void toggleContinuousVoice()}
+          onStopAll={() => {
+            stopGeneration();
+            stopSpeaking();
+          }}
+          onSendMessage={async (text) => {
+            await sendMessage({ text });
+          }}
+        />
       )}
     </div>
   );

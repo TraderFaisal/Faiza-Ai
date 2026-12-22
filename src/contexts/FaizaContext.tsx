@@ -58,6 +58,12 @@ import {
 } from '../services/girlfriend/girlfriendEngine.ts';
 import { loadGirlfriendUltraSettings } from '../services/girlfriend/storage.ts';
 import { sanitizeGirlfriendReplyText } from '../services/girlfriend/modeIsolation.ts';
+import {
+  DEFAULT_ULTRON_SETTINGS,
+  loadUltronSettings,
+  normalizeUltronSettings,
+  saveUltronSettings,
+} from '../constants/ultronConfig.ts';
 import { getStoredDeviceCredentials } from '../services/deviceClient.ts';
 import { getNativeServerUrl } from '../utils/nativeRuntime.ts';
 import type {
@@ -129,6 +135,7 @@ import type {
   TradingOutcome,
   TradingVoiceCommandType,
   TwelveDataInterval,
+  UltronCharacterSettings,
   UserEntitlement,
   UserPreferences,
   UserProfile,
@@ -343,9 +350,16 @@ interface FaizaContextValue {
   setArcadeProfile: React.Dispatch<React.SetStateAction<ArcadePlayerProfileData | null>>;
   refreshArcadeProfile: () => Promise<void>;
   avatarMode: AvatarVisualMode;
-  previousAvatarMode: Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage'>;
+  previousAvatarMode: Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage' | 'girlfriend' | 'ultron' | 'doctor'>;
   setAvatarMode: (mode: AvatarVisualMode) => void;
   restorePreviousAvatarMode: () => void;
+  isUltronModeActive: boolean;
+  ultronSettings: UltronCharacterSettings;
+  updateUltronSettings: (patch: Partial<UltronCharacterSettings>) => void;
+  resetUltronSettings: () => void;
+  ultronFullscreenOpen: boolean;
+  setUltronFullscreenOpen: (open: boolean) => void;
+  ultronSuccessActive: boolean;
   requestedSettingsTab: string | null;
   setRequestedSettingsTab: (tab: string | null) => void;
   openSettingsTab: (tab: string) => void;
@@ -954,7 +968,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saved === 'islamic' ||
         saved === 'businessman' ||
         saved === 'savage' ||
-        saved === 'girlfriend'
+        saved === 'girlfriend' ||
+        saved === 'ultron'
       ) {
         return saved;
       }
@@ -964,7 +979,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'human_hologram';
   });
   const [previousAvatarMode, setPreviousAvatarModeState] = useState<
-    Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage' | 'girlfriend'>
+    Exclude<AvatarVisualMode, 'islamic' | 'businessman' | 'savage' | 'girlfriend' | 'ultron' | 'doctor'>
   >(() => {
     try {
       const saved = localStorage.getItem('faiza_prev_avatar_mode');
@@ -981,6 +996,45 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     return 'human_hologram';
   });
+  const [ultronSettings, setUltronSettingsState] = useState<UltronCharacterSettings>(() =>
+    loadUltronSettings()
+  );
+  const [ultronFullscreenOpen, setUltronFullscreenOpen] = useState(false);
+  const [ultronSuccessActive, setUltronSuccessActive] = useState(false);
+  const ultronSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearUltronSuccess = useCallback(() => {
+    if (ultronSuccessTimerRef.current) {
+      clearTimeout(ultronSuccessTimerRef.current);
+      ultronSuccessTimerRef.current = null;
+    }
+    setUltronSuccessActive(false);
+  }, []);
+
+  const triggerUltronSuccess = useCallback(() => {
+    if (ultronSuccessTimerRef.current) {
+      clearTimeout(ultronSuccessTimerRef.current);
+    }
+    setUltronSuccessActive(true);
+    ultronSuccessTimerRef.current = setTimeout(() => {
+      setUltronSuccessActive(false);
+      ultronSuccessTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  const updateUltronSettings = useCallback((patch: Partial<UltronCharacterSettings>) => {
+    setUltronSettingsState((prev) => {
+      const next = normalizeUltronSettings({ ...prev, ...patch });
+      saveUltronSettings(next);
+      return next;
+    });
+  }, []);
+
+  const resetUltronSettings = useCallback(() => {
+    const next = { ...DEFAULT_ULTRON_SETTINGS };
+    setUltronSettingsState(next);
+    saveUltronSettings(next);
+  }, []);
   const [businessModeGlobal, setBusinessModeGlobalState] = useState<boolean>(() => {
     try {
       return localStorage.getItem('faiza_business_mode') === 'true';
@@ -1036,7 +1090,8 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cancelStreamRef.current();
     setSavageExpressionOverride(null);
     setCurrentEmotion(null);
-  }, []);
+    clearUltronSuccess();
+  }, [clearUltronSuccess]);
 
   const savageAllowed =
     featureFlags.savageEngine &&
@@ -1061,6 +1116,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       activeCompanionMood === 'savage' ||
       activePage === 'savage' ||
       avatarMode === 'savage');
+
+  const isUltronModeActive =
+    !isBusinessModeActive &&
+    !isIslamicModeActive &&
+    !isSavageModeActive &&
+    avatarMode === 'ultron';
 
   const persistBusinessModeFlag = useCallback((enabled: boolean) => {
     setBusinessModeGlobalState(enabled);
@@ -1087,7 +1148,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         cancelInFlightForModeSwitch();
       }
       if (mode === 'islamic') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
+        if (
+          current !== 'islamic' &&
+          current !== 'businessman' &&
+          current !== 'savage' &&
+          current !== 'girlfriend' &&
+          current !== 'ultron' &&
+          current !== 'doctor'
+        ) {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -1102,7 +1170,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           prev === 'business' || prev === 'savage' ? null : prev
         );
       } else if (mode === 'businessman') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
+        if (
+          current !== 'islamic' &&
+          current !== 'businessman' &&
+          current !== 'savage' &&
+          current !== 'girlfriend' &&
+          current !== 'ultron' &&
+          current !== 'doctor'
+        ) {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -1115,7 +1190,14 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSavageExpressionOverride(null);
         setActiveCompanionMood((prev) => (prev === 'savage' ? null : prev));
       } else if (mode === 'savage') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
+        if (
+          current !== 'islamic' &&
+          current !== 'businessman' &&
+          current !== 'savage' &&
+          current !== 'girlfriend' &&
+          current !== 'ultron' &&
+          current !== 'doctor'
+        ) {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -1127,7 +1209,60 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         persistBusinessModeFlag(false);
         setActiveCompanionMood((prev) => (prev === 'business' ? null : prev));
       } else if (mode === 'girlfriend') {
-        if (current !== 'islamic' && current !== 'businessman' && current !== 'savage' && current !== 'girlfriend') {
+        if (
+          current !== 'islamic' &&
+          current !== 'businessman' &&
+          current !== 'savage' &&
+          current !== 'girlfriend' &&
+          current !== 'ultron' &&
+          current !== 'doctor'
+        ) {
+          setPreviousAvatarModeState(current);
+          try {
+            localStorage.setItem('faiza_prev_avatar_mode', current);
+          } catch {
+            // ignore
+          }
+        }
+        setIslamicModeGlobal(false);
+        persistBusinessModeFlag(false);
+        persistSavageModeFlag(false);
+        setSavageExpressionOverride(null);
+        setActiveCompanionMood((prev) =>
+          prev === 'business' || prev === 'savage' ? null : prev
+        );
+      } else if (mode === 'ultron') {
+        if (
+          current !== 'islamic' &&
+          current !== 'businessman' &&
+          current !== 'savage' &&
+          current !== 'girlfriend' &&
+          current !== 'ultron' &&
+          current !== 'doctor'
+        ) {
+          setPreviousAvatarModeState(current);
+          try {
+            localStorage.setItem('faiza_prev_avatar_mode', current);
+          } catch {
+            // ignore
+          }
+        }
+        setIslamicModeGlobal(false);
+        persistBusinessModeFlag(false);
+        persistSavageModeFlag(false);
+        setSavageExpressionOverride(null);
+        setActiveCompanionMood((prev) =>
+          prev === 'business' || prev === 'savage' ? null : prev
+        );
+      } else if (mode === 'doctor') {
+        if (
+          current !== 'islamic' &&
+          current !== 'businessman' &&
+          current !== 'savage' &&
+          current !== 'girlfriend' &&
+          current !== 'ultron' &&
+          current !== 'doctor'
+        ) {
           setPreviousAvatarModeState(current);
           try {
             localStorage.setItem('faiza_prev_avatar_mode', current);
@@ -2238,6 +2373,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         avatarModeRef.current !== 'businessman' &&
         avatarModeRef.current !== 'islamic' &&
         avatarModeRef.current !== 'girlfriend' &&
+        avatarModeRef.current !== 'ultron' &&
         (savageModeGlobalRef.current ||
           activeMoodRef.current === 'savage' ||
           activePageRef.current === 'savage' ||
@@ -2249,6 +2385,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activePageRef.current !== 'business' &&
         activePageRef.current !== 'islamic' &&
         !isSavageVoiceActive &&
+        avatarModeRef.current !== 'ultron' &&
         gfSettingsForVoice.enabled !== false &&
         (avatarModeRef.current === 'girlfriend' || activePageRef.current === 'companion');
       const savageVoiceStyleOverride = isSavageVoiceActive
@@ -3703,10 +3840,33 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setActivePage('browser');
           void searchInBrowser(query);
         },
+        onYouTubeFallback: async (query, autoPlay) => {
+          try {
+            const res = await apiClient.searchYouTube(query);
+            if (res.videos.length > 0) {
+              if (autoPlay) {
+                playYouTubeTrack(res.videos[0], res.videos, query);
+                return { played: true, count: res.videos.length };
+              }
+              setYoutubePickerData({
+                query,
+                searchUrl: res.searchUrl,
+                videos: res.videos,
+              });
+              return { played: false, count: res.videos.length };
+            }
+            setPendingOpenUrl({ url: res.searchUrl, title: `YouTube Search: ${query}` });
+            return { played: false, count: 0 };
+          } catch {
+            const fallbackUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+            setPendingOpenUrl({ url: fallbackUrl, title: `YouTube Search: ${query}` });
+            return { played: false, count: 0 };
+          }
+        },
       });
       return taskExecutor.runCommand(command, opts);
     },
-    [searchInBrowser]
+    [playYouTubeTrack, searchInBrowser]
   );
 
   const stopDeviceAgent = useCallback(async (reason = 'Stopped by user.') => {
@@ -4058,6 +4218,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         faizaVoicePlayer.unlockAudio();
       }
       setChatError(null);
+      clearUltronSuccess();
       setStreamingText('');
       setActiveTools([]);
       setIsStreaming(true);
@@ -4118,16 +4279,24 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         !islamicEffective &&
         prefsRef.current.savageModeEnabled !== false &&
         avatarModeRef.current !== 'girlfriend' &&
+        avatarModeRef.current !== 'ultron' &&
         (activePageRef.current === 'savage' ||
           savageModeGlobalRef.current ||
           activeMoodRef.current === 'savage' ||
           avatarModeRef.current === 'savage');
+
+      const ultronEffective =
+        !businessEffective &&
+        !islamicEffective &&
+        !savageEffective &&
+        avatarModeRef.current === 'ultron';
 
       const gfSettingsForTurn = loadGirlfriendUltraSettings();
       const girlfriendEffective =
         !businessEffective &&
         !islamicEffective &&
         !savageEffective &&
+        !ultronEffective &&
         (params.companionContext?.mode === 'girlfriend' ||
           Boolean(params.companionContext?.girlfriendUltra?.enabled) ||
           (gfSettingsForTurn.enabled !== false &&
@@ -4219,7 +4388,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                       topicHint: gfPipelineResult.topicHint,
                     },
                   }
-                : activePageRef.current === 'companion'
+                : ultronEffective
+                  ? {
+                      mode: 'ultron',
+                      memoryNamespace: 'ultronMemory',
+                    }
+                  : activePageRef.current === 'companion'
                   ? {
                       mode: 'companion',
                       memoryNamespace: 'normalMemory',
@@ -4420,6 +4594,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 )
               );
               setTimeout(() => void refreshMemories(), 2200);
+              if (avatarModeRef.current === 'ultron') {
+                triggerUltronSuccess();
+              }
             }
             if (!speechQueue) {
               setJarvisState(preferences.quietMode ? 'QUIET_MODE' : 'READY');
@@ -4432,6 +4609,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
             speechQueue?.cancel();
             speechQueue = null;
+            clearUltronSuccess();
             setIsStreaming(false);
             setStreamingText('');
             setChatError(errMsg);
@@ -4620,16 +4798,23 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       !liveBusinessActive &&
       !liveIslamicActive &&
       avatarModeRef.current !== 'girlfriend' &&
+      avatarModeRef.current !== 'ultron' &&
       prefsRef.current.savageModeEnabled !== false &&
       (activePageRef.current === 'savage' ||
         savageModeGlobalRef.current ||
         activeMoodRef.current === 'savage' ||
         avatarModeRef.current === 'savage');
+    const liveUltronActive =
+      !liveBusinessActive &&
+      !liveIslamicActive &&
+      !liveSavageActive &&
+      avatarModeRef.current === 'ultron';
     const liveGfSettings = loadGirlfriendUltraSettings();
     const liveGirlfriendActive =
       !liveBusinessActive &&
       !liveIslamicActive &&
       !liveSavageActive &&
+      !liveUltronActive &&
       avatarModeRef.current === 'girlfriend' &&
       liveGfSettings.enabled !== false;
     const liveRes = await connectLiveVoiceSession({
@@ -4641,6 +4826,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         liveSavageActive &&
         featureFlagsRef.current.savageEngine &&
         savageAdminConfigRef.current.enabled,
+      ultronMode: liveUltronActive,
       girlfriendMode: liveGirlfriendActive,
       gfNickname: liveGirlfriendActive ? liveGfSettings.nickname : undefined,
       gfPreset: liveGirlfriendActive ? liveGfSettings.personalityPreset : undefined,
@@ -4972,6 +5158,7 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       continuousCtrlRef.current?.destroy();
       if (nextCandleTimeoutRef.current) clearTimeout(nextCandleTimeoutRef.current);
       if (nextCandleIntervalRef.current) clearInterval(nextCandleIntervalRef.current);
+      if (ultronSuccessTimerRef.current) clearTimeout(ultronSuccessTimerRef.current);
     };
   }, []);
 
@@ -5015,6 +5202,13 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         previousAvatarMode,
         setAvatarMode,
         restorePreviousAvatarMode,
+        isUltronModeActive,
+        ultronSettings,
+        updateUltronSettings,
+        resetUltronSettings,
+        ultronFullscreenOpen,
+        setUltronFullscreenOpen,
+        ultronSuccessActive,
         requestedSettingsTab,
         setRequestedSettingsTab,
         openSettingsTab,

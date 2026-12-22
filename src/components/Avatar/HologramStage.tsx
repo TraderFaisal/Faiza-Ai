@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Briefcase, Flame, Mic, MoonStar, RotateCcw, TrendingUp } from 'lucide-react';
+import { BookOpen, Briefcase, Cpu, Flame, Maximize2, Mic, MoonStar, RotateCcw, SlidersHorizontal, TrendingUp } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import type {
   AccentColorId,
@@ -30,10 +30,16 @@ import {
   resolveGirlfriendEmotion,
 } from './FaizaGirlfriendAvatar.tsx';
 import { resolveSavageExpression } from '../../constants/savageConfig.ts';
+import {
+  ULTRON_STATE_META,
+  resolveUltronCharacterState,
+} from '../../constants/ultronConfig.ts';
+import { UltronCharacter } from './UltronCharacter.tsx';
 import type {
   GirlfriendEmotionState,
   GirlfriendOutfitStyle,
   GirlfriendUltraEmotionId,
+  UltronCharacterSettings,
 } from '../../types/faiza.ts';
 import { getGirlfriendUltraEmotion } from '../../services/girlfriend/emotionController.ts';
 
@@ -123,7 +129,14 @@ interface HologramStageProps {
   onOpenIslamicGuide?: () => void;
   onOpenBusinessDashboard?: () => void;
   onOpenSavageStudio?: () => void;
+  onOpenUltronSettings?: () => void;
+  onOpenUltronFullscreen?: () => void;
+  onOpenUltronStudio?: () => void;
   onReturnPreviousMode?: () => void;
+  isStreaming?: boolean;
+  hasError?: boolean;
+  successActive?: boolean;
+  ultronSettings?: Partial<UltronCharacterSettings> | null;
   showStateBadge?: boolean;
   subtitle?: string;
 }
@@ -131,6 +144,7 @@ interface HologramStageProps {
 const AVATAR_MODES: Array<{ id: AvatarVisualMode; label: string }> = [
   { id: 'human_hologram', label: 'Genie' },
   { id: 'girlfriend', label: 'Girlfriend' },
+  { id: 'ultron', label: 'Ultron' },
   { id: 'ai_mask', label: 'AI Mask' },
   { id: 'anime_hologram', label: 'Anime Rig' },
   { id: 'ai_orb', label: 'Orb' },
@@ -167,7 +181,14 @@ export const HologramStage: React.FC<HologramStageProps> = ({
   onOpenIslamicGuide,
   onOpenBusinessDashboard,
   onOpenSavageStudio,
+  onOpenUltronSettings,
+  onOpenUltronFullscreen,
+  onOpenUltronStudio,
   onReturnPreviousMode,
+  isStreaming = false,
+  hasError = false,
+  successActive = false,
+  ultronSettings = null,
   showStateBadge = false,
   subtitle,
 }) => {
@@ -179,6 +200,14 @@ export const HologramStage: React.FC<HologramStageProps> = ({
   const businessmanAnimState = resolveBusinessmanAvatarState(state, emotion);
   const businessmanMeta = getBusinessmanStateMeta(businessmanAnimState);
   const savageExpr = resolveSavageExpression({ jarvisState: state, emotion });
+  const ultronState = resolveUltronCharacterState({
+    jarvisState: state,
+    isStreaming,
+    isSpeaking,
+    hasError,
+    successActive,
+  });
+  const ultronMeta = ULTRON_STATE_META[ultronState];
   const girlfriendEmotion = resolveGirlfriendEmotion({
     jarvisState: state,
     emotion,
@@ -376,6 +405,24 @@ export const HologramStage: React.FC<HologramStageProps> = ({
             label={onClick ? 'Activate FAIZA Savage Voice Roast' : 'FAIZA Savage Hologram'}
           />
         </div>
+      ) : mode === 'ultron' ? (
+        <div className="relative flex items-center justify-center w-full">
+          <UltronCharacter
+            state={state}
+            audioLevel={audioLevel}
+            isStreaming={isStreaming}
+            isSpeaking={isSpeaking}
+            hasError={hasError}
+            successActive={successActive}
+            settings={ultronSettings}
+            animationIntensity={animationIntensity}
+            heightCss={heightCss}
+            compactPreview={compactPreview}
+            showStatus={false}
+            onClick={onClick}
+            label={onClick ? 'Activate FAIZA Ultron Voice Interaction' : 'FAIZA Ultron AI Character'}
+          />
+        </div>
       ) : mode === 'girlfriend' ? (
         <div className="relative flex items-center justify-center w-full">
           <FaizaGirlfriendAvatar
@@ -525,33 +572,37 @@ export const HologramStage: React.FC<HologramStageProps> = ({
       )}
 
       {/* State & Subtitle Readout */}
-      {(showStateBadge || subtitle || mode === 'islamic' || mode === 'businessman' || mode === 'savage' || mode === 'girlfriend') && !compactPreview && (
+      {(showStateBadge || subtitle || mode === 'islamic' || mode === 'businessman' || mode === 'savage' || mode === 'girlfriend' || mode === 'ultron') && !compactPreview && (
         <div className="text-center space-y-1">
-          {(showStateBadge || mode === 'islamic' || mode === 'businessman' || mode === 'savage' || mode === 'girlfriend') && (
+          {(showStateBadge || mode === 'islamic' || mode === 'businessman' || mode === 'savage' || mode === 'girlfriend' || mode === 'ultron') && (
             <p
               className="font-mono text-[11px] tracking-[0.22em] uppercase"
               style={{
                 color:
-                  mode === 'girlfriend'
-                    ? (girlfriendUltraMeta?.accentHex || girlfriendMeta.accentHex)
-                    : mode === 'savage'
-                      ? '#E879F9'
-                      : mode === 'businessman'
-                        ? businessmanMeta.primaryHex
-                        : mode === 'islamic'
-                          ? islamicMeta.primaryHex
-                          : stateMeta.primaryHex,
+                  mode === 'ultron'
+                    ? ultronMeta.accentHex
+                    : mode === 'girlfriend'
+                      ? (girlfriendUltraMeta?.accentHex || girlfriendMeta.accentHex)
+                      : mode === 'savage'
+                        ? '#E879F9'
+                        : mode === 'businessman'
+                          ? businessmanMeta.primaryHex
+                          : mode === 'islamic'
+                            ? islamicMeta.primaryHex
+                            : stateMeta.primaryHex,
               }}
             >
-              {mode === 'girlfriend'
-                ? `${girlfriendUltraMeta?.emoji || girlfriendMeta.emoji} ${girlfriendUltraMeta?.label || girlfriendMeta.label} · ${isSpeaking || state === 'SPEAKING' ? 'SPEAKING' : stateMeta.label}`
-                : mode === 'savage'
-                  ? `SAVAGE MODE ON 😈 · ${savageExpr}`
-                  : mode === 'businessman'
-                    ? businessmanMeta.label
-                    : mode === 'islamic'
-                      ? islamicMeta.label
-                      : stateMeta.label}
+              {mode === 'ultron'
+                ? `ULTRON MODE · ${ultronMeta.label}`
+                : mode === 'girlfriend'
+                  ? `${girlfriendUltraMeta?.emoji || girlfriendMeta.emoji} ${girlfriendUltraMeta?.label || girlfriendMeta.label} · ${isSpeaking || state === 'SPEAKING' ? 'SPEAKING' : stateMeta.label}`
+                  : mode === 'savage'
+                    ? `SAVAGE MODE ON 😈 · ${savageExpr}`
+                    : mode === 'businessman'
+                      ? businessmanMeta.label
+                      : mode === 'islamic'
+                        ? islamicMeta.label
+                        : stateMeta.label}
             </p>
           )}
           <p
@@ -559,15 +610,17 @@ export const HologramStage: React.FC<HologramStageProps> = ({
             className="text-xs sm:text-[13px] text-[#B8C0D6] max-w-full px-3 faiza-multilingual-text leading-[1.75]"
           >
             {subtitle ||
-              (mode === 'girlfriend'
-                ? (girlfriendUltraMeta?.expression || girlfriendMeta.tagline)
-                : mode === 'savage'
-                  ? 'No Mercy. Only Smart Roasts.'
-                  : mode === 'businessman'
-                    ? businessmanMeta.subtitle
-                    : mode === 'islamic'
-                      ? islamicMeta.subtitle
-                      : '')}
+              (mode === 'ultron'
+                ? ultronMeta.description
+                : mode === 'girlfriend'
+                  ? (girlfriendUltraMeta?.expression || girlfriendMeta.tagline)
+                  : mode === 'savage'
+                    ? 'No Mercy. Only Smart Roasts.'
+                    : mode === 'businessman'
+                      ? businessmanMeta.subtitle
+                      : mode === 'islamic'
+                        ? islamicMeta.subtitle
+                        : '')}
           </p>
         </div>
       )}
@@ -680,7 +733,63 @@ export const HologramStage: React.FC<HologramStageProps> = ({
         </div>
       )}
 
-      {/* Touch-Friendly Mode Switcher: GENIE | GIRLFRIEND | AI MASK | ANIME RIG | ORB | ISLAMIC | BUSINESSMAN | SAVAGE */}
+      {/* Ultron Mode Quick Shortcuts (Voice, Studio, Settings, Fullscreen, Previous Mode) */}
+      {mode === 'ultron' && !compactPreview && (onClick || onOpenUltronStudio || onOpenUltronSettings || onOpenUltronFullscreen || onReturnPreviousMode) && (
+        <div className="w-full max-w-full px-1 flex items-center justify-center flex-wrap gap-1.5">
+          {onClick && (
+            <button
+              type="button"
+              onClick={onClick}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-red-500/55 bg-[#16070A] text-xs font-medium text-red-100 hover:bg-red-500/20 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Mic className="w-3.5 h-3.5 text-red-400 shrink-0" />
+              <span>Voice Ask</span>
+            </button>
+          )}
+          {onOpenUltronStudio && (
+            <button
+              type="button"
+              onClick={onOpenUltronStudio}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-orange-500/55 bg-[#1A0906] text-xs font-medium text-orange-100 hover:border-orange-400/80 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Cpu className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span>Ultron Studio</span>
+            </button>
+          )}
+          {onOpenUltronFullscreen && (
+            <button
+              type="button"
+              onClick={onOpenUltronFullscreen}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-red-500/50 bg-[#0F0508] text-xs font-medium text-red-100 hover:border-red-400/80 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
+              <span>Fullscreen</span>
+            </button>
+          )}
+          {onOpenUltronSettings && (
+            <button
+              type="button"
+              onClick={onOpenUltronSettings}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-white/15 bg-[#0D0A0C] text-xs font-medium text-neutral-200 hover:border-red-500/50 hover:text-red-100 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-red-300 shrink-0" />
+              <span>Character</span>
+            </button>
+          )}
+          {onReturnPreviousMode && (
+            <button
+              type="button"
+              onClick={onReturnPreviousMode}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-white/15 bg-[#0A0D16]/85 text-xs font-medium text-[#A2A8BC] hover:text-[#F4F6FF] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Previous Mode</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Touch-Friendly Mode Switcher */}
       {showModeSwitcher && onChangeMode && !compactPreview && (
         <div className="w-full max-w-full px-1 flex items-center justify-center flex-wrap gap-1.5">
           {AVATAR_MODES.map((m) => {
@@ -689,6 +798,7 @@ export const HologramStage: React.FC<HologramStageProps> = ({
             const isBusinessmanBtn = m.id === 'businessman';
             const isSavageBtn = m.id === 'savage';
             const isGirlfriendBtn = m.id === 'girlfriend';
+            const isUltronBtn = m.id === 'ultron';
             return (
               <button
                 key={m.id}
@@ -696,27 +806,32 @@ export const HologramStage: React.FC<HologramStageProps> = ({
                 onClick={() => onChangeMode(m.id)}
                 className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1 rounded-lg border text-xs sm:text-[11px] font-mono inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? isGirlfriendBtn
-                      ? 'border-pink-400/85 bg-[#1D0B20] text-pink-100 shadow-[0_0_16px_rgba(244,114,182,0.38)]'
-                      : isSavageBtn
-                        ? 'border-fuchsia-400/85 bg-[#190826] text-fuchsia-100 shadow-[0_0_16px_rgba(232,121,249,0.34)]'
-                        : isBusinessmanBtn
-                          ? 'border-amber-400/80 bg-[#0B1220] text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
-                          : isIslamicBtn
-                            ? 'border-emerald-400/75 bg-emerald-950/65 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
-                            : 'border-[#67DFFF]/65 bg-[#101421] text-[#F4F6FF]'
-                    : isGirlfriendBtn
-                      ? 'border-pink-400/35 bg-[#140818]/90 text-pink-200/90 hover:text-pink-100 hover:border-pink-400/70'
-                      : isSavageBtn
-                        ? 'border-fuchsia-500/35 bg-[#0F0618]/90 text-fuchsia-200/85 hover:text-fuchsia-100 hover:border-fuchsia-400/70'
-                        : isBusinessmanBtn
-                          ? 'border-amber-400/30 bg-[#090E18]/90 text-amber-200/85 hover:text-amber-100 hover:border-amber-400/60'
-                          : isIslamicBtn
-                            ? 'border-emerald-500/30 bg-[#071112]/80 text-emerald-200/85 hover:text-emerald-100 hover:border-emerald-400/60'
-                            : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
+                    ? isUltronBtn
+                      ? 'border-red-500/90 bg-[#1A060A] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.42)]'
+                      : isGirlfriendBtn
+                        ? 'border-pink-400/85 bg-[#1D0B20] text-pink-100 shadow-[0_0_16px_rgba(244,114,182,0.38)]'
+                        : isSavageBtn
+                          ? 'border-fuchsia-400/85 bg-[#190826] text-fuchsia-100 shadow-[0_0_16px_rgba(232,121,249,0.34)]'
+                          : isBusinessmanBtn
+                            ? 'border-amber-400/80 bg-[#0B1220] text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+                            : isIslamicBtn
+                              ? 'border-emerald-400/75 bg-emerald-950/65 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
+                              : 'border-[#67DFFF]/65 bg-[#101421] text-[#F4F6FF]'
+                    : isUltronBtn
+                      ? 'border-red-500/40 bg-[#120508]/90 text-red-200/90 hover:text-red-100 hover:border-red-500/80'
+                      : isGirlfriendBtn
+                        ? 'border-pink-400/35 bg-[#140818]/90 text-pink-200/90 hover:text-pink-100 hover:border-pink-400/70'
+                        : isSavageBtn
+                          ? 'border-fuchsia-500/35 bg-[#0F0618]/90 text-fuchsia-200/85 hover:text-fuchsia-100 hover:border-fuchsia-400/70'
+                          : isBusinessmanBtn
+                            ? 'border-amber-400/30 bg-[#090E18]/90 text-amber-200/85 hover:text-amber-100 hover:border-amber-400/60'
+                            : isIslamicBtn
+                              ? 'border-emerald-500/30 bg-[#071112]/80 text-emerald-200/85 hover:text-emerald-100 hover:border-emerald-400/60'
+                              : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
                 }`}
               >
                 {isGirlfriendBtn && <span aria-hidden="true" className="text-[11px] leading-none">🌹</span>}
+                {isUltronBtn && <Cpu className="w-3.5 h-3.5 text-red-400 shrink-0" />}
                 {isIslamicBtn && <MoonStar className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
                 {isBusinessmanBtn && <Briefcase className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
                 {isSavageBtn && <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0" />}

@@ -119,6 +119,12 @@ export const VoiceModeOverlay: React.FC = () => {
     activateBusinessMode,
     deactivateBusinessMode,
     isSavageModeActive,
+    isUltronModeActive,
+    ultronSettings,
+    ultronSuccessActive,
+    setUltronFullscreenOpen,
+    openSettingsTab,
+    chatError,
   } = useFaiza();
 
   const [muted, setMuted] = useState(false);
@@ -569,7 +575,9 @@ export const VoiceModeOverlay: React.FC = () => {
                   ? 'ISLAMIC GUIDE · '
                   : isSavageModeActive
                     ? 'SAVAGE MODE · '
-                    : ''}
+                    : isUltronModeActive
+                      ? 'ULTRON MODE · '
+                      : ''}
               {preferences.voiceSpeed}x · {preferences.routingMode.toUpperCase()}
               {currentEmotion && currentEmotion.emotion.toUpperCase() !== 'NEUTRAL'
                 ? ` · ${currentEmotion.emotion.toUpperCase()}`
@@ -627,6 +635,10 @@ export const VoiceModeOverlay: React.FC = () => {
           emotion={currentEmotion}
           audioLevel={audioLevel}
           isSpeaking={isSpeaking || liveSpeaking}
+          isStreaming={isStreaming}
+          hasError={Boolean(voiceError || chatError || isDisconnected)}
+          successActive={ultronSuccessActive}
+          ultronSettings={ultronSettings}
           gesture={avatarGesture}
           accentColor={preferences.accentColor}
           animationIntensity={preferences.animationIntensity}
@@ -645,6 +657,18 @@ export const VoiceModeOverlay: React.FC = () => {
           onOpenSavageStudio={() => {
             setCallModeOpen(false);
             setActivePage('savage');
+          }}
+          onOpenUltronSettings={() => {
+            setCallModeOpen(false);
+            openSettingsTab('APPEARANCE');
+          }}
+          onOpenUltronFullscreen={() => {
+            setCallModeOpen(false);
+            setUltronFullscreenOpen(true);
+          }}
+          onOpenUltronStudio={() => {
+            setCallModeOpen(false);
+            setActivePage('ultron');
           }}
           onReturnPreviousMode={restorePreviousAvatarMode}
           onClick={() => {

@@ -813,7 +813,7 @@ export const CommandPaletteModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Instant 10-Theme Swatch Strip */}
+        {/* Instant Theme Swatch Strip */}
         <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070810] flex items-center justify-between gap-3">
           <span className="text-[11px] font-medium text-slate-500 dark:text-[#A2A8BC] whitespace-nowrap">
             Theme: <strong className="text-slate-900 dark:text-[#F4F6FF]">{activeTheme.name}</strong>

@@ -6,6 +6,7 @@ import {
   Check,
   CheckSquare,
   Compass,
+  Cpu,
   Download,
   Flame,
   Globe,
@@ -25,6 +26,7 @@ import {
   ShieldCheck,
   Sliders,
   Smartphone,
+  Stethoscope,
   Terminal,
   Trash2,
   User,
@@ -62,6 +64,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
     featureFlags,
     preferences,
     isSavageModeActive,
+    isUltronModeActive,
+    setAvatarMode,
   } = useFaiza();
 
   const isAdminUser = Boolean(
@@ -318,6 +322,52 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
             )}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setAvatarMode('ultron');
+            navigate('ultron');
+          }}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'ultron' || isUltronModeActive
+              ? 'bg-gradient-to-r from-red-600/20 to-orange-600/20 text-slate-900 dark:text-red-100 border border-red-500/45'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <Cpu className="w-4 h-4 text-red-400" />
+            <span>Ultron Mode</span>
+          </span>
+          {(activePage === 'ultron' || isUltronModeActive) && (
+            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300">
+              ON
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAvatarMode('doctor');
+            navigate('doctor');
+          }}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'doctor'
+              ? 'bg-gradient-to-r from-cyan-600/20 to-teal-600/20 text-slate-900 dark:text-cyan-100 border border-cyan-400/45'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <Stethoscope className="w-4 h-4 text-cyan-400" />
+            <span>Doctor Mode</span>
+          </span>
+          {activePage === 'doctor' && (
+            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">
+              ON
+            </span>
+          )}
+        </button>
 
         {featureFlags.islamicMode && (
           <button

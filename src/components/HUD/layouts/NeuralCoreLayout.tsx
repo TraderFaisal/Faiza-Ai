@@ -5,6 +5,7 @@ import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
 import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { FaizaGirlfriendAvatar } from '../../Avatar/FaizaGirlfriendAvatar.tsx';
+import { UltronCharacter } from '../../Avatar/UltronCharacter.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
@@ -23,6 +24,10 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
     audioLevel,
     avatarGesture,
     avatarMode,
+    ultronSettings,
+    ultronSuccessActive,
+    chatError,
+    isSpeaking,
     preferences,
     memories,
     assistantItems,
@@ -151,7 +156,22 @@ export const NeuralCoreLayout: React.FC<LayoutProps> = ({ compactPreview = false
       {!hasMessages ? (
         <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center px-4 py-6 text-center">
           <div className="my-auto flex flex-col items-center w-full">
-          {avatarMode === 'girlfriend' ? (
+          {avatarMode === 'ultron' ? (
+            <UltronCharacter
+              state={jarvisState}
+              audioLevel={audioLevel}
+              isStreaming={isStreaming}
+              isSpeaking={isSpeaking || jarvisState === 'SPEAKING'}
+              hasError={Boolean(chatError)}
+              successActive={ultronSuccessActive}
+              settings={ultronSettings}
+              heightCss={compactPreview ? '160px' : '280px'}
+              compactPreview={compactPreview}
+              showStatus={!compactPreview}
+              animationIntensity={preferences.animationIntensity}
+              onClick={() => setCallModeOpen(true)}
+            />
+          ) : avatarMode === 'girlfriend' ? (
             <FaizaGirlfriendAvatar
               state={jarvisState}
               emotion={currentEmotion}

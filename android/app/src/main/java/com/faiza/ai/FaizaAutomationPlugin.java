@@ -940,6 +940,12 @@ public class FaizaAutomationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openYouTubeSearch(PluginCall call) {
+        String query = optString(call, "query", "");
+        executor.execute(() -> call.resolve(jsonToJsObject(FaizaAutomationEngine.INSTANCE.openYouTubeSearch(getContext(), query))));
+    }
+
+    @PluginMethod
     public void emergencyStop(PluginCall call) {
         FaizaAutomationEngine.INSTANCE.emergencyStopAll(getContext());
         JSObject res = new JSObject();

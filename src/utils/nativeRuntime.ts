@@ -2,7 +2,7 @@ const SERVER_URL_STORAGE_KEY = 'faiza_server_url';
 const UNPUBLISHED_DEFAULT_URL =
   'https://ais-pre-awivgdrxrjmml2pjrepqrt-5602768968.asia-southeast1.run.app';
 const DEFAULT_NATIVE_SERVER_URL =
-  import.meta.env.VITE_APP_SERVER_URL || 'https://faizaai.ai.studio';
+  import.meta.env?.VITE_APP_SERVER_URL || 'https://faizaai.ai.studio';
 
 export function isCapacitorNative(): boolean {
   if (typeof window === 'undefined') return false;

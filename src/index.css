@@ -1332,7 +1332,456 @@
   .animate-faiza-gf-dreamy,
   .animate-faiza-gf-celebrating,
   .animate-faiza-gf-tear-drop,
-  .animate-faiza-gf-zzz-float {
+  .animate-faiza-gf-zzz-float,
+  .animate-ultron-breathe,
+  .animate-ultron-listen,
+  .animate-ultron-think,
+  .animate-ultron-speak,
+  .animate-ultron-execute,
+  .animate-ultron-success,
+  .animate-ultron-error,
+  .animate-ultron-blink,
+  .animate-ultron-eye-glow,
+  .animate-ultron-ring-spin,
+  .animate-ultron-ring-reverse,
+  .animate-ultron-scanline,
+  .animate-ultron-particle-1,
+  .animate-ultron-particle-2,
+  .animate-ultron-particle-3 {
+    animation: none !important;
+  }
+}
+
+/* =====================================================================
+ * FAIZA ULTRON MODE — GPU-Friendly Compositor-Only Character Animations
+ * ===================================================================== */
+@keyframes ultron-breathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.012);
+  }
+}
+
+@keyframes ultron-listen {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-0.5deg) scale(1.008);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(0.6deg) scale(1.018);
+  }
+}
+
+@keyframes ultron-think {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) rotate(0.45deg) scale(1.006);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(-0.55deg) scale(1.014);
+  }
+}
+
+@keyframes ultron-speak {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.25deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3.5px, 0) rotate(0.35deg) scale(1.01);
+  }
+}
+
+@keyframes ultron-execute {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) scale(1.008);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.018);
+  }
+}
+
+@keyframes ultron-success {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  40% {
+    transform: translate3d(0, -7px, 0) scale(1.02);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ultron-error {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(-2px, 0, 0) rotate(-0.4deg);
+  }
+  75% {
+    transform: translate3d(2px, 0, 0) rotate(0.4deg);
+  }
+}
+
+@keyframes ultron-blink {
+  0%, 91%, 100% {
+    opacity: 0;
+    transform: scaleY(0.05);
+  }
+  94%, 96% {
+    opacity: 0.92;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes ultron-eye-glow {
+  0%, 100% {
+    opacity: 0.52;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.96;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes ultron-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ultron-ring-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes ultron-scanline {
+  0% {
+    transform: translate3d(0, -10%, 0);
+    opacity: 0;
+  }
+  15%, 80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(0, 110%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ultron-particle-float {
+  0% {
+    transform: translate3d(0, 10px, 0) scale(0.7);
+    opacity: 0;
+  }
+  25%, 70% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--u-dx, 8px), -34px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.animate-ultron-breathe {
+  animation: ultron-breathe calc(4.8s / var(--ultron-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-ultron-listen {
+  animation: ultron-listen calc(2.1s / var(--ultron-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-ultron-think {
+  animation: ultron-think calc(3.2s / var(--ultron-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-ultron-speak {
+  animation: ultron-speak calc(1.3s / var(--ultron-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-ultron-execute {
+  animation: ultron-execute calc(1.7s / var(--ultron-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-ultron-success {
+  animation: ultron-success calc(1.4s / var(--ultron-speed, 1)) cubic-bezier(0.22, 1, 0.36, 1) 1;
+  will-change: transform;
+}
+
+.animate-ultron-error {
+  animation: ultron-error 0.55s ease-in-out 2;
+  will-change: transform;
+}
+
+.animate-ultron-blink {
+  animation: ultron-blink 5.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ultron-eye-glow {
+  animation: ultron-eye-glow calc(2.2s / var(--ultron-speed, 1)) ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ultron-ring-spin {
+  animation: ultron-ring-spin calc(16s / var(--ultron-speed, 1)) linear infinite;
+  will-change: transform;
+}
+
+.animate-ultron-ring-reverse {
+  animation: ultron-ring-reverse calc(11s / var(--ultron-speed, 1)) linear infinite;
+  will-change: transform;
+}
+
+.animate-ultron-scanline {
+  animation: ultron-scanline calc(2.4s / var(--ultron-speed, 1)) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ultron-particle-1 {
+  animation: ultron-particle-float 3.2s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ultron-particle-2 {
+  animation: ultron-particle-float 2.7s ease-out 0.9s infinite;
+  will-change: transform, opacity;
+}
+
+.animate-ultron-particle-3 {
+  animation: ultron-particle-float 3.6s ease-out 1.7s infinite;
+  will-change: transform, opacity;
+}
+
+/* ── FAIZA Doctor Mode GPU Animations ────────────────────────────────────── */
+@keyframes doctor-breathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) scale(1.012);
+  }
+}
+
+@keyframes doctor-listen {
+  0%, 100% {
+    transform: translate3d(0, -2px, 0) scale(1.01) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0) scale(1.022) rotate(-0.5deg);
+  }
+}
+
+@keyframes doctor-think {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(0.55deg);
+  }
+}
+
+@keyframes doctor-speak {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.008);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) scale(1.02);
+  }
+}
+
+@keyframes doctor-analyze {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.01);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.02);
+  }
+}
+
+@keyframes doctor-success {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  40% {
+    transform: translate3d(0, -8px, 0) scale(1.028);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes doctor-error {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  75% {
+    transform: translate3d(4px, 0, 0);
+  }
+}
+
+@keyframes doctor-scanline {
+  0% {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  82% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(0, 520%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes doctor-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes doctor-ring-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes doctor-aura-pulse {
+  0%, 100% {
+    opacity: 0.34;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes doctor-particle-float {
+  0% {
+    transform: translate3d(0, 12px, 0) scale(0.7);
+    opacity: 0;
+  }
+  28% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(0, -34px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.animate-doctor-breathe {
+  animation: doctor-breathe calc(4.8s / var(--doctor-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-doctor-listen {
+  animation: doctor-listen calc(2.4s / var(--doctor-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-doctor-think {
+  animation: doctor-think calc(3.2s / var(--doctor-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-doctor-speak {
+  animation: doctor-speak calc(1.15s / var(--doctor-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-doctor-analyze {
+  animation: doctor-analyze calc(2.1s / var(--doctor-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-doctor-success {
+  animation: doctor-success calc(1.3s / var(--doctor-speed, 1)) cubic-bezier(0.22, 1, 0.36, 1) 1;
+  will-change: transform;
+}
+
+.animate-doctor-error {
+  animation: doctor-error 0.5s ease-in-out 2;
+  will-change: transform;
+}
+
+.animate-doctor-scanline {
+  animation: doctor-scanline calc(2.4s / var(--doctor-speed, 1)) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-doctor-ring-spin {
+  animation: doctor-ring-spin calc(22s / var(--doctor-speed, 1)) linear infinite;
+  will-change: transform;
+}
+
+.animate-doctor-ring-reverse {
+  animation: doctor-ring-reverse calc(14s / var(--doctor-speed, 1)) linear infinite;
+  will-change: transform;
+}
+
+.animate-doctor-aura {
+  animation: doctor-aura-pulse calc(3.6s / var(--doctor-speed, 1)) ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-doctor-particle-1 {
+  animation: doctor-particle-float 3.4s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-doctor-particle-2 {
+  animation: doctor-particle-float 2.9s ease-out 0.9s infinite;
+  will-change: transform, opacity;
+}
+
+.animate-doctor-particle-3 {
+  animation: doctor-particle-float 3.8s ease-out 1.6s infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-doctor-breathe,
+  .animate-doctor-listen,
+  .animate-doctor-think,
+  .animate-doctor-speak,
+  .animate-doctor-analyze,
+  .animate-doctor-success,
+  .animate-doctor-error,
+  .animate-doctor-scanline,
+  .animate-doctor-ring-spin,
+  .animate-doctor-ring-reverse,
+  .animate-doctor-aura,
+  .animate-doctor-particle-1,
+  .animate-doctor-particle-2,
+  .animate-doctor-particle-3 {
     animation: none !important;
   }
 }

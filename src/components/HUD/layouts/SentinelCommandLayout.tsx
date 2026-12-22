@@ -35,6 +35,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Stethoscope,
   Sun,
   Terminal,
   Volume2,
@@ -122,6 +123,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
     avatarMode,
     setAvatarMode,
     restorePreviousAvatarMode,
+    ultronSettings,
+    setUltronFullscreenOpen,
+    ultronSuccessActive,
+    isSpeaking: ctxIsSpeaking,
+    chatError,
     assistantItems,
     refreshAssistantItems,
     messages,
@@ -336,7 +342,7 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
     jarvisState === 'LISTENING' ||
     jarvisState === 'USER_SPEAKING' ||
     jarvisState === 'TRANSCRIBING';
-  const isSpeaking = jarvisState === 'SPEAKING';
+  const isSpeaking = ctxIsSpeaking || jarvisState === 'SPEAKING';
 
   const handleQuickAskSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -469,6 +475,28 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
           },
         ]
       : []),
+    {
+      id: 'ultron',
+      label: 'Ultron',
+      icon: Cpu,
+      active: activePage === 'ultron',
+      onClick: () => {
+        setAvatarMode('ultron');
+        setActivePage('ultron');
+        setMobileMenuOpen(false);
+      },
+    },
+    {
+      id: 'doctor',
+      label: 'Doctor',
+      icon: Stethoscope,
+      active: activePage === 'doctor',
+      onClick: () => {
+        setAvatarMode('doctor');
+        setActivePage('doctor');
+        setMobileMenuOpen(false);
+      },
+    },
     {
       id: 'islamic',
       label: 'Islamic',
@@ -1033,6 +1061,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     state={jarvisState}
                     emotion={currentEmotion}
                     audioLevel={audioLevel}
+                    isSpeaking={isSpeaking}
+                    isStreaming={isStreaming}
+                    hasError={Boolean(chatError)}
+                    successActive={ultronSuccessActive}
+                    ultronSettings={ultronSettings}
                     gesture={avatarGesture}
                     accentColor={preferences.accentColor}
                     animationIntensity={preferences.animationIntensity}
@@ -1044,6 +1077,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     onOpenIslamicGuide={() => setActivePage('islamic')}
                     onOpenBusinessDashboard={() => setActivePage('business')}
                     onOpenSavageStudio={() => setActivePage('savage')}
+                    onOpenUltronSettings={() => openSettingsTab('APPEARANCE')}
+                    onOpenUltronFullscreen={() => setUltronFullscreenOpen(true)}
+                    onOpenUltronStudio={() => setActivePage('ultron')}
                     onReturnPreviousMode={restorePreviousAvatarMode}
                     onClick={handleHologramTap}
                   />
@@ -1458,6 +1494,11 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   state={jarvisState}
                   emotion={currentEmotion}
                   audioLevel={audioLevel}
+                  isSpeaking={isSpeaking}
+                  isStreaming={isStreaming}
+                  hasError={Boolean(chatError)}
+                  successActive={ultronSuccessActive}
+                  ultronSettings={ultronSettings}
                   gesture={avatarGesture}
                   accentColor={preferences.accentColor}
                   animationIntensity={preferences.animationIntensity}
@@ -1470,6 +1511,9 @@ export const SentinelCommandLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   onOpenIslamicGuide={() => setActivePage('islamic')}
                   onOpenBusinessDashboard={() => setActivePage('business')}
                   onOpenSavageStudio={() => setActivePage('savage')}
+                  onOpenUltronSettings={() => openSettingsTab('APPEARANCE')}
+                  onOpenUltronFullscreen={() => setUltronFullscreenOpen(true)}
+                  onOpenUltronStudio={() => setActivePage('ultron')}
                   onReturnPreviousMode={restorePreviousAvatarMode}
                 />
 

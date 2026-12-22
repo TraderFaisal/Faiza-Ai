@@ -10,6 +10,7 @@ import {
   resolveStrictPersonalityMode,
   stripCrossModeInstructions,
 } from '../girlfriend/modeIsolation.ts';
+import { ULTRON_MODE_SYSTEM_PROMPT } from '../../constants/ultronConfig.ts';
 import type {
   AssistantItem,
   CompanionContextPayload,
@@ -455,6 +456,11 @@ export function buildFaizaSystemPrompt(params: {
   const isSavageMode = strictMode === 'savage';
   const isGirlfriendMode = strictMode === 'girlfriend';
   const isJinnMode = strictMode === 'jinn';
+  const isUltronMode = strictMode === 'ultron';
+  const isDoctorMode = strictMode === 'doctor';
+
+  const DOCTOR_FALLBACK_SYSTEM_PROMPT =
+    'You are FAIZA Doctor Mode, a calm, empathetic educational health-information assistant inside FAIZA AI (developed by Faisal Ahmed). Never claim to be a licensed physician, never give a definitive diagnosis, never prescribe or invent dosages, and always advise immediate emergency services (999 in Bangladesh) for severe chest pain, trouble breathing, stroke signs, unconsciousness, severe bleeding, allergic shock, or poisoning. Support English, Bengali, and Banglish warmly.';
 
   const sections: string[] = [
     isBusinessMode
@@ -465,9 +471,13 @@ export function buildFaizaSystemPrompt(params: {
           ? SAVAGE_MODE_SYSTEM_PROMPT
           : isGirlfriendMode
             ? GIRLFRIEND_MODE_SYSTEM_PROMPT
-            : isJinnMode
-              ? JINN_MODE_SYSTEM_PROMPT
-              : BASE_FAIZA_SYSTEM_PROMPT,
+            : isDoctorMode
+              ? DOCTOR_FALLBACK_SYSTEM_PROMPT
+              : isUltronMode
+                ? ULTRON_MODE_SYSTEM_PROMPT
+                : isJinnMode
+                  ? JINN_MODE_SYSTEM_PROMPT
+                  : BASE_FAIZA_SYSTEM_PROMPT,
   ];
 
   const proactiveEnabled = preferences.proactiveConversation !== false;
@@ -631,6 +641,12 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
         recentAssistantReplies
       )
     );
+  } else if (isUltronMode) {
+    sections.push(`ULTRON MODE SESSION CONTROLS:
+- Language mode: ${preferences.language || 'Auto'} (match English, Bangla, or Banglish with composed clarity)
+- Preferred response length: ${preferences.responseLength || 'Balanced'}
+- Proactive follow-up: ${proactiveEnabled ? 'Offer one concise, strategic next action when useful' : 'Respond directly with zero filler'}
+- Quiet mode: ${preferences.quietMode ? 'ACTIVE (Concise tactical replies only)' : 'Off'}`);
   } else if (isJinnMode) {
     sections.push(`JINN MODE SESSION CONTROLS:
 - Language mode: ${preferences.language || 'Auto'} (match user naturally in Bangla/Banglish/English)
@@ -682,11 +698,13 @@ ${profileLines.length > 0 ? `\nUSER SAVED BUSINESS CONTEXT:\n${profileLines.join
             ? `LIVE VOICE / CALL MODE DELIVERY (SAVAGE MODE):\nYou are speaking aloud in Savage Mode ("তুই" informal friend tone in Bangla). Deliver punchy, charismatic, sarcastic spoken lines (1-3 sharp sentences) with playful pauses, natural Bengali pronunciation, and killer comedic timing — with zero markdown clutter or bullet lists read aloud. Automatically drop roasting and speak calmly if the topic is serious or an emergency.`
             : isGirlfriendMode
               ? `LIVE VOICE / CALL MODE DELIVERY (CUTE GIRLFRIEND MODE):\nYou are speaking aloud in Cute Girlfriend Mode. Always use warm "তুমি / তোমার / তোমাকে" in Bangla/Banglish (NEVER "তুই / তোর / তোকে"). Keep replies sweet, soft, warm, expressive, and natural (1-3 conversational sentences) with zero markdown symbols or robotic tone.`
-              : `LIVE VOICE / CALL MODE DELIVERY:\nYou are speaking aloud in a live voice call. Keep replies crisp, warm, expressive, and conversational (1-3 natural sentences unless details are requested). Avoid markdown tables, raw URLs read aloud, or walls of bullets.`
+              : isUltronMode
+                ? `LIVE VOICE / CALL MODE DELIVERY (ULTRON MODE):\nYou are speaking aloud in Ultron Mode. Deliver calm, sharp, confident, concise replies (1-3 clear sentences) with zero markdown clutter or bullet lists read aloud. Match the user's language seamlessly.`
+                : `LIVE VOICE / CALL MODE DELIVERY:\nYou are speaking aloud in a live voice call. Keep replies crisp, warm, expressive, and conversational (1-3 natural sentences unless details are requested). Avoid markdown tables, raw URLs read aloud, or walls of bullets.`
     );
   }
 
-  if (!isIslamicMode && !isBusinessMode && !isSavageMode && !isGirlfriendMode && companionContext?.mode === 'companion') {
+  if (!isIslamicMode && !isBusinessMode && !isSavageMode && !isGirlfriendMode && !isUltronMode && companionContext?.mode === 'companion') {
     const activePersonality: CompanionPersonalityId =
       companionContext.personality || preferences.companionPersonality || 'friendly';
     const customNote = stripCrossModeInstructions(

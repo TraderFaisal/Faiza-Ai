@@ -6,10 +6,19 @@ import {
   Minimize2,
   Monitor,
   Palette,
+  Shuffle,
   Sliders,
   Smartphone,
+  Sparkles,
 } from 'lucide-react';
-import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts';
+import {
+  FAIZA_THEME_COLORS,
+  THEME_COLOR_CATEGORIES,
+  THEME_MOOD_PRESETS,
+  getRandomThemeColor,
+  getThemeColorMeta,
+  type ThemeColorCategory,
+} from '../../constants/themes.ts';
 import { CinematicJarvisLayout } from '../../components/HUD/layouts/CinematicJarvisLayout.tsx';
 import { CommandCenterLayout } from '../../components/HUD/layouts/CommandCenterLayout.tsx';
 import { MinimalFuturisticLayout } from '../../components/HUD/layouts/MinimalFuturisticLayout.tsx';
@@ -42,7 +51,12 @@ export const DesignLabPage: React.FC = () => {
   const [savingId, setSavingId] = useState<UiDesignId | null>(null);
 
   const [savingThemeId, setSavingThemeId] = useState<AccentColorId | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<'all' | ThemeColorCategory>('all');
   const activeThemeMeta = getThemeColorMeta(preferences.accentColor);
+  const visibleThemes =
+    selectedCategory === 'all'
+      ? FAIZA_THEME_COLORS
+      : FAIZA_THEME_COLORS.filter((t) => t.category === selectedCategory);
 
   const handleSelectDesign = async (design: UiDesignMeta) => {
     setSavingId(design.id);
@@ -141,21 +155,37 @@ export const DesignLabPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 10 UI Theme Colors Studio */}
+        {/* 18 UI Theme Colors Studio */}
         <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0C1220] p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
                 <Palette className="w-4 h-4" style={{ color: activeThemeMeta.primaryHex }} />
                 <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-[#EAF0FA]">
-                  10 UI Theme Colors
+                  {FAIZA_THEME_COLORS.length} UI Theme Colors
                 </h2>
               </div>
               <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
-                Select any color atmosphere to restyle FAIZA’s Core Orb, HUD highlights, navigation accents, and voice dock live.
+                Select any color atmosphere or one-tap mood preset to restyle FAIZA’s Core Orb, HUD highlights, and controls live.
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = getRandomThemeColor(preferences.accentColor);
+                  void handleSelectThemeColor(next.id);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-transform active:scale-95 whitespace-nowrap shrink-0"
+                style={{
+                  background: `linear-gradient(135deg, ${activeThemeMeta.secondaryHex}, ${activeThemeMeta.primaryHex})`,
+                  color: activeThemeMeta.contrastText,
+                  boxShadow: `0 4px 14px ${activeThemeMeta.glowRgba}`,
+                }}
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                <span>Shuffle</span>
+              </button>
               {(['dark', 'light'] as const).map((mode) => (
                 <button
                   key={mode}
@@ -173,8 +203,88 @@ export const DesignLabPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            {FAIZA_THEME_COLORS.map((themeItem) => {
+          {/* Mood Presets */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--faiza-accent-text)' }} />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8E9BB2]">
+                One-Tap Mood Presets
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              {THEME_MOOD_PRESETS.map((preset) => {
+                const presetMeta = getThemeColorMeta(preset.accentColor);
+                const isActivePreset =
+                  preferences.accentColor === preset.accentColor &&
+                  (preferences.theme !== 'light' ? 'dark' : 'light') === preset.theme;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      void updatePreferences({ accentColor: preset.accentColor, theme: preset.theme })
+                    }
+                    className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2 ${
+                      isActivePreset
+                        ? 'bg-slate-900 text-white dark:bg-[#131A2F] border-transparent'
+                        : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#CBD5EA] hover:border-slate-300 dark:hover:border-white/25'
+                    }`}
+                    style={
+                      isActivePreset
+                        ? {
+                            borderColor: presetMeta.primaryHex,
+                            boxShadow: `0 0 16px ${presetMeta.softRgba}`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 border border-white/25"
+                      style={{
+                        background: `linear-gradient(135deg, ${presetMeta.primaryHex}, ${presetMeta.secondaryHex})`,
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold truncate">{preset.label}</p>
+                      <p className="text-[10px] opacity-70 capitalize truncate">{preset.theme}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Category Filter Bar */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {THEME_COLOR_CATEGORIES.map((cat) => {
+              const active = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
+                    active
+                      ? 'border-transparent'
+                      : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  style={
+                    active
+                      ? {
+                          background: `linear-gradient(135deg, ${activeThemeMeta.secondaryHex}, ${activeThemeMeta.primaryHex})`,
+                          color: activeThemeMeta.contrastText,
+                        }
+                      : undefined
+                  }
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+            {visibleThemes.map((themeItem) => {
               const isSelected = preferences.accentColor === themeItem.id;
               return (
                 <button

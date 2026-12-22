@@ -127,6 +127,14 @@ interface FaizaAutomationPluginApi {
   setFloatingOrbState(opts: { state: FloatingOrbVisualState; detail?: string }): Promise<{ state: string }>;
   openSystemSetting(opts: { settingKey: string }): Promise<{ opened: boolean; settingKey: string }>;
   openChromeSearch(opts: { query: string }): Promise<{ launched: boolean; url?: string; packageName?: string; error?: string }>;
+  openYouTubeSearch(opts: { query: string }): Promise<{
+    launched: boolean;
+    installed?: boolean;
+    usedFallbackBrowser?: boolean;
+    url?: string;
+    packageName?: string;
+    error?: string;
+  }>;
   syncCompanionContext(opts: {
     serverOrigin?: string;
     authToken?: string;
@@ -617,6 +625,18 @@ export const DeviceAutomationBridge = {
     return {
       launched: false,
       error: 'Native Chrome launch requires the FAIZA Android APK.',
+    };
+  },
+
+  async openYouTubeSearch(query: string) {
+    if (hasPluginMethod('openYouTubeSearch')) {
+      return nativePlugin.openYouTubeSearch({ query });
+    }
+    return {
+      launched: false,
+      installed: false,
+      usedFallbackBrowser: false,
+      error: 'Native YouTube search intent requires the FAIZA Android APK.',
     };
   },
 

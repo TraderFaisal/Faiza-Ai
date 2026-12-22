@@ -78,6 +78,7 @@ export async function connectLiveVoiceSession(options: {
   businessMode?: boolean;
   savageMode?: boolean;
   girlfriendMode?: boolean;
+  ultronMode?: boolean;
   jinnMode?: boolean;
   gfNickname?: string;
   gfPreset?: string;
@@ -156,6 +157,8 @@ export async function connectLiveVoiceSession(options: {
     params.set('girlfriendMode', '1');
     if (options.gfNickname) params.set('gfNickname', options.gfNickname);
     if (options.gfPreset) params.set('gfPreset', options.gfPreset);
+  } else if (options.ultronMode) {
+    params.set('ultronMode', '1');
   } else if (options.jinnMode) {
     params.set('jinnMode', '1');
   }

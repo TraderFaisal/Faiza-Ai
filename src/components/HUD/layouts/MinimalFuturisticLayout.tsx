@@ -5,6 +5,7 @@ import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
 import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { FaizaGirlfriendAvatar } from '../../Avatar/FaizaGirlfriendAvatar.tsx';
+import { UltronCharacter } from '../../Avatar/UltronCharacter.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { useFaiza } from '../../../contexts/FaizaContext.tsx';
@@ -24,6 +25,10 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
     audioLevel,
     avatarGesture,
     avatarMode,
+    ultronSettings,
+    ultronSuccessActive,
+    chatError,
+    isSpeaking,
     preferences,
     messages,
     isStreaming,
@@ -102,7 +107,22 @@ export const MinimalFuturisticLayout: React.FC<LayoutProps> = ({ compactPreview 
       {!hasMessages ? (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center px-4 py-6">
           <div className="my-auto w-full max-w-xl space-y-4 text-center flex flex-col items-center">
-            {avatarMode === 'girlfriend' ? (
+            {avatarMode === 'ultron' ? (
+              <UltronCharacter
+                state={jarvisState}
+                audioLevel={audioLevel}
+                isStreaming={isStreaming}
+                isSpeaking={isSpeaking || jarvisState === 'SPEAKING'}
+                hasError={Boolean(chatError)}
+                successActive={ultronSuccessActive}
+                settings={ultronSettings}
+                heightCss={compactPreview ? '150px' : '260px'}
+                compactPreview={compactPreview}
+                showStatus={!compactPreview}
+                animationIntensity={preferences.animationIntensity}
+                onClick={() => setCallModeOpen(true)}
+              />
+            ) : avatarMode === 'girlfriend' ? (
               <FaizaGirlfriendAvatar
                 state={jarvisState}
                 emotion={currentEmotion}

@@ -25,6 +25,8 @@ const VALID_PERSONALITIES = new Set<FaizaPersonalityMode>([
   'islamic',
   'business',
   'jinn',
+  'ultron',
+  'doctor',
 ]);
 
 const VALID_DISPATCH_MODES = new Set<MultiAgentDispatchMode>(['auto', 'force_team', 'direct']);

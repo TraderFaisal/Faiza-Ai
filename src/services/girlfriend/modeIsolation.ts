@@ -13,6 +13,8 @@ export const MODE_TO_MEMORY_NAMESPACE: Record<FaizaPersonalityMode, FaizaMemoryN
   business: 'businessMemory',
   islamic: 'islamicMemory',
   jinn: 'jinnMemory',
+  ultron: 'ultronMemory',
+  doctor: 'doctorMemory',
 };
 
 const ALL_MODE_TAGS: FaizaPersonalityMode[] = [
@@ -22,6 +24,8 @@ const ALL_MODE_TAGS: FaizaPersonalityMode[] = [
   'business',
   'islamic',
   'jinn',
+  'ultron',
+  'doctor',
 ];
 
 const SHARED_SAFE_MEMORY_TYPES = new Set([
@@ -63,6 +67,8 @@ export function resolveStrictPersonalityMode(params: {
   if (explicitMode === 'business') return 'business';
   if (explicitMode === 'islamic') return 'islamic';
   if (explicitMode === 'jinn') return 'jinn';
+  if (explicitMode === 'ultron') return 'ultron';
+  if (explicitMode === 'doctor') return 'doctor';
   if (explicitMode === 'girlfriend') return 'girlfriend';
   if (explicitMode === 'companion' && companionContext?.girlfriendUltra?.enabled) {
     return 'girlfriend';
@@ -78,6 +84,8 @@ export function resolveStrictPersonalityMode(params: {
   // Secondary check for explicit avatar / page context
   if (activePage === 'business' || avatarMode === 'businessman') return 'business';
   if (activePage === 'islamic' || avatarMode === 'islamic') return 'islamic';
+  if (activePage === 'doctor' || avatarMode === 'doctor') return 'doctor';
+  if (avatarMode === 'ultron') return 'ultron';
   if (avatarMode === 'girlfriend') return 'girlfriend';
   if (
     savageGloballyEnabled &&

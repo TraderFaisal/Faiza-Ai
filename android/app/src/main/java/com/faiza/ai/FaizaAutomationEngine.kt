@@ -64,6 +64,84 @@ object FaizaAutomationEngine {
         }
     }
 
+    fun openYouTubeSearch(context: Context, query: String): JSONObject {
+        val clean = query.trim()
+        val pm = context.packageManager
+        val ytPackage = "com.google.android.youtube"
+        val hasYouTubeApp = try {
+            pm.getLaunchIntentForPackage(ytPackage) != null
+        } catch (_: Exception) {
+            false
+        }
+
+        val searchUrl = if (clean.isEmpty()) {
+            "https://www.youtube.com"
+        } else {
+            "https://www.youtube.com/results?search_query=" + URLEncoder.encode(clean, "UTF-8")
+        }
+
+        if (hasYouTubeApp) {
+            // Try official YouTube ACTION_VIEW results URL scoped to YouTube app first
+            try {
+                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    setPackage(ytPackage)
+                }
+                context.startActivity(viewIntent)
+                return JSONObject().apply {
+                    put("launched", true)
+                    put("installed", true)
+                    put("usedFallbackBrowser", false)
+                    put("packageName", ytPackage)
+                    put("url", searchUrl)
+                }
+            } catch (_: Exception) {
+                // Fall through to ACTION_SEARCH scoped to YouTube
+            }
+
+            if (clean.isNotEmpty()) {
+                try {
+                    val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+                        setPackage(ytPackage)
+                        putExtra("query", clean)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    }
+                    context.startActivity(searchIntent)
+                    return JSONObject().apply {
+                        put("launched", true)
+                        put("installed", true)
+                        put("usedFallbackBrowser", false)
+                        put("packageName", ytPackage)
+                        put("url", searchUrl)
+                    }
+                } catch (_: Exception) {
+                    // Fall through to generic browser fallback below
+                }
+            }
+        }
+
+        return try {
+            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(browserIntent)
+            JSONObject().apply {
+                put("launched", true)
+                put("installed", hasYouTubeApp)
+                put("usedFallbackBrowser", true)
+                put("packageName", "default.browser")
+                put("url", searchUrl)
+            }
+        } catch (e: Exception) {
+            JSONObject().apply {
+                put("launched", false)
+                put("installed", hasYouTubeApp)
+                put("usedFallbackBrowser", false)
+                put("error", e.message ?: "Unable to open YouTube search.")
+            }
+        }
+    }
+
     fun emergencyStopAll(context: Context) {
         FaizaAccessibilityService.getInstance()?.emergencyCancel()
         FaizaSpeechEngine.stopSpeaking()

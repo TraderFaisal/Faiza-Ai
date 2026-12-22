@@ -1025,7 +1025,7 @@ export const UserPanelPage: React.FC = () => {
               <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-[#8E9BB2]">
-                    10 UI Theme Colors
+                    {FAIZA_THEME_COLORS.length} UI Theme Colors
                   </span>
                   <span className="font-mono text-[11px]" style={{ color: getThemeColorMeta(preferences.accentColor).primaryHex }}>
                     {getThemeColorMeta(preferences.accentColor).name}

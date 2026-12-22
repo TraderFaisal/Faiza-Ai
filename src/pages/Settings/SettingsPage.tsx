@@ -33,6 +33,8 @@ import { HUMAN_HOLOGRAM_IMAGE_SRC } from '../../components/Avatar/FaizaHumanHolo
 import { ISLAMIC_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaIslamicHologram.tsx';
 import { BUSINESSMAN_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaBusinessmanHologram.tsx';
 import { GIRLFRIEND_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaGirlfriendAvatar.tsx';
+import { ULTRON_CHARACTER_IMAGE_SRC } from '../../constants/ultronConfig.ts';
+import { UltronSettingsPanel } from '../../components/Ultron/UltronSettingsPanel.tsx';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import { VOICE_EMOTION_PRESETS } from '../../services/gemini/emotionAnalyzer.ts';
@@ -103,6 +105,11 @@ export const SettingsPage: React.FC = () => {
     selectConversation,
     avatarMode,
     setAvatarMode,
+    ultronSettings,
+    updateUltronSettings,
+    resetUltronSettings,
+    ultronFullscreenOpen,
+    setUltronFullscreenOpen,
     requestedSettingsTab,
     setRequestedSettingsTab,
     gmailConnected,
@@ -1699,13 +1706,26 @@ export const SettingsPage: React.FC = () => {
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
-                    10 UI Theme Colors
+                    {FAIZA_THEME_COLORS.length} UI Theme Colors
                   </label>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2]">
-                    {FAIZA_THEME_COLORS.find((t) => t.id === preferences.accentColor)?.name || 'Nebula Violet'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2]">
+                      {FAIZA_THEME_COLORS.find((t) => t.id === preferences.accentColor)?.name || 'Nebula Violet'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pool = FAIZA_THEME_COLORS.filter((t) => t.id !== preferences.accentColor);
+                        const next = pool[Math.floor(Math.random() * pool.length)] ?? FAIZA_THEME_COLORS[0];
+                        void updatePreferences({ accentColor: next.id });
+                      }}
+                      className="px-2 py-1 rounded-md text-[10px] font-semibold border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070911] text-slate-700 dark:text-[#CBD5EA] hover:border-[var(--faiza-accent)] transition-colors"
+                    >
+                      Shuffle
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
                   {FAIZA_THEME_COLORS.map((themeItem) => {
                     const isSelected = preferences.accentColor === themeItem.id;
                     return (
@@ -1866,6 +1886,7 @@ export const SettingsPage: React.FC = () => {
                       { id: 'ai_mask', label: 'AI Mask', sub: 'Cybernetic Visor' },
                       { id: 'human_hologram', label: 'Arabian Genie', sub: 'Anime Genie Hologram' },
                       { id: 'girlfriend', label: 'Girlfriend', sub: 'Cute Rose Avatar' },
+                      { id: 'ultron', label: 'Ultron', sub: 'Crimson Cyber AI' },
                       { id: 'anime_hologram', label: 'Anime Rig', sub: 'Expressive SVG Rig' },
                       { id: 'ai_orb', label: 'AI Orb', sub: 'Luminous Core' },
                       { id: 'islamic', label: 'Islamic', sub: 'FAIZA Islamic Edition' },
@@ -1881,18 +1902,28 @@ export const SettingsPage: React.FC = () => {
                         onClick={() => setAvatarMode(av.id)}
                         className={`p-3 rounded-lg text-left border transition-colors flex items-center gap-2.5 ${
                           active
-                            ? av.id === 'girlfriend'
-                              ? 'bg-[#1D0B20] text-pink-100 border-pink-400'
-                              : av.id === 'islamic'
-                                ? 'bg-emerald-950/60 text-emerald-100 border-emerald-400'
-                                : av.id === 'businessman'
-                                  ? 'bg-[#0B1220] text-amber-100 border-amber-400'
-                                  : av.id === 'savage'
-                                    ? 'bg-[#12061E] text-fuchsia-100 border-fuchsia-400'
-                                    : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
+                            ? av.id === 'ultron'
+                              ? 'bg-[#1A060A] text-red-100 border-red-500'
+                              : av.id === 'girlfriend'
+                                ? 'bg-[#1D0B20] text-pink-100 border-pink-400'
+                                : av.id === 'islamic'
+                                  ? 'bg-emerald-950/60 text-emerald-100 border-emerald-400'
+                                  : av.id === 'businessman'
+                                    ? 'bg-[#0B1220] text-amber-100 border-amber-400'
+                                    : av.id === 'savage'
+                                      ? 'bg-[#12061E] text-fuchsia-100 border-fuchsia-400'
+                                      : 'bg-[#17112A] text-[#EAF0FA] border-[#8B5CF6]'
                             : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8E9BB2]'
                         }`}
                       >
+                        {av.id === 'ultron' && (
+                          <img
+                            src={ULTRON_CHARACTER_IMAGE_SRC}
+                            alt="FAIZA Ultron AI Character preview"
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-11 rounded-md object-contain bg-[#090406] shrink-0"
+                          />
+                        )}
                         {av.id === 'human_hologram' && (
                           <img
                             src={HUMAN_HOLOGRAM_IMAGE_SRC}
@@ -1942,6 +1973,27 @@ export const SettingsPage: React.FC = () => {
                     );
                   })}
                 </div>
+                {avatarMode === 'ultron' && (
+                  <div className="pt-4">
+                    <div className="rounded-xl border border-red-500/35 bg-[#090507] p-4 space-y-3">
+                      <div>
+                        <p className="text-sm font-semibold text-red-100">
+                          Ultron Character Settings
+                        </p>
+                        <p className="text-xs text-neutral-400">
+                          Customize size, position, animations, glow intensity, and fullscreen view.
+                        </p>
+                      </div>
+                      <UltronSettingsPanel
+                        settings={ultronSettings}
+                        onChange={updateUltronSettings}
+                        onReset={resetUltronSettings}
+                        fullscreenActive={ultronFullscreenOpen}
+                        onToggleFullscreen={() => setUltronFullscreenOpen(!ultronFullscreenOpen)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

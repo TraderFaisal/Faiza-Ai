@@ -640,7 +640,7 @@ public class FaizaAccessibilityService extends AccessibilityService {
             boolean clicked = false;
             AccessibilityNodeInfo cursor = AccessibilityNodeInfo.obtain(target.node);
             int depth = 0;
-            while (cursor != null && depth < 5) {
+            while (cursor != null && depth < 7) {
                 if (cursor.isClickable()) {
                     clicked = cursor.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                     if (clicked) {
@@ -789,8 +789,9 @@ public class FaizaAccessibilityService extends AccessibilityService {
                 return res;
             }
 
-            targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-            targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            if (!targetNode.isFocused()) {
+                targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            }
 
             if (clearFirst) {
                 Bundle clearArgs = new Bundle();
@@ -804,6 +805,11 @@ public class FaizaAccessibilityService extends AccessibilityService {
                     text != null ? text : ""
             );
             boolean setOk = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (!setOk) {
+                targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                setOk = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            }
 
             boolean submitted = false;
             if (setOk && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

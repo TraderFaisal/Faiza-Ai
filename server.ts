@@ -28,6 +28,8 @@ import { createVisionDeviceRouter } from './src/routes/visionDeviceRoutes.ts';
 import { createV3InfraAndFounderRouter, publishDueScheduledAnnouncements } from './src/routes/v3InfraAndFounderRoutes.ts';
 import { createArcadeRouter } from './src/routes/arcadeRoutes.ts';
 import { createMultiAgentRouter } from './src/routes/multiAgentRoutes.ts';
+import { createUltronRouter } from './src/routes/ultronRoutes.ts';
+import { createDoctorRouter } from './src/routes/doctorRoutes.ts';
 import {
   registerMultiAgentSocket,
   unregisterMultiAgentSocket,
@@ -684,6 +686,8 @@ async function startServer() {
   app.use('/api', createV3InfraAndFounderRouter());
   app.use('/api', createArcadeRouter(checkRateLimit));
   app.use('/api', createMultiAgentRouter(checkRateLimit));
+  app.use('/api', createUltronRouter(checkRateLimit));
+  app.use('/api', createDoctorRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -826,6 +830,14 @@ async function startServer() {
         'teal',
         'sunset',
         'platinum',
+        'aurora',
+        'plasma',
+        'obsidian_gold',
+        'electric_lime',
+        'midnight_blue',
+        'peach_bloom',
+        'ultron_red',
+        'frost',
       ]);
       if (accentColor) updateValues.accentColor = accentColor;
 
@@ -4389,15 +4401,22 @@ ${transcriptSnippet || '(Call just started)'}`,
       const liveIslamicMode = !liveBusinessMode && reqUrl.searchParams.get('islamicMode') === '1';
       const liveGirlfriendMode =
         !liveBusinessMode && !liveIslamicMode && reqUrl.searchParams.get('girlfriendMode') === '1';
+      const liveUltronMode =
+        !liveBusinessMode &&
+        !liveIslamicMode &&
+        !liveGirlfriendMode &&
+        reqUrl.searchParams.get('ultronMode') === '1';
       const liveJinnMode =
         !liveBusinessMode &&
         !liveIslamicMode &&
         !liveGirlfriendMode &&
+        !liveUltronMode &&
         reqUrl.searchParams.get('jinnMode') === '1';
       const liveSavageMode =
         !liveBusinessMode &&
         !liveIslamicMode &&
         !liveGirlfriendMode &&
+        !liveUltronMode &&
         !liveJinnMode &&
         reqUrl.searchParams.get('savageMode') === '1';
       const liveGfNickname = (reqUrl.searchParams.get('gfNickname') || 'jaan').trim().slice(0, 32);
@@ -4554,12 +4573,17 @@ ${transcriptSnippet || '(Call just started)'}`,
                     >['personalityPreset'],
                 },
               }
-            : liveJinnMode
+            : liveUltronMode
               ? {
-                  mode: 'jinn',
-                  memoryNamespace: 'jinnMemory',
+                  mode: 'ultron',
+                  memoryNamespace: 'ultronMemory',
                 }
-              : liveSavageEffective
+              : liveJinnMode
+                ? {
+                    mode: 'jinn',
+                    memoryNamespace: 'jinnMemory',
+                  }
+                : liveSavageEffective
                 ? {
                     mode: 'savage',
                     mood: 'savage',

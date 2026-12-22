@@ -41,9 +41,10 @@ export function looksLikeDeviceControlCommand(text: string): boolean {
 
   const patterns = [
     /\b(open|launch|start)\s+(whatsapp|youtube|yt|chrome|calculator|calc|settings|camera|telegram|maps|gmail|spotify|facebook|instagram)\b/i,
-    /\b(whatsapp|youtube|yt|chrome|calculator|calc|settings)\b.*\b(kholo|khulo|open|bolo|pathao|search|calculate|kore dao|koro)\b/i,
+    /\b(whatsapp|youtube|yt|chrome|calculator|calc|settings)\b.*\b(kholo|khulo|khule|open|bolo|pathao|search|play|chalao|chaliye|bajao|click|calculate|kore dao|koro)\b/i,
+    /\b(play|search|find|watch)\s+.+\s+(on|in)\s+(youtube|yt)\b/i,
     /(হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|ইউটিউব|ক্রোম|ক্যালকুলেটর|সেটিংস|স্ক্রিনটা|স্ক্রিন)/,
-    /(পাঠিয়ে দাও|পাঠিয়ে দাও|পাঠাও|খোলো|খুলে|সার্চ করো|দেখে.*বুঝিয়ে|দেখে.*বলো|লিখে দাও|মুছে|নতুন করে লিখো)/,
+    /(পাঠিয়ে দাও|পাঠিয়ে দাও|পাঠাও|খোলো|খুলে|সার্চ করো|সার্চ করে|চালাও|চালিয়ে|চালিয়ে|দেখে.*বুঝিয়ে|দেখে.*বলো|লিখে দাও|মুছে|নতুন করে লিখো)/,
     /^(scroll\s+(up|down|left|right)|go\s+back|back|go\s+home|notifications|recents|scroll\s+koro|back\s+koro)$/i,
     /\b(tap|click|press)\s+(on\s+)?["']?[\w\s]{2,30}["']?$/i,
     /\b(what('?s| is)\s+on\s+(my\s+)?screen|read\s+(my\s+)?screen|explain\s+(this\s+)?screen)\b/i,
@@ -53,6 +54,68 @@ export function looksLikeDeviceControlCommand(text: string): boolean {
     /\b(wifi|bluetooth|display|accessibility|sound|battery)\s+settings?\b/i,
   ];
   return patterns.some((rx) => rx.test(clean));
+}
+
+export function parseYouTubeCommand(
+  rawInput: string
+): { query: string; autoPlay: boolean } | null {
+  const raw = stripWakeWordPrefix(rawInput).trim();
+  if (!raw || !/(youtube|\byt\b|ইউটিউব)/i.test(raw)) return null;
+
+  const lower = raw.toLowerCase();
+  // Pure "open youtube" should route to simple launch_app instead of search
+  if (
+    /^(?:open|launch|start)\s+(?:the\s+)?(?:youtube|yt)$/i.test(lower) ||
+    /^(?:youtube|yt|ইউটিউব)\s*(?:kholo|khulo|open\s+koro|খোলো|খুলে\s*দাও|চালু\s*করো)?$/i.test(raw)
+  ) {
+    return null;
+  }
+
+  const hasTrailingPlay =
+    /(?:\b(?:then|and|tarpor|pore)\s+)?(?:(?:click|tap)\s+(?:and\s+)?(?:play|open|watch)?\s*(?:the\s+)?(?:first|top|a|any)?\s*(?:video|song|result)?|(?:play|watch)\s*(?:the\s+)?(?:first|top|a|any)?\s*(?:video|song|result)?|play\s+koro|chalao|chaliye\s+dao|bajao|bajiye\s+dao|ক্লিক\s+করে\s+চালাও|চালিয়ে\s+দাও|চালিয়ে\s+দাও|চালাও|বাজাও)\s*$/i.test(
+      raw
+    );
+  const startsWithPlay =
+    /^(?:play|watch)\s+/i.test(raw) ||
+    /\b(?:open|launch)\s+(?:youtube|yt)\s+(?:and\s+)?(?:play|watch)\s+/i.test(raw);
+  const autoPlay = Boolean(hasTrailingPlay || startsWithPlay);
+
+  let query = raw;
+
+  // Pattern A: "play/search X on/in YouTube ..."
+  const onYtMatch = raw.match(
+    /^(?:play|watch|search(?:\s+for)?|find)\s+(.+?)\s+(?:on|in)\s+(?:youtube|yt)(?:\s+.*)?$/i
+  );
+  if (onYtMatch) {
+    query = onYtMatch[1];
+  } else {
+    // Pattern B: "open youtube and search X then play video" / "youtube khule X search kore chalao" / "ইউটিউবে X সার্চ করে চালাও"
+    query = query
+      .replace(
+        /^(?:open|launch|start)?\s*(?:the\s+)?(?:youtube|yt|ইউটিউব)(?:\s*(?:app|অ্যাপ))?(?:\s*(?:and|then|kore|khule|open\s+kore|khulo|kholo|e|te|on|in|খুলে|খোলো|এ|-এ|তে|-তে|ে))*\s*/i,
+        ''
+      )
+      .replace(
+        /^(?:(?:please|plz)\s+)?(?:search(?:\s+for)?|find|play|watch|look\s+up|সার্চ(?:\s+করো)?|খুঁজো)\s+/i,
+        ''
+      );
+  }
+
+  // Remove trailing play / click / search instructions so query stays clean
+  query = query
+    .replace(
+      /\s*(?:[,.;]?\s*(?:and|then|tarpor|pore|করে|তারপর))?\s*(?:(?:click|tap)\s+(?:on\s+)?(?:the\s+)?(?:first|top|a|any)?\s*(?:video|song|result)(?:\s+to\s+play)?|(?:and|then)\s+play(?:\s+(?:it|video|the\s+video|first\s+video|the\s+first\s+video|song))?|play\s+(?:the\s+)?(?:first|top|a|any)?\s*(?:video|song|result)|search\s+(?:kore|koro)(?:\s+(?:play\s+koro|chalao|chaliye\s+dao))?|play\s+koro|chalao|chaliye\s+dao|bajao|bajiye\s+dao|সার্চ\s+করে\s+চালাও|ক্লিক\s+করে\s+চালাও|চালিয়ে\s+দাও|চালিয়ে\s+দাও|সার্চ\s+করো|চালাও|বাজাও)\s*$/i,
+      ''
+    )
+    .replace(/^["“']+|["”']+$/g, '')
+    .replace(/\s+(?:on|in)\s+(?:youtube|yt)$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (query.length < 2) return null;
+  if (/^(?:video|song|music|something|anything|search|play|click)$/i.test(query)) return null;
+
+  return { query, autoPlay };
 }
 
 function tryFastDeterministicPlan(command: string): AutomationPlanResult | null {
@@ -235,33 +298,35 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
     };
   }
 
-  // 4. YouTube search
-  const ytMatch = raw.match(
-    /(?:open\s+)?youtube(?:\s+and|\s+kore|\s+খুলে|\s*এ|\s*e)?\s+(?:search\s+(?:for\s+)?|play\s+|find\s+)?(.+?)(?:\s+search\s+koro|\s+সার্চ\s+করো)?$/i
-  );
-  if (
-    ytMatch &&
-    /youtube|ইউটিউব/i.test(raw) &&
-    !/^(open\s+youtube|youtube\s+(kholo|khulo|open\s+koro))$/i.test(lower)
-  ) {
-    const query = ytMatch[1].trim();
-    if (query.length > 1) {
-      return {
-        isDeviceTask: true,
-        intentType: 'youtube_search_play',
-        taskTitle: `YouTube: ${query}`,
-        targetApp: 'YouTube',
-        spokenAck: `Opening YouTube to search for "${query}".`,
+  // 4. YouTube search (+ optional click to play first matching video)
+  const ytParsed = parseYouTubeCommand(raw);
+  if (ytParsed) {
+    const { query, autoPlay } = ytParsed;
+    const steps: AutomationPlanResult['steps'] = [
+      { actionType: 'launch_app', description: `Open YouTube & search "${query}"`, target: 'YouTube', requiresConfirmation: false },
+      { actionType: 'verify_results', description: 'Verify YouTube search results loaded', target: query, requiresConfirmation: false },
+    ];
+    if (autoPlay) {
+      steps.push({
+        actionType: 'click_video',
+        description: `Click best matching video for "${query}"`,
+        target: query,
         requiresConfirmation: false,
-        searchQuery: query,
-        steps: [
-          { actionType: 'launch_app', description: 'Open YouTube app', target: 'YouTube', requiresConfirmation: false },
-          { actionType: 'tap_search', description: 'Tap YouTube search button', target: 'Search', requiresConfirmation: false },
-          { actionType: 'type_query', description: `Search "${query}"`, target: query, requiresConfirmation: false },
-          { actionType: 'verify_results', description: 'Verify YouTube search results loaded', target: 'YouTube', requiresConfirmation: false },
-        ],
-      };
+      });
     }
+    return {
+      isDeviceTask: true,
+      intentType: 'youtube_search_play',
+      taskTitle: autoPlay ? `YouTube Play: ${query}` : `YouTube: ${query}`,
+      targetApp: 'YouTube',
+      spokenAck: autoPlay
+        ? `Opening YouTube to search and play "${query}".`
+        : `Opening YouTube to search for "${query}".`,
+      requiresConfirmation: false,
+      searchQuery: query,
+      autoPlay,
+      steps,
+    };
   }
 
   // 4b. Chrome / Google Search ("Chrome খুলে Google-এ সার্চ করো", "Open Chrome and search ...", "Search ... on Chrome")

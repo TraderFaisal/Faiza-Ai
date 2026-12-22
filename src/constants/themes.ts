@@ -1,9 +1,12 @@
 import type { AccentColorId } from '../types/faiza.ts';
 
+export type ThemeColorCategory = 'cool' | 'cyber' | 'warm' | 'luxury' | 'nature';
+
 export interface FaizaThemeColorMeta {
   id: AccentColorId;
   name: string;
   tagline: string;
+  category: ThemeColorCategory;
   primaryHex: string;
   secondaryHex: string;
   lightPrimaryHex: string;
@@ -15,11 +18,29 @@ export interface FaizaThemeColorMeta {
   contrastText: string;
 }
 
+export interface ThemeMoodPreset {
+  id: string;
+  label: string;
+  description: string;
+  accentColor: AccentColorId;
+  theme: 'dark' | 'light';
+}
+
+export const THEME_COLOR_CATEGORIES: Array<{ id: 'all' | ThemeColorCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'cool', label: 'Cool' },
+  { id: 'cyber', label: 'Cyber' },
+  { id: 'warm', label: 'Warm' },
+  { id: 'luxury', label: 'Luxury' },
+  { id: 'nature', label: 'Nature' },
+];
+
 export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
   {
     id: 'violet',
     name: 'Nebula Violet',
     tagline: 'Signature Hologram',
+    category: 'cyber',
     primaryHex: '#B78CFF',
     secondaryHex: '#77DDF7',
     lightPrimaryHex: '#6D28D9',
@@ -34,6 +55,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'cyan',
     name: 'Arc Cyan',
     tagline: 'Cryo Reactor Blue',
+    category: 'cool',
     primaryHex: '#67DFFF',
     secondaryHex: '#38BDF8',
     lightPrimaryHex: '#0284C7',
@@ -48,6 +70,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'rose',
     name: 'Sakura Rose',
     tagline: 'Velvet Blossom Pink',
+    category: 'warm',
     primaryHex: '#F472B6',
     secondaryHex: '#FB7185',
     lightPrimaryHex: '#BE185D',
@@ -62,6 +85,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'emerald',
     name: 'Bio Emerald',
     tagline: 'Precision Matrix Mint',
+    category: 'nature',
     primaryHex: '#34D399',
     secondaryHex: '#2DD4BF',
     lightPrimaryHex: '#047857',
@@ -76,6 +100,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'amber',
     name: 'Solar Amber',
     tagline: 'Executive Gold Core',
+    category: 'luxury',
     primaryHex: '#FBBF24',
     secondaryHex: '#F59E0B',
     lightPrimaryHex: '#B45309',
@@ -90,6 +115,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'crimson',
     name: 'Crimson Pulse',
     tagline: 'Tactical Ruby Core',
+    category: 'warm',
     primaryHex: '#F43F5E',
     secondaryHex: '#FB923C',
     lightPrimaryHex: '#BE123C',
@@ -104,6 +130,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'indigo',
     name: 'Deep Indigo',
     tagline: 'Astral Cobalt Beam',
+    category: 'cool',
     primaryHex: '#818CF8',
     secondaryHex: '#60A5FA',
     lightPrimaryHex: '#4338CA',
@@ -118,6 +145,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'teal',
     name: 'Cyber Teal',
     tagline: 'Aqua Precision',
+    category: 'nature',
     primaryHex: '#2DD4BF',
     secondaryHex: '#22D3EE',
     lightPrimaryHex: '#0F766E',
@@ -132,6 +160,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'sunset',
     name: 'Sunset Coral',
     tagline: 'Horizon Flame',
+    category: 'warm',
     primaryHex: '#FB923C',
     secondaryHex: '#F472B6',
     lightPrimaryHex: '#C2410C',
@@ -146,6 +175,7 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     id: 'platinum',
     name: 'Obsidian Silver',
     tagline: 'Stealth Monochrome',
+    category: 'luxury',
     primaryHex: '#E2E8F0',
     secondaryHex: '#94A3B8',
     lightPrimaryHex: '#334155',
@@ -156,12 +186,192 @@ export const FAIZA_THEME_COLORS: FaizaThemeColorMeta[] = [
     surfaceTintLight: 'rgba(51, 65, 85, 0.06)',
     contrastText: '#070911',
   },
+  {
+    id: 'aurora',
+    name: 'Aurora Borealis',
+    tagline: 'Emerald Violet Sheen',
+    category: 'nature',
+    primaryHex: '#2EE59D',
+    secondaryHex: '#7C5CFF',
+    lightPrimaryHex: '#047857',
+    lightSecondaryHex: '#6D28D9',
+    glowRgba: 'rgba(46, 229, 157, 0.36)',
+    softRgba: 'rgba(46, 229, 157, 0.14)',
+    surfaceTintDark: 'rgba(46, 229, 157, 0.11)',
+    surfaceTintLight: 'rgba(4, 120, 87, 0.06)',
+    contrastText: '#070911',
+  },
+  {
+    id: 'plasma',
+    name: 'Plasma Magenta',
+    tagline: 'Electric Fuchsia Cyan',
+    category: 'cyber',
+    primaryHex: '#E879F9',
+    secondaryHex: '#38BDF8',
+    lightPrimaryHex: '#A21CAF',
+    lightSecondaryHex: '#0284C7',
+    glowRgba: 'rgba(232, 121, 249, 0.36)',
+    softRgba: 'rgba(232, 121, 249, 0.14)',
+    surfaceTintDark: 'rgba(232, 121, 249, 0.12)',
+    surfaceTintLight: 'rgba(162, 28, 175, 0.06)',
+    contrastText: '#070911',
+  },
+  {
+    id: 'obsidian_gold',
+    name: 'Royal Champagne',
+    tagline: 'Warm Gold & Lilac',
+    category: 'luxury',
+    primaryHex: '#F5D08A',
+    secondaryHex: '#C084FC',
+    lightPrimaryHex: '#92400E',
+    lightSecondaryHex: '#7E22CE',
+    glowRgba: 'rgba(245, 208, 138, 0.34)',
+    softRgba: 'rgba(245, 208, 138, 0.14)',
+    surfaceTintDark: 'rgba(245, 208, 138, 0.10)',
+    surfaceTintLight: 'rgba(146, 64, 14, 0.06)',
+    contrastText: '#070911',
+  },
+  {
+    id: 'electric_lime',
+    name: 'Volt Matrix',
+    tagline: 'Crisp Lime & Aqua',
+    category: 'nature',
+    primaryHex: '#A3E635',
+    secondaryHex: '#22D3EE',
+    lightPrimaryHex: '#3F6212',
+    lightSecondaryHex: '#0E7490',
+    glowRgba: 'rgba(163, 230, 53, 0.34)',
+    softRgba: 'rgba(163, 230, 53, 0.14)',
+    surfaceTintDark: 'rgba(163, 230, 53, 0.10)',
+    surfaceTintLight: 'rgba(63, 98, 18, 0.06)',
+    contrastText: '#070911',
+  },
+  {
+    id: 'midnight_blue',
+    name: 'Sapphire Pulse',
+    tagline: 'Clean Deep Sapphire',
+    category: 'cool',
+    primaryHex: '#60A5FA',
+    secondaryHex: '#818CF8',
+    lightPrimaryHex: '#1D4ED8',
+    lightSecondaryHex: '#4338CA',
+    glowRgba: 'rgba(96, 165, 250, 0.36)',
+    softRgba: 'rgba(96, 165, 250, 0.14)',
+    surfaceTintDark: 'rgba(96, 165, 250, 0.12)',
+    surfaceTintLight: 'rgba(29, 78, 216, 0.07)',
+    contrastText: '#070911',
+  },
+  {
+    id: 'peach_bloom',
+    name: 'Peach Nebula',
+    tagline: 'Soft Coral & Peach',
+    category: 'warm',
+    primaryHex: '#FDA4AF',
+    secondaryHex: '#FDBA74',
+    lightPrimaryHex: '#BE123C',
+    lightSecondaryHex: '#C2410C',
+    glowRgba: 'rgba(253, 164, 175, 0.34)',
+    softRgba: 'rgba(253, 164, 175, 0.14)',
+    surfaceTintDark: 'rgba(253, 164, 175, 0.11)',
+    surfaceTintLight: 'rgba(190, 18, 60, 0.06)',
+    contrastText: '#070911',
+  },
+  {
+    id: 'ultron_red',
+    name: 'Ultron Neon',
+    tagline: 'Crimson Ember Cyber',
+    category: 'cyber',
+    primaryHex: '#FF3B5C',
+    secondaryHex: '#FF7A59',
+    lightPrimaryHex: '#B91C1C',
+    lightSecondaryHex: '#C2410C',
+    glowRgba: 'rgba(255, 59, 92, 0.38)',
+    softRgba: 'rgba(255, 59, 92, 0.14)',
+    surfaceTintDark: 'rgba(255, 59, 92, 0.12)',
+    surfaceTintLight: 'rgba(185, 28, 28, 0.06)',
+    contrastText: '#FFFFFF',
+  },
+  {
+    id: 'frost',
+    name: 'Glacier Ice',
+    tagline: 'Crystal Sky Frost',
+    category: 'cool',
+    primaryHex: '#BAE6FD',
+    secondaryHex: '#E0F2FE',
+    lightPrimaryHex: '#0369A1',
+    lightSecondaryHex: '#0284C7',
+    glowRgba: 'rgba(186, 230, 253, 0.32)',
+    softRgba: 'rgba(186, 230, 253, 0.15)',
+    surfaceTintDark: 'rgba(186, 230, 253, 0.09)',
+    surfaceTintLight: 'rgba(3, 105, 161, 0.06)',
+    contrastText: '#070911',
+  },
+];
+
+export const THEME_MOOD_PRESETS: ThemeMoodPreset[] = [
+  {
+    id: 'night_owl',
+    label: 'Night Owl',
+    description: 'Deep sapphire calm for late sessions',
+    accentColor: 'midnight_blue',
+    theme: 'dark',
+  },
+  {
+    id: 'cyber_studio',
+    label: 'Cyber Studio',
+    description: 'High-voltage crimson & ember glow',
+    accentColor: 'ultron_red',
+    theme: 'dark',
+  },
+  {
+    id: 'focus_desk',
+    label: 'Focus Desk',
+    description: 'Crisp glacier ice on bright canvas',
+    accentColor: 'frost',
+    theme: 'light',
+  },
+  {
+    id: 'aurora_flow',
+    label: 'Aurora Flow',
+    description: 'Emerald-violet northern lights sheen',
+    accentColor: 'aurora',
+    theme: 'dark',
+  },
+  {
+    id: 'warm_evening',
+    label: 'Warm Evening',
+    description: 'Soft peach nebula on light surface',
+    accentColor: 'peach_bloom',
+    theme: 'light',
+  },
+  {
+    id: 'royal_luxe',
+    label: 'Royal Luxe',
+    description: 'Champagne gold & velvet lilac',
+    accentColor: 'obsidian_gold',
+    theme: 'dark',
+  },
 ];
 
 export const ACCENT_COLOR_IDS: AccentColorId[] = FAIZA_THEME_COLORS.map((t) => t.id);
 
 export function getThemeColorMeta(accentColor?: string | null): FaizaThemeColorMeta {
   return FAIZA_THEME_COLORS.find((t) => t.id === accentColor) ?? FAIZA_THEME_COLORS[0];
+}
+
+export function getRandomThemeColor(excludeId?: AccentColorId | string | null): FaizaThemeColorMeta {
+  const pool = excludeId
+    ? FAIZA_THEME_COLORS.filter((t) => t.id !== excludeId)
+    : FAIZA_THEME_COLORS;
+  if (pool.length === 0) return FAIZA_THEME_COLORS[0];
+  const idx = Math.floor(Math.random() * pool.length);
+  return pool[idx] ?? FAIZA_THEME_COLORS[0];
+}
+
+export function getNextThemeColor(currentId?: AccentColorId | string | null): FaizaThemeColorMeta {
+  const idx = FAIZA_THEME_COLORS.findIndex((t) => t.id === currentId);
+  if (idx < 0) return FAIZA_THEME_COLORS[0];
+  return FAIZA_THEME_COLORS[(idx + 1) % FAIZA_THEME_COLORS.length];
 }
 
 export function buildThemeCssVars(

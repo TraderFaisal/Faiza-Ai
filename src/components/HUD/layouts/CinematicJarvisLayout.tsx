@@ -45,6 +45,7 @@ import { FaizaAnimeAvatar } from '../../Avatar/FaizaAnimeAvatar.tsx';
 import { FaizaBusinessmanHologram } from '../../Avatar/FaizaBusinessmanHologram.tsx';
 import { FaizaIslamicHologram } from '../../Avatar/FaizaIslamicHologram.tsx';
 import { FaizaGirlfriendAvatar } from '../../Avatar/FaizaGirlfriendAvatar.tsx';
+import { UltronCharacter } from '../../Avatar/UltronCharacter.tsx';
 import { FaizaPortraitBadge } from '../../Avatar/FaizaPortraitBadge.tsx';
 import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
@@ -214,6 +215,8 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
     setAudioLevel,
     avatarGesture,
     avatarMode,
+    ultronSettings,
+    ultronSuccessActive,
     triggerAvatarGesture,
     preferences,
     updatePreferences,
@@ -828,15 +831,18 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                     isIslamic={avatarMode === 'islamic'}
                     isBusinessman={avatarMode === 'businessman'}
                     isGirlfriend={avatarMode === 'girlfriend'}
+                    isUltron={avatarMode === 'ultron'}
                   />
                   <span className="font-display text-xs font-semibold text-[#EAF0FA]">
-                    {avatarMode === 'girlfriend'
-                      ? 'FAIZA'
-                      : avatarMode === 'businessman'
-                        ? 'FAIZA Business'
-                        : avatarMode === 'islamic'
-                          ? 'FAIZA Islamic'
-                          : 'FAIZA'}
+                    {avatarMode === 'ultron'
+                      ? 'FAIZA Ultron'
+                      : avatarMode === 'girlfriend'
+                        ? 'FAIZA'
+                        : avatarMode === 'businessman'
+                          ? 'FAIZA Business'
+                          : avatarMode === 'islamic'
+                            ? 'FAIZA Islamic'
+                            : 'FAIZA'}
                   </span>
                   {/* Mini animated waveform bars */}
                   <span className="flex items-center gap-0.5 h-3 ml-1" aria-hidden="true">
@@ -882,7 +888,30 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
 
             {/* Permanent Full-Body Layered Animated Avatar */}
             <div className="relative z-10 w-full flex-1 sm:h-full min-h-[220px] flex items-center justify-center py-1">
-              {avatarMode === 'girlfriend' ? (
+              {avatarMode === 'ultron' ? (
+                <UltronCharacter
+                  state={jarvisState}
+                  audioLevel={audioLevel}
+                  isStreaming={isStreaming}
+                  isSpeaking={isSpeaking || jarvisState === 'SPEAKING'}
+                  hasError={Boolean(chatError)}
+                  successActive={ultronSuccessActive}
+                  settings={ultronSettings}
+                  animationIntensity={preferences.animationIntensity}
+                  heightCss={compactPreview ? '160px' : 'clamp(280px, 54dvh, 480px)'}
+                  compactPreview={compactPreview}
+                  showStatus={!compactPreview}
+                  onClick={() => {
+                    faizaVoicePlayer.unlockAudio();
+                    if (jarvisState === 'SPEAKING') {
+                      stopSpeaking();
+                    } else {
+                      setCallModeOpen(true);
+                    }
+                  }}
+                  label="FAIZA Ultron AI Character"
+                />
+              ) : avatarMode === 'girlfriend' ? (
                 <FaizaGirlfriendAvatar
                   state={jarvisState}
                   emotion={currentEmotion}
@@ -1083,6 +1112,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                   isIslamic={avatarMode === 'islamic'}
                   isBusinessman={avatarMode === 'businessman'}
                   isGirlfriend={avatarMode === 'girlfriend'}
+                  isUltron={avatarMode === 'ultron'}
                 />
                 <div className="min-w-[118px]">
                   <p className="text-[11px] font-medium text-[#9EB0D1]">FAIZA&apos;s Mood</p>

@@ -319,7 +319,32 @@ export type AvatarVisualMode =
   | 'islamic'
   | 'businessman'
   | 'savage'
-  | 'girlfriend';
+  | 'girlfriend'
+  | 'ultron'
+  | 'doctor';
+
+export type UltronCharacterState =
+  | 'IDLE'
+  | 'LISTENING'
+  | 'THINKING'
+  | 'SPEAKING'
+  | 'EXECUTING'
+  | 'SUCCESS'
+  | 'ERROR';
+
+export interface UltronCharacterSettings {
+  characterSize: number;      // 65..135 (%)
+  positionX: number;          // -30..30 (%)
+  positionY: number;          // -20..20 (%)
+  animationIntensity: number; // 0..100 (%)
+  glowIntensity: number;      // 0..100 (%)
+  showBackground: boolean;
+  showNeuralOrb: boolean;
+  idleAnimation: boolean;
+  blinkAnimation: boolean;
+  speakingAnimation: boolean;
+  fullscreenMode: boolean;
+}
 
 export type GirlfriendEmotionState =
   | 'Idle'
@@ -541,7 +566,15 @@ export type AccentColorId =
   | 'indigo'
   | 'teal'
   | 'sunset'
-  | 'platinum';
+  | 'platinum'
+  | 'aurora'
+  | 'plasma'
+  | 'obsidian_gold'
+  | 'electric_lime'
+  | 'midnight_blue'
+  | 'peach_bloom'
+  | 'ultron_red'
+  | 'frost';
 export type RoutingMode = 'auto' | 'fast' | 'smart' | 'deep';
 export type RoutingTier = 'FAST' | 'SMART' | 'DEEP';
 export type CompanionPersonalityId =
@@ -710,7 +743,9 @@ export type FaizaPersonalityMode =
   | 'normal'
   | 'islamic'
   | 'business'
-  | 'jinn';
+  | 'jinn'
+  | 'ultron'
+  | 'doctor';
 
 export type FaizaMemoryNamespace =
   | 'girlfriendMemory'
@@ -718,10 +753,12 @@ export type FaizaMemoryNamespace =
   | 'normalMemory'
   | 'businessMemory'
   | 'islamicMemory'
-  | 'jinnMemory';
+  | 'jinnMemory'
+  | 'ultronMemory'
+  | 'doctorMemory';
 
 export interface CompanionContextPayload {
-  mode: 'companion' | 'assistant' | 'islamic' | 'business' | 'savage' | 'girlfriend' | 'jinn';
+  mode: 'companion' | 'assistant' | 'islamic' | 'business' | 'savage' | 'girlfriend' | 'jinn' | 'ultron' | 'doctor';
   memoryNamespace?: FaizaMemoryNamespace;
   personality?: CompanionPersonalityId;
   customNote?: string;
@@ -743,6 +780,8 @@ export interface CompanionContextPayload {
 
 export type AppPage =
   | 'hud'
+  | 'ultron'
+  | 'doctor'
   | 'agents'
   | 'companion'
   | 'islamic'
@@ -979,6 +1018,7 @@ export interface UserPreferences {
   savageAutoExpression?: boolean;
   savageComedyMemory?: boolean;
   savageProfanityEnabled?: boolean;
+  ultronSettings?: UltronCharacterSettings;
 }
 
 export interface Conversation {

@@ -28,7 +28,7 @@ import {
   type PetScreenCoords,
 } from './FaizaFloatingController.ts';
 import { FaizaPetAnimations } from './FaizaPetAnimations.tsx';
-import { FaizaQuickPanel, type FloatingVoiceLanguage } from './FaizaQuickPanel.tsx';
+import { FaizaQuickMenu, FaizaQuickPanel, type FloatingVoiceLanguage } from './FaizaQuickPanel.tsx';
 
 export const FaizaFloatingPet: React.FC = () => {
   const {
@@ -759,22 +759,95 @@ export const FaizaFloatingPet: React.FC = () => {
   const combinedTranscript = dictationInterim || liveUserTranscript;
 
   return (
-    <div
-      style={{
-        transform: `translate3d(${coords.x}px, ${coords.y}px, 0)`,
-        transition: isDragging
-          ? 'none'
-          : reducedMotion
+    <>
+      <div
+        style={{
+          transform: `translate3d(${coords.x}px, ${coords.y}px, 0)`,
+          transition: isDragging
             ? 'none'
-            : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
-        width: petSize,
-        height: petSize,
-      }}
-      className="fixed top-0 left-0 z-40 touch-none select-none"
-    >
+            : reducedMotion
+              ? 'none'
+              : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
+          width: petSize,
+          height: petSize,
+        }}
+        className="fixed top-0 left-0 z-40 touch-none select-none"
+      >
+        <FaizaQuickMenu
+          open={quickMenuOpen && !expanded}
+          side={coords.side}
+          openUpward={openUpward}
+          statusLabel={
+            isListening
+              ? 'Listening'
+              : isProcessing
+                ? 'Thinking'
+                : isSpeaking
+                  ? 'Speaking'
+                  : 'Ready'
+          }
+          isListening={isListening}
+          isSpeaking={isSpeaking}
+          isStreaming={isStreaming}
+          isProcessing={isProcessing}
+          reducedMotion={reducedMotion}
+          onClose={() => setQuickMenuOpen(false)}
+          onToggleVoiceInput={() => void handleToggleVoiceInput()}
+          onOpenCallMode={() => {
+            setExpanded(false);
+            setCallModeOpen(true);
+          }}
+          onOpenFullChat={() => {
+            setExpanded(false);
+            setActivePage('hud');
+            setHudChatOpen(true);
+          }}
+          onOpenScreenVision={() => {
+            setExpanded(false);
+            setActivePage('vision');
+          }}
+          onStopSpeaking={handleStopSpeaking}
+          onDockHide={() => {
+            setExpanded(false);
+            setQuickMenuOpen(false);
+            setMinimized(true);
+            savePetMinimizedPref(true);
+          }}
+        />
+
+        <button
+          type="button"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onMouseEnter={triggerCuriosity}
+          onFocus={triggerCuriosity}
+          onKeyDown={handleKeyDown}
+          onContextMenu={(e) => e.preventDefault()}
+          aria-label={`FAIZA AI Companion (${assistantState.toLowerCase()}). Tap to open, double-tap for voice, long-press for quick actions, drag to move.`}
+          aria-expanded={expanded}
+          className="w-full h-full rounded-full bg-transparent border-0 p-0 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC] focus-visible:ring-offset-2 focus-visible:ring-offset-[#070810]"
+        >
+          <FaizaPetAnimations
+            state={petState}
+            audioLevel={audioLevel}
+            size={petSize}
+            isDragging={isDragging}
+            isPressed={isPressed}
+            reducedMotion={reducedMotion}
+            micActive={isListening}
+            isIslamicMode={isIslamicModeActive}
+            isBusinessMode={isBusinessModeActive}
+            isGirlfriendMode={isGirlfriendFloatingMode}
+          />
+        </button>
+      </div>
+
+      {/* Rendered outside the transformed orb container so fixed positioning uses the real viewport */}
       <FaizaQuickPanel
         expanded={expanded}
-        quickMenuOpen={quickMenuOpen}
+        quickMenuOpen={false}
         side={coords.side}
         openUpward={openUpward}
         petState={petState}
@@ -788,6 +861,7 @@ export const FaizaFloatingPet: React.FC = () => {
         singleDictationActive={singleDictationActive}
         liveTranscript={combinedTranscript}
         streamingText={streamingText}
+        messages={messages}
         lastUserText={lastUserPrompt}
         lastReplyText={lastReply?.text || null}
         chatError={chatError}
@@ -814,6 +888,18 @@ export const FaizaFloatingPet: React.FC = () => {
           setExpanded(false);
           setCallModeOpen(true);
         }}
+        onOpenScreenVision={() => {
+          setExpanded(false);
+          setActivePage('vision');
+        }}
+        onOpenSearch={(query) => {
+          if (query?.trim()) {
+            void handleSendText(`Search the web for: ${query.trim()}`);
+          } else {
+            setExpanded(false);
+            setActivePage('browser');
+          }
+        }}
         isIslamicMode={isIslamicModeActive}
         isBusinessMode={isBusinessModeActive}
         onOpenIslamicGuide={() => {
@@ -838,34 +924,6 @@ export const FaizaFloatingPet: React.FC = () => {
           savePetMinimizedPref(true);
         }}
       />
-
-      <button
-        type="button"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onMouseEnter={triggerCuriosity}
-        onFocus={triggerCuriosity}
-        onKeyDown={handleKeyDown}
-        onContextMenu={(e) => e.preventDefault()}
-        aria-label={`FAIZA AI Companion (${assistantState.toLowerCase()}). Tap to open, double-tap for voice, long-press for quick actions, drag to move.`}
-        aria-expanded={expanded}
-        className="w-full h-full rounded-full bg-transparent border-0 p-0 cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC] focus-visible:ring-offset-2 focus-visible:ring-offset-[#070810]"
-      >
-        <FaizaPetAnimations
-          state={petState}
-          audioLevel={audioLevel}
-          size={petSize}
-          isDragging={isDragging}
-          isPressed={isPressed}
-          reducedMotion={reducedMotion}
-          micActive={isListening}
-          isIslamicMode={isIslamicModeActive}
-          isBusinessMode={isBusinessModeActive}
-          isGirlfriendMode={isGirlfriendFloatingMode}
-        />
-      </button>
-    </div>
+    </>
   );
 };

@@ -30,6 +30,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
@@ -104,11 +105,14 @@ class FaizaFloatingOverlayService : Service() {
 
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
+    private var orbColumnView: LinearLayout? = null
     private var orbCoreView: FrameLayout? = null
     private var petImageView: ImageView? = null
     private var compactBadgeView: TextView? = null
     private var orbLabel: TextView? = null
     private var responseView: TextView? = null
+    private var conversationScroll: ScrollView? = null
+    private var conversationList: LinearLayout? = null
     private var menuPanel: LinearLayout? = null
     private var typeBar: LinearLayout? = null
     private var typeInput: EditText? = null
@@ -124,6 +128,9 @@ class FaizaFloatingOverlayService : Service() {
     private var overlayMicActive = false
     private var continuousTalkActive = false
     private var lastTapMs = 0L
+    private var savedOrbX = 0
+    private var savedOrbY = 0
+    private var hasSavedOrbCoords = false
 
     private val sleepRunnable = Runnable {
         if (running && !menuVisible && !overlayMicActive && !continuousTalkActive &&
@@ -208,6 +215,64 @@ class FaizaFloatingOverlayService : Service() {
             resources.displayMetrics
         ).toInt()
 
+    private fun getSystemBarHeight(name: String, fallbackDp: Int): Int {
+        val resId = resources.getIdentifier(name, "dimen", "android")
+        return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(fallbackDp)
+    }
+
+    private fun appendConversationBubble(isUser: Boolean, text: String) {
+        val list = conversationList ?: return
+        val scroll = conversationScroll ?: return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+
+        while (list.childCount >= 18) {
+            list.removeViewAt(0)
+        }
+
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+
+        val sender = TextView(this).apply {
+            this.text = if (isUser) "You" else "FAIZA"
+            textSize = 10.5f
+            setTextColor(Color.parseColor(if (isUser) "#D8B4FE" else "#77DDF7"))
+            setPadding(dp(4), 0, dp(4), dp(2))
+        }
+        wrapper.addView(sender)
+
+        val bubble = TextView(this).apply {
+            this.text = clean
+            textSize = 13.5f
+            setTextColor(Color.parseColor(if (isUser) "#F5EEFF" else "#E6EEF9"))
+            setLineSpacing(dp(2).toFloat(), 1.12f)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (isUser) "#3B2870" else "#121C34"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(1, Color.parseColor(if (isUser) "#88C084FC" else "#5567DFFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        wrapper.addView(bubble)
+        list.addView(wrapper)
+
+        scroll.post {
+            scroll.fullScroll(View.FOCUS_DOWN)
+        }
+    }
+
     private fun resetSleepTimer() {
         mainHandler.removeCallbacks(sleepRunnable)
         val timeoutSec = FaizaCompanionStore.getSleepTimeoutSec(this)
@@ -273,15 +338,16 @@ class FaizaFloatingOverlayService : Service() {
         layoutParams = params
 
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // Left: Compact Floating Companion Stage
+        // Compact Floating Companion Orb Stage (visible when collapsed)
         val orbColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
+        orbColumnView = orbColumn
 
         val orbFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(orbSize, orbSize)
@@ -316,7 +382,7 @@ class FaizaFloatingOverlayService : Service() {
 
         val compactBadge = TextView(this).apply {
             text = "READY"
-            textSize = 9f
+            textSize = 9.5f
             setTextColor(Color.parseColor("#77DDF7"))
             setPadding(dp(6), dp(2), dp(6), dp(2))
             background = GradientDrawable().apply {
@@ -335,43 +401,141 @@ class FaizaFloatingOverlayService : Service() {
         compactBadgeView = compactBadge
         orbColumn.addView(compactBadge)
 
-        // Right: Expanded Assistant Control Panel
+        // Expanded Vertical Floating Companion Panel (92% width capped at 420dp, max 78% usable height)
+        val topInset = getSystemBarHeight("status_bar_height", 28)
+        val bottomInset = getSystemBarHeight("navigation_bar_height", 44)
+        val usableH = (screenH - topInset - bottomInset - dp(24)).coerceAtLeast(dp(360))
+        val panelWidth = (screenW * 0.92f).toInt().coerceAtMost(dp(420)).coerceAtLeast(dp(280))
+        val scrollMaxH = (usableH * 0.44f).toInt().coerceIn(dp(150), dp(340))
+
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(12).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F00A0E1E"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#889870FF"))
+                setColor(Color.parseColor("#F50A0E1E"))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#999870FF"))
             }
             layoutParams = LinearLayout.LayoutParams(
-                dp(276),
+                panelWidth,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(8)
-            }
+            )
         }
 
+        // 1. Pinned Header: Avatar + Title/Status + Close/Minimize button
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val headerAvatar = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                marginEnd = dp(10)
+            }
+            setImageResource(R.drawable.faiza_floating_pet)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#249870FF"))
+                setStroke(1, Color.parseColor("#AA9870FF"))
+            }
+        }
+        headerRow.addView(headerAvatar)
+
+        val headerMeta = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
         val stateHeader = TextView(this).apply {
             text = "FAIZA AI · READY"
-            textSize = 11f
-            setTextColor(Color.parseColor("#C4A5FF"))
-            setPadding(dp(2), 0, dp(2), dp(4))
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#F4F6FF"))
             paint.isFakeBoldText = true
         }
         orbLabel = stateHeader
-        panel.addView(stateHeader)
+        headerMeta.addView(stateHeader)
 
-        val responseBox = TextView(this).apply {
-            text = "Tap Mic, Talk, Type, or Screen to work with FAIZA anywhere."
-            textSize = 11f
-            setTextColor(Color.parseColor("#D8E2F5"))
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            maxLines = 4
+        val subHeader = TextView(this).apply {
+            text = "Tap Mic, Talk, Type, or Screen"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#A2ACC6"))
+        }
+        headerMeta.addView(subHeader)
+        headerRow.addView(headerMeta)
+
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#CBD5EA"))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#18FFFFFF"))
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(12).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                marginStart = dp(8)
+            }
+            contentDescription = "Minimize floating companion"
+            setOnClickListener {
+                toggleMenu(false)
+            }
+        }
+        headerRow.addView(closeBtn)
+        panel.addView(headerRow)
+
+        // Subtle divider below header
+        panel.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#22FFFFFF"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                bottomMargin = dp(10)
+            }
+        })
+
+        // 2. Independently Scrollable Conversation Area
+        val scrollBox = object : ScrollView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val capped = MeasureSpec.makeMeasureSpec(scrollMaxH, MeasureSpec.AT_MOST)
+                super.onMeasure(widthMeasureSpec, capped)
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = true
+            isFillViewport = false
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        conversationScroll = scrollBox
+
+        val msgList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        conversationList = msgList
+
+        val responseBox = TextView(this).apply {
+            text = "Ask FAIZA anything by voice or text — responses will appear cleanly here."
+            textSize = 13f
+            setTextColor(Color.parseColor("#D8E2F5"))
+            setLineSpacing(dp(2).toFloat(), 1.12f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#16FFFFFF"))
+                cornerRadius = dp(14).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -381,34 +545,42 @@ class FaizaFloatingOverlayService : Service() {
             }
         }
         responseView = responseBox
-        panel.addView(responseBox)
+        msgList.addView(responseBox)
+        scrollBox.addView(msgList)
+        panel.addView(scrollBox)
 
-        // Inline focusable Type input bar (collapsed until Type is tapped)
+        // 3. Readable Type / Search Bar (always accessible inside vertical layout)
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
+            visibility = View.VISIBLE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(10)
             }
         }
         val editBox = EditText(this).apply {
-            hint = "Ask FAIZA anything..."
+            hint = "Ask FAIZA or search..."
             setHintTextColor(Color.parseColor("#7D8BA8"))
-            setTextColor(Color.parseColor("#EAF0FA"))
-            textSize = 12f
+            setTextColor(Color.parseColor("#F4F6FF"))
+            textSize = 14f
             imeOptions = EditorInfo.IME_ACTION_SEND
-            maxLines = 2
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            maxLines = 3
+            minHeight = dp(44)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
-                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#0D1426"))
+                cornerRadius = dp(14).toFloat()
                 setStroke(1, Color.parseColor("#6677DDF7"))
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnTouchListener { v, _ ->
+                setOverlayFocusable(true)
+                v.requestFocus()
+                false
+            }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
                     submitTypedOverlayQuery()
@@ -419,15 +591,40 @@ class FaizaFloatingOverlayService : Service() {
         typeInput = editBox
         inputRow.addView(editBox)
 
+        val searchBtn = TextView(this).apply {
+            text = "Search"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            paint.isFakeBoldText = true
+            setTextColor(Color.parseColor("#77DDF7"))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1D334D"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(1, Color.parseColor("#6677DDF7"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener { runOverlaySearch() }
+        }
+        inputRow.addView(searchBtn)
+
         val sendBtn = TextView(this).apply {
             text = "Send"
-            textSize = 11f
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
             paint.isFakeBoldText = true
             setTextColor(Color.parseColor("#070911"))
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#77DDF7"))
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(12).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -441,22 +638,31 @@ class FaizaFloatingOverlayService : Service() {
         typeBar = inputRow
         panel.addView(inputRow)
 
-        fun makeActionChip(label: String, colorHex: String, onClick: (TextView) -> Unit): TextView {
+        fun makeActionButton(
+            label: String,
+            colorHex: String,
+            bgHex: String = "#1CFFFFFF",
+            strokeHex: String = "#30FFFFFF",
+            isLast: Boolean = false,
+            onClick: (TextView) -> Unit
+        ): TextView {
             lateinit var tv: TextView
             tv = TextView(this).apply {
                 text = label
-                textSize = 10.5f
+                textSize = 12.5f
                 gravity = Gravity.CENTER
+                minHeight = dp(44)
+                maxLines = 2
                 paint.isFakeBoldText = true
                 setTextColor(Color.parseColor(colorHex))
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#20FFFFFF"))
-                    cornerRadius = dp(9).toFloat()
-                    setStroke(1, Color.parseColor("#25FFFFFF"))
+                    setColor(Color.parseColor(bgHex))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(1, Color.parseColor(strokeHex))
                 }
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(4)
+                    if (!isLast) marginEnd = dp(8)
                 }
                 setOnClickListener {
                     resetSleepTimer()
@@ -466,43 +672,60 @@ class FaizaFloatingOverlayService : Service() {
             return tv
         }
 
-        // Row 1: Mic, Talk, Type, Screen, Search
+        // Row 1: Primary Voice Controls (2 roomy buttons)
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(5)
+                bottomMargin = dp(8)
             }
         }
-        row1.addView(makeActionChip("Mic", "#C4A5FF") {
+        row1.addView(makeActionButton("Voice Mic", "#E9D5FF", "#2D2152", "#88B78CFF") {
             startSingleOverlayMic()
         })
-        val talkBtn = makeActionChip("Talk", "#77DDF7") {
+        val talkBtn = makeActionButton("Live Talk", "#77DDF7", "#142B3E", "#7767DFFF", isLast = true) {
             toggleContinuousOverlayTalk()
         }
         talkChipView = talkBtn
         row1.addView(talkBtn)
-        row1.addView(makeActionChip("Type", "#EAF0FA") {
-            toggleTypeBar(!typeVisible)
-        })
-        row1.addView(makeActionChip("Screen", "#67DFFF") {
-            runOverlayScreenAnalysis()
-        })
-        row1.addView(makeActionChip("Search", "#34D399") {
-            runOverlaySearch()
-        })
         panel.addView(row1)
 
-        // Row 2: Quick Action, Avatar, Stop, App, Hide
+        // Row 2: Chat, Screen, Quick Briefing (3 well-spaced buttons)
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
         }
-        row2.addView(makeActionChip("Quick", "#FBBF24") {
+        row2.addView(makeActionButton("Chat", "#E2E8F6") {
+            toggleMenu(false)
+            openMainApp("open_app")
+        })
+        row2.addView(makeActionButton("Screen", "#67DFFF") {
+            runOverlayScreenAnalysis()
+        })
+        row2.addView(makeActionButton("Quick", "#FBBF24", isLast = true) {
             dispatchQueryToUnifiedBrain("Give me a quick personal briefing of my pending tasks and top focus right now.", "overlay_quick")
         })
-        val avatarBtn = makeActionChip("Avatar", "#B78CFF") {
+        panel.addView(row2)
+
+        // Row 3: Stop, Avatar Ring, Hide (3 well-spaced buttons)
+        val row3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row3.addView(makeActionButton("Stop", "#FECDD3", "#401826", "#77FB7185") {
+            overlayMicActive = false
+            continuousTalkActive = false
+            talkChipView?.text = "Live Talk"
+            FaizaAutomationEngine.emergencyStopAll(this)
+            responseView?.text = "Stopped voice, speech, and active actions."
+        })
+        val avatarBtn = makeActionButton("Avatar", "#C4A5FF") {
             avatarRingVisible = !avatarRingVisible
             orbCoreView?.background = if (avatarRingVisible) {
                 GradientDrawable().apply {
@@ -516,25 +739,14 @@ class FaizaFloatingOverlayService : Service() {
                     setColor(Color.TRANSPARENT)
                 }
             }
-            avatarChipView?.text = if (avatarRingVisible) "Avatar" else "RingOff"
+            avatarChipView?.text = if (avatarRingVisible) "Avatar" else "Ring Off"
         }
         avatarChipView = avatarBtn
-        row2.addView(avatarBtn)
-        row2.addView(makeActionChip("Stop", "#FB7185") {
-            overlayMicActive = false
-            continuousTalkActive = false
-            talkChipView?.text = "Talk"
-            FaizaAutomationEngine.emergencyStopAll(this)
-            responseView?.text = "Stopped voice, speech, and active actions."
-        })
-        row2.addView(makeActionChip("App", "#34D399") {
-            toggleMenu(false)
-            openMainApp("open_app")
-        })
-        row2.addView(makeActionChip("Hide", "#94A3B8") {
+        row3.addView(avatarBtn)
+        row3.addView(makeActionButton("Hide", "#CBD5EA", isLast = true) {
             stop(this)
         })
-        panel.addView(row2)
+        panel.addView(row3)
 
         menuPanel = panel
         container.addView(orbColumn)
@@ -614,7 +826,7 @@ class FaizaFloatingOverlayService : Service() {
             return
         }
         continuousTalkActive = false
-        talkChipView?.text = "Talk"
+        talkChipView?.text = "Live Talk"
         if (overlayMicActive && FaizaSpeechEngine.getState() == FaizaSpeechEngine.VoiceState.LISTENING) {
             overlayMicActive = false
             FaizaSpeechEngine.stopListening()
@@ -639,7 +851,7 @@ class FaizaFloatingOverlayService : Service() {
         if (continuousTalkActive) {
             continuousTalkActive = false
             overlayMicActive = false
-            talkChipView?.text = "Talk"
+            talkChipView?.text = "Live Talk"
             FaizaSpeechEngine.stopListening()
             responseView?.text = "Talk mode paused."
         } else {
@@ -658,7 +870,6 @@ class FaizaFloatingOverlayService : Service() {
 
     private fun toggleTypeBar(show: Boolean) {
         typeVisible = show
-        typeBar?.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             setOverlayFocusable(true)
             typeInput?.requestFocus()
@@ -683,7 +894,12 @@ class FaizaFloatingOverlayService : Service() {
         val query = typeInput?.text?.toString()?.trim().orEmpty()
         if (query.isEmpty()) return
         typeInput?.setText("")
-        toggleTypeBar(false)
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            typeInput?.windowToken?.let { imm?.hideSoftInputFromWindow(it, 0) }
+        } catch (_: Exception) {
+        }
+        setOverlayFocusable(false)
         dispatchQueryToUnifiedBrain(query, source = "overlay_type")
     }
 
@@ -731,7 +947,9 @@ class FaizaFloatingOverlayService : Service() {
     ) {
         mainHandler.post {
             updateOrbState("THINKING", text.take(22))
+            appendConversationBubble(isUser = true, text = text)
             responseView?.text = "Thinking..."
+            conversationScroll?.post { conversationScroll?.fullScroll(View.FOCUS_DOWN) }
         }
         FaizaCompanionStore.postOverlayTurn(
             context = this,
@@ -741,6 +959,7 @@ class FaizaFloatingOverlayService : Service() {
             onSuccess = { result ->
                 mainHandler.post {
                     responseView?.text = result.reply
+                    appendConversationBubble(isUser = false, text = result.reply)
                     resetSleepTimer()
                     FaizaSpeechEngine.speakWithPreset(
                         this,
@@ -762,6 +981,7 @@ class FaizaFloatingOverlayService : Service() {
                 mainHandler.post {
                     updateOrbState("ERROR", "Sync error")
                     responseView?.text = err
+                    appendConversationBubble(isUser = false, text = err)
                     FaizaSpeechEngine.speakWithPreset(this, err, "Gentle", "ERROR")
                 }
             }
@@ -803,10 +1023,55 @@ class FaizaFloatingOverlayService : Service() {
     }
 
     private fun toggleMenu(show: Boolean) {
+        val wm = windowManager
+        val lp = layoutParams
+        val container = rootContainer
+        if (show == menuVisible && menuPanel?.visibility == (if (show) View.VISIBLE else View.GONE)) {
+            return
+        }
         menuVisible = show
-        menuPanel?.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show && typeVisible) {
-            toggleTypeBar(false)
+        if (show) {
+            if (lp != null && !hasSavedOrbCoords) {
+                savedOrbX = lp.x
+                savedOrbY = lp.y
+                hasSavedOrbCoords = true
+            }
+            orbColumnView?.visibility = View.GONE
+            menuPanel?.visibility = View.VISIBLE
+            if (wm != null && lp != null && container != null) {
+                val screenW = resources.displayMetrics.widthPixels
+                val panelW = (screenW * 0.92f).toInt().coerceAtMost(dp(420)).coerceAtLeast(dp(280))
+                val bottomInset = getSystemBarHeight("navigation_bar_height", 44)
+                lp.width = panelW
+                lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                lp.x = 0
+                lp.y = (bottomInset + dp(16)).coerceAtLeast(dp(16))
+                try {
+                    wm.updateViewLayout(container, lp)
+                } catch (_: Exception) {
+                }
+            }
+            conversationScroll?.post { conversationScroll?.fullScroll(View.FOCUS_DOWN) }
+        } else {
+            if (typeVisible) toggleTypeBar(false)
+            menuPanel?.visibility = View.GONE
+            orbColumnView?.visibility = View.VISIBLE
+            setOverlayFocusable(false)
+            if (wm != null && lp != null && container != null) {
+                lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+                lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                lp.gravity = Gravity.TOP or Gravity.START
+                if (hasSavedOrbCoords) {
+                    lp.x = savedOrbX
+                    lp.y = savedOrbY
+                    hasSavedOrbCoords = false
+                }
+                try {
+                    wm.updateViewLayout(container, lp)
+                } catch (_: Exception) {
+                }
+            }
         }
         resetSleepTimer()
     }
@@ -889,16 +1154,20 @@ class FaizaFloatingOverlayService : Service() {
                 }
             }
             rootContainer = null
+            orbColumnView = null
             orbCoreView = null
             petImageView = null
             compactBadgeView = null
             orbLabel = null
             responseView = null
+            conversationScroll = null
+            conversationList = null
             menuPanel = null
             typeBar = null
             typeInput = null
             avatarChipView = null
             talkChipView = null
+            hasSavedOrbCoords = false
         }
     }
 

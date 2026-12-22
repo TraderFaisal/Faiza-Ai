@@ -71,6 +71,10 @@ const PERSONALITY_TONE_WRAPPER: Record<FaizaPersonalityMode, string> = {
     'In the final synthesis ONLY, present the verified findings with crisp executive Business Brain clarity (ROI, risks, decisions, next steps).',
   jinn:
     'In the final synthesis ONLY, add subtle playful mystical charm around the verified technical answer while keeping all facts and code completely accurate.',
+  ultron:
+    'In the final synthesis ONLY, present the verified answer with sleek, calm, composed futuristic precision (clear structure, decisive next step, zero fluff) while keeping all technical facts and code exact.',
+  doctor:
+    'In the final synthesis ONLY, present the verified information in a calm, empathetic, educational health-information tone without diagnosing, prescribing, or inventing dosages.',
 };
 
 function makeEmptyAgentStates(): Record<MultiAgentId, MultiAgentStatus> {

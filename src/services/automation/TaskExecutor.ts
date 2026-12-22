@@ -7,6 +7,12 @@ import { ContactResolver } from './ContactResolver.ts';
 import { DeviceAutomationBridge } from './DeviceAutomationBridge.ts';
 import { TaskPlanner } from './TaskPlanner.ts';
 import { TaskVerifier } from './TaskVerifier.ts';
+import {
+  isYouTubePlayerActive,
+  pickBestYouTubeVideoElement,
+  pickYouTubeSearchSuggestion,
+  pickYouTubeSearchTrigger,
+} from './youtubeAutomation.ts';
 import type {
   AgentLifecycleState,
   AgentTaskSession,
@@ -63,6 +69,7 @@ const CALC_BTN_MAP: Record<string, string[]> = {
 export interface TaskExecutorHooks {
   onSpeak?: (text: string) => void;
   onInAppBrowserFallback?: (query: string) => void;
+  onYouTubeFallback?: (query: string, autoPlay: boolean) => Promise<{ played?: boolean; count?: number } | void>;
 }
 
 class AutonomousTaskExecutor {
@@ -400,6 +407,29 @@ class AutonomousTaskExecutor {
             statusText: `Searched "${plan.searchQuery}" inside FAIZA Inbuilt Browser.`,
             finishedAt: new Date().toISOString(),
           });
+          return this.currentSession!;
+        }
+
+        if (plan.intentType === 'youtube_search_play' && plan.searchQuery && this.hooks.onYouTubeFallback) {
+          this.setState('EXECUTING', `Searching YouTube for "${plan.searchQuery}"...`);
+          this.updateStep(0, { status: 'RUNNING' });
+          const fallbackRes = await this.hooks.onYouTubeFallback(
+            plan.searchQuery,
+            Boolean(plan.autoPlay)
+          );
+          const summary =
+            plan.autoPlay && fallbackRes?.played
+              ? `Playing top YouTube result for "${plan.searchQuery}".`
+              : `Opened YouTube search results for "${plan.searchQuery}".`;
+          this.updateStep(0, { status: 'VERIFIED', verificationNote: summary });
+          this.updateSession({
+            state: 'COMPLETED',
+            statusText: summary,
+            spokenSummary: summary,
+            steps: steps.map((s) => ({ ...s, status: 'VERIFIED' })),
+            finishedAt: new Date().toISOString(),
+          });
+          if (opts?.speakFeedback) this.speak(summary);
           return this.currentSession!;
         }
 
@@ -849,107 +879,294 @@ class AutonomousTaskExecutor {
     speakFeedback?: boolean
   ) {
     const query = (plan.searchQuery || '').trim();
+    const shouldAutoPlay = Boolean(plan.autoPlay);
     if (!query) {
       await this.executeLaunchAppWorkflow({ ...plan, targetApp: 'YouTube' }, signal, speakFeedback);
       return;
     }
 
-    const accReady = await this.ensureAccessibilityOrPrompt(
-      signal,
-      'FAIZA needs Accessibility enabled to tap YouTube Search and enter your query.'
-    );
-    if (signal.aborted || !accReady) {
-      this.updateSession({
-        state: 'FAILED',
-        statusText: 'Accessibility Service is required to search inside YouTube.',
-        errorMessage: 'Accessibility disabled.',
-        finishedAt: new Date().toISOString(),
-      });
-      return;
+    // Check accessibility status (needed for UI fallback and clicking video cards to play)
+    const perm = await AutomationPermissionManager.getStatus();
+    let hasAcc = Boolean(perm.accessibility && perm.accessibilityConnected);
+    if (shouldAutoPlay && !hasAcc) {
+      hasAcc = await this.ensureAccessibilityOrPrompt(
+        signal,
+        'FAIZA needs Accessibility enabled to tap YouTube videos and verify playback automatically.'
+      );
+      if (signal.aborted) return;
     }
 
+    // Step 0: Open YouTube directly to the search results page via native Android intent (most reliable)
     this.updateStep(0, { status: 'RUNNING' });
-    this.setState('EXECUTING', 'Opening YouTube...');
-    const launchRes = await AppLauncher.launch('YouTube');
-    if (!launchRes.launched) {
-      this.updateStep(0, { status: 'FAILED', verificationNote: launchRes.error });
+    this.setState('EXECUTING', `Opening YouTube search for "${query}"...`);
+    let usedIntentSearch = false;
+    let openedApp = false;
+    let searchReady = false;
+
+    const intentRes = await DeviceAutomationBridge.openYouTubeSearch(query);
+    if (signal.aborted) return;
+    if (intentRes.launched) {
+      openedApp = true;
+      usedIntentSearch = !intentRes.usedFallbackBrowser;
+      if (hasAcc) {
+        const fg = await TaskVerifier.waitForForegroundPackage(
+          ['com.google.android.youtube'],
+          3500,
+          signal
+        );
+        if (fg.verified) {
+          await sleep(1100);
+          searchReady = true;
+        }
+      } else {
+        searchReady = true;
+      }
+    }
+
+    // Fallback: Launch YouTube app & use Accessibility UI to open Search bar, type query, and submit
+    if (!searchReady) {
+      if (!hasAcc) {
+        hasAcc = await this.ensureAccessibilityOrPrompt(
+          signal,
+          'FAIZA needs Accessibility enabled to tap YouTube Search and enter your query.'
+        );
+        if (signal.aborted || !hasAcc) {
+          this.updateStep(0, { status: 'FAILED', verificationNote: 'Accessibility disabled' });
+          this.updateSession({
+            state: 'FAILED',
+            statusText: 'Accessibility Service is required to search inside YouTube.',
+            errorMessage: 'Accessibility disabled.',
+            finishedAt: new Date().toISOString(),
+          });
+          return;
+        }
+      }
+
+      if (!openedApp) {
+        const launchRes = await AppLauncher.launch('YouTube');
+        if (!launchRes.launched) {
+          this.updateStep(0, { status: 'FAILED', verificationNote: launchRes.error });
+          this.updateSession({
+            state: 'FAILED',
+            statusText: launchRes.error || 'YouTube is not installed.',
+            errorMessage: launchRes.error,
+            finishedAt: new Date().toISOString(),
+          });
+          return;
+        }
+        await TaskVerifier.waitForForegroundPackage(['com.google.android.youtube'], 3500, signal);
+        await sleep(750);
+      }
+
+      // Retry tapping the YouTube search trigger up to 3 times while cold-start toolbar renders
+      let openedSearchInput = false;
+      for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+        const snap = await DeviceAutomationBridge.getScreenSnapshot(false);
+        const searchBtn = pickYouTubeSearchTrigger(snap);
+        if (searchBtn) {
+          const tapRes = await DeviceAutomationBridge.tapElement({ nodePath: searchBtn.nodePath });
+          if (tapRes.success) {
+            openedSearchInput = true;
+            break;
+          }
+          const coordRes = await DeviceAutomationBridge.tapCoordinates(
+            searchBtn.bounds.centerX,
+            searchBtn.bounds.centerY
+          );
+          if (coordRes.success) {
+            openedSearchInput = true;
+            break;
+          }
+        }
+        const fallbackBtn = await DeviceAutomationBridge.tapElement({ viewId: 'menu_search' });
+        if (fallbackBtn.success) {
+          openedSearchInput = true;
+          break;
+        }
+        await sleep(450);
+      }
+
+      if (openedSearchInput) {
+        await DeviceAutomationBridge.waitForElement({ editableOnly: true }, 2500);
+      }
+      const typed = await DeviceAutomationBridge.typeText({
+        selector: { editableOnly: true },
+        text: query,
+        clearFirst: true,
+        submit: true,
+      });
+
+      if (typed.success && !typed.submitted) {
+        await sleep(450);
+        const sugSnap = await DeviceAutomationBridge.getScreenSnapshot(false);
+        const suggestion = pickYouTubeSearchSuggestion(sugSnap, query);
+        if (suggestion) {
+          const sugTap = await DeviceAutomationBridge.tapElement({ nodePath: suggestion.nodePath });
+          if (!sugTap.success) {
+            await DeviceAutomationBridge.tapCoordinates(
+              suggestion.bounds.centerX,
+              suggestion.bounds.centerY
+            );
+          }
+        }
+      }
+      searchReady = Boolean(typed.success);
+    }
+
+    this.updateStep(0, {
+      status: searchReady ? 'VERIFIED' : 'FAILED',
+      verificationNote: usedIntentSearch
+        ? `Opened YouTube search for "${query}" via intent`
+        : searchReady
+          ? `Searched "${query}" via YouTube UI`
+          : 'Could not open YouTube search',
+    });
+
+    if (!searchReady) {
+      const failMsg = `Opened YouTube, but could not enter "${query}" in Search automatically.`;
       this.updateSession({
         state: 'FAILED',
-        statusText: launchRes.error || 'YouTube is not installed.',
-        errorMessage: launchRes.error,
+        statusText: failMsg,
+        errorMessage: failMsg,
         finishedAt: new Date().toISOString(),
       });
+      if (speakFeedback) this.speak(failMsg);
       return;
     }
-    await TaskVerifier.waitForForegroundPackage(['com.google.android.youtube'], 3000, signal);
-    this.updateStep(0, { status: 'VERIFIED', verificationNote: 'YouTube active' });
 
-    // Step 1: Tap Search icon
+    // Step 1: Verify search results loaded in YouTube
     if (this.currentSession && this.currentSession.steps.length > 1) {
       this.updateStep(1, { status: 'RUNNING' });
     }
-    this.setState('EXECUTING', 'Opening YouTube Search...');
-    await sleep(450);
-    let searchBtn = await DeviceAutomationBridge.tapElement({ contentDescription: 'Search' });
-    if (!searchBtn.success) {
-      searchBtn = await DeviceAutomationBridge.tapElement({ viewId: 'menu_search' });
+    this.setState('VERIFYING', 'Verifying YouTube search results...');
+
+    let resultsSnap = null;
+    if (hasAcc) {
+      const deadline = Date.now() + 4500;
+      while (Date.now() < deadline && !signal.aborted) {
+        const snap = await DeviceAutomationBridge.getScreenSnapshot(false);
+        if (snap && snap.packageName.toLowerCase().includes('youtube')) {
+          resultsSnap = snap;
+          const candidate = pickBestYouTubeVideoElement(snap, query);
+          if (candidate) break;
+        }
+        await sleep(420);
+      }
     }
-    if (!searchBtn.success) {
-      searchBtn = await DeviceAutomationBridge.tapElement({ query: 'search', clickableOnly: true });
-    }
+
+    const onYoutube = !hasAcc || Boolean(resultsSnap?.packageName.toLowerCase().includes('youtube'));
     if (this.currentSession && this.currentSession.steps.length > 1) {
       this.updateStep(1, {
-        status: searchBtn.success ? 'VERIFIED' : 'FAILED',
-        verificationNote: searchBtn.success ? 'Tapped search bar' : 'Search button not visible',
+        status: onYoutube ? 'VERIFIED' : 'FAILED',
+        verificationNote: onYoutube ? 'YouTube search results loaded' : 'Left YouTube unexpectedly',
       });
     }
 
-    // Step 2: Type search query and submit
+    if (!shouldAutoPlay) {
+      const doneMsg = `Opened YouTube and searched for "${query}".`;
+      this.updateSession({
+        state: onYoutube ? 'COMPLETED' : 'FAILED',
+        statusText: doneMsg,
+        spokenSummary: doneMsg,
+        finishedAt: new Date().toISOString(),
+      });
+      if (speakFeedback) this.speak(doneMsg);
+      return;
+    }
+
+    // Step 2: Click best matching video result & verify playback actually started
     if (this.currentSession && this.currentSession.steps.length > 2) {
       this.updateStep(2, { status: 'RUNNING' });
     }
-    await sleep(400);
-    const typed = await DeviceAutomationBridge.typeText({
-      selector: { editableOnly: true },
-      text: query,
-      clearFirst: true,
-      submit: true,
-    });
-    if (!typed.submitted) {
-      await DeviceAutomationBridge.tapElement({ text: query });
+    this.setState('EXECUTING', `Clicking top video for "${query}"...`);
+
+    const triedNodePaths = new Set<string>();
+    let played = false;
+    let clickedTitle = '';
+
+    for (let attempt = 0; attempt < 3 && !signal.aborted && !played; attempt++) {
+      let snap = await DeviceAutomationBridge.getScreenSnapshot(false);
+      if (!snap || !snap.packageName.toLowerCase().includes('youtube')) {
+        await sleep(450);
+        continue;
+      }
+
+      if (isYouTubePlayerActive(snap)) {
+        played = true;
+        break;
+      }
+
+      let videoNode = pickBestYouTubeVideoElement(snap, query, triedNodePaths);
+      if (!videoNode) {
+        // Scroll slightly to reveal full video cards below filter/shorts banners
+        await DeviceAutomationBridge.scroll('down');
+        await sleep(650);
+        snap = await DeviceAutomationBridge.getScreenSnapshot(false);
+        videoNode = pickBestYouTubeVideoElement(snap, query, triedNodePaths);
+      }
+
+      if (!videoNode) break;
+      triedNodePaths.add(videoNode.nodePath);
+      const label = (videoNode.text || videoNode.contentDescription || '').trim();
+      clickedTitle = label.slice(0, 72);
+
+      // Prefer semantic click (walks up to 7 clickable parents), fallback to direct gesture tap on center bounds
+      const tapRes = await DeviceAutomationBridge.tapElement({ nodePath: videoNode.nodePath });
+      if (!tapRes.success) {
+        await DeviceAutomationBridge.tapCoordinates(
+          videoNode.bounds.centerX,
+          videoNode.bounds.centerY
+        );
+      }
+
+      // Wait for YouTube watch player to transition in
+      this.setState('VERIFYING', 'Verifying video started playing...');
+      const prevGen = snap?.generation ?? 0;
+      const playDeadline = Date.now() + 2600;
+      while (Date.now() < playDeadline && !signal.aborted) {
+        await sleep(420);
+        const afterSnap = await DeviceAutomationBridge.getScreenSnapshot(false);
+        if (isYouTubePlayerActive(afterSnap)) {
+          played = true;
+          break;
+        }
+        // Fallback confirmation: if node disappeared and screen generation jumped after clicking a real video card
+        if (
+          afterSnap &&
+          afterSnap.generation > prevGen + 1 &&
+          !afterSnap.elements.some(
+            (e) => e.nodePath === videoNode!.nodePath && e.text === videoNode!.text
+          )
+        ) {
+          played = true;
+          break;
+        }
+      }
     }
+
     if (this.currentSession && this.currentSession.steps.length > 2) {
       this.updateStep(2, {
-        status: typed.success ? 'VERIFIED' : 'FAILED',
-        verificationNote: typed.success ? `Searched "${query}"` : typed.error,
+        status: played ? 'VERIFIED' : 'FAILED',
+        verificationNote: played
+          ? `Playing ${clickedTitle || 'selected YouTube video'}`
+          : 'Could not confirm video playback started',
       });
     }
 
-    // Step 3: Verify
-    if (this.currentSession && this.currentSession.steps.length > 3) {
-      this.updateStep(3, { status: 'RUNNING' });
-    }
-    this.setState('VERIFYING', 'Verifying YouTube search results...');
-    await sleep(900);
-    const snap = await DeviceAutomationBridge.getScreenSnapshot(false);
-    const onYoutube = Boolean(snap?.packageName.toLowerCase().includes('youtube'));
-    if (this.currentSession && this.currentSession.steps.length > 3) {
-      this.updateStep(3, {
-        status: onYoutube ? 'VERIFIED' : 'FAILED',
-        verificationNote: onYoutube ? 'YouTube results displayed' : 'Left YouTube unexpectedly',
-      });
-    }
+    const finalMsg = played
+      ? clickedTitle
+        ? `Opened YouTube, searched for "${query}", and started playing "${clickedTitle}".`
+        : `Opened YouTube, searched for "${query}", and started playing the video.`
+      : `Opened YouTube and searched for "${query}", but could not click a playable video automatically.`;
 
-    const doneMsg = typed.success
-      ? `Opened YouTube and searched for "${query}".`
-      : `Opened YouTube, but search input could not be entered automatically.`;
     this.updateSession({
-      state: typed.success ? 'COMPLETED' : 'FAILED',
-      statusText: doneMsg,
-      spokenSummary: doneMsg,
+      state: played ? 'COMPLETED' : 'FAILED',
+      statusText: finalMsg,
+      spokenSummary: finalMsg,
+      errorMessage: played ? null : 'Video click could not be verified.',
       finishedAt: new Date().toISOString(),
     });
-    if (speakFeedback) this.speak(doneMsg);
+    if (speakFeedback) this.speak(finalMsg);
   }
 
   private async executeCalculatorWorkflow(

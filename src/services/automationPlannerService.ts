@@ -40,6 +40,7 @@ export interface AutomationPlanResult {
   contactQuery?: string;
   messageText?: string;
   searchQuery?: string;
+  autoPlay?: boolean;
   mathExpression?: string;
   keyboardMode?:
     | 'type'
@@ -143,8 +144,8 @@ Rules:
   intentType = "send_whatsapp_message", targetApp = "WhatsApp", requiresConfirmation = true, extract contactQuery and messageText.
 - For opening any app ("Open WhatsApp", "WhatsApp kholo", "YouTube open koro"):
   intentType = "launch_app", targetApp = exact app name.
-- For YouTube search/play ("Open YouTube and search for trading tutorials", "YouTube e lo-fi search koro"):
-  intentType = "youtube_search_play", targetApp = "YouTube", extract searchQuery.
+- For YouTube search/play ("Open YouTube and search for trading tutorials", "YouTube e lo-fi search koro", "Open YouTube and search Shape of You then play video", "Play arijit singh on YouTube"):
+  intentType = "youtube_search_play", targetApp = "YouTube", extract clean searchQuery (without trailing "then play video" / "search koro"), and set autoPlay = true when the user wants to click/play/watch a video.
 - For Calculator calculation ("Open calculator and calculate 150 multiplied by 25", "150 * 25 calculate koro"):
   intentType = "calculator_compute", targetApp = "Calculator", extract mathExpression cleanly using digits and +-*/().
 - For scrolling or UI clicking/typing on the current screen ("Scroll down", "Back", "Tap Search", "Settings e Display te jao"):
@@ -185,6 +186,7 @@ ${visibleSummary || 'None captured yet'}`;
                       contactQuery: { type: Type.STRING },
                       messageText: { type: Type.STRING },
                       searchQuery: { type: Type.STRING },
+                      autoPlay: { type: Type.BOOLEAN },
                       mathExpression: { type: Type.STRING },
                       scrollDirection: { type: Type.STRING },
                       systemAction: { type: Type.STRING },
@@ -261,6 +263,7 @@ ${visibleSummary || 'None captured yet'}`;
       contactQuery: parsed.contactQuery ? String(parsed.contactQuery).trim() : undefined,
       messageText: parsed.messageText ? String(parsed.messageText).trim() : undefined,
       searchQuery: parsed.searchQuery ? String(parsed.searchQuery).trim() : undefined,
+      autoPlay: Boolean(parsed.autoPlay),
       mathExpression: parsed.mathExpression ? String(parsed.mathExpression).trim() : undefined,
       scrollDirection:
         parsed.scrollDirection === 'up' ||

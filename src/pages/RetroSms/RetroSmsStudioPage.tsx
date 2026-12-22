@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bookmark,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -15,9 +17,11 @@ import {
   Palette,
   Redo2,
   RotateCcw,
+  Share2,
   Sliders,
   Type,
   Undo2,
+  X,
 } from 'lucide-react';
 import { AdvancedEffectsPanel } from '../../components/RetroSms/AdvancedEffectsPanel.tsx';
 import { ExportPanel } from '../../components/RetroSms/ExportPanel.tsx';
@@ -34,7 +38,14 @@ import {
   DEFAULT_RETRO_DESIGN,
   RETRO_THEME_PRESETS,
 } from '../../constants/retroSmsPresets.ts';
-import { exportRetroSmsImage } from '../../services/retroSmsExport.ts';
+import {
+  canShareImageFiles,
+  exportRetroSmsImage,
+  formatFileSize,
+  shareExportedImage,
+  triggerBlobDownload,
+  type RetroExportResult,
+} from '../../services/retroSmsExport.ts';
 import {
   deleteSavedDesign,
   loadAutosavedDesign,
@@ -79,6 +90,8 @@ export const RetroSmsStudioPage: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportedResult, setExportedResult] = useState<RetroExportResult | null>(null);
+  const [sharingExport, setSharingExport] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() =>
@@ -91,6 +104,28 @@ export const RetroSmsStudioPage: React.FC = () => {
   const screenRef = useRef<HTMLDivElement | null>(null);
   const historyDebounceRef = useRef<number | null>(null);
   const pendingSnapshotRef = useRef<RetroSmsDesign | null>(null);
+  const exportedUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    exportedUrlRef.current = exportedResult?.previewUrl ?? null;
+  }, [exportedResult]);
+
+  useEffect(() => {
+    return () => {
+      if (exportedUrlRef.current) {
+        URL.revokeObjectURL(exportedUrlRef.current);
+      }
+    };
+  }, []);
+
+  const closeExportModal = useCallback(() => {
+    setExportedResult((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return null;
+    });
+  }, []);
 
   useEffect(() => {
     const onResize = () =>
@@ -157,12 +192,18 @@ export const RetroSmsStudioPage: React.FC = () => {
     setDesign(cloneDesign(next));
   }, [design, future]);
 
-  // Keyboard shortcuts for Undo / Redo / Close full-screen preview
+  // Keyboard shortcuts for Undo / Redo / Close modals
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && fullscreenPreview) {
-        setFullscreenPreview(false);
-        return;
+      if (e.key === 'Escape') {
+        if (exportedResult) {
+          closeExportModal();
+          return;
+        }
+        if (fullscreenPreview) {
+          setFullscreenPreview(false);
+          return;
+        }
       }
       const target = e.target as HTMLElement | null;
       const isEditable =
@@ -181,7 +222,7 @@ export const RetroSmsStudioPage: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreenPreview, handleRedo, handleUndo]);
+  }, [closeExportModal, exportedResult, fullscreenPreview, handleRedo, handleUndo]);
 
   const handleSelectTheme = (themeId: string) => {
     const preset = RETRO_THEME_PRESETS.find((t) => t.id === themeId);
@@ -253,28 +294,70 @@ export const RetroSmsStudioPage: React.FC = () => {
   const handleExport = async () => {
     const targetNode =
       exportSettings.scope === 'screen' ? screenRef.current : frameRef.current;
-    if (!targetNode) {
-      setExportError('Preview screen is not ready yet. Please try again.');
-      return;
-    }
     setExporting(true);
     setExportError(null);
     setExportMessage(null);
     try {
       const result = await exportRetroSmsImage({
         targetNode,
+        design,
         designName: design.name,
         backdropColor: design.effects.backdropColor || '#000000',
         settings: exportSettings,
       });
-      setExportMessage(`Downloaded ${result.filename}`);
-      window.setTimeout(() => setExportMessage(null), 4000);
+      setExportedResult((prev) => {
+        if (prev?.previewUrl) {
+          URL.revokeObjectURL(prev.previewUrl);
+        }
+        return result;
+      });
+      setExportMessage(
+        result.autoDownloaded
+          ? `Downloaded ${result.filename} (${formatFileSize(result.byteSize)})`
+          : `Image ready — tap Share or Download below`
+      );
+      window.setTimeout(() => setExportMessage(null), 5000);
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : 'Export failed. Try lowering custom dimensions.'
       );
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleDownloadAgain = () => {
+    if (!exportedResult) return;
+    const ok = triggerBlobDownload(exportedResult.blob, exportedResult.filename);
+    if (ok) {
+      setExportMessage(`Download started: ${exportedResult.filename}`);
+      setExportError(null);
+      window.setTimeout(() => setExportMessage(null), 4000);
+    } else {
+      setExportError('Direct download blocked here. Use Share / Save or long-press the image.');
+    }
+  };
+
+  const handleShareExport = async () => {
+    if (!exportedResult) return;
+    setSharingExport(true);
+    setExportError(null);
+    try {
+      const outcome = await shareExportedImage(
+        exportedResult.blob,
+        exportedResult.filename,
+        exportedResult.mimeType
+      );
+      if (outcome.shared) {
+        setExportMessage(`Shared ${exportedResult.filename}`);
+        window.setTimeout(() => setExportMessage(null), 4000);
+      } else if (!outcome.supported) {
+        setExportError('Share menu unavailable here. Use Download File or long-press the image.');
+      } else if (!outcome.cancelled) {
+        setExportError('Could not open share menu. Long-press the image to save.');
+      }
+    } finally {
+      setSharingExport(false);
     }
   };
 
@@ -749,6 +832,123 @@ export const RetroSmsStudioPage: React.FC = () => {
           <p className="mt-5 text-xs text-neutral-500">
             FAIZA Retro SMS Studio · Developed by Faisal Ahmed
           </p>
+        </div>
+      )}
+      {/* GLOBAL EXPORT STATUS TOAST (visible from any tab & over fullscreen preview) */}
+      {(exportMessage || exportError) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] sm:max-w-md px-3.5 py-2.5 rounded-xl border shadow-2xl backdrop-blur-md flex items-center gap-2.5 text-xs font-medium ${
+            exportError
+              ? 'bg-rose-950/95 border-rose-500/40 text-rose-100'
+              : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100'
+          }`}
+        >
+          {exportError ? (
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-300" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-300" />
+          )}
+          <span className="min-w-0 break-words">{exportError || exportMessage}</span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              setExportError(null);
+              setExportMessage(null);
+            }}
+            className="shrink-0 p-1 rounded-md hover:bg-white/10 text-current"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* SAVE / SHARE EXPORT PREVIEW MODAL (Fixes Android WebView, Mobile Chrome & iFrame downloads) */}
+      {exportedResult && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save or share exported image"
+          onClick={closeExportModal}
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#121216] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+          >
+            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-white truncate">Image Ready to Save</h2>
+                <p className="text-[11px] text-neutral-400 tabular-nums truncate">
+                  {exportedResult.width}×{exportedResult.height}px ·{' '}
+                  {formatFileSize(exportedResult.byteSize)} ·{' '}
+                  {exportedResult.mimeType === 'image/jpeg' ? 'JPG' : 'PNG'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close save dialog"
+                onClick={closeExportModal}
+                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-neutral-200 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 flex-1 min-h-0 overflow-y-auto flex flex-col items-center gap-3.5">
+              <div className="w-full rounded-xl bg-black/80 border border-white/10 p-2.5 flex items-center justify-center">
+                <img
+                  src={exportedResult.previewUrl}
+                  alt={exportedResult.filename}
+                  className="max-h-[46vh] w-auto max-w-full rounded-lg object-contain select-auto"
+                />
+              </div>
+
+              <div className="w-full text-center space-y-1">
+                <p className="text-[11px] font-mono text-neutral-300 break-all">
+                  {exportedResult.filename}
+                </p>
+                <p className="text-[11px] text-neutral-400 leading-relaxed">
+                  On phone: tap <span className="text-amber-300 font-medium">Share / Save</span> to
+                  save to Gallery, or long-press the image above &rarr;{' '}
+                  <span className="text-neutral-200">Download image</span>.
+                </p>
+                {exportedResult.method === 'canvas' && (
+                  <p className="text-[10px] text-amber-300/80">
+                    Rendered with compatibility canvas mode for reliable device saving.
+                  </p>
+                )}
+              </div>
+
+              <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                {canShareImageFiles(exportedResult.mimeType) && (
+                  <button
+                    type="button"
+                    disabled={sharingExport}
+                    onClick={() => void handleShareExport()}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-[#FF9900] hover:bg-[#FFA726] text-black text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>{sharingExport ? 'Opening...' : 'Share / Save'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDownloadAgain}
+                  className={`w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 ${
+                    canShareImageFiles(exportedResult.mimeType)
+                      ? 'bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white'
+                      : 'sm:col-span-2 bg-[#FF9900] hover:bg-[#FFA726] text-black'
+                  }`}
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download File</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

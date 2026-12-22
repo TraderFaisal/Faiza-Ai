@@ -14,7 +14,13 @@ import {
   RETRO_TEMPLATE_PRESETS,
   RETRO_THEME_PRESETS,
 } from '../src/constants/retroSmsPresets.ts';
-import { getExportDimensions } from '../src/services/retroSmsExport.ts';
+import {
+  dataUrlToBlob,
+  formatFileSize,
+  getExportDimensions,
+  getExportMimeType,
+  slugifyFileName,
+} from '../src/services/retroSmsExport.ts';
 
 test('DEFAULT_RETRO_DESIGN matches Nokia orange reference defaults', () => {
   assert.equal(DEFAULT_RETRO_DESIGN.name, 'Classic Orange Nokia');
@@ -169,3 +175,22 @@ test('getExportDimensions calculates standard, high, wallpaper, and custom sizes
     { width: 4096, height: 200 }
   );
 });
+
+test('export helpers slugify filenames, format sizes, resolve mime types, and decode data URLs', () => {
+  assert.equal(slugifyFileName('Classic Orange Nokia!'), 'classic-orange-nokia');
+  assert.equal(slugifyFileName('বাংলা টেক্সট'), 'faiza-retro-sms');
+  assert.equal(slugifyFileName('   '), 'faiza-retro-sms');
+
+  assert.equal(getExportMimeType('png'), 'image/png');
+  assert.equal(getExportMimeType('jpeg'), 'image/jpeg');
+
+  assert.equal(formatFileSize(512), '512 B');
+  assert.equal(formatFileSize(2048), '2.0 KB');
+  assert.equal(formatFileSize(1.5 * 1024 * 1024), '1.50 MB');
+
+  const blob = dataUrlToBlob('data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(blob.type, 'image/png');
+  assert.ok(blob.size > 0);
+  assert.throws(() => dataUrlToBlob('not-a-data-url'));
+});
+
