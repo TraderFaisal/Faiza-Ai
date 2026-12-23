@@ -24,7 +24,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.12.0'
 
       - name: Verify Node.js
         run: |
@@ -46,6 +46,26 @@ jobs:
           }
           Write-Host "Web build verified successfully."
 
+      - name: Validate Electron Entry & Packaging Files
+        shell: pwsh
+        run: |
+          $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
+          if (-not $pkg.main) {
+            Write-Error "ERROR: package.json is missing the 'main' field"
+            exit 1
+          }
+          if ($pkg.main -ne "electron/main.cjs") {
+            Write-Error "ERROR: Expected package.json 'main' to be 'electron/main.cjs', got '$($pkg.main)'"
+            exit 1
+          }
+          foreach ($file in @($pkg.main, "electron/preload.cjs", "electron-builder.yml", "dist/index.html")) {
+            if (-not (Test-Path $file)) {
+              Write-Error "ERROR: Required Electron packaging file not found: $file"
+              exit 1
+            }
+          }
+          Write-Host "Validated Electron entry '$($pkg.main)', preload script, builder config, and dist/index.html."
+
       - name: Install Electron Packaging Tools
         run: npm install --no-save electron electron-builder --legacy-peer-deps --no-audit --no-fund
 
@@ -60,7 +80,17 @@ jobs:
             Write-Error "ERROR: No .exe files generated in release/"
             exit 1
           }
-          Write-Host "Generated Windows EXE artifacts:"
+          $portable = $exes | Where-Object { $_.Name -like "*Portable*.exe" }
+          $installer = $exes | Where-Object { $_.Name -notlike "*Portable*.exe" }
+          if (-not $installer) {
+            Write-Error "ERROR: Windows NSIS installer .exe artifact missing in release/"
+            exit 1
+          }
+          if (-not $portable) {
+            Write-Error "ERROR: Windows Portable .exe artifact missing in release/"
+            exit 1
+          }
+          Write-Host "Generated Windows EXE artifacts (Installer + Portable):"
           $exes | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
 
       - name: Upload Windows EXE Artifacts
