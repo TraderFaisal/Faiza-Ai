@@ -31,7 +31,13 @@ export type MultiAgentRunStatus =
   | 'FAILED'
   | 'CANCELLED';
 
-export type MultiAgentProviderId = 'gemini' | 'openrouter' | 'openai_compatible';
+export type MultiAgentProviderId =
+  | 'gemini'
+  | 'arena'
+  | 'groq'
+  | 'xai'
+  | 'openrouter'
+  | 'openai_compatible';
 
 export type MultiAgentDispatchMode = 'auto' | 'force_team' | 'direct';
 

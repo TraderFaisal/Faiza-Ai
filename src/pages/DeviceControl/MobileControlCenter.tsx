@@ -94,7 +94,7 @@ export const MobileControlCenter: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-slate-50 dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll p-3.5 sm:p-6 pb-[max(5.5rem,env(safe-area-inset-bottom))] space-y-5 bg-slate-50 dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-5 rounded-2xl border border-[#77DDF7]/30 bg-white dark:bg-[#0C1220]">
         <div className="space-y-1">
           <div className="flex items-center gap-2">

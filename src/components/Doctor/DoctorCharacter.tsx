@@ -24,6 +24,7 @@ interface DoctorCharacterProps {
   positionY?: number; // -20..20 (%)
   animationIntensity?: DoctorAnimationIntensity;
   compact?: boolean;
+  mini?: boolean;
   className?: string;
 }
 
@@ -81,6 +82,7 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
   positionY = 0,
   animationIntensity = 'balanced',
   compact = false,
+  mini = false,
   className = '',
 }) => {
   const [imageError, setImageError] = useState(false);
@@ -111,35 +113,39 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
   const auraStyle = useMemo<React.CSSProperties>(() => {
     const reactiveScale = isSpeaking || isListening ? 1 + clampedLevel * 0.14 : 1;
     const baseColor = isError
-      ? 'rgba(244, 63, 94, 0.34)'
+      ? 'rgba(244, 63, 94, 0.28)'
       : isSuccess
-        ? 'rgba(16, 185, 129, 0.30)'
+        ? 'rgba(16, 185, 129, 0.26)'
         : isAnalyzing
-          ? 'rgba(20, 184, 166, 0.34)'
-          : 'rgba(6, 182, 212, 0.28)';
+          ? 'rgba(20, 184, 166, 0.30)'
+          : 'rgba(6, 182, 212, 0.24)';
     return {
-      background: `radial-gradient(circle at 50% 42%, ${baseColor} 0%, rgba(14, 116, 144, 0.12) 42%, rgba(6, 13, 26, 0) 72%)`,
+      background: `radial-gradient(circle at 50% 42%, ${baseColor} 0%, rgba(14, 116, 144, 0.08) 44%, transparent 72%)`,
       transform: `scale(${reactiveScale})`,
       transition: 'transform 140ms ease-out, background 260ms ease',
     };
   }, [clampedLevel, isAnalyzing, isError, isListening, isSpeaking, isSuccess]);
 
   const imageFilter = isError
-    ? 'drop-shadow(0 0 24px rgba(244,63,94,0.38))'
+    ? 'drop-shadow(0 0 22px rgba(244,63,94,0.34))'
     : isSuccess
-      ? 'drop-shadow(0 0 24px rgba(16,185,129,0.36))'
+      ? 'drop-shadow(0 0 22px rgba(16,185,129,0.32))'
       : isSpeaking || isListening
-        ? `drop-shadow(0 0 ${Math.round(18 + clampedLevel * 22)}px rgba(56,189,248,${(0.28 + clampedLevel * 0.28).toFixed(2)}))`
+        ? `drop-shadow(0 0 ${Math.round(16 + clampedLevel * 20)}px rgba(56,189,248,${(0.24 + clampedLevel * 0.26).toFixed(2)}))`
         : isAnalyzing
-          ? 'drop-shadow(0 0 24px rgba(45,212,191,0.36))'
-          : 'drop-shadow(0 10px 28px rgba(6,182,212,0.22))';
+          ? 'drop-shadow(0 0 22px rgba(45,212,191,0.32))'
+          : 'drop-shadow(0 8px 22px rgba(6,182,212,0.18))';
+
+  const heightClass = mini
+    ? 'h-[124px] sm:h-[150px]'
+    : compact
+      ? 'h-[176px] sm:h-[220px]'
+      : 'h-[210px] sm:h-[250px] lg:h-[290px]';
 
   return (
     <div
-      className={`relative flex flex-col items-center justify-end overflow-hidden select-none ${
-        compact ? 'h-[260px] sm:h-[300px]' : 'h-[320px] sm:h-[400px] lg:h-[460px]'
-      } ${className}`}
-      aria-label={`FAIZA Doctor character (${stateMeta.label})`}
+      className={`relative flex flex-col items-center justify-end overflow-hidden select-none ${heightClass} ${className}`}
+      aria-label={`Doctor FAIZA character (${stateMeta.label})`}
     >
       {/* Ambient radial medical aura behind the transparent PNG */}
       <div
@@ -148,27 +154,27 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
         style={auraStyle}
       />
 
-      {/* Precision diagnostic rings (subtle during thinking/analyzing/listening) */}
+      {/* Precision diagnostic rings */}
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-opacity duration-300 ${
-          compact ? 'h-48 w-48' : 'h-64 w-64 sm:h-76 sm:w-76'
+          mini ? 'h-28 w-28' : compact ? 'h-40 w-40' : 'h-48 w-48 sm:h-56 sm:w-56'
         } ${
           isError
-            ? 'border-rose-400/30 opacity-80'
+            ? 'border-rose-400/35 opacity-80'
             : isThinking || isAnalyzing || isListening
-              ? 'border-cyan-400/30 opacity-90'
-              : 'border-cyan-400/15 opacity-45'
+              ? 'border-cyan-500/35 dark:border-cyan-400/30 opacity-90'
+              : 'border-cyan-500/20 dark:border-cyan-400/15 opacity-50'
         }`}
       >
         <div
           className={`absolute inset-0 rounded-full border border-dashed ${
-            isError ? 'border-rose-400/25' : 'border-teal-300/25'
+            isError ? 'border-rose-400/25' : 'border-teal-500/25 dark:border-teal-300/25'
           } ${isThinking || isAnalyzing ? 'animate-doctor-ring-spin' : ''}`}
         />
         <div
-          className={`absolute inset-5 rounded-full border border-dotted ${
-            isError ? 'border-rose-300/20' : 'border-sky-300/20'
+          className={`absolute inset-4 rounded-full border border-dotted ${
+            isError ? 'border-rose-400/20' : 'border-sky-500/20 dark:border-sky-300/20'
           } ${isThinking || isAnalyzing || isListening ? 'animate-doctor-ring-reverse' : ''}`}
         />
       </div>
@@ -176,9 +182,9 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
       {/* Subtle floating neural particles when thinking or analyzing */}
       {(isThinking || isAnalyzing) && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-          <span className="animate-doctor-particle-1 absolute left-[24%] top-[42%] h-1.5 w-1.5 rounded-full bg-cyan-300/80" />
-          <span className="animate-doctor-particle-2 absolute right-[26%] top-[36%] h-2 w-2 rounded-full bg-teal-300/75" />
-          <span className="animate-doctor-particle-3 absolute left-[62%] top-[52%] h-1.5 w-1.5 rounded-full bg-sky-300/80" />
+          <span className="animate-doctor-particle-1 absolute left-[24%] top-[42%] h-1.5 w-1.5 rounded-full bg-cyan-500/80 dark:bg-cyan-300/80" />
+          <span className="animate-doctor-particle-2 absolute right-[26%] top-[36%] h-2 w-2 rounded-full bg-teal-500/75 dark:bg-teal-300/75" />
+          <span className="animate-doctor-particle-3 absolute left-[62%] top-[52%] h-1.5 w-1.5 rounded-full bg-sky-500/80 dark:bg-sky-300/80" />
         </div>
       )}
 
@@ -191,24 +197,26 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
           {!imageError ? (
             <img
               src={DOCTOR_CHARACTER_IMAGE_SRC}
-              alt="FAIZA Doctor AI assistant"
+              alt="Doctor FAIZA medical information assistant"
               draggable={false}
               onError={() => setImageError(true)}
               className="h-full w-auto max-w-full object-contain object-bottom bg-transparent pointer-events-none"
               style={{ filter: imageFilter }}
             />
           ) : (
-            <div className="mb-12 flex flex-col items-center gap-3 rounded-2xl border border-cyan-400/25 bg-[#0B162B]/90 px-6 py-8 text-center">
-              <Stethoscope className="h-10 w-10 text-cyan-300" />
-              <p className="text-sm font-medium text-slate-200">Doctor visual asset unavailable</p>
-              <p className="text-xs text-slate-400">Expected at /assets/faiza-doctor.png</p>
+            <div className="mb-8 flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-white/90 dark:border-cyan-400/25 dark:bg-[#0B162B]/90 px-5 py-5 text-center">
+              <Stethoscope className="h-8 w-8 text-cyan-600 dark:text-cyan-300" />
+              <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                Doctor visual asset unavailable
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">/assets/faiza-doctor.png</p>
             </div>
           )}
 
-          {/* Scanline sweep overlay shown strictly during active report/image analysis */}
+          {/* Scanline sweep overlay shown strictly during active report/image/prescription analysis */}
           {isAnalyzing && !imageError && (
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-[18%] inset-y-4 overflow-hidden rounded-xl">
-              <div className="animate-doctor-scanline h-10 w-full bg-gradient-to-b from-transparent via-cyan-300/30 to-transparent" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-[18%] inset-y-2 overflow-hidden rounded-xl">
+              <div className="animate-doctor-scanline h-8 w-full bg-gradient-to-b from-transparent via-cyan-400/35 to-transparent" />
             </div>
           )}
         </div>
@@ -218,14 +226,14 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
       {(isListening || isSpeaking) && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-12 left-1/2 z-20 flex -translate-x-1/2 items-end gap-1"
+          className="pointer-events-none absolute bottom-10 left-1/2 z-20 flex -translate-x-1/2 items-end gap-1"
         >
           {[0.45, 0.8, 1, 0.72, 0.5, 0.9, 0.6].map((weight, i) => {
-            const height = Math.max(4, Math.round((isSpeaking ? 10 : 8) + clampedLevel * 20 * weight));
+            const height = Math.max(4, Math.round((isSpeaking ? 9 : 7) + clampedLevel * 18 * weight));
             return (
               <span
                 key={i}
-                className="w-1 rounded-full bg-cyan-300/80 transition-[height] duration-100 ease-out"
+                className="w-1 rounded-full bg-cyan-600/80 dark:bg-cyan-300/80 transition-[height] duration-100 ease-out"
                 style={{ height: `${height}px` }}
               />
             );
@@ -233,21 +241,21 @@ export const DoctorCharacter: React.FC<DoctorCharacterProps> = ({
         </div>
       )}
 
-      {/* Grounded bottom state bar */}
-      <div className="relative z-20 mt-auto flex w-full items-center justify-center pb-2">
+      {/* Grounded bottom state bar (clean hairline surface, zero harsh pills) */}
+      <div className="relative z-20 mt-auto flex w-full items-center justify-center pb-1.5">
         <div
-          className={`flex items-center gap-2 rounded-full border px-3.5 py-1 text-xs font-medium backdrop-blur-md ${
+          className={`flex items-center gap-2 rounded-lg border px-3 py-1 text-[11px] font-medium backdrop-blur-md ${
             isError
-              ? 'border-rose-400/35 bg-rose-950/75 text-rose-200'
+              ? 'border-rose-300 bg-rose-50/95 text-rose-800 dark:border-rose-400/35 dark:bg-rose-950/75 dark:text-rose-200'
               : isSuccess
-                ? 'border-emerald-400/35 bg-emerald-950/70 text-emerald-200'
-                : 'border-cyan-400/25 bg-[#060D1A]/80 text-cyan-100'
+                ? 'border-emerald-300 bg-emerald-50/95 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-950/70 dark:text-emerald-200'
+                : 'border-slate-200/90 bg-white/90 text-slate-800 dark:border-cyan-400/25 dark:bg-[#060D1A]/85 dark:text-cyan-100'
           }`}
         >
-          <StateIcon className={`h-3.5 w-3.5 ${stateMeta.accentClass}`} />
+          <StateIcon className={`h-3.5 w-3.5 shrink-0 ${isError ? 'text-rose-600 dark:text-rose-300' : isSuccess ? 'text-emerald-600 dark:text-emerald-300' : 'text-cyan-700 dark:text-cyan-300'}`} />
           <span className="whitespace-nowrap">{stateMeta.label}</span>
-          <span className="text-slate-500">·</span>
-          <span className="truncate text-slate-300 max-w-[180px] sm:max-w-[240px]">
+          <span className="text-slate-400 dark:text-slate-500">·</span>
+          <span className="truncate text-slate-600 dark:text-slate-300 max-w-[190px] sm:max-w-[260px]">
             {stateMeta.shortNote}
           </span>
         </div>

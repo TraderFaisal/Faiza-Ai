@@ -33,6 +33,8 @@ import { parseVoiceConfirmation } from '../services/automation/ConfirmationManag
 import { DeviceAutomationBridge } from '../services/automation/DeviceAutomationBridge.ts';
 import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanner.ts';
 import { detectBusinessVoiceCommand } from '../services/business/businessCalculator.ts';
+import { parseResearchCommand } from '../services/research/researchTrigger.ts';
+import { parseSkydiveCommand } from '../services/skydive/skydiveTrigger.ts';
 import {
   detectNokiaGameCommand,
   type NokiaCompanionCommandType,
@@ -4211,6 +4213,58 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           Boolean(params.speakResponse ?? (params.isVoiceOrCallMode || prefsRef.current.autoSpeak));
         const finished = await runDeviceCommand(params.text, { speakFeedback: speakBack });
         return { text: finished.spokenSummary || finished.statusText };
+      }
+
+      // Detect research intelligence commands (e.g., "Faiza, research NVIDIA.", "Tell me about Mr. Bean.")
+      const researchTopic = !params.attachments?.length
+        ? parseResearchCommand(params.text)
+        : null;
+      if (researchTopic) {
+        try {
+          window.sessionStorage.setItem('faiza_pending_research_topic_v1', researchTopic);
+          window.dispatchEvent(
+            new CustomEvent('faiza:run-research', { detail: researchTopic })
+          );
+        } catch {
+          // ignore storage unavailability
+        }
+        setActivePage('research');
+        const reply = `Opening Research HUD for ${researchTopic} and gathering verified web sources and images.`;
+        const speakBack =
+          !prefsRef.current.quietMode &&
+          Boolean(params.speakResponse ?? (params.isVoiceOrCallMode || prefsRef.current.autoSpeak));
+        if (speakBack) {
+          void speakTextRef.current(reply);
+        }
+        return { text: reply };
+      }
+
+      // Detect FAIZA SKYDIVE desktop computer-use commands (English / Bangla / Banglish)
+      const skydiveTrigger = !params.attachments?.length
+        ? parseSkydiveCommand(params.text)
+        : { isTrigger: false, prompt: null };
+      if (skydiveTrigger.isTrigger) {
+        if (skydiveTrigger.prompt) {
+          try {
+            window.sessionStorage.setItem('faiza_pending_skydive_prompt_v1', skydiveTrigger.prompt);
+            window.dispatchEvent(
+              new CustomEvent('faiza:run-skydive', { detail: skydiveTrigger.prompt })
+            );
+          } catch {
+            // ignore storage unavailability
+          }
+        }
+        setActivePage('skydive');
+        const reply = skydiveTrigger.prompt
+          ? `Opening FAIZA SKYDIVE for: "${skydiveTrigger.prompt}".`
+          : 'Opening FAIZA SKYDIVE MODE.';
+        const speakBack =
+          !prefsRef.current.quietMode &&
+          Boolean(params.speakResponse ?? (params.isVoiceOrCallMode || prefsRef.current.autoSpeak));
+        if (speakBack) {
+          void speakTextRef.current(reply);
+        }
+        return { text: reply };
       }
 
       // Unlock Web Audio synchronously before any async awaiting so voice replies work for both text and speech

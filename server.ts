@@ -30,6 +30,24 @@ import { createArcadeRouter } from './src/routes/arcadeRoutes.ts';
 import { createMultiAgentRouter } from './src/routes/multiAgentRoutes.ts';
 import { createUltronRouter } from './src/routes/ultronRoutes.ts';
 import { createDoctorRouter } from './src/routes/doctorRoutes.ts';
+import { createResearchRouter } from './src/routes/researchRoutes.ts';
+import { createSkydiveRouter } from './src/routes/skydiveRoutes.ts';
+import {
+  getLatestScreenshot,
+  handleCompanionMessage,
+  isCompanionConnected,
+  registerCompanionSocket,
+  registerUiSubscriber,
+  unregisterCompanionSocket,
+  unregisterUiSubscriber,
+} from './src/services/skydive/skydiveBridge.ts';
+import {
+  authenticateCompanionToken,
+  getUserSkydiveSettings,
+  listUserCompanions,
+  listUserSkydiveTasks,
+  toPublicCompanion,
+} from './src/services/skydive/skydiveStore.ts';
 import {
   registerMultiAgentSocket,
   unregisterMultiAgentSocket,
@@ -688,6 +706,8 @@ async function startServer() {
   app.use('/api', createMultiAgentRouter(checkRateLimit));
   app.use('/api', createUltronRouter(checkRateLimit));
   app.use('/api', createDoctorRouter(checkRateLimit));
+  app.use('/api', createResearchRouter(checkRateLimit));
+  app.use('/api', createSkydiveRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -850,6 +870,8 @@ async function startServer() {
         'islamic',
         'business',
         'savage',
+        'research',
+        'skydive',
         'nokia-games',
         'tools',
         'browser',
@@ -4342,6 +4364,7 @@ ${transcriptSnippet || '(Call just started)'}`,
   const agentWss = new WebSocketServer({ noServer: true });
   const arcadeWss = new WebSocketServer({ noServer: true });
   const multiAgentWss = new WebSocketServer({ noServer: true });
+  const skydiveWss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (request, socket, head) => {
     try {
@@ -4361,6 +4384,10 @@ ${transcriptSnippet || '(Call just started)'}`,
       } else if (reqUrl.pathname === '/ws/multi-agent') {
         multiAgentWss.handleUpgrade(request, socket, head, (ws) => {
           multiAgentWss.emit('connection', ws, request);
+        });
+      } else if (reqUrl.pathname === '/ws/skydive') {
+        skydiveWss.handleUpgrade(request, socket, head, (ws) => {
+          skydiveWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -5097,6 +5124,114 @@ ${transcriptSnippet || '(Call just started)'}`,
         clientWs.close(1008, 'Authentication failed');
       } catch {
         // ignore close errors
+      }
+    }
+  });
+
+  // Authenticated Open Skydive Bridge (/ws/skydive) for UI subscribers & Desktop Companions
+  skydiveWss.on('connection', async (clientWs: WebSocket, request: http.IncomingMessage) => {
+    let uiUserId: number | null = null;
+    let pairedCompanionId: string | null = null;
+    try {
+      const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      const role = reqUrl.searchParams.get('role') || (reqUrl.searchParams.get('companionId') ? 'companion' : 'ui');
+      const token =
+        reqUrl.searchParams.get('token') ||
+        (typeof request.headers.authorization === 'string'
+          ? request.headers.authorization.replace(/^Bearer\s+/i, '').trim()
+          : '');
+
+      if (role === 'companion') {
+        const companionId = reqUrl.searchParams.get('companionId') || '';
+        const companion = await authenticateCompanionToken(companionId, token);
+        if (!companion) {
+          clientWs.send(JSON.stringify({ type: 'error', payload: 'Invalid or revoked companion credentials.' }));
+          clientWs.close(1008, 'Unauthorized');
+          return;
+        }
+        pairedCompanionId = companion.id;
+        registerCompanionSocket({
+          companionId: companion.id,
+          userId: companion.userId,
+          ws: clientWs,
+          platform: companion.platform,
+          capabilities: companion.capabilities,
+          screenWidth: companion.screenWidth,
+          screenHeight: companion.screenHeight,
+          boundAppName: companion.boundAppName,
+        });
+
+        clientWs.send(
+          JSON.stringify({
+            type: 'connected',
+            companionId: companion.id,
+            platform: companion.platform,
+          })
+        );
+
+        clientWs.on('message', (raw) => {
+          void handleCompanionMessage(companion.id, companion.userId, raw.toString());
+        });
+
+        clientWs.on('close', () => {
+          unregisterCompanionSocket(companion.id, clientWs);
+        });
+        return;
+      }
+
+      if (!token) {
+        clientWs.close(1008, 'Unauthorized');
+        return;
+      }
+      const decoded = await adminAuth.verifyIdToken(token);
+      const dbUser = await getOrCreateUser(
+        decoded.uid,
+        decoded.email || `${decoded.uid}@firebase.local`,
+        decoded.name || 'FAIZA User'
+      );
+      uiUserId = dbUser.id;
+      registerUiSubscriber(dbUser.id, clientWs);
+
+      const [settings, companions, tasks] = await Promise.all([
+        getUserSkydiveSettings(dbUser.id),
+        listUserCompanions(dbUser.id),
+        listUserSkydiveTasks(dbUser.id),
+      ]);
+      const publicCompanions = companions.map((c) => toPublicCompanion(c, isCompanionConnected(c.id)));
+      clientWs.send(
+        JSON.stringify({
+          type: 'snapshot',
+          payload: {
+            settings,
+            companions: publicCompanions,
+            activeCompanionConnected: publicCompanions.some((c) => c.connected),
+            latestScreenshot: settings.allowScreenshots ? getLatestScreenshot(dbUser.id) : null,
+            tasks,
+          },
+        })
+      );
+
+      clientWs.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString()) as { type?: string };
+          if (msg.type === 'ping' && clientWs.readyState === clientWs.OPEN) {
+            clientWs.send(JSON.stringify({ type: 'pong', timestamp: new Date().toISOString() }));
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      });
+
+      clientWs.on('close', () => {
+        if (uiUserId !== null) unregisterUiSubscriber(uiUserId, clientWs);
+      });
+    } catch {
+      if (uiUserId !== null) unregisterUiSubscriber(uiUserId, clientWs);
+      if (pairedCompanionId !== null) unregisterCompanionSocket(pairedCompanionId, clientWs);
+      try {
+        clientWs.close(1008, 'Authentication failed');
+      } catch {
+        // ignore
       }
     }
   });

@@ -15,6 +15,7 @@ import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPan
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
 import { HandyDictationOverlay } from './components/Voice/HandyDictationOverlay.tsx';
 import { UltronFullscreenModal } from './components/Ultron/UltronFullscreenModal.tsx';
+import { DevicePermissionsOnboardingModal } from './components/Permissions/DevicePermissionsOnboardingModal.tsx';
 import { useMobileKeyboardViewport } from './hooks/useMobileKeyboardViewport.ts';
 import {
   Camera,
@@ -111,6 +112,16 @@ const UltronModePage = React.lazy(() =>
 const DoctorModePage = React.lazy(() =>
   import('./pages/Doctor/DoctorModePage.tsx').then((m) => ({
     default: m.DoctorModePage,
+  }))
+);
+const ItachiResearchPage = React.lazy(() =>
+  import('./pages/Research/ItachiResearchPage.tsx').then((m) => ({
+    default: m.ItachiResearchPage,
+  }))
+);
+const SkydiveModePage = React.lazy(() =>
+  import('./pages/Skydive/SkydiveModePage.tsx').then((m) => ({
+    default: m.SkydiveModePage,
   }))
 );
 
@@ -503,6 +514,8 @@ const FaizaShell: React.FC = () => {
             {activePage === 'savage' && <SavagePage />}
             {activePage === 'ultron' && <UltronModePage />}
             {activePage === 'doctor' && <DoctorModePage />}
+            {activePage === 'research' && <ItachiResearchPage />}
+            {activePage === 'skydive' && <SkydiveModePage />}
             {activePage === 'agents' && <AgentModePage />}
             {activePage === 'retro-sms' && <RetroSmsStudioPage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
@@ -597,6 +610,7 @@ const FaizaShell: React.FC = () => {
       {featureFlags.gmailIntegration && <GmailModal />}
       <PublicApisModal />
       <SessionHistoryDrawer />
+      <DevicePermissionsOnboardingModal />
       {callModeOpen && (
         <Suspense fallback={null}>
           <VoiceModeOverlay />

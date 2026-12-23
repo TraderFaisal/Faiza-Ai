@@ -1,0 +1,72 @@
+name: Build FAIZA AI Windows EXE
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-exe:
+    name: Build FAIZA AI Windows EXE (Installer + Portable)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify Node.js
+        run: |
+          node --version
+          npm --version
+
+      - name: Install Project Dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build Web Application (Electron Relative Paths)
+        run: npx vite build --base=./
+
+      - name: Verify Web Build
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/index.html")) {
+            Write-Error "ERROR: dist/index.html not found"
+            exit 1
+          }
+          Write-Host "Web build verified successfully."
+
+      - name: Install Electron Packaging Tools
+        run: npm install --no-save electron electron-builder --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build Windows Installer & Portable EXE
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Verify EXE Artifacts
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path "release" -Filter "*.exe" -ErrorAction SilentlyContinue
+          if (-not $exes -or $exes.Count -eq 0) {
+            Write-Error "ERROR: No .exe files generated in release/"
+            exit 1
+          }
+          Write-Host "Generated Windows EXE artifacts:"
+          $exes | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
+
+      - name: Upload Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FAIZA-AI-Windows-EXE
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 14

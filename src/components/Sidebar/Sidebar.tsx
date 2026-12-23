@@ -8,6 +8,7 @@ import {
   Compass,
   Cpu,
   Download,
+  Eye,
   Flame,
   Globe,
   HeartHandshake,
@@ -16,6 +17,7 @@ import {
   MessageSquare,
   MessageSquareText,
   Monitor,
+  MousePointerClick,
   Network,
   Pencil,
   Pin,
@@ -364,6 +366,46 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           </span>
           {activePage === 'doctor' && (
             <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">
+              ON
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('research')}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'research'
+              ? 'bg-gradient-to-r from-red-700/25 to-rose-700/20 text-slate-900 dark:text-red-100 border border-red-500/45'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <Eye className="w-4 h-4 text-red-500" />
+            <span>Research HUD</span>
+          </span>
+          {activePage === 'research' && (
+            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300">
+              ON
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('skydive')}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+            activePage === 'skydive'
+              ? 'bg-gradient-to-r from-cyan-600/25 to-sky-600/20 text-slate-900 dark:text-cyan-100 border border-cyan-400/45'
+              : 'text-slate-600 dark:text-[#A2A8BC] hover:bg-slate-200/60 dark:hover:bg-white/5'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <MousePointerClick className="w-4 h-4 text-cyan-400" />
+            <span>Skydive Mode</span>
+          </span>
+          {activePage === 'skydive' && (
+            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200">
               ON
             </span>
           )}

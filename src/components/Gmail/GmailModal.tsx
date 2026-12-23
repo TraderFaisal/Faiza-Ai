@@ -382,7 +382,7 @@ export const GmailModal: React.FC = () => {
       onClick={close}
     >
       <div
-        className="relative w-full max-w-4xl max-h-[90vh] rounded-2xl border border-[#77DDF7]/40 bg-[#0A1020] text-[#EAF0FA] shadow-[0_0_55px_rgba(119,221,247,0.22)] flex flex-col overflow-hidden"
+        className="relative w-full max-w-4xl max-h-[90dvh] rounded-2xl border border-[#77DDF7]/40 bg-[#0A1020] text-[#EAF0FA] shadow-[0_0_55px_rgba(119,221,247,0.22)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

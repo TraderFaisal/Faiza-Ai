@@ -40,11 +40,50 @@ const DEFAULT_CONTROLS: ApiKeyControlsSettings = {
   autoRotateOnQuota: true,
   allowUserBringOwnKey: true,
   maintenanceMode: false,
+  arenaEnabled: false,
+  groqEnabled: false,
+  xaiEnabled: false,
   openRouterEnabled: false,
   openAiCompatEnabled: false,
   rotationStrategy: 'HEALTH_BASED_PRIORITY',
   cooldownSeconds: 60,
 };
+
+const PROVIDER_MODEL_PLACEHOLDERS: Record<ApiKeyProvider, string> = {
+  GEMINI: 'e.g. gemini-4-hydrogen',
+  ARENA: 'arena-auto',
+  GROQ: 'llama-3.3-70b-versatile',
+  XAI: 'grok-3-mini',
+  OPENROUTER: 'google/gemini-2.5-flash',
+  OPENAI_COMPAT: 'gpt-4o-mini',
+  TWELVE_DATA: 'Optional',
+  YOUTUBE: 'Optional',
+  CUSTOM: 'Optional',
+};
+
+const PROVIDER_KEY_PLACEHOLDERS: Record<ApiKeyProvider, string> = {
+  GEMINI: 'AIzaSy...',
+  ARENA: 'arena_...',
+  GROQ: 'gsk_...',
+  XAI: 'xai-...',
+  OPENROUTER: 'sk-or-v1-...',
+  OPENAI_COMPAT: 'sk-...',
+  TWELVE_DATA: 'twelvedata key...',
+  YOUTUBE: 'AIzaSy...',
+  CUSTOM: 'Enter secret API key...',
+};
+
+interface ProviderPoolEntry {
+  provider: ApiKeyProvider;
+  label: string;
+  enabled: boolean;
+  totalKeys: number;
+  healthyKeys: number;
+  rateLimitedOrCooldownKeys: number;
+  invalidKeys: number;
+  hasEnvKey: boolean;
+  defaultEndpoint: string;
+}
 
 const ROTATION_STRATEGIES: Array<{ value: ApiRotationStrategy; label: string }> = [
   { value: 'HEALTH_BASED_PRIORITY', label: 'Health + Priority (Recommended)' },
@@ -88,6 +127,8 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
 
   // Per-row action state
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingAll, setTestingAll] = useState(false);
+  const [providerPool, setProviderPool] = useState<ProviderPoolEntry[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -106,9 +147,10 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [data, mdRes] = await Promise.all([
+      const [data, mdRes, poolRes] = await Promise.all([
         apiClient.listAdminApiKeys(),
         apiClient.getAdminMarketDataConfig().catch(() => null),
+        apiClient.getAdminApiProviderStatus().catch(() => null),
       ]);
       setKeys(data.keys);
       setControls(data.controls);
@@ -119,6 +161,9 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
       if (mdRes?.status) {
         setMarketStatus(mdRes.status);
         setMarketConfigDraft(mdRes.status.config);
+      }
+      if (poolRes?.providers) {
+        setProviderPool(poolRes.providers);
       }
     } catch (err) {
       setNotice({
@@ -271,6 +316,32 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
       });
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleTestAllKeys = async () => {
+    setTestingAll(true);
+    setNotice(null);
+    try {
+      const res = await apiClient.testAllAdminApiKeys();
+      setKeys(res.keys);
+      const poolRes = await apiClient.getAdminApiProviderStatus().catch(() => null);
+      if (poolRes?.providers) {
+        setProviderPool(poolRes.providers);
+      }
+      const { total, valid, rateLimited, invalid } = res.summary;
+      setNotice({
+        ok: invalid === 0,
+        text: `Batch key check complete (${total} keys): ${valid} valid · ${rateLimited} rate-limited · ${invalid} invalid.`,
+      });
+      onChanged?.();
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to test all API keys.',
+      });
+    } finally {
+      setTestingAll(false);
     }
   };
 
@@ -465,6 +536,21 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                 desc: 'Let users optionally save their own encrypted Gemini key in User Panel.',
               },
               {
+                key: 'arenaEnabled',
+                title: 'Enable Arena.ai API',
+                desc: 'Route or fail over to Arena.ai (https://api.arena.ai/v1) using arena-auto or custom model.',
+              },
+              {
+                key: 'groqEnabled',
+                title: 'Enable Groq Cloud API',
+                desc: 'Ultra-fast Llama inference & failover pool via https://api.groq.com/openai/v1.',
+              },
+              {
+                key: 'xaiEnabled',
+                title: 'Enable xAI (Grok) API',
+                desc: 'Use xAI Grok models (grok-3-mini / grok-3) in multi-provider failover pool.',
+              },
+              {
                 key: 'openRouterEnabled',
                 title: 'Enable OpenRouter API',
                 desc: 'OFF by default — FAIZA runs normally on Gemini API. Turn ON whenever you want OpenRouter routing/failover.',
@@ -582,6 +668,69 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         </div>
       </div>
 
+      {/* Live Multi-Provider Failover Pipeline Status */}
+      {providerPool.length > 0 && (
+        <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">Live Multi-Provider Failover Pipeline</h2>
+              <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                If a key hits rate limits (429), quota exhaustion, 401, or timeout, FAIZA automatically switches to the next healthy key or enabled provider.
+              </p>
+            </div>
+            <span className="font-mono text-[11px] text-[#77DDF7]">
+              {providerPool.filter((p) => p.enabled && (p.healthyKeys > 0 || p.hasEnvKey)).length} / {providerPool.length} Ready
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+            {providerPool.map((p) => {
+              const ready = p.enabled && (p.healthyKeys > 0 || p.hasEnvKey);
+              return (
+                <div
+                  key={p.provider}
+                  className={`p-3 rounded-xl border ${
+                    ready
+                      ? 'border-emerald-500/35 bg-emerald-500/5'
+                      : p.enabled
+                        ? 'border-amber-500/35 bg-amber-500/5'
+                        : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#070911] opacity-75'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-[#EAF0FA]">{p.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                        ready
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : p.enabled
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      {ready ? 'READY' : p.enabled ? 'NO KEY' : 'OFF'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-[#8E9BB2] truncate">
+                    {p.defaultEndpoint}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px]">
+                    <span className="text-emerald-400">Healthy: {p.healthyKeys}</span>
+                    <span className={p.rateLimitedOrCooldownKeys > 0 ? 'text-amber-300' : 'text-[#8E9BB2]'}>
+                      Cooldown: {p.rateLimitedOrCooldownKeys}
+                    </span>
+                    <span className={p.invalidKeys > 0 ? 'text-rose-400' : 'text-[#8E9BB2]'}>
+                      Invalid: {p.invalidKeys}
+                    </span>
+                    {p.hasEnvKey && <span className="text-[#77DDF7]">+.env</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Add Key Section */}
       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -590,19 +739,30 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
             <div>
               <h2 className="text-sm font-semibold">Managed API Key Vault</h2>
               <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
-                Lower priority numbers run first (e.g. Priority 1 before Priority 10).
+                Lower priority numbers run first (e.g. Priority 1 before Priority 10). Add multiple keys per provider for automatic failover.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{showAddForm ? 'Cancel' : 'Add API Key'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={testingAll || keys.length === 0}
+              onClick={() => void handleTestAllKeys()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[#77DDF7]/40 text-[#77DDF7] hover:bg-[#77DDF7]/10 disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{testingAll ? 'Testing All...' : 'Test All Keys'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#77DDF7] to-[#B78CFF] text-[#070911] whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{showAddForm ? 'Cancel' : 'Add API Key'}</span>
+            </button>
+          </div>
         </div>
 
         {showAddForm && (
@@ -621,6 +781,11 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono"
                 >
                   <option value="GEMINI">GEMINI (AI &amp; Voice)</option>
+                  <option value="ARENA">ARENA (Arena.ai API)</option>
+                  <option value="GROQ">GROQ (Fast Llama API)</option>
+                  <option value="XAI">XAI (Grok API)</option>
+                  <option value="OPENROUTER">OPENROUTER (Multi-Model)</option>
+                  <option value="OPENAI_COMPAT">OPENAI_COMPAT (Custom HTTPS)</option>
                   <option value="TWELVE_DATA">TWELVE_DATA (Market Data)</option>
                   <option value="YOUTUBE">YOUTUBE (Media API)</option>
                   <option value="CUSTOM">CUSTOM (External)</option>
@@ -681,7 +846,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                     required
                     value={rawApiKey}
                     onChange={(e) => setRawApiKey(e.target.value)}
-                    placeholder="AIzaSy..."
+                    placeholder={PROVIDER_KEY_PLACEHOLDERS[provider] || 'Enter secret API key...'}
                     autoComplete="off"
                     className="w-full pl-3 pr-9 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono"
                   />
@@ -718,7 +883,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                     type="text"
                     value={modelOverride}
                     onChange={(e) => setModelOverride(e.target.value)}
-                    placeholder="e.g. gemini-3.5-flash"
+                    placeholder={PROVIDER_MODEL_PLACEHOLDERS[provider] || 'Optional'}
                     className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono"
                   />
                 </div>
@@ -1239,10 +1404,15 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   onChange={(e) => setEditProvider(e.target.value as ApiKeyProvider)}
                   className="w-full px-3 py-2 rounded-lg bg-[#070911] border border-white/15 font-mono"
                 >
-                  <option value="GEMINI">GEMINI</option>
-                  <option value="TWELVE_DATA">TWELVE_DATA</option>
-                  <option value="YOUTUBE">YOUTUBE</option>
-                  <option value="CUSTOM">CUSTOM</option>
+                  <option value="GEMINI">GEMINI (AI &amp; Voice)</option>
+                  <option value="ARENA">ARENA (Arena.ai API)</option>
+                  <option value="GROQ">GROQ (Fast Llama API)</option>
+                  <option value="XAI">XAI (Grok API)</option>
+                  <option value="OPENROUTER">OPENROUTER (Multi-Model)</option>
+                  <option value="OPENAI_COMPAT">OPENAI_COMPAT (Custom HTTPS)</option>
+                  <option value="TWELVE_DATA">TWELVE_DATA (Market Data)</option>
+                  <option value="YOUTUBE">YOUTUBE (Media API)</option>
+                  <option value="CUSTOM">CUSTOM (External)</option>
                 </select>
               </div>
               <div>
@@ -1310,7 +1480,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   type="text"
                   value={editModelOverride}
                   onChange={(e) => setEditModelOverride(e.target.value)}
-                  placeholder="Optional"
+                  placeholder={PROVIDER_MODEL_PLACEHOLDERS[editProvider] || 'Optional'}
                   className="w-full px-3 py-2 rounded-lg bg-[#070911] border border-white/15 font-mono"
                 />
               </div>

@@ -27,6 +27,10 @@ interface FaizaAutomationPluginApi {
     active?: boolean;
     message?: string;
   }>;
+  requestAllEssentialPermissions?(): Promise<NativePermissionStatus & {
+    prompted?: boolean;
+    granted?: boolean;
+  }>;
   getInstalledApps(): Promise<{ apps: InstalledAppInfo[]; count: number }>;
   launchApp(opts: { appNameOrPackage: string }): Promise<{
     launched: boolean;
@@ -247,6 +251,7 @@ export const DeviceAutomationBridge = {
     const mobile = getNativeMobileBridge();
     const screen = getNativeScreenBridge();
     let micGranted = false;
+    let camGranted = false;
     try {
       if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
         const st = await navigator.permissions.query({ name: 'microphone' as PermissionName });
@@ -255,12 +260,27 @@ export const DeviceAutomationBridge = {
     } catch {
       // ignore
     }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        const st = await navigator.permissions.query({ name: 'camera' as PermissionName });
+        camGranted = st.state === 'granted';
+      }
+    } catch {
+      // ignore
+    }
+    const notifGranted =
+      typeof window !== 'undefined' && 'Notification' in window
+        ? Notification.permission === 'granted'
+        : false;
     return {
       accessibility: Boolean(mobile?.isAccessibilityEnabled?.()),
       accessibilityConnected: Boolean(mobile?.isAccessibilityEnabled?.()),
       screenCapture: Boolean(screen?.isActive?.()),
       contacts: false,
       microphone: micGranted,
+      camera: camGranted,
+      mediaImages: true,
+      notifications: notifGranted,
       overlay: false,
       sdkInt: 0,
     };
@@ -295,9 +315,82 @@ export const DeviceAutomationBridge = {
         return { granted: false, message: 'Microphone permission denied in browser.' };
       }
     }
+    if (permission === 'camera' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        stream.getTracks().forEach((t) => t.stop());
+        return { granted: true };
+      } catch {
+        return { granted: false, message: 'Camera permission denied in browser.' };
+      }
+    }
+    if (permission === 'notifications' && typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        const perm = await Notification.requestPermission();
+        return {
+          granted: perm === 'granted',
+          prompted: true,
+          message:
+            perm === 'granted'
+              ? 'Notifications enabled!'
+              : perm === 'denied'
+                ? 'Notifications are blocked in your browser/app settings. Enable them to receive alerts.'
+                : 'Notification permission dismissed.',
+        };
+      } catch {
+        return { granted: false, message: 'Unable to request Notification permission.' };
+      }
+    }
+    if (permission === 'media') {
+      return {
+        granted: true,
+        message: 'Browser uses the system file picker when uploading photos or prescriptions.',
+      };
+    }
     return {
       granted: false,
       message: `Android APK is required to grant native "${permission}" permission.`,
+    };
+  },
+
+  async requestAllEssentialPermissions(): Promise<NativePermissionStatus & {
+    prompted?: boolean;
+    granted?: boolean;
+    message?: string;
+  }> {
+    if (hasPluginMethod('requestAllEssentialPermissions') && nativePlugin.requestAllEssentialPermissions) {
+      try {
+        return await nativePlugin.requestAllEssentialPermissions();
+      } catch {
+        // fall through to sequential prompts
+      }
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const audio = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audio.getTracks().forEach((t) => t.stop());
+      } catch {
+        // user may deny mic separately
+      }
+      try {
+        const video = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.getTracks().forEach((t) => t.stop());
+      } catch {
+        // user may deny camera separately
+      }
+    }
+    const status = await this.getPermissionStatus();
+    return {
+      ...status,
+      prompted: true,
+      granted: Boolean(status.notifications && status.microphone && status.camera),
     };
   },
 

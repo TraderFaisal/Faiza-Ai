@@ -1785,3 +1785,139 @@
     animation: none !important;
   }
 }
+
+/* ── FAIZA Itachi Sharingan Research HUD GPU Animations ──────────────────── */
+@keyframes sharingan-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sharingan-spin-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes sharingan-pulse {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.025);
+  }
+}
+
+.animate-sharingan-spin {
+  animation: sharingan-spin var(--sharingan-speed, 18s) linear infinite;
+  will-change: transform;
+}
+
+.animate-sharingan-spin-rev {
+  animation: sharingan-spin-rev var(--sharingan-rev-speed, 26s) linear infinite;
+  will-change: transform;
+}
+
+.animate-sharingan-pulse {
+  animation: sharingan-pulse var(--sharingan-pulse-speed, 3.8s) ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sharingan-spin,
+  .animate-sharingan-spin-rev,
+  .animate-sharingan-pulse,
+  .animate-sharingan-eq {
+    animation: none !important;
+  }
+}
+
+.itachi-chamfer {
+  clip-path: polygon(
+    14px 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    14px 100%,
+    0 calc(100% - 14px),
+    0 14px
+  );
+}
+
+.itachi-chamfer-sm {
+  clip-path: polygon(
+    8px 0,
+    calc(100% - 8px) 0,
+    100% 8px,
+    100% calc(100% - 8px),
+    calc(100% - 8px) 100%,
+    8px 100%,
+    0 calc(100% - 8px),
+    0 8px
+  );
+}
+
+.itachi-chamfer-dock {
+  clip-path: polygon(
+    18px 0,
+    calc(100% - 18px) 0,
+    100% 18px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 18px
+  );
+}
+
+@keyframes sharingan-eq-wave {
+  0%, 100% {
+    transform: scaleY(0.55);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1.22);
+    opacity: 1;
+  }
+}
+
+.animate-sharingan-eq {
+  animation: sharingan-eq-wave var(--eq-dur, 1.4s) ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.itachi-iso-grid {
+  background-image:
+    linear-gradient(rgba(239, 68, 68, 0.24) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(239, 68, 68, 0.24) 1px, transparent 1px);
+  background-size: 16px 16px;
+  transform: perspective(260px) rotateX(60deg) rotateZ(-22deg);
+}
+
+.itachi-glow-panel {
+  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 12px var(--hud-glow, rgba(239, 68, 68, 0.34)));
+}
+
+.itachi-glow-strong {
+  filter: drop-shadow(0 16px 38px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 22px var(--hud-glow, rgba(239, 68, 68, 0.52)));
+}
+
+.itachi-glow-sm {
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 8px var(--hud-glow, rgba(239, 68, 68, 0.32)));
+}
+
+.itachi-text-glow {
+  text-shadow: 0 0 12px var(--hud-glow, rgba(239, 68, 68, 0.6)), 0 0 28px var(--hud-glow, rgba(239, 68, 68, 0.28));
+}
+
+
+

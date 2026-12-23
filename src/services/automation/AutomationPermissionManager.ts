@@ -64,6 +64,34 @@ export const AutomationPermissionManager = {
         howToEnable: 'Tap Request Microphone and select While using the app.',
       },
       {
+        key: 'notifications',
+        title: 'Notifications & Live Alerts',
+        granted: Boolean(status.notifications),
+        buttonLabel: status.notifications ? 'Notifications Allowed' : 'Allow Notifications',
+        explanation:
+          'Allows FAIZA to deliver reminders, task updates, and foreground service controls on Android 13+ and web browsers.',
+        howToEnable: 'Tap Allow Notifications and choose Allow when prompted.',
+      },
+      {
+        key: 'camera',
+        title: 'Camera Access (Vision & Scan)',
+        granted: Boolean(status.camera),
+        buttonLabel: status.camera ? 'Camera Granted' : 'Request Camera',
+        explanation:
+          'Enables prescription scanning, medical report capture, and live visual camera intelligence.',
+        howToEnable: 'Tap Request Camera and select While using the app.',
+      },
+      {
+        key: 'media',
+        title: 'Photos & Media Access',
+        granted: Boolean(status.mediaImages),
+        optional: true,
+        buttonLabel: status.mediaImages ? 'Media Allowed' : 'Allow Photos & Media',
+        explanation:
+          'Lets you pick saved prescriptions, lab reports, and screenshots from your device gallery.',
+        howToEnable: 'Tap Allow Photos & Media and confirm access.',
+      },
+      {
         key: 'overlay',
         title: 'Display Over Other Apps (Optional HUD)',
         granted: status.overlay,
@@ -93,6 +121,15 @@ export const AutomationPermissionManager = {
     if (key === 'microphone' && status.microphone) {
       return { granted: true, explanation: 'Microphone permission is granted.' };
     }
+    if (key === 'camera' && status.camera) {
+      return { granted: true, explanation: 'Camera permission is granted.' };
+    }
+    if (key === 'notifications' && status.notifications) {
+      return { granted: true, explanation: 'Notifications permission is granted.' };
+    }
+    if (key === 'media' && status.mediaImages) {
+      return { granted: true, explanation: 'Photos & media permission is granted.' };
+    }
     if (key === 'screen_capture' && status.screenCapture) {
       return { granted: true, explanation: 'Screen capture is active.' };
     }
@@ -109,9 +146,15 @@ export const AutomationPermissionManager = {
           ? refreshed.contacts
           : key === 'microphone'
             ? refreshed.microphone
-            : key === 'screen_capture'
-              ? refreshed.screenCapture
-              : refreshed.overlay;
+            : key === 'camera'
+              ? Boolean(refreshed.camera)
+              : key === 'notifications'
+                ? Boolean(refreshed.notifications)
+                : key === 'media'
+                  ? Boolean(refreshed.mediaImages)
+                  : key === 'screen_capture'
+                    ? refreshed.screenCapture
+                    : refreshed.overlay;
 
     return {
       granted: Boolean(res.granted || nowGranted),

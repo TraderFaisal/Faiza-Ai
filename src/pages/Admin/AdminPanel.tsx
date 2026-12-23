@@ -204,7 +204,7 @@ export const AdminPanel: React.FC = () => {
       )}
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-8">
+      <div className="flex-1 min-h-0 faiza-mobile-scroll p-3.5 sm:p-8 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
         <div className="max-w-6xl mx-auto space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/10 pb-4">
             <div className="flex items-center gap-3">

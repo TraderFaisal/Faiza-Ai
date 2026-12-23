@@ -574,7 +574,13 @@ export type AccentColorId =
   | 'midnight_blue'
   | 'peach_bloom'
   | 'ultron_red'
-  | 'frost';
+  | 'frost'
+  | 'arena_pulse'
+  | 'deep_ocean'
+  | 'cyber_mint'
+  | 'solar_flare'
+  | 'royal_berry'
+  | 'graphite_ice';
 export type RoutingMode = 'auto' | 'fast' | 'smart' | 'deep';
 export type RoutingTier = 'FAST' | 'SMART' | 'DEEP';
 export type CompanionPersonalityId =
@@ -782,6 +788,8 @@ export type AppPage =
   | 'hud'
   | 'ultron'
   | 'doctor'
+  | 'research'
+  | 'skydive'
   | 'agents'
   | 'companion'
   | 'islamic'
@@ -1154,6 +1162,9 @@ export interface SystemHealthStatus {
 
 export type ApiKeyProvider =
   | 'GEMINI'
+  | 'ARENA'
+  | 'GROQ'
+  | 'XAI'
   | 'OPENROUTER'
   | 'OPENAI_COMPAT'
   | 'TWELVE_DATA'
@@ -1214,6 +1225,9 @@ export interface ApiKeyControlsSettings {
   maintenanceMode: boolean;
   openRouterEnabled?: boolean;
   openAiCompatEnabled?: boolean;
+  arenaEnabled?: boolean;
+  groqEnabled?: boolean;
+  xaiEnabled?: boolean;
   rotationStrategy?: ApiRotationStrategy;
   cooldownSeconds?: number;
 }

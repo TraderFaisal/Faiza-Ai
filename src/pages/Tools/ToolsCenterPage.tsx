@@ -453,7 +453,7 @@ export const ToolsCenterPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#070810] text-[#F4F6FF] p-4 sm:p-6 lg:p-8 pb-24">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll bg-[#070810] text-[#F4F6FF] p-3.5 sm:p-6 lg:p-8 pb-[max(6rem,env(safe-area-inset-bottom))]">
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/10 pb-5">

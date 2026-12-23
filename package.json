@@ -8,9 +8,11 @@
     "build": "vite build",
     "start": "node server.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist server.js release",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "desktop:dev": "electron .",
+    "build:win": "npx vite build --base=./ && electron-builder --win nsis portable"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

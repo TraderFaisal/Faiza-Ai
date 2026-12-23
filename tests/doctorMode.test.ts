@@ -12,6 +12,15 @@ import {
 } from '../src/services/doctor/doctorSafety.ts';
 import { resolveStrictPersonalityMode } from '../src/services/girlfriend/modeIsolation.ts';
 import {
+  canCreateReminderFromRow,
+  comparePrescriptionRowLists,
+  detectDuplicateActiveIngredients,
+  DOCTOR_MEDICAL_GLOSSARY,
+  extractCitationsFromGroundingMetadata,
+  normalizePrescriptionRows,
+  sanitizeMedicalSourceUrl,
+} from '../src/services/doctor/doctorMedicalIntelligence.ts';
+import {
   DOCTOR_CHARACTER_IMAGE_SRC,
   DOCTOR_DEFAULT_SETTINGS,
   normalizeDoctorSettings,
@@ -182,5 +191,137 @@ describe('FAIZA Doctor Mode — Settings, Prompt Safety & Asset', () => {
     assert.equal(bytes[1], 0x50);
     assert.equal(bytes[2], 0x4e);
     assert.equal(bytes[3], 0x47);
+  });
+});
+
+describe('Doctor FAIZA — Prescription Intelligence & Grounding Safety', () => {
+  it('sanitizes medical citation URLs and blocks unsafe/internal links', () => {
+    assert.equal(
+      sanitizeMedicalSourceUrl('https://medlineplus.gov/druginfo/meds/a681004.html'),
+      'https://medlineplus.gov/druginfo/meds/a681004.html'
+    );
+    assert.equal(sanitizeMedicalSourceUrl('javascript:alert(1)'), null);
+    assert.equal(sanitizeMedicalSourceUrl('http://localhost:3000/secret'), null);
+    assert.equal(sanitizeMedicalSourceUrl('http://127.0.0.1/admin'), null);
+    assert.equal(sanitizeMedicalSourceUrl('http://169.254.169.254/latest/meta-data'), null);
+  });
+
+  it('extracts grounded web citations from Gemini grounding metadata safely', () => {
+    const citations = extractCitationsFromGroundingMetadata({
+      groundingChunks: [
+        { web: { uri: 'https://www.nhs.uk/medicines/paracetamol-for-adults/', title: 'Paracetamol - NHS' } },
+        { web: { uri: 'http://192.168.1.5/evil', title: 'Internal' } },
+        { web: { uri: 'https://www.fda.gov/drugs', title: 'FDA Drugs' } },
+      ],
+      groundingSupports: [
+        { segment: { text: 'Paracetamol is commonly used for mild pain.' }, groundingChunkIndices: [0] },
+      ],
+    });
+    assert.equal(citations.length, 2);
+    assert.equal(citations[0].organization, 'NHS UK');
+    assert.equal(citations[1].organization, 'U.S. FDA');
+    assert.ok(citations[0].snippet?.includes('mild pain'));
+  });
+
+  it('flags uncertain handwriting rows and clamps imageRegion percentages safely', () => {
+    const rows = normalizePrescriptionRows([
+      {
+        medicineName: 'Napa Extra',
+        strength: 'Uncertain',
+        writtenDosage: '1 tab',
+        frequency: 'BD',
+        duration: '5 days',
+        uncertain: false,
+        imageRegion: { x: 10, y: 20, w: 200, h: 12 },
+      },
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].uncertain, true);
+    assert.equal(rows[0].confirmedByUser, false);
+    assert.deepEqual(rows[0].imageRegion, { x: 10, y: 20, w: 90, h: 12 });
+  });
+
+  it('blocks medicine reminders from unconfirmed uncertain OCR rows', () => {
+    const uncertainRow = normalizePrescriptionRows([
+      { medicineName: 'Amoxil', strength: 'Uncertain', writtenDosage: '1 cap', frequency: 'TDS', uncertain: true },
+    ])[0];
+    assert.equal(canCreateReminderFromRow(uncertainRow), false);
+    assert.equal(canCreateReminderFromRow({ ...uncertainRow, confirmedByUser: true }), true);
+    assert.equal(
+      canCreateReminderFromRow({ ...uncertainRow, medicineName: 'Uncertain antibiotic', confirmedByUser: true }),
+      false
+    );
+  });
+
+  it('detects duplicate active ingredients across different brand names', () => {
+    const alerts = detectDuplicateActiveIngredients([
+      {
+        brandName: 'Napa',
+        genericName: 'Paracetamol',
+        activeIngredient: 'Paracetamol 500 mg',
+        drugClass: 'Analgesic',
+        strength: '500mg',
+        dosageForm: 'Tablet',
+        purpose: '',
+        howItWorks: '',
+        commonSideEffects: [],
+        seriousWarnings: [],
+        contraindications: [],
+        interactions: [],
+        foodInteractions: [],
+        precautions: [],
+        pregnancyBreastfeeding: '',
+        banglaExplanation: '',
+        sources: [],
+      },
+      {
+        brandName: 'Ace Plus',
+        genericName: 'Paracetamol + Caffeine',
+        activeIngredient: 'Paracetamol / Caffeine',
+        drugClass: 'Analgesic',
+        strength: '500mg/65mg',
+        dosageForm: 'Tablet',
+        purpose: '',
+        howItWorks: '',
+        commonSideEffects: [],
+        seriousWarnings: [],
+        contraindications: [],
+        interactions: [],
+        foodInteractions: [],
+        precautions: [],
+        pregnancyBreastfeeding: '',
+        banglaExplanation: '',
+        sources: [],
+      },
+    ]);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].type, 'duplicate_ingredient');
+    assert.ok(alerts[0].medicines.includes('Napa'));
+    assert.ok(alerts[0].medicines.includes('Ace Plus'));
+  });
+
+  it('compares two prescription lists cleanly without clinical judgment', () => {
+    const left = normalizePrescriptionRows([
+      { medicineName: 'Napa', strength: '500mg', writtenDosage: '1 tab', frequency: 'BD', duration: '3 days' },
+      { medicineName: 'Seclo', strength: '20mg', writtenDosage: '1 cap', frequency: 'OD', duration: '14 days' },
+    ]);
+    const right = normalizePrescriptionRows([
+      { medicineName: 'Napa', strength: '500mg', writtenDosage: '1 tab', frequency: 'TDS', duration: '5 days' },
+      { medicineName: 'Fexo', strength: '120mg', writtenDosage: '1 tab', frequency: 'OD', duration: '7 days' },
+    ]);
+    const cmp = comparePrescriptionRowLists('Old.jpg', left, 'New.jpg', right);
+    assert.equal(cmp.added.length, 1);
+    assert.equal(cmp.added[0].medicineName, 'Fexo');
+    assert.equal(cmp.removed.length, 1);
+    assert.equal(cmp.removed[0].medicineName, 'Seclo');
+    assert.equal(cmp.changed.length, 1);
+    assert.equal(cmp.changed[0].medicineName, 'Napa');
+    assert.ok(cmp.changed[0].fieldChanges.includes('Frequency'));
+  });
+
+  it('includes bilingual Bangla + English glossary entries', () => {
+    assert.ok(DOCTOR_MEDICAL_GLOSSARY.length >= 10);
+    assert.ok(DOCTOR_MEDICAL_GLOSSARY.some((g) => g.term.includes('OD')));
+    assert.ok(DOCTOR_MEDICAL_GLOSSARY.every((g) => g.bangla.length > 0 && g.english.length > 0));
   });
 });

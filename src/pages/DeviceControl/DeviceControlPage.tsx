@@ -482,7 +482,7 @@ export const DeviceControlPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll p-3.5 sm:p-6 pb-[max(5.5rem,env(safe-area-inset-bottom))] bg-slate-50 dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Top Safety & Architecture Banner */}
         <div className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020] flex flex-col lg:flex-row lg:items-center justify-between gap-4">

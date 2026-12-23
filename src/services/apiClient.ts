@@ -958,6 +958,27 @@ export const apiClient = {
       body: JSON.stringify(patch),
     }),
 
+  getAdminApiProviderStatus: () =>
+    apiRequest<{
+      providers: Array<{
+        provider: ApiKeyProvider;
+        label: string;
+        enabled: boolean;
+        totalKeys: number;
+        healthyKeys: number;
+        rateLimitedOrCooldownKeys: number;
+        invalidKeys: number;
+        hasEnvKey: boolean;
+        defaultEndpoint: string;
+      }>;
+    }>('/api/admin/api-keys/provider-status'),
+
+  testAllAdminApiKeys: () =>
+    apiRequest<{
+      keys: ManagedApiKeyInfo[];
+      summary: { total: number; valid: number; rateLimited: number; invalid: number };
+    }>('/api/admin/api-keys/test-all', { method: 'POST' }),
+
   // ---------------- USER PANEL, SHORTCUTS & PERSONAL API KEY ----------------
   getUserPanelDashboard: () => apiRequest<UserPanelDashboardData>('/api/user/panel'),
 

@@ -202,7 +202,7 @@ export const NokiaGamesPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto overscroll-contain bg-[#F4F7FB] dark:bg-[#070911] p-4 sm:p-6 pb-20">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll bg-[#F4F7FB] dark:bg-[#070911] p-3.5 sm:p-6 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
       <div className="max-w-6xl mx-auto space-y-5">
         {/* Top Arcade Header + Player Level Strip */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 dark:border-white/10 pb-4">

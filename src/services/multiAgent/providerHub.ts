@@ -1,13 +1,15 @@
 import net from 'node:net';
-import { and, asc, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
-import { managedApiKeys, usageLogs } from '../../db/schema.ts';
+import { usageLogs } from '../../db/schema.ts';
 import {
-  decryptApiKey,
   classifyGeminiError,
   getApiKeyControls,
+  listActiveProviderKeys,
+  recordFailoverEvent,
+  recordManagedKeyUsage,
 } from '../gemini/apiKeyManager.ts';
 import { runWithGeminiFailover } from '../gemini/serverClient.ts';
+import type { ApiKeyHealthStatus, ApiKeyProvider } from '../../types/faiza.ts';
 import type {
   MultiAgentProviderId,
   ProviderAvailabilityInfo,
@@ -59,6 +61,9 @@ const MODEL_COST_PER_1M: Record<string, { input: number; output: number }> = {
   'anthropic/claude-3.5-sonnet': { input: 3.0, output: 15.0 },
   'openai/o3-mini': { input: 1.1, output: 4.4 },
   'perplexity/sonar': { input: 1.0, output: 1.0 },
+  'arena-auto': { input: 0.5, output: 1.5 },
+  'llama-3.3-70b-versatile': { input: 0.59, output: 0.79 },
+  'grok-3-mini': { input: 0.3, output: 0.5 },
 };
 
 const SAFE_GEMINI_MODELS = [
@@ -111,79 +116,136 @@ export function validateExternalProviderBaseUrl(rawUrl: string): string | null {
   }
 }
 
-async function lookupManagedProviderKey(
-  provider: 'OPENROUTER' | 'OPENAI_COMPAT'
-): Promise<{ key: string; modelOverride?: string | null } | null> {
-  try {
-    const rows = await db
-      .select({
-        keyEncrypted: managedApiKeys.keyEncrypted,
-        modelOverride: managedApiKeys.modelOverride,
-      })
-      .from(managedApiKeys)
-      .where(and(eq(managedApiKeys.provider, provider), eq(managedApiKeys.isActive, true)))
-      .orderBy(asc(managedApiKeys.priority))
-      .limit(1);
-    if (!rows[0]) return null;
-    const key = decryptApiKey(rows[0].keyEncrypted).trim();
-    if (!key) return null;
-    return { key, modelOverride: rows[0].modelOverride };
-  } catch {
-    return null;
-  }
+async function countActiveProviderKeys(provider: ApiKeyProvider): Promise<number> {
+  const keys = await listActiveProviderKeys(provider);
+  return keys.length;
 }
 
 export async function getMultiAgentProviderAvailability(): Promise<ProviderAvailabilityInfo[]> {
   const controls = await getApiKeyControls().catch(() => ({
+    arenaEnabled: false,
+    groqEnabled: false,
+    xaiEnabled: false,
     openRouterEnabled: false,
     openAiCompatEnabled: false,
+    useEnvFallback: true,
+    cooldownSeconds: 60,
   }));
+
+  const arenaEnabled = controls.arenaEnabled === true;
+  const groqEnabled = controls.groqEnabled === true;
+  const xaiEnabled = controls.xaiEnabled === true;
   const openRouterEnabled = controls.openRouterEnabled === true;
   const openAiCompatEnabled = controls.openAiCompatEnabled === true;
 
-  const envGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const managedGemini = envGemini
-    ? null
-    : await db
-        .select({ id: managedApiKeys.id })
-        .from(managedApiKeys)
-        .where(and(eq(managedApiKeys.provider, 'GEMINI'), eq(managedApiKeys.isActive, true)))
-        .limit(1)
-        .catch(() => []);
+  const [
+    managedGeminiCount,
+    managedArenaCount,
+    managedGroqCount,
+    managedXaiCount,
+    managedOpenRouterCount,
+    managedCompatCount,
+  ] = await Promise.all([
+    countActiveProviderKeys('GEMINI'),
+    countActiveProviderKeys('ARENA'),
+    countActiveProviderKeys('GROQ'),
+    countActiveProviderKeys('XAI'),
+    countActiveProviderKeys('OPENROUTER'),
+    countActiveProviderKeys('OPENAI_COMPAT'),
+  ]);
 
+  const envGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const envArena = Boolean(process.env.ARENA_API_KEY?.trim());
+  const envGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+  const envXai = Boolean(process.env.XAI_API_KEY?.trim());
   const envOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
-  const managedOpenRouter =
-    !openRouterEnabled || envOpenRouter ? null : await lookupManagedProviderKey('OPENROUTER');
-  const openRouterHasKey = envOpenRouter || Boolean(managedOpenRouter);
 
   const envCompatUrl = process.env.OPENAI_COMPAT_BASE_URL?.trim() || '';
   const validCompatUrl = envCompatUrl ? validateExternalProviderBaseUrl(envCompatUrl) : null;
   const envCompatKey = Boolean(process.env.OPENAI_COMPAT_API_KEY?.trim() && validCompatUrl);
-  const managedCompat =
-    !openAiCompatEnabled || envCompatKey || !validCompatUrl
-      ? null
-      : await lookupManagedProviderKey('OPENAI_COMPAT');
-  const compatHasKey = envCompatKey || Boolean(managedCompat && validCompatUrl);
+  const compatHasKey = envCompatKey || (managedCompatCount > 0 && Boolean(validCompatUrl));
 
   return [
     {
       id: 'gemini',
       label: 'Gemini API (Interactions)',
-      configured: envGemini || Boolean(managedGemini && managedGemini.length > 0),
-      source: envGemini ? 'env' : managedGemini && managedGemini.length > 0 ? 'managed_key' : 'unavailable',
+      configured: envGemini || managedGeminiCount > 0,
+      source: managedGeminiCount > 0 ? 'managed_key' : envGemini ? 'env' : 'unavailable',
       supportedModels: [...SAFE_GEMINI_MODELS],
-      note: 'Primary default provider via server-side Gemini failover pool.',
+      note: `Primary default provider (${managedGeminiCount} managed key${managedGeminiCount === 1 ? '' : 's'}${envGemini ? ' + .env fallback' : ''}).`,
+    },
+    {
+      id: 'arena',
+      label: 'Arena.ai API',
+      configured: arenaEnabled && (managedArenaCount > 0 || envArena),
+      source: !arenaEnabled
+        ? 'unavailable'
+        : managedArenaCount > 0
+          ? 'managed_key'
+          : envArena
+            ? 'env'
+            : 'unavailable',
+      supportedModels: [
+        process.env.ARENA_DEFAULT_MODEL?.trim() || 'arena-auto',
+      ],
+      note: !arenaEnabled
+        ? 'Disabled by Admin. Enable anytime in Admin Panel → API Keys & AI.'
+        : managedArenaCount > 0 || envArena
+          ? `Active via https://api.arena.ai/v1 (${managedArenaCount} managed key${managedArenaCount === 1 ? '' : 's'}${envArena ? ' + .env' : ''}).`
+          : 'Enabled in Admin, but no Arena.ai API key is configured yet.',
+    },
+    {
+      id: 'groq',
+      label: 'Groq Cloud API',
+      configured: groqEnabled && (managedGroqCount > 0 || envGroq),
+      source: !groqEnabled
+        ? 'unavailable'
+        : managedGroqCount > 0
+          ? 'managed_key'
+          : envGroq
+            ? 'env'
+            : 'unavailable',
+      supportedModels: [
+        process.env.GROQ_DEFAULT_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        'llama-3.1-8b-instant',
+      ],
+      note: !groqEnabled
+        ? 'Disabled by Admin. Enable anytime in Admin Panel → API Keys & AI.'
+        : managedGroqCount > 0 || envGroq
+          ? `Active via Groq OpenAI-compatible endpoint (${managedGroqCount} managed key${managedGroqCount === 1 ? '' : 's'}${envGroq ? ' + .env' : ''}).`
+          : 'Enabled in Admin, but no Groq API key is configured yet.',
+    },
+    {
+      id: 'xai',
+      label: 'xAI (Grok) API',
+      configured: xaiEnabled && (managedXaiCount > 0 || envXai),
+      source: !xaiEnabled
+        ? 'unavailable'
+        : managedXaiCount > 0
+          ? 'managed_key'
+          : envXai
+            ? 'env'
+            : 'unavailable',
+      supportedModels: [
+        process.env.XAI_DEFAULT_MODEL?.trim() || 'grok-3-mini',
+        'grok-3',
+      ],
+      note: !xaiEnabled
+        ? 'Disabled by Admin. Enable anytime in Admin Panel → API Keys & AI.'
+        : managedXaiCount > 0 || envXai
+          ? `Active via https://api.x.ai/v1 (${managedXaiCount} managed key${managedXaiCount === 1 ? '' : 's'}${envXai ? ' + .env' : ''}).`
+          : 'Enabled in Admin, but no xAI (Grok) API key is configured yet.',
     },
     {
       id: 'openrouter',
       label: 'OpenRouter',
-      configured: openRouterEnabled && openRouterHasKey,
+      configured: openRouterEnabled && (managedOpenRouterCount > 0 || envOpenRouter),
       source: !openRouterEnabled
         ? 'unavailable'
-        : envOpenRouter
-          ? 'env'
-          : managedOpenRouter
-            ? 'managed_key'
+        : managedOpenRouterCount > 0
+          ? 'managed_key'
+          : envOpenRouter
+            ? 'env'
             : 'unavailable',
       supportedModels: [
         process.env.OPENROUTER_DEFAULT_MODEL?.trim() || 'google/gemini-2.5-flash',
@@ -193,9 +255,9 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
       ],
       note: !openRouterEnabled
         ? 'Disabled by Admin (using Gemini API). Enable anytime in Admin Panel → API Keys & AI.'
-        : openRouterHasKey
-          ? 'Enabled by Admin for multi-model routing and failover.'
-          : 'Enabled in Admin, but OPENROUTER_API_KEY is not configured yet.',
+        : managedOpenRouterCount > 0 || envOpenRouter
+          ? `Enabled by Admin (${managedOpenRouterCount} managed key${managedOpenRouterCount === 1 ? '' : 's'}${envOpenRouter ? ' + .env' : ''}).`
+          : 'Enabled in Admin, but no OPENROUTER_API_KEY is configured yet.',
     },
     {
       id: 'openai_compatible',
@@ -203,10 +265,10 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
       configured: openAiCompatEnabled && compatHasKey,
       source: !openAiCompatEnabled
         ? 'unavailable'
-        : envCompatKey
-          ? 'env'
-          : managedCompat && validCompatUrl
-            ? 'managed_key'
+        : managedCompatCount > 0 && validCompatUrl
+          ? 'managed_key'
+          : envCompatKey
+            ? 'env'
             : 'unavailable',
       supportedModels: [
         process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
@@ -214,7 +276,7 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
       note: !openAiCompatEnabled
         ? 'Disabled by Admin (using Gemini API). Enable anytime in Admin Panel → API Keys & AI.'
         : compatHasKey
-          ? 'HTTPS custom OpenAI-compatible endpoint active.'
+          ? `HTTPS custom OpenAI-compatible endpoint active (${managedCompatCount} managed key${managedCompatCount === 1 ? '' : 's'}).`
           : 'Enabled in Admin, but HTTPS OPENAI_COMPAT_BASE_URL / OPENAI_COMPAT_API_KEY are missing.',
     },
   ];
@@ -437,9 +499,175 @@ function recordUsageSafely(
   }
 }
 
+interface PoolKeyItem {
+  id?: string;
+  label: string;
+  source: 'MANAGED' | 'ENV';
+  apiKey: string;
+  modelOverride?: string | null;
+}
+
+async function resolveProviderKeyPool(
+  provider: ApiKeyProvider,
+  envKeyRaw: string | undefined,
+  useEnvFallback: boolean,
+  preferManagedFirst: boolean
+): Promise<PoolKeyItem[]> {
+  const managed = await listActiveProviderKeys(provider);
+  const managedItems: PoolKeyItem[] = managed.map((m) => ({
+    id: m.id,
+    label: m.label,
+    source: 'MANAGED',
+    apiKey: m.apiKey,
+    modelOverride: m.modelOverride,
+  }));
+
+  const envKey = envKeyRaw?.trim() || '';
+  const envItem: PoolKeyItem | null =
+    envKey && (useEnvFallback || managedItems.length === 0)
+      ? { label: `.env ${provider}_API_KEY`, source: 'ENV', apiKey: envKey }
+      : null;
+
+  if (!envItem) return managedItems;
+  return preferManagedFirst ? [...managedItems, envItem] : [envItem, ...managedItems];
+}
+
+async function executeOpenAiCompatKeyPool(params: {
+  provider: MultiAgentProviderId;
+  keyProvider: ApiKeyProvider;
+  url: string;
+  defaultModel: string;
+  envKeyRaw: string | undefined;
+  extraHeaders?: Record<string, string>;
+  req: ProviderCompletionRequest;
+  timeoutMs: number;
+  maxRetries: number;
+  cooldownSeconds: number;
+  useEnvFallback: boolean;
+  preferManagedFirst: boolean;
+  onAttempt: () => number;
+}): Promise<{ result?: ProviderCompletionResult; lastError?: unknown }> {
+  const keys = await resolveProviderKeyPool(
+    params.keyProvider,
+    params.envKeyRaw,
+    params.useEnvFallback,
+    params.preferManagedFirst
+  );
+  if (keys.length === 0) return {};
+
+  let lastError: unknown = null;
+
+  for (let keyIdx = 0; keyIdx < keys.length; keyIdx += 1) {
+    const candidate = keys[keyIdx];
+    const nextCandidate = keys[keyIdx + 1];
+    const model =
+      (params.req.preferredProvider === params.provider && params.req.preferredModel) ||
+      candidate.modelOverride ||
+      params.defaultModel;
+
+    for (let retry = 0; retry <= params.maxRetries; retry += 1) {
+      if (params.req.signal?.aborted) {
+        throw new DOMException('Operation cancelled.', 'AbortError');
+      }
+      const attempts = params.onAttempt();
+      try {
+        const res = await callOpenAiCompatibleChat({
+          url: params.url,
+          apiKey: candidate.apiKey,
+          model,
+          provider: params.provider,
+          systemInstruction: params.req.systemInstruction,
+          userPrompt: params.req.userPrompt,
+          jsonMode: params.req.jsonMode,
+          extraHeaders: params.extraHeaders,
+          timeoutMs: params.timeoutMs,
+          signal: params.req.signal,
+        });
+        recordUsageSafely(params.req.userId, model, params.req.agentId, 'SUCCESS', res.latencyMs, null);
+        void recordManagedKeyUsage(candidate.id, candidate.source, true, null, {
+          latencyMs: res.latencyMs,
+          httpStatus: 200,
+        });
+        return { result: { ...res, attempts } };
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError' || params.req.signal?.aborted) {
+          throw new DOMException('Operation cancelled.', 'AbortError');
+        }
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const isRateLimit = err instanceof ProviderRateLimitError;
+        const status = isRateLimit ? 429 : (err as { status?: number })?.status ?? null;
+        const isAuthError = status === 401 || status === 403;
+        const isQuotaMsg = /quota|insufficient_quota|billing|credit|exceeded/i.test(msg);
+        const isServerError = status === 500 || status === 502 || status === 503 || status === 504;
+
+        recordUsageSafely(params.req.userId, model, params.req.agentId, 'ERROR', 0, msg);
+
+        const nextHealth: ApiKeyHealthStatus | null = isAuthError
+          ? 'INVALID'
+          : isRateLimit || isQuotaMsg
+            ? 'RATE_LIMITED'
+            : isServerError
+              ? 'COOLDOWN'
+              : null;
+
+        void recordManagedKeyUsage(candidate.id, candidate.source, false, msg, {
+          httpStatus: status,
+          nextHealthStatus: nextHealth,
+          cooldownSeconds: params.cooldownSeconds,
+        });
+
+        // If another key exists in this provider pool and current key is rate-limited, auth-failed, or quota-exhausted, switch immediately!
+        const shouldSwitchKey = Boolean(nextCandidate) && (isAuthError || isRateLimit || isQuotaMsg);
+        if (shouldSwitchKey) {
+          void recordFailoverEvent({
+            userId: params.req.userId ?? null,
+            fromKeyId: candidate.id ?? null,
+            fromKeyLabel: candidate.label,
+            toKeyId: nextCandidate?.id ?? null,
+            toKeyLabel: nextCandidate?.label ?? 'next-provider',
+            model,
+            endpoint: `multi_agent:${params.req.agentId}`,
+            httpStatus: status,
+            reason: `${params.provider} key switch (${msg.slice(0, 120)})`,
+          });
+          break;
+        }
+
+        if (isRateLimit && retry < params.maxRetries) {
+          await abortableSleep((err as ProviderRateLimitError).retryAfterMs, params.req.signal);
+          continue;
+        }
+        if (isServerError && retry < params.maxRetries) {
+          await abortableSleep(500 * Math.pow(2, retry), params.req.signal);
+          continue;
+        }
+
+        if (nextCandidate || isAuthError || isRateLimit || isQuotaMsg || isServerError) {
+          void recordFailoverEvent({
+            userId: params.req.userId ?? null,
+            fromKeyId: candidate.id ?? null,
+            fromKeyLabel: candidate.label,
+            toKeyId: nextCandidate?.id ?? null,
+            toKeyLabel: nextCandidate?.label ?? 'next-provider',
+            model,
+            endpoint: `multi_agent:${params.req.agentId}`,
+            httpStatus: status,
+            reason: `${params.provider} failover (${msg.slice(0, 120)})`,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  return { lastError };
+}
+
 /**
- * Executes a completion with multi-provider failover, exponential backoff retries,
- * rate-limit awareness, timeout protection, and AbortSignal cancellation.
+ * Executes a completion with multi-provider failover, multi-key rotation,
+ * exponential backoff retries, rate-limit awareness, timeout protection,
+ * and AbortSignal cancellation.
  */
 export async function executeProviderCompletion(
   req: ProviderCompletionRequest
@@ -447,18 +675,35 @@ export async function executeProviderCompletion(
   const timeoutMs = req.timeoutMs ?? 45_000;
   const maxRetries = Math.max(0, Math.min(4, req.maxRetries ?? 2));
   const controls = await getApiKeyControls().catch(() => ({
+    arenaEnabled: false,
+    groqEnabled: false,
+    xaiEnabled: false,
     openRouterEnabled: false,
     openAiCompatEnabled: false,
+    useEnvFallback: true,
+    preferManagedKeysFirst: true,
+    cooldownSeconds: 60,
   }));
+
+  const allowArena = controls.arenaEnabled === true;
+  const allowGroq = controls.groqEnabled === true;
+  const allowXai = controls.xaiEnabled === true;
   const allowOpenRouter = controls.openRouterEnabled === true;
   const allowOpenAiCompat = controls.openAiCompatEnabled === true;
+  const useEnvFallback = controls.useEnvFallback !== false;
+  const preferManagedFirst = controls.preferManagedKeysFirst !== false;
+  const cooldownSeconds = Math.max(5, Number(controls.cooldownSeconds) || 60);
 
   const preferred = req.preferredProvider || 'gemini';
   const rawOrder: MultiAgentProviderId[] = Array.from(
-    new Set([preferred, 'gemini', 'openrouter', 'openai_compatible'])
+    new Set([preferred, 'gemini', 'arena', 'groq', 'xai', 'openrouter', 'openai_compatible'])
   );
-  // Strictly honor Admin Panel toggles: when OpenRouter / OpenAI-Compat are OFF, stay 100% on Gemini API
+
+  // Strictly honor Admin Panel provider toggles
   const providersOrder = rawOrder.filter((p) => {
+    if (p === 'arena') return allowArena;
+    if (p === 'groq') return allowGroq;
+    if (p === 'xai') return allowXai;
     if (p === 'openrouter') return allowOpenRouter;
     if (p === 'openai_compatible') return allowOpenAiCompat;
     return true;
@@ -466,6 +711,10 @@ export async function executeProviderCompletion(
 
   let lastError: unknown = null;
   let totalAttempts = 0;
+  const nextAttempt = () => {
+    totalAttempts += 1;
+    return totalAttempts;
+  };
 
   for (const provider of providersOrder) {
     if (req.signal?.aborted) {
@@ -525,114 +774,98 @@ export async function executeProviderCompletion(
           }
         }
       }
+    } else if (provider === 'arena') {
+      const outcome = await executeOpenAiCompatKeyPool({
+        provider: 'arena',
+        keyProvider: 'ARENA',
+        url: 'https://api.arena.ai/v1/chat/completions',
+        defaultModel: process.env.ARENA_DEFAULT_MODEL?.trim() || 'arena-auto',
+        envKeyRaw: process.env.ARENA_API_KEY,
+        req,
+        timeoutMs,
+        maxRetries,
+        cooldownSeconds,
+        useEnvFallback,
+        preferManagedFirst,
+        onAttempt: nextAttempt,
+      });
+      if (outcome.result) return outcome.result;
+      if (outcome.lastError) lastError = outcome.lastError;
+    } else if (provider === 'groq') {
+      const outcome = await executeOpenAiCompatKeyPool({
+        provider: 'groq',
+        keyProvider: 'GROQ',
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        defaultModel: process.env.GROQ_DEFAULT_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        envKeyRaw: process.env.GROQ_API_KEY,
+        req,
+        timeoutMs,
+        maxRetries,
+        cooldownSeconds,
+        useEnvFallback,
+        preferManagedFirst,
+        onAttempt: nextAttempt,
+      });
+      if (outcome.result) return outcome.result;
+      if (outcome.lastError) lastError = outcome.lastError;
+    } else if (provider === 'xai') {
+      const outcome = await executeOpenAiCompatKeyPool({
+        provider: 'xai',
+        keyProvider: 'XAI',
+        url: 'https://api.x.ai/v1/chat/completions',
+        defaultModel: process.env.XAI_DEFAULT_MODEL?.trim() || 'grok-3-mini',
+        envKeyRaw: process.env.XAI_API_KEY,
+        req,
+        timeoutMs,
+        maxRetries,
+        cooldownSeconds,
+        useEnvFallback,
+        preferManagedFirst,
+        onAttempt: nextAttempt,
+      });
+      if (outcome.result) return outcome.result;
+      if (outcome.lastError) lastError = outcome.lastError;
     } else if (provider === 'openrouter') {
-      const envKey = process.env.OPENROUTER_API_KEY?.trim() || '';
-      const managed = envKey ? null : await lookupManagedProviderKey('OPENROUTER');
-      const apiKey = envKey || managed?.key || '';
-      if (!apiKey) continue;
-
-      const model =
-        (req.preferredProvider === 'openrouter' && req.preferredModel) ||
-        managed?.modelOverride ||
-        process.env.OPENROUTER_DEFAULT_MODEL?.trim() ||
-        'google/gemini-2.5-flash';
-
-      for (let retry = 0; retry <= maxRetries; retry++) {
-        totalAttempts += 1;
-        try {
-          const res = await callOpenAiCompatibleChat({
-            url: 'https://openrouter.ai/api/v1/chat/completions',
-            apiKey,
-            model,
-            provider: 'openrouter',
-            systemInstruction: req.systemInstruction,
-            userPrompt: req.userPrompt,
-            jsonMode: req.jsonMode,
-            extraHeaders: {
-              'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
-              'X-Title': 'FAIZA AI Multi-Agent Engine',
-            },
-            timeoutMs,
-            signal: req.signal,
-          });
-          recordUsageSafely(req.userId, model, req.agentId, 'SUCCESS', res.latencyMs, null);
-          return { ...res, attempts: totalAttempts };
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError' || req.signal?.aborted) {
-            throw new DOMException('Operation cancelled.', 'AbortError');
-          }
-          lastError = err;
-          recordUsageSafely(
-            req.userId,
-            model,
-            req.agentId,
-            'ERROR',
-            0,
-            err instanceof Error ? err.message : String(err)
-          );
-          if (err instanceof ProviderRateLimitError && retry < maxRetries) {
-            await abortableSleep(err.retryAfterMs, req.signal);
-            continue;
-          }
-          const status = (err as { status?: number })?.status;
-          if ((status === 500 || status === 502 || status === 503) && retry < maxRetries) {
-            await abortableSleep(500 * Math.pow(2, retry), req.signal);
-            continue;
-          }
-          break;
-        }
-      }
+      const outcome = await executeOpenAiCompatKeyPool({
+        provider: 'openrouter',
+        keyProvider: 'OPENROUTER',
+        url: 'https://openrouter.ai/api/v1/chat/completions',
+        defaultModel: process.env.OPENROUTER_DEFAULT_MODEL?.trim() || 'google/gemini-2.5-flash',
+        envKeyRaw: process.env.OPENROUTER_API_KEY,
+        extraHeaders: {
+          'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+          'X-Title': 'FAIZA AI Multi-Agent Engine',
+        },
+        req,
+        timeoutMs,
+        maxRetries,
+        cooldownSeconds,
+        useEnvFallback,
+        preferManagedFirst,
+        onAttempt: nextAttempt,
+      });
+      if (outcome.result) return outcome.result;
+      if (outcome.lastError) lastError = outcome.lastError;
     } else if (provider === 'openai_compatible') {
       const rawBase = process.env.OPENAI_COMPAT_BASE_URL?.trim() || '';
       const safeBase = rawBase ? validateExternalProviderBaseUrl(rawBase) : null;
       if (!safeBase) continue;
-      const envKey = process.env.OPENAI_COMPAT_API_KEY?.trim() || '';
-      const managed = envKey ? null : await lookupManagedProviderKey('OPENAI_COMPAT');
-      const apiKey = envKey || managed?.key || '';
-      if (!apiKey) continue;
-
-      const model =
-        (req.preferredProvider === 'openai_compatible' && req.preferredModel) ||
-        managed?.modelOverride ||
-        process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() ||
-        'gpt-4o-mini';
-
-      for (let retry = 0; retry <= maxRetries; retry++) {
-        totalAttempts += 1;
-        try {
-          const res = await callOpenAiCompatibleChat({
-            url: `${safeBase}/chat/completions`,
-            apiKey,
-            model,
-            provider: 'openai_compatible',
-            systemInstruction: req.systemInstruction,
-            userPrompt: req.userPrompt,
-            jsonMode: req.jsonMode,
-            timeoutMs,
-            signal: req.signal,
-          });
-          recordUsageSafely(req.userId, model, req.agentId, 'SUCCESS', res.latencyMs, null);
-          return { ...res, attempts: totalAttempts };
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError' || req.signal?.aborted) {
-            throw new DOMException('Operation cancelled.', 'AbortError');
-          }
-          lastError = err;
-          recordUsageSafely(
-            req.userId,
-            model,
-            req.agentId,
-            'ERROR',
-            0,
-            err instanceof Error ? err.message : String(err)
-          );
-          if (err instanceof ProviderRateLimitError && retry < maxRetries) {
-            await abortableSleep(err.retryAfterMs, req.signal);
-            continue;
-          }
-          break;
-        }
-      }
+      const outcome = await executeOpenAiCompatKeyPool({
+        provider: 'openai_compatible',
+        keyProvider: 'OPENAI_COMPAT',
+        url: `${safeBase}/chat/completions`,
+        defaultModel: process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
+        envKeyRaw: process.env.OPENAI_COMPAT_API_KEY,
+        req,
+        timeoutMs,
+        maxRetries,
+        cooldownSeconds,
+        useEnvFallback,
+        preferManagedFirst,
+        onAttempt: nextAttempt,
+      });
+      if (outcome.result) return outcome.result;
+      if (outcome.lastError) lastError = outcome.lastError;
     }
   }
 

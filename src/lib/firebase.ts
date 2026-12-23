@@ -40,7 +40,7 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       firebaseConfig.firestoreDatabaseId
@@ -112,39 +112,102 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let onlineRetryAttached = false;
+
+async function verifyFirestoreConfigViaRest(): Promise<'ok' | 'config_error' | 'network_error'> {
+  if (typeof fetch !== 'function') return 'network_error';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    if (res.ok) return 'ok';
+    const bodyText = await res.text().catch(() => '');
+    // A 404 for the missing probe document confirms the database itself exists and rules allow reads.
+    if (res.status === 404 && bodyText.includes('/documents/test/connection')) {
+      return 'ok';
+    }
+    if (res.status === 400 || res.status === 403 || res.status === 404) {
+      return 'config_error';
+    }
+    return 'network_error';
+  } catch {
+    return 'network_error';
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
 
   const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
+  const retryDelays = [0, 1500, 3500];
 
-  try {
-    await probe();
-    return true;
-  } catch (firstError) {
-    const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
-    if (firstMsg.includes('client is offline') || firstMsg.includes('unavailable')) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      try {
-        await probe();
-        return true;
-      } catch (retryError) {
-        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
-        if (
-          (retryMsg.includes('the client is offline') || retryMsg.includes('client is offline')) &&
-          (typeof navigator === 'undefined' || navigator.onLine !== false)
-        ) {
-          console.error('Please check your Firebase configuration (Firestore client is offline).');
-        }
+  let lastError: unknown = null;
+  for (const delayMs of retryDelays) {
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return false;
+    }
+    try {
+      await probe();
+      return true;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('client is offline') && !msg.includes('unavailable')) {
         return false;
       }
     }
-    return false;
   }
+
+  const lastMsg = lastError instanceof Error ? lastError.message : String(lastError || '');
+  if (
+    (lastMsg.includes('client is offline') || lastMsg.includes('unavailable')) &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false)
+  ) {
+    const restStatus = await verifyFirestoreConfigViaRest();
+    if (restStatus === 'config_error') {
+      console.error('Please check your Firebase configuration (Firestore database or API key rejected).');
+    } else if (restStatus === 'ok') {
+      console.warn(
+        'Firestore real-time transport is temporarily unavailable, but Firebase configuration is valid. The app will retry automatically.'
+      );
+    } else {
+      console.warn(
+        'Firestore backend is currently unreachable from this network. Operating in offline fallback until connectivity returns.'
+      );
+    }
+
+    if (!onlineRetryAttached && typeof window !== 'undefined') {
+      onlineRetryAttached = true;
+      window.addEventListener(
+        'online',
+        () => {
+          onlineRetryAttached = false;
+          void testConnection();
+        },
+        { once: true }
+      );
+    }
+  }
+  return false;
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 500);
+}
 
 // In-memory only cache for Google OAuth access token (never persisted in localStorage/sessionStorage)
 let cachedGmailAccessToken: string | null = null;

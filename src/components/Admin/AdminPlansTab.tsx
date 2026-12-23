@@ -251,7 +251,7 @@ export const AdminPlansTab: React.FC<{
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-white/15 bg-[#0C1220] text-[#EAF0FA] p-6 space-y-5">
+          <div className="w-full max-w-2xl max-h-[90dvh] faiza-mobile-scroll rounded-xl border border-white/15 bg-[#0C1220] text-[#EAF0FA] p-5 sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h3 className="font-display text-lg font-semibold text-white">
                 {creatingNew ? 'Create New Plan' : `Edit Plan · ${editingPlan?.code}`}

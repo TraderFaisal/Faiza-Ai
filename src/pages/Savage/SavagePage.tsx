@@ -331,8 +331,8 @@ export const SavagePage: React.FC = () => {
       {/* Left / Top Panel: A. Character Stage + B. Status + C. Quick Actions + D. Intensity + E. Style + Voice */}
       <aside
         className={`${
-          mobilePanel === 'stage' && !keyboardOpen ? 'flex' : 'hidden lg:flex'
-        } w-full lg:w-[440px] xl:w-[470px] shrink-0 flex-col min-h-0 overflow-y-auto overscroll-contain border-b lg:border-b-0 lg:border-r border-fuchsia-500/25 bg-gradient-to-b from-[#080412] via-[#0F061C] to-[#08030F] p-3.5 sm:p-5 space-y-4`}
+          mobilePanel === 'stage' && !keyboardOpen ? 'flex flex-1 lg:flex-none' : 'hidden lg:flex'
+        } w-full lg:w-[440px] xl:w-[470px] shrink-0 flex-col min-h-0 faiza-mobile-scroll pb-[max(5rem,env(safe-area-inset-bottom))] lg:pb-5 border-b lg:border-b-0 lg:border-r border-fuchsia-500/25 bg-gradient-to-b from-[#080412] via-[#0F061C] to-[#08030F] p-3.5 sm:p-5 space-y-4`}
       >
         {/* B. Character Status Header */}
         <section className="rounded-2xl border border-fuchsia-500/30 bg-[#0C0617]/90 p-3.5 space-y-2.5 shadow-[0_0_24px_rgba(168,85,247,0.14)]">

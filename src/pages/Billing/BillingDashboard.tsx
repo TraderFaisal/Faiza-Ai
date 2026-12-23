@@ -302,7 +302,7 @@ export const BillingDashboard: React.FC = () => {
   const paidPlans = plans.filter((p) => p.priceCents > 0);
 
   return (
-    <div className="flex-1 overflow-y-auto relative bg-[#050711] text-[#EAF0FA]">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll pb-[max(5.5rem,env(safe-area-inset-bottom))] relative bg-[#050711] text-[#EAF0FA]">
       {/* Colorful Neon Ambient Glow Field */}
       <div
         aria-hidden="true"
@@ -1004,7 +1004,7 @@ export const BillingDashboard: React.FC = () => {
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#00F5D4]/55 bg-[#0A1020] shadow-[0_0_45px_rgba(0,245,212,0.28)] p-6 space-y-5">
+          <div className="w-full max-w-xl max-h-[90dvh] faiza-mobile-scroll rounded-2xl border border-[#00F5D4]/55 bg-[#0A1020] shadow-[0_0_45px_rgba(0,245,212,0.28)] p-5 sm:p-6 space-y-5">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-display text-lg font-bold text-white">

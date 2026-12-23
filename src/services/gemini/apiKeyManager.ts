@@ -52,6 +52,9 @@ export const DEFAULT_API_KEY_CONTROLS: ApiKeyControlsSettings = {
   maintenanceMode: false,
   openRouterEnabled: false,
   openAiCompatEnabled: false,
+  arenaEnabled: false,
+  groqEnabled: false,
+  xaiEnabled: false,
   rotationStrategy: 'HEALTH_BASED_PRIORITY',
   cooldownSeconds: 60,
 };
@@ -441,6 +444,9 @@ export async function getApiKeyControls(): Promise<ApiKeyControlsSettings> {
     maintenanceMode: val.maintenanceMode !== undefined ? Boolean(val.maintenanceMode) : false,
     openRouterEnabled: val.openRouterEnabled === true,
     openAiCompatEnabled: val.openAiCompatEnabled === true,
+    arenaEnabled: val.arenaEnabled === true,
+    groqEnabled: val.groqEnabled === true,
+    xaiEnabled: val.xaiEnabled === true,
     rotationStrategy: strategy,
     cooldownSeconds,
   };
@@ -484,6 +490,18 @@ export async function updateApiKeyControls(
       typeof patch.openAiCompatEnabled === 'boolean'
         ? patch.openAiCompatEnabled
         : current.openAiCompatEnabled === true,
+    arenaEnabled:
+      typeof patch.arenaEnabled === 'boolean'
+        ? patch.arenaEnabled
+        : current.arenaEnabled === true,
+    groqEnabled:
+      typeof patch.groqEnabled === 'boolean'
+        ? patch.groqEnabled
+        : current.groqEnabled === true,
+    xaiEnabled:
+      typeof patch.xaiEnabled === 'boolean'
+        ? patch.xaiEnabled
+        : current.xaiEnabled === true,
     rotationStrategy: nextStrategy,
     cooldownSeconds: nextCooldown,
   };
@@ -1163,11 +1181,292 @@ export async function pingProviderApiKey(
     }
   }
 
+  const openAiCompatPing = async (
+    label: string,
+    modelsUrl: string,
+    extraHeaders?: Record<string, string>
+  ): Promise<{ status: 'VALID' | 'INVALID' | 'RATE_LIMITED'; latencyMs: number; message: string }> => {
+    try {
+      const resp = await fetch(modelsUrl, {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${rawKey.trim()}`,
+          ...(extraHeaders || {}),
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => ({}))) as { data?: unknown[] };
+        const count = Array.isArray(json.data) ? json.data.length : 0;
+        return {
+          status: 'VALID',
+          latencyMs: Date.now() - started,
+          message:
+            count > 0
+              ? `${label} API key verified (${count} models accessible).`
+              : `${label} API key verified and responding normally.`,
+        };
+      }
+      if (resp.status === 429) {
+        return {
+          status: 'RATE_LIMITED',
+          latencyMs: Date.now() - started,
+          message: `${label} key is valid, but currently rate-limited (HTTP 429).`,
+        };
+      }
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: `${label} API rejected this key (HTTP ${resp.status}).`,
+      };
+    } catch {
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: `Unable to reach ${label} API for verification.`,
+      };
+    }
+  };
+
+  if (provider === 'ARENA') {
+    return openAiCompatPing('Arena.ai', 'https://api.arena.ai/v1/models');
+  }
+
+  if (provider === 'GROQ') {
+    return openAiCompatPing('Groq', 'https://api.groq.com/openai/v1/models');
+  }
+
+  if (provider === 'XAI') {
+    return openAiCompatPing('xAI (Grok)', 'https://api.x.ai/v1/models');
+  }
+
+  if (provider === 'OPENROUTER') {
+    return openAiCompatPing('OpenRouter', 'https://openrouter.ai/api/v1/models', {
+      'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+      'X-Title': 'FAIZA AI Admin Key Check',
+    });
+  }
+
+  if (provider === 'OPENAI_COMPAT') {
+    const rawBase = (process.env.OPENAI_COMPAT_BASE_URL || '').trim().replace(/\/+$/, '');
+    if (rawBase && /^https:\/\//i.test(rawBase)) {
+      try {
+        const host = new URL(rawBase).hostname.toLowerCase();
+        if (
+          host !== 'localhost' &&
+          host !== '127.0.0.1' &&
+          !host.startsWith('10.') &&
+          !host.startsWith('192.168.') &&
+          host !== '169.254.169.254'
+        ) {
+          return openAiCompatPing('OpenAI-Compatible', `${rawBase}/models`);
+        }
+      } catch {
+        // fallback to basic validation
+      }
+    }
+    return {
+      status: rawKey.trim().length >= 8 ? 'VALID' : 'INVALID',
+      latencyMs: Date.now() - started,
+      message: 'OpenAI-compatible key stored and encrypted (set HTTPS OPENAI_COMPAT_BASE_URL for live ping).',
+    };
+  }
+
   return {
     status: rawKey.trim().length >= 8 ? 'VALID' : 'INVALID',
     latencyMs: Date.now() - started,
     message: 'Custom API key stored and encrypted on server.',
   };
+}
+
+export interface DecryptedProviderKeyCandidate {
+  id: string;
+  label: string;
+  provider: ApiKeyProvider;
+  apiKey: string;
+  priority: number;
+  modelOverride: string | null;
+}
+
+/**
+ * Returns ALL active, non-quota-exceeded keys for a given provider ordered by
+ * health status, cooldown expiration, and admin priority so callers can rotate
+ * and fail over automatically across multiple keys.
+ */
+export async function listActiveProviderKeys(
+  provider: ApiKeyProvider
+): Promise<DecryptedProviderKeyCandidate[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(managedApiKeys)
+      .where(and(eq(managedApiKeys.provider, provider), eq(managedApiKeys.isActive, true)))
+      .orderBy(asc(managedApiKeys.priority), asc(managedApiKeys.createdAt));
+
+    const now = Date.now();
+    const today = todayIsoDate();
+
+    const candidates: Array<DecryptedProviderKeyCandidate & { score: number }> = [];
+    for (const row of rows) {
+      if (row.dailyQuotaLimit && row.quotaDate === today && row.requestsToday >= row.dailyQuotaLimit) {
+        continue;
+      }
+      const inCooldown = row.cooldownUntil ? new Date(row.cooldownUntil).getTime() > now : false;
+      const health = (row.healthStatus as ApiKeyHealthStatus) || 'HEALTHY';
+      if (health === 'INVALID') continue;
+
+      let apiKey = '';
+      try {
+        apiKey = decryptApiKey(row.keyEncrypted).trim();
+      } catch {
+        continue;
+      }
+      if (!apiKey) continue;
+
+      const score = inCooldown ? 10_000 + row.priority : health === 'RATE_LIMITED' ? 5_000 + row.priority : row.priority;
+      candidates.push({
+        id: row.id,
+        label: row.label,
+        provider,
+        apiKey,
+        priority: row.priority,
+        modelOverride: row.modelOverride,
+        score,
+      });
+    }
+
+    candidates.sort((a, b) => a.score - b.score);
+    return candidates.map(({ score: _score, ...rest }) => rest);
+  } catch {
+    return [];
+  }
+}
+
+export async function testAllManagedApiKeys(): Promise<{
+  keys: ManagedApiKeyInfo[];
+  summary: { total: number; valid: number; rateLimited: number; invalid: number };
+}> {
+  const rows = await db
+    .select({ id: managedApiKeys.id })
+    .from(managedApiKeys)
+    .orderBy(asc(managedApiKeys.priority));
+
+  let valid = 0;
+  let rateLimited = 0;
+  let invalid = 0;
+
+  // Bounded batches of 4 to avoid overwhelming upstream APIs
+  const batchSize = 4;
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const batch = rows.slice(i, i + batchSize);
+    const results = await Promise.all(
+      batch.map((r) =>
+        testManagedApiKey(r.id).catch(() => ({
+          testResult: { status: 'INVALID' as const, latencyMs: 0, message: 'Test failed.' },
+        }))
+      )
+    );
+    for (const res of results) {
+      if (res.testResult.status === 'VALID') valid += 1;
+      else if (res.testResult.status === 'RATE_LIMITED') rateLimited += 1;
+      else invalid += 1;
+    }
+  }
+
+  const latest = await listManagedApiKeys();
+  return {
+    keys: latest.keys,
+    summary: { total: rows.length, valid, rateLimited, invalid },
+  };
+}
+
+export interface ProviderPoolStatusEntry {
+  provider: ApiKeyProvider;
+  label: string;
+  enabled: boolean;
+  totalKeys: number;
+  healthyKeys: number;
+  rateLimitedOrCooldownKeys: number;
+  invalidKeys: number;
+  hasEnvKey: boolean;
+  defaultEndpoint: string;
+}
+
+export async function getProviderPoolSummary(): Promise<ProviderPoolStatusEntry[]> {
+  const [controls, data] = await Promise.all([getApiKeyControls(), listManagedApiKeys()]);
+  const now = Date.now();
+
+  const specs: Array<{
+    provider: ApiKeyProvider;
+    label: string;
+    enabled: boolean;
+    hasEnvKey: boolean;
+    defaultEndpoint: string;
+  }> = [
+    {
+      provider: 'GEMINI',
+      label: 'Gemini API',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      defaultEndpoint: 'Google GenAI Interactions',
+    },
+    {
+      provider: 'ARENA',
+      label: 'Arena.ai',
+      enabled: controls.arenaEnabled === true,
+      hasEnvKey: Boolean(process.env.ARENA_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.arena.ai/v1',
+    },
+    {
+      provider: 'GROQ',
+      label: 'Groq',
+      enabled: controls.groqEnabled === true,
+      hasEnvKey: Boolean(process.env.GROQ_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.groq.com/openai/v1',
+    },
+    {
+      provider: 'XAI',
+      label: 'xAI (Grok)',
+      enabled: controls.xaiEnabled === true,
+      hasEnvKey: Boolean(process.env.XAI_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.x.ai/v1',
+    },
+    {
+      provider: 'OPENROUTER',
+      label: 'OpenRouter',
+      enabled: controls.openRouterEnabled === true,
+      hasEnvKey: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      defaultEndpoint: 'https://openrouter.ai/api/v1',
+    },
+    {
+      provider: 'OPENAI_COMPAT',
+      label: 'OpenAI-Compatible',
+      enabled: controls.openAiCompatEnabled === true,
+      hasEnvKey: Boolean(process.env.OPENAI_COMPAT_API_KEY?.trim()),
+      defaultEndpoint: process.env.OPENAI_COMPAT_BASE_URL?.trim() || 'OPENAI_COMPAT_BASE_URL',
+    },
+  ];
+
+  return specs.map((spec) => {
+    const keys = data.keys.filter((k) => k.provider === spec.provider && k.isActive);
+    let healthyKeys = 0;
+    let rateLimitedOrCooldownKeys = 0;
+    let invalidKeys = 0;
+    for (const k of keys) {
+      const inCooldown = k.cooldownUntil ? new Date(k.cooldownUntil).getTime() > now : false;
+      if (k.healthStatus === 'INVALID') invalidKeys += 1;
+      else if (inCooldown || k.healthStatus === 'RATE_LIMITED' || k.healthStatus === 'COOLDOWN') {
+        rateLimitedOrCooldownKeys += 1;
+      } else healthyKeys += 1;
+    }
+    return {
+      ...spec,
+      totalKeys: keys.length,
+      healthyKeys,
+      rateLimitedOrCooldownKeys,
+      invalidKeys,
+    };
+  });
 }
 
 export async function testManagedApiKey(id: string): Promise<{

@@ -362,7 +362,7 @@ export const MemoryCenter: React.FC = () => {
 
   const wrapperClasses = isFullscreen
     ? 'fixed inset-0 z-50 flex flex-col bg-[#040714] text-slate-100 p-3 sm:p-5 overflow-hidden'
-    : 'flex-1 overflow-y-auto overscroll-contain bg-[#F4F7FB] dark:bg-[#050814] p-3 sm:p-6 pb-20';
+    : 'flex-1 min-h-0 faiza-mobile-scroll bg-[#F4F7FB] dark:bg-[#050814] p-3 sm:p-6 pb-[max(5.5rem,env(safe-area-inset-bottom))]';
 
   return (
     <div className={wrapperClasses}>
@@ -1001,7 +1001,7 @@ export const MemoryCenter: React.FC = () => {
           {showIndexDrawer && !selectedMemory && (
             <aside
               aria-label="Memory Index"
-              className="absolute z-20 bottom-3 left-3 right-3 md:left-auto md:top-16 md:bottom-3 md:right-4 md:w-80 rounded-2xl border border-cyan-400/30 bg-[#070E22]/[0.96] p-3.5 flex flex-col gap-2.5 max-h-[55vh] md:max-h-none shadow-2xl"
+              className="absolute z-20 bottom-3 left-3 right-3 md:left-auto md:top-16 md:bottom-3 md:right-4 md:w-80 rounded-2xl border border-cyan-400/30 bg-[#070E22]/[0.96] p-3.5 flex flex-col gap-2.5 max-h-[58dvh] md:max-h-none shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <span className="text-xs font-semibold text-white">

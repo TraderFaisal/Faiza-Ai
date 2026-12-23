@@ -702,7 +702,7 @@ export const UltronModePage: React.FC = () => {
       )}
 
       {/* Main Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3 sm:p-5 space-y-5">
+      <div className="flex-1 min-h-0 faiza-mobile-scroll p-3 sm:p-5 pb-[max(5.5rem,env(safe-area-inset-bottom))] space-y-5">
         {tab === 'COMMAND' && (
           <div className="max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-12 gap-5">
             {/* Left / Center Stage + Command Input */}

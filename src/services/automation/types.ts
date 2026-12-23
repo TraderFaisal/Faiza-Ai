@@ -15,6 +15,8 @@ export type NativePermissionKey =
   | 'screen_capture'
   | 'contacts'
   | 'microphone'
+  | 'camera'
+  | 'media'
   | 'overlay'
   | 'battery_optimization'
   | 'notifications';
@@ -30,9 +32,14 @@ export interface NativeCapabilities {
   canTakeAccessibilityScreenshot: boolean;
   contactsPermissionGranted: boolean;
   microphonePermissionGranted: boolean;
+  cameraPermissionGranted?: boolean;
+  camera?: boolean;
+  mediaImagesPermissionGranted?: boolean;
+  mediaImages?: boolean;
   overlayPermissionGranted: boolean;
   batteryOptimizationIgnored?: boolean;
   notifications?: boolean;
+  notificationsPermissionGranted?: boolean;
   backgroundVoiceActive?: boolean;
   floatingOrbActive?: boolean;
 }
@@ -43,6 +50,8 @@ export interface NativePermissionStatus {
   screenCapture: boolean;
   contacts: boolean;
   microphone: boolean;
+  camera?: boolean;
+  mediaImages?: boolean;
   overlay: boolean;
   batteryOptimizationIgnored?: boolean;
   notifications?: boolean;

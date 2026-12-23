@@ -348,7 +348,7 @@ export const TradingHistoryTab: React.FC = () => {
             <img
               src={snapshotPreviewUrl}
               alt="Saved chart snapshot"
-              className="w-full max-h-[75vh] object-contain rounded-xl border border-white/10"
+              className="w-full max-h-[75dvh] object-contain rounded-xl border border-white/10"
             />
           </div>
         </div>

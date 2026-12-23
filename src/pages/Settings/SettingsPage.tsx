@@ -35,11 +35,13 @@ import { BUSINESSMAN_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaBusin
 import { GIRLFRIEND_AVATAR_IMAGE_SRC } from '../../components/Avatar/FaizaGirlfriendAvatar.tsx';
 import { ULTRON_CHARACTER_IMAGE_SRC } from '../../constants/ultronConfig.ts';
 import { UltronSettingsPanel } from '../../components/Ultron/UltronSettingsPanel.tsx';
+import { ItachiSettingsSection } from '../../components/Research/ItachiSettingsSection.tsx';
 import { UI_DESIGN_OPTIONS } from '../../components/HUD/hudHelpers.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import { VOICE_EMOTION_PRESETS } from '../../services/gemini/emotionAnalyzer.ts';
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
+import { PermissionStatus } from '../../components/Automation/PermissionStatus.tsx';
 import { getGmailConnectionInfo } from '../../lib/firebase.ts';
 import { FounderBrainTab } from '../../components/Settings/FounderBrainTab.tsx';
 import type {
@@ -479,7 +481,7 @@ export const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-white dark:bg-[#070911] p-4 sm:p-8">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll bg-white dark:bg-[#070911] p-3.5 sm:p-8 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="border-b border-slate-200 dark:border-white/10 pb-5">
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-[#EAF0FA]">
@@ -1994,6 +1996,10 @@ export const SettingsPage: React.FC = () => {
                     </div>
                   </div>
                 )}
+                <ItachiSettingsSection
+                  userKey={firebaseUser?.uid || null}
+                  onOpenResearchHud={() => setActivePage('research')}
+                />
               </div>
             </div>
           )}
@@ -2191,7 +2197,12 @@ export const SettingsPage: React.FC = () => {
           )}
 
           {tab === 'SYSTEM' && (
-            <div className="space-y-4">
+            <div className="space-y-6">
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020]">
+                <PermissionStatus />
+              </div>
+
+              <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-[#EAF0FA] flex items-center gap-1.5">
@@ -2324,6 +2335,7 @@ export const SettingsPage: React.FC = () => {
                     </span>
                   </div>
                 ))}
+              </div>
               </div>
             </div>
           )}

@@ -13,10 +13,10 @@ import { CHAT_PROMPT_TEMPLATES } from '../src/utils/promptTemplates.ts';
 import { filterMessagesByQuery, formatConversationMarkdown } from '../src/utils/chatMarkdown.ts';
 import type { ChatMessage } from '../src/types/faiza.ts';
 
-test('FAIZA_THEME_COLORS defines 18 distinct theme palettes with dark & light contrast hex values', () => {
-  assert.equal(FAIZA_THEME_COLORS.length, 18);
+test('FAIZA_THEME_COLORS defines 24 distinct theme palettes with dark & light contrast hex values', () => {
+  assert.equal(FAIZA_THEME_COLORS.length, 24);
   const ids = new Set(FAIZA_THEME_COLORS.map((t) => t.id));
-  assert.equal(ids.size, 18);
+  assert.equal(ids.size, 24);
 
   const validCategories = new Set(
     THEME_COLOR_CATEGORIES.filter((c) => c.id !== 'all').map((c) => c.id)

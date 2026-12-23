@@ -612,7 +612,7 @@ export const AgentModePage: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#F4F7FB] dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll pb-[max(5.5rem,env(safe-area-inset-bottom))] bg-[#F4F7FB] dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
       <div className="max-w-[1440px] mx-auto p-3 sm:p-5 lg:p-6 space-y-5 pb-20">
         {/* Header Banner */}
         <header className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">

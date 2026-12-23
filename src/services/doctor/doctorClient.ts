@@ -6,8 +6,14 @@ import type {
   DoctorHealthProfile,
   DoctorImageAnalysis,
   DoctorLanguage,
-  DoctorMedicineInfo,
+  DoctorMedicalResearchReport,
+  DoctorMedicineInfoExtended,
+  DoctorPrescriptionAnalysis,
+  DoctorPrescriptionComparison,
+  DoctorPrescriptionRow,
+  DoctorReminderItem,
   DoctorReportAnalysis,
+  DoctorReportSummaryRecord,
   DoctorSettings,
   DoctorStreamEvent,
   DoctorSymptomAnalysis,
@@ -111,6 +117,7 @@ export const doctorClient = {
     sessionId?: string;
     message: string;
     language?: DoctorLanguage;
+    contextSummary?: string;
     attachment?: { fileName: string; mimeType: string; base64Data: string };
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     signal?: AbortSignal;
@@ -123,6 +130,7 @@ export const doctorClient = {
         sessionId: params.sessionId,
         message: params.message,
         language: params.language,
+        contextSummary: params.contextSummary,
         attachment: params.attachment,
         history: params.history,
       }),
@@ -191,17 +199,72 @@ export const doctorClient = {
     return data;
   },
 
+  async analyzePrescription(params: {
+    fileName: string;
+    mimeType: string;
+    base64Data: string;
+    language?: DoctorLanguage;
+  }): Promise<DoctorPrescriptionAnalysis> {
+    const res = await fetch(resolveApiUrl('/api/doctor/prescription/analyze'), {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => ({}))) as DoctorPrescriptionAnalysis & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to read prescription.');
+    }
+    return data;
+  },
+
+  async comparePrescriptions(params: {
+    leftLabel?: string;
+    rightLabel?: string;
+    leftFile?: { fileName: string; mimeType: string; base64Data: string };
+    rightFile?: { fileName: string; mimeType: string; base64Data: string };
+    leftRows?: DoctorPrescriptionRow[];
+    rightRows?: DoctorPrescriptionRow[];
+    language?: DoctorLanguage;
+  }): Promise<DoctorPrescriptionComparison> {
+    const res = await fetch(resolveApiUrl('/api/doctor/prescription/compare'), {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => ({}))) as DoctorPrescriptionComparison & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to compare prescriptions.');
+    }
+    return data;
+  },
+
+  async researchMedicalTopic(params: {
+    query: string;
+    language?: DoctorLanguage;
+  }): Promise<DoctorMedicalResearchReport> {
+    const res = await fetch(resolveApiUrl('/api/doctor/research'), {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => ({}))) as DoctorMedicalResearchReport & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to complete medical research.');
+    }
+    return data;
+  },
+
   async lookupMedicine(params: {
     query: string;
     labelText?: string;
     language?: DoctorLanguage;
-  }): Promise<DoctorMedicineInfo> {
+  }): Promise<DoctorMedicineInfoExtended> {
     const res = await fetch(resolveApiUrl('/api/doctor/medicine/info'), {
       method: 'POST',
       headers: await getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    const data = (await res.json().catch(() => ({}))) as DoctorMedicineInfo & { error?: string };
+    const data = (await res.json().catch(() => ({}))) as DoctorMedicineInfoExtended & { error?: string };
     if (!res.ok) {
       throw new Error(data.error || 'Failed to look up medicine information.');
     }
@@ -225,5 +288,79 @@ export const doctorClient = {
       throw new Error(data.error || 'Failed to analyze medical image.');
     }
     return data;
+  },
+
+  async listReports(): Promise<DoctorReportSummaryRecord[]> {
+    const res = await fetch(resolveApiUrl('/api/doctor/reports'), {
+      headers: await getAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reports?: DoctorReportSummaryRecord[]; error?: string };
+    if (!res.ok) throw new Error(data.error || 'Failed to load saved reports.');
+    return Array.isArray(data.reports) ? data.reports : [];
+  },
+
+  async saveReportSummary(record: {
+    id?: string;
+    fileName: string;
+    documentType: string;
+    summary: string;
+    abnormalCount?: number;
+    kind?: 'lab_report' | 'prescription' | 'research';
+  }): Promise<DoctorReportSummaryRecord[]> {
+    const res = await fetch(resolveApiUrl('/api/doctor/reports'), {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(record),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reports?: DoctorReportSummaryRecord[]; error?: string };
+    if (!res.ok) throw new Error(data.error || 'Failed to save report summary.');
+    return Array.isArray(data.reports) ? data.reports : [];
+  },
+
+  async deleteReportSummary(reportId: string): Promise<DoctorReportSummaryRecord[]> {
+    const res = await fetch(resolveApiUrl(`/api/doctor/reports/${encodeURIComponent(reportId)}`), {
+      method: 'DELETE',
+      headers: await getAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reports?: DoctorReportSummaryRecord[]; error?: string };
+    if (!res.ok) throw new Error(data.error || 'Failed to delete saved report.');
+    return Array.isArray(data.reports) ? data.reports : [];
+  },
+
+  async listReminders(): Promise<DoctorReminderItem[]> {
+    const res = await fetch(resolveApiUrl('/api/doctor/reminders'), {
+      headers: await getAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reminders?: DoctorReminderItem[]; error?: string };
+    if (!res.ok) throw new Error(data.error || 'Failed to load medicine reminders.');
+    return Array.isArray(data.reminders) ? data.reminders : [];
+  },
+
+  async saveReminder(payload: {
+    medicineName: string;
+    strength?: string;
+    writtenInstruction?: string;
+    scheduleNote?: string;
+    confirmedByUser: boolean;
+    uncertain: boolean;
+  }): Promise<DoctorReminderItem[]> {
+    const res = await fetch(resolveApiUrl('/api/doctor/reminders'), {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reminders?: DoctorReminderItem[]; error?: string };
+    if (!res.ok) throw new Error(data.error || 'Failed to save medicine reminder.');
+    return Array.isArray(data.reminders) ? data.reminders : [];
+  },
+
+  async deleteReminder(reminderId: string): Promise<DoctorReminderItem[]> {
+    const res = await fetch(resolveApiUrl(`/api/doctor/reminders/${encodeURIComponent(reminderId)}`), {
+      method: 'DELETE',
+      headers: await getAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reminders?: DoctorReminderItem[]; error?: string };
+    if (!res.ok) throw new Error(data.error || 'Failed to delete medicine reminder.');
+    return Array.isArray(data.reminders) ? data.reminders : [];
   },
 };

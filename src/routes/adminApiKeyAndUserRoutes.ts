@@ -16,10 +16,12 @@ import {
   createManagedApiKey,
   deleteManagedApiKey,
   deleteUserPersonalApiKey,
+  getProviderPoolSummary,
   getUserPersonalApiKeyStatus,
   listManagedApiKeys,
   resetManagedApiKeyUsage,
   saveUserPersonalApiKey,
+  testAllManagedApiKeys,
   testManagedApiKey,
   toggleUserPersonalApiKey,
   updateApiKeyControls,
@@ -88,16 +90,50 @@ export function createAdminApiKeyAndUserRouter(): Router {
     }
   });
 
+  const ALLOWED_PROVIDERS = new Set<ApiKeyProvider>([
+    'GEMINI',
+    'ARENA',
+    'GROQ',
+    'XAI',
+    'OPENROUTER',
+    'OPENAI_COMPAT',
+    'TWELVE_DATA',
+    'YOUTUBE',
+    'CUSTOM',
+  ]);
+
+  router.get('/admin/api-keys/provider-status', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      const providers = await getProviderPoolSummary();
+      res.json({ providers });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load provider pool status.' });
+    }
+  });
+
+  router.post('/admin/api-keys/test-all', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await testAllManagedApiKeys();
+      await recordAdminAction({
+        adminUserId: req.dbUser!.id,
+        adminEmail: req.dbUser!.email,
+        action: 'API_KEYS_TESTED_ALL',
+        ipAddress: req.clientIp,
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to test API keys.' });
+    }
+  });
+
   router.post('/admin/api-keys', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const b = req.body || {};
       const providerRaw = String(b.provider || 'GEMINI').toUpperCase();
-      const provider: ApiKeyProvider =
-        providerRaw === 'TWELVE_DATA' ||
-        providerRaw === 'YOUTUBE' ||
-        providerRaw === 'CUSTOM'
-          ? providerRaw
-          : 'GEMINI';
+      const provider: ApiKeyProvider = ALLOWED_PROVIDERS.has(providerRaw as ApiKeyProvider)
+        ? (providerRaw as ApiKeyProvider)
+        : 'GEMINI';
 
       const created = await createManagedApiKey({
         label: String(b.label || ''),
@@ -142,6 +178,12 @@ export function createAdminApiKeyAndUserRouter(): Router {
           typeof b.openRouterEnabled === 'boolean' ? b.openRouterEnabled : undefined,
         openAiCompatEnabled:
           typeof b.openAiCompatEnabled === 'boolean' ? b.openAiCompatEnabled : undefined,
+        arenaEnabled:
+          typeof b.arenaEnabled === 'boolean' ? b.arenaEnabled : undefined,
+        groqEnabled:
+          typeof b.groqEnabled === 'boolean' ? b.groqEnabled : undefined,
+        xaiEnabled:
+          typeof b.xaiEnabled === 'boolean' ? b.xaiEnabled : undefined,
         rotationStrategy: typeof b.rotationStrategy === 'string' ? (b.rotationStrategy as import('../types/faiza.ts').ApiRotationStrategy) : undefined,
         cooldownSeconds: b.cooldownSeconds !== undefined ? Number(b.cooldownSeconds) : undefined,
       });
@@ -165,11 +207,8 @@ export function createAdminApiKeyAndUserRouter(): Router {
       const b = req.body || {};
       const providerRaw = typeof b.provider === 'string' ? b.provider.toUpperCase() : undefined;
       const provider: ApiKeyProvider | undefined =
-        providerRaw === 'GEMINI' ||
-        providerRaw === 'TWELVE_DATA' ||
-        providerRaw === 'YOUTUBE' ||
-        providerRaw === 'CUSTOM'
-          ? providerRaw
+        providerRaw && ALLOWED_PROVIDERS.has(providerRaw as ApiKeyProvider)
+          ? (providerRaw as ApiKeyProvider)
           : undefined;
 
       const updated = await updateManagedApiKey(String(req.params.id), {

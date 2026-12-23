@@ -351,7 +351,7 @@ export const UserPanelPage: React.FC = () => {
   const timerSS = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="flex-1 overflow-y-auto bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] p-4 sm:p-8">
+    <div className="flex-1 min-h-0 faiza-mobile-scroll bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] p-3.5 sm:p-8 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Profile Header */}
         <section className="p-5 sm:p-6 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">

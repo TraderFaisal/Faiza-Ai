@@ -786,7 +786,7 @@ export const CommandPaletteModal: React.FC = () => {
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0A0D16] shadow-2xl overflow-hidden flex flex-col max-h-[84vh]"
+        className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0A0D16] shadow-2xl overflow-hidden flex flex-col max-h-[84dvh]"
         style={{ boxShadow: `0 24px 60px rgba(0,0,0,0.6), 0 0 32px ${activeTheme.softRgba}` }}
       >
         {/* Search Input Header */}

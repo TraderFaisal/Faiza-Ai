@@ -67,6 +67,20 @@ object FaizaPermissionManager {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    fun hasMediaImagesPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_MEDIA_IMAGES
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         return try {
@@ -94,7 +108,11 @@ object FaizaPermissionManager {
             put("contacts", hasContactsPermission(context))
             put("contactsPermissionGranted", hasContactsPermission(context))
             put("camera", hasCameraPermission(context))
+            put("cameraPermissionGranted", hasCameraPermission(context))
             put("notifications", hasNotificationPermission(context))
+            put("notificationsPermissionGranted", hasNotificationPermission(context))
+            put("mediaImages", hasMediaImagesPermission(context))
+            put("mediaImagesPermissionGranted", hasMediaImagesPermission(context))
             put("screenCapture", FaizaScreenCaptureService.isCaptureActive())
             put("screenCaptureActive", FaizaScreenCaptureService.isCaptureActive())
             put("canTakeAccessibilityScreenshot", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
@@ -154,6 +172,28 @@ object FaizaPermissionManager {
             } catch (_: Exception) {
                 false
             }
+        }
+    }
+
+    fun openNotificationSettings(context: Context): Boolean {
+        return try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            openAppDetailsSettings(context)
         }
     }
 

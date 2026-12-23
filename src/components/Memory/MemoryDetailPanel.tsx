@@ -149,7 +149,7 @@ export const MemoryDetailPanel: React.FC<MemoryDetailPanelProps> = ({
         borderColor: `${cluster.color}55`,
         boxShadow: `0 22px 54px rgba(2, 6, 20, 0.85), 0 0 0 1px ${cluster.color}22 inset`,
       }}
-      className="z-20 w-full md:w-[400px] max-h-[64vh] md:max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border bg-[#070E22]/[0.95] text-slate-100 p-4 sm:p-5 space-y-4"
+      className="z-20 w-full md:w-[400px] max-h-[66dvh] md:max-h-[calc(100%-24px)] faiza-mobile-scroll rounded-2xl border bg-[#070E22]/[0.95] text-slate-100 p-4 sm:p-5 space-y-4"
     >
       {/* Top Spectrum Accent Strip */}
       <div

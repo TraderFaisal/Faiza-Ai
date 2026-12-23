@@ -8,6 +8,7 @@ import {
   type DoctorConsultationSession,
   type DoctorHealthProfile,
   type DoctorMessage,
+  type DoctorReminderItem,
   type DoctorReportSummaryRecord,
   type DoctorSettings,
   type DoctorTopicId,
@@ -177,18 +178,62 @@ export async function clearDoctorHistory(userId: number): Promise<void> {
   await deleteSettingKey(historyKey(userId));
 }
 
+function remindersKey(userId: number): string {
+  return `doctor_reminders:${userId}`;
+}
+
 interface StoredReportsEnvelope {
   reports?: DoctorReportSummaryRecord[];
+}
+
+interface StoredRemindersEnvelope {
+  reminders?: DoctorReminderItem[];
+}
+
+const MAX_REMINDERS = 40;
+
+export async function listDoctorReportSummaries(userId: number): Promise<DoctorReportSummaryRecord[]> {
+  const env = await readSettingJson<StoredReportsEnvelope>(reportSummaryKey(userId));
+  return env && Array.isArray(env.reports) ? env.reports.slice(0, MAX_REPORT_RECORDS) : [];
 }
 
 export async function saveDoctorReportSummary(
   userId: number,
   record: DoctorReportSummaryRecord
-): Promise<void> {
-  const env = await readSettingJson<StoredReportsEnvelope>(reportSummaryKey(userId));
-  const current = env && Array.isArray(env.reports) ? env.reports : [];
+): Promise<DoctorReportSummaryRecord[]> {
+  const current = await listDoctorReportSummaries(userId);
   const next = [record, ...current.filter((r) => r.id !== record.id)].slice(0, MAX_REPORT_RECORDS);
   await writeSettingJson(reportSummaryKey(userId), { reports: next });
+  return next;
+}
+
+export async function deleteDoctorReportSummary(userId: number, reportId: string): Promise<DoctorReportSummaryRecord[]> {
+  const current = await listDoctorReportSummaries(userId);
+  const next = current.filter((r) => r.id !== reportId);
+  await writeSettingJson(reportSummaryKey(userId), { reports: next });
+  return next;
+}
+
+export async function listDoctorReminders(userId: number): Promise<DoctorReminderItem[]> {
+  const env = await readSettingJson<StoredRemindersEnvelope>(remindersKey(userId));
+  return env && Array.isArray(env.reminders) ? env.reminders.slice(0, MAX_REMINDERS) : [];
+}
+
+export async function saveDoctorReminder(
+  userId: number,
+  reminder: DoctorReminderItem
+): Promise<DoctorReminderItem[]> {
+  const current = await listDoctorReminders(userId);
+  const next = [reminder, ...current.filter((r) => r.id !== reminder.id)].slice(0, MAX_REMINDERS);
+  await writeSettingJson(remindersKey(userId), { reminders: next });
+  return next;
+}
+
+export async function deleteDoctorReminder(userId: number, reminderId: string): Promise<DoctorReminderItem[]> {
+  const current = await listDoctorReminders(userId);
+  const next = current.filter((r) => r.id !== reminderId);
+  await writeSettingJson(remindersKey(userId), { reminders: next });
+  return next;
 }
 
 export async function deleteAllUserDoctorData(userId: number): Promise<void> {
@@ -197,5 +242,7 @@ export async function deleteAllUserDoctorData(userId: number): Promise<void> {
     deleteSettingKey(profileKey(userId)),
     deleteSettingKey(historyKey(userId)),
     deleteSettingKey(reportSummaryKey(userId)),
+    deleteSettingKey(remindersKey(userId)),
   ]);
 }
+

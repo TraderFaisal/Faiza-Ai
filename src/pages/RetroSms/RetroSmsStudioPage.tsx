@@ -876,7 +876,7 @@ export const RetroSmsStudioPage: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#121216] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+            className="w-full max-w-md rounded-2xl bg-[#121216] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
           >
             <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -902,7 +902,7 @@ export const RetroSmsStudioPage: React.FC = () => {
                 <img
                   src={exportedResult.previewUrl}
                   alt={exportedResult.filename}
-                  className="max-h-[46vh] w-auto max-w-full rounded-lg object-contain select-auto"
+                  className="max-h-[48dvh] w-auto max-w-full rounded-lg object-contain select-auto"
                 />
               </div>
 

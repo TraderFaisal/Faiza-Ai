@@ -323,4 +323,144 @@ export interface DoctorReportSummaryRecord {
   analyzedAt: string;
   summary: string;
   abnormalCount: number;
+  kind?: 'lab_report' | 'prescription' | 'research';
 }
+
+export interface DoctorSourceCitation {
+  id: string;
+  title: string;
+  organization: string;
+  url: string;
+  snippet?: string;
+  publishedDate?: string;
+}
+
+export interface DoctorImageRegion {
+  x: number; // 0..100 percent
+  y: number; // 0..100 percent
+  w: number; // 0..100 percent
+  h: number; // 0..100 percent
+}
+
+export interface DoctorPrescriptionRow {
+  id: string;
+  medicineName: string;
+  strength: string;
+  writtenDosage: string;
+  frequency: string;
+  duration: string;
+  route: string;
+  instructions: string;
+  uncertain: boolean;
+  uncertaintyReason: string;
+  confirmedByUser?: boolean;
+  imageRegion?: DoctorImageRegion | null;
+}
+
+export interface DoctorPrescriptionMedicineCard {
+  brandName: string;
+  genericName: string;
+  activeIngredient: string;
+  drugClass: string;
+  strength: string;
+  dosageForm: string;
+  purpose: string;
+  howItWorks: string;
+  commonSideEffects: string[];
+  seriousWarnings: string[];
+  contraindications: string[];
+  interactions: string[];
+  foodInteractions: string[];
+  precautions: string[];
+  pregnancyBreastfeeding: string;
+  banglaExplanation: string;
+  sources: DoctorSourceCitation[];
+}
+
+export interface DoctorInteractionAlert {
+  medicines: string[];
+  severity: 'HIGH' | 'MODERATE' | 'LOW' | 'INFO';
+  type: 'interaction' | 'duplicate_ingredient' | 'overlap';
+  summary: string;
+  evidence: string;
+  advice: string;
+}
+
+export interface DoctorPrescriptionAnalysis {
+  id: string;
+  fileName: string;
+  analyzedAt: string;
+  prescriptionDate: string;
+  doctorName: string;
+  rawOcrText: string;
+  doctorNotes: string;
+  rows: DoctorPrescriptionRow[];
+  medicines: DoctorPrescriptionMedicineCard[];
+  interactions: DoctorInteractionAlert[];
+  missingInfoFlags: string[];
+  questionsForDoctor: string[];
+  disclaimer: string;
+  savedToReports: boolean;
+}
+
+export interface DoctorPrescriptionComparison {
+  comparedAt: string;
+  leftLabel: string;
+  rightLabel: string;
+  summary: string;
+  added: Array<{ medicineName: string; strength: string; writtenDosage: string; instructions: string }>;
+  removed: Array<{ medicineName: string; strength: string; writtenDosage: string; instructions: string }>;
+  changed: Array<{
+    medicineName: string;
+    fieldChanges: string[];
+    before: string;
+    after: string;
+  }>;
+  questionsForDoctor: string[];
+  disclaimer: string;
+}
+
+export interface DoctorMedicalResearchReport {
+  id: string;
+  query: string;
+  researchDate: string;
+  overview: string;
+  activeIngredients: string[];
+  mechanismOfAction: string;
+  uses: string[];
+  sideEffects: string[];
+  contraindications: string[];
+  interactions: string[];
+  precautions: string[];
+  keyFindings: string[];
+  banglaSummary: string;
+  sources: DoctorSourceCitation[];
+  disclaimer: string;
+}
+
+export interface DoctorReminderItem {
+  id: string;
+  medicineName: string;
+  strength: string;
+  writtenInstruction: string;
+  scheduleNote: string;
+  createdAt: string;
+  confirmedByUser: true;
+}
+
+export interface DoctorMedicineInfoExtended extends DoctorMedicineInfo {
+  activeIngredient?: string;
+  dosageForm?: string;
+  foodInteractions?: string[];
+  pregnancyBreastfeeding?: string;
+  banglaExplanation?: string;
+  sources?: DoctorSourceCitation[];
+}
+
+export interface DoctorGlossaryEntry {
+  term: string;
+  bangla: string;
+  english: string;
+  category: string;
+}
+

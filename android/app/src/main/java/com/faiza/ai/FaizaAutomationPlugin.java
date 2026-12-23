@@ -42,7 +42,10 @@ import org.json.JSONObject;
         permissions = {
                 @Permission(strings = {Manifest.permission.READ_CONTACTS}, alias = "contacts"),
                 @Permission(strings = {Manifest.permission.RECORD_AUDIO}, alias = "microphone"),
-                @Permission(strings = {Manifest.permission.CAMERA}, alias = "camera")
+                @Permission(strings = {Manifest.permission.CAMERA}, alias = "camera"),
+                @Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications"),
+                @Permission(strings = {Manifest.permission.READ_MEDIA_IMAGES}, alias = "media"),
+                @Permission(strings = {Manifest.permission.READ_EXTERNAL_STORAGE}, alias = "mediaLegacy")
         }
 )
 public class FaizaAutomationPlugin extends Plugin {
@@ -104,6 +107,18 @@ public class FaizaAutomationPlugin extends Plugin {
     private boolean hasMicrophonePermission() {
         return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasCameraPermission() {
+        return FaizaPermissionManager.INSTANCE.hasCameraPermission(getContext());
+    }
+
+    private boolean hasNotificationPermission() {
+        return FaizaPermissionManager.INSTANCE.hasNotificationPermission(getContext());
+    }
+
+    private boolean hasMediaImagesPermission() {
+        return FaizaPermissionManager.INSTANCE.hasMediaImagesPermission(getContext());
     }
 
     private boolean hasOverlayPermission() {
@@ -236,6 +251,27 @@ public class FaizaAutomationPlugin extends Plugin {
                 requestPermissionForAlias("microphone", call, "microphonePermissionCallback");
                 return;
             }
+            case "camera": {
+                if (getPermissionState("camera") == PermissionState.GRANTED || hasCameraPermission()) {
+                    JSObject res = new JSObject();
+                    res.put("granted", true);
+                    call.resolve(res);
+                    return;
+                }
+                requestPermissionForAlias("camera", call, "cameraPermissionCallback");
+                return;
+            }
+            case "media": {
+                if (hasMediaImagesPermission()) {
+                    JSObject res = new JSObject();
+                    res.put("granted", true);
+                    call.resolve(res);
+                    return;
+                }
+                String alias = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "media" : "mediaLegacy";
+                requestPermissionForAlias(alias, call, "mediaPermissionCallback");
+                return;
+            }
             case "battery_optimization": {
                 boolean opened = FaizaPermissionManager.INSTANCE.openBatteryOptimizationSettings(ctx);
                 JSObject res = new JSObject();
@@ -245,16 +281,60 @@ public class FaizaAutomationPlugin extends Plugin {
                 return;
             }
             case "notifications": {
-                boolean opened = FaizaPermissionManager.INSTANCE.openAppDetailsSettings(ctx);
+                if (hasNotificationPermission()) {
+                    JSObject res = new JSObject();
+                    res.put("granted", true);
+                    res.put("openedSettings", false);
+                    call.resolve(res);
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        && getPermissionState("notifications") != PermissionState.DENIED) {
+                    requestPermissionForAlias("notifications", call, "notificationsPermissionCallback");
+                    return;
+                }
+                boolean opened = FaizaPermissionManager.INSTANCE.openNotificationSettings(ctx);
                 JSObject res = new JSObject();
                 res.put("openedSettings", opened);
-                res.put("granted", FaizaPermissionManager.INSTANCE.hasNotificationPermission(ctx));
+                res.put("granted", hasNotificationPermission());
                 call.resolve(res);
                 return;
             }
             default:
                 call.reject("Unknown permission key: " + permission);
         }
+    }
+
+    @PluginMethod
+    public void requestAllEssentialPermissions(PluginCall call) {
+        List<String> aliases = new ArrayList<>();
+        if (!hasMicrophonePermission()) {
+            aliases.add("microphone");
+        }
+        if (!hasCameraPermission()) {
+            aliases.add("camera");
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+            aliases.add("notifications");
+        }
+        if (!hasContactsPermission()) {
+            aliases.add("contacts");
+        }
+        if (!hasMediaImagesPermission()) {
+            aliases.add(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "media" : "mediaLegacy");
+        }
+        if (aliases.isEmpty()) {
+            JSObject status = jsonToJsObject(FaizaPermissionManager.INSTANCE.getStatusJson(getContext()));
+            status.put("prompted", false);
+            status.put("granted", true);
+            call.resolve(status);
+            return;
+        }
+        requestPermissionForAliases(
+                aliases.toArray(new String[0]),
+                call,
+                "essentialPermissionsCallback"
+        );
     }
 
     @PermissionCallback
@@ -271,6 +351,40 @@ public class FaizaAutomationPlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("granted", granted);
         call.resolve(res);
+    }
+
+    @PermissionCallback
+    private void cameraPermissionCallback(PluginCall call) {
+        boolean granted = hasCameraPermission() || getPermissionState("camera") == PermissionState.GRANTED;
+        JSObject res = new JSObject();
+        res.put("granted", granted);
+        call.resolve(res);
+    }
+
+    @PermissionCallback
+    private void notificationsPermissionCallback(PluginCall call) {
+        boolean granted = hasNotificationPermission();
+        JSObject res = new JSObject();
+        res.put("granted", granted);
+        if (!granted) {
+            res.put("openedSettings", FaizaPermissionManager.INSTANCE.openNotificationSettings(getContext()));
+        }
+        call.resolve(res);
+    }
+
+    @PermissionCallback
+    private void mediaPermissionCallback(PluginCall call) {
+        boolean granted = hasMediaImagesPermission();
+        JSObject res = new JSObject();
+        res.put("granted", granted);
+        call.resolve(res);
+    }
+
+    @PermissionCallback
+    private void essentialPermissionsCallback(PluginCall call) {
+        JSObject status = jsonToJsObject(FaizaPermissionManager.INSTANCE.getStatusJson(getContext()));
+        status.put("prompted", true);
+        call.resolve(status);
     }
 
     private List<Map<String, String>> collectLaunchableApps() {
