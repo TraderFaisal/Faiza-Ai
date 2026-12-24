@@ -295,6 +295,7 @@ export const UltronModePage: React.FC = () => {
         text: clean,
         voiceId: config.voiceId,
         speed: config.voiceRate,
+        modeLabel: 'OpenUltron Mode',
         styleOverride:
           'Calm, intelligent, precise futuristic AI voice with confident, crisp articulation.',
         onStart: () => {

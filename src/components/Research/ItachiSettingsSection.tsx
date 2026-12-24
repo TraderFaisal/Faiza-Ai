@@ -48,9 +48,16 @@ export const ItachiSettingsSection: React.FC<ItachiSettingsSectionProps> = ({
     };
   }, [userKey]);
 
-  const handleChange = useCallback((patch: Partial<ItachiResearchSettings>) => {
-    setSettings((prev) => normalizeItachiResearchSettings({ ...prev, ...patch }));
-  }, []);
+  const handleChange = useCallback(
+    (patch: Partial<ItachiResearchSettings>) => {
+      setSettings((prev) => {
+        const next = normalizeItachiResearchSettings({ ...prev, ...patch });
+        saveLocalItachiSettings(next, userKey);
+        return next;
+      });
+    },
+    [userKey]
+  );
 
   const handleSave = useCallback(async () => {
     const saved = saveLocalItachiSettings(settingsRef.current, userKey);

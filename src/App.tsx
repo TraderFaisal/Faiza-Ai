@@ -13,6 +13,8 @@ import { HudWorkspace } from './pages/Dashboard/HudWorkspace.tsx';
 import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
+import { FloatingSharinganIcon } from './components/Research/FloatingSharinganIcon.tsx';
+import { FloatingAutoReplyControl } from './components/AutoReply/FloatingAutoReplyControl.tsx';
 import { HandyDictationOverlay } from './components/Voice/HandyDictationOverlay.tsx';
 import { UltronFullscreenModal } from './components/Ultron/UltronFullscreenModal.tsx';
 import { DevicePermissionsOnboardingModal } from './components/Permissions/DevicePermissionsOnboardingModal.tsx';
@@ -231,13 +233,19 @@ const FaizaShell: React.FC = () => {
     if (typeof window === 'undefined') return;
     const onOnline = () => setBrowserOnline(true);
     const onOffline = () => setBrowserOnline(false);
+    const onOpenPermissionCenter = () => setActivePage('mobile-control');
+    const onOpenAutoReply = () => setActivePage('mobile-control');
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
+    window.addEventListener('faiza:open-auto-reply', onOpenAutoReply);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('faiza:open-permission-center', onOpenPermissionCenter);
+      window.removeEventListener('faiza:open-auto-reply', onOpenAutoReply);
     };
-  }, []);
+  }, [setActivePage]);
 
   if (authLoading) {
     return (
@@ -604,6 +612,8 @@ const FaizaShell: React.FC = () => {
 
       <MediaPlayerDock />
       {featureFlags.floatingCompanion && <FaizaFloatingPet />}
+      <FloatingSharinganIcon />
+      <FloatingAutoReplyControl />
       <HandyDictationOverlay />
       <CommandPaletteModal />
       <QuickToolModals />

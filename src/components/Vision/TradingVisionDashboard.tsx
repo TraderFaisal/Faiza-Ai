@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { formatDateTime12h } from '../../utils/timeFormat.ts';
 import {
   Activity,
   AlertTriangle,
@@ -1130,7 +1131,7 @@ export const TradingVisionDashboard: React.FC = () => {
                 { label: 'TIMEFRAME · STATUS', value: `${a.timeframe} · ${a.candleState}` },
                 { label: 'MARKET REGIME', value: a.marketCondition },
                 { label: 'STRATEGY DETECTED', value: a.strategyDetected },
-                { label: 'DATA TIMESTAMP', value: a.dataTimestamp || new Date(a.analyzedAt).toLocaleString() },
+                { label: 'DATA TIMESTAMP (UTC+6)', value: formatDateTime12h(a.dataTimestamp || a.analyzedAt) },
                 { label: 'COMPLETENESS / FEED', value: `${a.dataCompleteness || a.dataQuality}` },
               ].map((cell) => (
                 <div
@@ -1146,6 +1147,80 @@ export const TradingVisionDashboard: React.FC = () => {
                 </div>
               ))}
             </div>
+
+            {/* Actionable Trade Signal Card: UP/CALL/BUY · DOWN/PUT/SELL · WAIT */}
+            {a.tradePlan && (
+              <div
+                data-testid="actionable-trade-plan"
+                className={`p-4 rounded-xl border space-y-3 ${
+                  a.tradePlan.action === 'UP / CALL / BUY'
+                    ? 'border-emerald-500/40 bg-emerald-500/5 dark:bg-[#071611]'
+                    : a.tradePlan.action === 'DOWN / PUT / SELL'
+                      ? 'border-rose-500/40 bg-rose-500/5 dark:bg-[#19090D]'
+                      : 'border-amber-500/35 bg-amber-500/5 dark:bg-[#141008]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-slate-500 dark:text-[#8E9BB2]">
+                      Actionable Trade Plan · {a.tradePlan.confidenceTier}
+                    </p>
+                    <p
+                      className={`font-display text-lg font-bold tracking-wide ${
+                        a.tradePlan.action === 'UP / CALL / BUY'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : a.tradePlan.action === 'DOWN / PUT / SELL'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-amber-600 dark:text-amber-300'
+                      }`}
+                    >
+                      {a.tradePlan.action}
+                    </p>
+                  </div>
+                  <div className="text-right font-mono text-[11px] text-slate-600 dark:text-[#B9C5DA]">
+                    <div>Binary: <strong>{a.tradePlan.binaryAction}</strong></div>
+                    <div>Spot/FX: <strong>{a.tradePlan.spotAction}</strong></div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-black/35 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-mono text-[9px] text-slate-500 dark:text-[#8E9BB2]">ENTRY ZONE</p>
+                    <p className="font-semibold tabular-nums mt-0.5 break-words">{a.tradePlan.entryZone}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-black/35 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-mono text-[9px] text-slate-500 dark:text-[#8E9BB2]">STOP LOSS (SL)</p>
+                    <p className="font-semibold text-rose-600 dark:text-rose-300 tabular-nums mt-0.5 break-words">{a.tradePlan.stopLoss}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-black/35 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-mono text-[9px] text-slate-500 dark:text-[#8E9BB2]">TP1 (1.5R)</p>
+                    <p className="font-semibold text-emerald-600 dark:text-emerald-300 tabular-nums mt-0.5">{a.tradePlan.takeProfit1}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-black/35 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-mono text-[9px] text-slate-500 dark:text-[#8E9BB2]">TP2 (2.5R)</p>
+                    <p className="font-semibold text-emerald-600 dark:text-emerald-300 tabular-nums mt-0.5">{a.tradePlan.takeProfit2}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-black/35 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-mono text-[9px] text-slate-500 dark:text-[#8E9BB2]">EXPIRY / HORIZON</p>
+                    <p className="font-semibold mt-0.5 break-words">{a.tradePlan.suggestedExpiry}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white/80 dark:bg-black/35 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-mono text-[9px] text-slate-500 dark:text-[#8E9BB2]">SESSION (UTC+6 · 12H)</p>
+                    <p className="font-semibold mt-0.5 break-words">{a.tradePlan.sessionLabel}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-[#8E9BB2]">{a.tradePlan.sessionVolatility} · {a.tradePlan.bestPairsNote}</p>
+                  </div>
+                </div>
+
+                {a.tradePlan.rationale.length > 0 && (
+                  <p className="text-[11px] text-slate-600 dark:text-[#CBD5EA]">
+                    <strong>Confluence:</strong> {a.tradePlan.rationale.join(' · ')}
+                  </p>
+                )}
+                <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                  {a.tradePlan.caution}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Core Analytical Engines */}

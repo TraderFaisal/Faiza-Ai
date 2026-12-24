@@ -4,6 +4,7 @@ import { getNativeMobileBridge, getNativeScreenBridge } from '../../utils/mobile
 import type {
   AccessibilityNodeItem,
   ActiveFieldInspection,
+  AutoReplyAgentStatus,
   ContactCandidate,
   FloatingOrbVisualState,
   InstalledAppInfo,
@@ -25,12 +26,28 @@ interface FaizaAutomationPluginApi {
     openedSettings?: boolean;
     prompted?: boolean;
     active?: boolean;
+    notApplicable?: boolean;
+    permanentlyDenied?: boolean;
     message?: string;
   }>;
   requestAllEssentialPermissions?(): Promise<NativePermissionStatus & {
     prompted?: boolean;
     granted?: boolean;
   }>;
+  getAutoReplyStatus?(): Promise<AutoReplyAgentStatus>;
+  startAutoReplyAgent?(opts: { allowedPackages?: string[]; requireAccessibility?: boolean }): Promise<{
+    started: boolean;
+    missingPermissions?: NativePermissionKey[];
+    error?: string;
+  }>;
+  stopAutoReplyAgent?(): Promise<{ stopped: boolean; running: boolean }>;
+  sendAutoReplyInline?(opts: { notificationKey: string; replyText: string }): Promise<{
+    sent: boolean;
+    error?: string;
+  }>;
+  openNotificationListenerSettings?(): Promise<{ opened: boolean }>;
+  openAppDetailsSettings?(): Promise<{ opened: boolean }>;
+  clearAutoReplyData?(): Promise<{ cleared: boolean }>;
   getInstalledApps(): Promise<{ apps: InstalledAppInfo[]; count: number }>;
   launchApp(opts: { appNameOrPackage: string }): Promise<{
     launched: boolean;
@@ -275,13 +292,23 @@ export const DeviceAutomationBridge = {
     return {
       accessibility: Boolean(mobile?.isAccessibilityEnabled?.()),
       accessibilityConnected: Boolean(mobile?.isAccessibilityEnabled?.()),
+      notificationAccess: false,
+      notificationListenerConnected: false,
+      internet: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+      networkConnected: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
       screenCapture: Boolean(screen?.isActive?.()),
       contacts: false,
       microphone: micGranted,
       camera: camGranted,
       mediaImages: true,
+      smsDeclared: false,
+      smsGranted: false,
       notifications: notifGranted,
       overlay: false,
+      batteryOptimizationIgnored: false,
+      autoReplyRunning: false,
+      backgroundServiceActive: false,
+      checkedAt: Date.now(),
       sdkInt: 0,
     };
   },
@@ -291,6 +318,8 @@ export const DeviceAutomationBridge = {
     openedSettings?: boolean;
     prompted?: boolean;
     active?: boolean;
+    notApplicable?: boolean;
+    permanentlyDenied?: boolean;
     message?: string;
   }> {
     if (hasPluginMethod('requestPermission')) {
@@ -345,6 +374,34 @@ export const DeviceAutomationBridge = {
       return {
         granted: true,
         message: 'Browser uses the system file picker when uploading photos or prescriptions.',
+      };
+    }
+    if (permission === 'internet') {
+      const online = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      return {
+        granted: online,
+        message: online
+          ? 'Internet access is available for AI API requests.'
+          : 'No internet connection detected. Check Wi-Fi or mobile data.',
+      };
+    }
+    if (permission === 'sms') {
+      return {
+        granted: false,
+        notApplicable: true,
+        message: 'SMS permissions are not requested unless an explicit SMS module is enabled in the Android build.',
+      };
+    }
+    if (permission === 'notification_access') {
+      return {
+        granted: false,
+        message: 'Notification Listener access requires the FAIZA Android APK.',
+      };
+    }
+    if (permission === 'app_settings') {
+      return {
+        openedSettings: false,
+        message: 'Android App Settings navigation requires the FAIZA Android APK.',
       };
     }
     return {
@@ -598,15 +655,13 @@ export const DeviceAutomationBridge = {
     };
   },
 
-  async speakNative(text: string, opts?: { rate?: number; pitch?: number; languageTag?: string }) {
-    if (hasPluginMethod('speakNative')) {
-      try {
-        return await nativePlugin.speakNative({ text, ...opts });
-      } catch {
-        return { queued: false };
-      }
-    }
-    return { queued: false };
+  async speakNative(_text: string, _opts?: { rate?: number; pitch?: number; languageTag?: string }) {
+    // Robotic native Android TextToSpeech is permanently disabled.
+    return {
+      queued: false,
+      blocked: true,
+      reason: 'Native robotic TTS is permanently disabled. Use exclusive custom FAIZA voice.',
+    };
   },
 
   async stopNativeSpeech() {
@@ -744,15 +799,13 @@ export const DeviceAutomationBridge = {
     return { synced: false };
   },
 
-  async speakNativePreset(text: string, preset = 'Normal', languageTag?: string) {
-    if (hasPluginMethod('speakWithPreset')) {
-      try {
-        return await nativePlugin.speakWithPreset({ text, preset, languageTag });
-      } catch {
-        return { queued: false };
-      }
-    }
-    return { queued: false };
+  async speakNativePreset(_text: string, _preset = 'Normal', _languageTag?: string) {
+    // Robotic native Android TextToSpeech is permanently disabled.
+    return {
+      queued: false,
+      blocked: true,
+      reason: 'Native robotic TTS is permanently disabled. Use exclusive custom FAIZA voice.',
+    };
   },
 
   async scheduleReminderAlarm(opts: Parameters<FaizaAutomationPluginApi['scheduleReminderAlarm']>[0]) {
@@ -833,5 +886,90 @@ export const DeviceAutomationBridge = {
       batteryOptimizationIgnored: false,
       companionAuthSynced: false,
     };
+  },
+
+  async getAutoReplyStatus(): Promise<AutoReplyAgentStatus> {
+    if (hasPluginMethod('getAutoReplyStatus') && nativePlugin.getAutoReplyStatus) {
+      try {
+        return await nativePlugin.getAutoReplyStatus();
+      } catch {
+        // fall through safely
+      }
+    }
+    return {
+      running: false,
+      startedAt: 0,
+      requireAccessibility: false,
+      missingPermissions: ['notification_access'],
+      notificationListenerConnected: false,
+      allowedPackages: [],
+    };
+  },
+
+  async startAutoReplyAgent(opts: { allowedPackages?: string[]; requireAccessibility?: boolean }) {
+    if (hasPluginMethod('startAutoReplyAgent') && nativePlugin.startAutoReplyAgent) {
+      return nativePlugin.startAutoReplyAgent(opts);
+    }
+    return {
+      started: false,
+      missingPermissions: ['notification_access'] as NativePermissionKey[],
+      error: 'Universal Auto Reply Agent requires the FAIZA Android APK with Notification Access granted.',
+    };
+  },
+
+  async stopAutoReplyAgent() {
+    if (hasPluginMethod('stopAutoReplyAgent') && nativePlugin.stopAutoReplyAgent) {
+      try {
+        return await nativePlugin.stopAutoReplyAgent();
+      } catch {
+        return { stopped: true, running: false };
+      }
+    }
+    return { stopped: true, running: false };
+  },
+
+  async sendAutoReplyInline(
+    notificationKey: string,
+    replyText: string
+  ): Promise<{
+    sent: boolean;
+    mechanism?: string;
+    packageName?: string;
+    failureCategory?: string;
+    error?: string;
+  }> {
+    if (hasPluginMethod('sendAutoReplyInline') && nativePlugin.sendAutoReplyInline) {
+      return nativePlugin.sendAutoReplyInline({ notificationKey, replyText });
+    }
+    return {
+      sent: false,
+      failureCategory: 'permission_missing',
+      error: 'Inline RemoteInput replies require the FAIZA Android APK.',
+    };
+  },
+
+  async openNotificationListenerSettings() {
+    if (hasPluginMethod('openNotificationListenerSettings') && nativePlugin.openNotificationListenerSettings) {
+      return nativePlugin.openNotificationListenerSettings();
+    }
+    return { opened: false };
+  },
+
+  async openAppDetailsSettings() {
+    if (hasPluginMethod('openAppDetailsSettings') && nativePlugin.openAppDetailsSettings) {
+      return nativePlugin.openAppDetailsSettings();
+    }
+    return { opened: false };
+  },
+
+  async clearAutoReplyData() {
+    if (hasPluginMethod('clearAutoReplyData') && nativePlugin.clearAutoReplyData) {
+      try {
+        return await nativePlugin.clearAutoReplyData();
+      } catch {
+        return { cleared: false };
+      }
+    }
+    return { cleared: true };
   },
 };

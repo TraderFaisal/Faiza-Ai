@@ -3,6 +3,7 @@ import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { searchTopicImages } from '../services/research/imageSearchService.ts';
 import {
   deleteUserSavedReport,
+  getResearchProviderStatus,
   getUserItachiResearchSettings,
   listUserSavedReports,
   runLiveResearch,
@@ -17,20 +18,42 @@ export function createResearchRouter(
 ) {
   const router = express.Router();
 
+  router.get('/research/status', requireAuth, async (_req: AuthRequest, res) => {
+    try {
+      const status = await getResearchProviderStatus();
+      return res.json(status);
+    } catch {
+      return res.status(500).json({ error: 'Failed to inspect research provider health.' });
+    }
+  });
+
   router.post('/research/query', requireAuth, async (req: AuthRequest, res) => {
     const userId = req.dbUser!.id;
     if (!checkRateLimit(`research-query:${userId}`, 18, 60_000)) {
-      return res.status(429).json({ error: 'Research rate limit reached. Please wait a moment.' });
+      return res.status(429).json({
+        error: 'FAIZA research request rate limit reached. Please wait a moment and try again.',
+        code: 'RATE_LIMIT',
+        exhaustedProviders: ['FAIZA Research Rate Limiter'],
+        retryAfterSec: 15,
+      });
     }
     const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
     if (topic.length < 2) {
       return res.status(400).json({ error: 'Please provide a valid research topic.' });
     }
+    const forceRefresh = Boolean(req.body?.forceRefresh);
+    const rawDepth = typeof req.body?.depth === 'string' ? req.body.depth.trim().toLowerCase() : 'standard';
+    const depth = rawDepth === 'quick' || rawDepth === 'deep' ? rawDepth : 'standard';
     try {
-      const outcome = await runLiveResearch(userId, topic);
+      const outcome = await runLiveResearch(userId, topic, { forceRefresh, depth });
       if (outcome.error || !outcome.report) {
         return res.status(outcome.status || 503).json({
           error: outcome.error || 'Could not complete web research right now.',
+          code: outcome.code,
+          exhaustedProviders: outcome.exhaustedProviders,
+          searchStatus: outcome.searchStatus,
+          aiStatus: outcome.aiStatus,
+          retryAfterSec: outcome.retryAfterSec,
         });
       }
       return res.json({ report: outcome.report });
@@ -61,7 +84,12 @@ export function createResearchRouter(
   router.post('/research/followup', requireAuth, async (req: AuthRequest, res) => {
     const userId = req.dbUser!.id;
     if (!checkRateLimit(`research-followup:${userId}`, 24, 60_000)) {
-      return res.status(429).json({ error: 'Follow-up rate limit reached. Please pause briefly.' });
+      return res.status(429).json({
+        error: 'FAIZA follow-up rate limit reached. Please pause briefly.',
+        code: 'RATE_LIMIT',
+        exhaustedProviders: ['FAIZA Follow-Up Rate Limiter'],
+        retryAfterSec: 15,
+      });
     }
     const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
@@ -79,9 +107,16 @@ export function createResearchRouter(
       if (outcome.error || !outcome.answer) {
         return res.status(outcome.status || 503).json({
           error: outcome.error || 'Could not answer follow-up question.',
+          code: outcome.code,
+          exhaustedProviders: outcome.exhaustedProviders,
         });
       }
-      return res.json({ answer: outcome.answer, sources: outcome.sources || [] });
+      return res.json({
+        answer: outcome.answer,
+        sources: outcome.sources || [],
+        providerLabel: outcome.providerLabel,
+        fallbackUsed: outcome.fallbackUsed,
+      });
     } catch {
       return res.status(500).json({ error: 'Follow-up request failed.' });
     }

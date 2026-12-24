@@ -758,13 +758,12 @@ export async function executeProviderCompletion(
             if (classified.category === 'NOT_FOUND') {
               break; // move to next model
             }
-            if (classified.category === 'AUTH_INVALID') {
-              break; // try next provider
+            if (classified.category === 'AUTH_INVALID' || classified.category === 'QUOTA_EXHAUSTED') {
+              break; // try next model/provider immediately instead of wasting quota retries
             }
             const retryable =
               classified.category === 'RATE_LIMIT' ||
-              classified.category === 'TRANSIENT' ||
-              classified.category === 'QUOTA_EXHAUSTED';
+              classified.category === 'TRANSIENT';
             if (!retryable || retry === maxRetries) {
               break;
             }

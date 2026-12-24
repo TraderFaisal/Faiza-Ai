@@ -81,6 +81,36 @@ object FaizaPermissionManager {
         }
     }
 
+    fun hasInternetPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.INTERNET
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isNetworkConnected(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isNotificationAccessEnabled(context: Context): Boolean =
+        FaizaNotificationListenerService.isNotificationAccessEnabled(context)
+
+    fun isNotificationListenerConnected(): Boolean =
+        FaizaNotificationListenerService.isConnected()
+
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         return try {
@@ -91,16 +121,50 @@ object FaizaPermissionManager {
         }
     }
 
+    fun hasSmsPermission(context: Context): Boolean {
+        return try {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isSmsDeclaredInManifest(context: Context): Boolean {
+        return try {
+            val pkgInfo = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_PERMISSIONS
+            )
+            pkgInfo.requestedPermissions?.any {
+                it == Manifest.permission.READ_SMS || it == Manifest.permission.SEND_SMS
+            } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun getStatusJson(context: Context): JSONObject {
+        val accEnabled = isAccessibilityEnabled(context)
+        val accConnected = isAccessibilityConnected()
+        val notifAccess = isNotificationAccessEnabled(context)
+        val notifListenerConnected = isNotificationListenerConnected()
+        val autoReplyRunning = FaizaAutoReplyService.isRunning(context)
         return JSONObject().apply {
             put("isNativeAndroid", true)
             put("sdkInt", Build.VERSION.SDK_INT)
             put("manufacturer", Build.MANUFACTURER)
             put("model", Build.MODEL)
-            put("accessibility", isAccessibilityEnabled(context))
-            put("accessibilityEnabled", isAccessibilityEnabled(context))
-            put("accessibilityConnected", isAccessibilityConnected())
-            put("accessibilityServiceConnected", isAccessibilityConnected())
+            put("accessibility", accEnabled)
+            put("accessibilityEnabled", accEnabled)
+            put("accessibilityConnected", accConnected)
+            put("accessibilityServiceConnected", accConnected)
+            put("notificationAccess", notifAccess)
+            put("notificationListenerConnected", notifListenerConnected)
+            put("internet", hasInternetPermission(context))
+            put("networkConnected", isNetworkConnected(context))
             put("overlay", hasOverlayPermission(context))
             put("overlayPermissionGranted", hasOverlayPermission(context))
             put("microphone", hasMicrophonePermission(context))
@@ -113,12 +177,17 @@ object FaizaPermissionManager {
             put("notificationsPermissionGranted", hasNotificationPermission(context))
             put("mediaImages", hasMediaImagesPermission(context))
             put("mediaImagesPermissionGranted", hasMediaImagesPermission(context))
+            put("smsDeclared", isSmsDeclaredInManifest(context))
+            put("smsGranted", hasSmsPermission(context))
             put("screenCapture", FaizaScreenCaptureService.isCaptureActive())
             put("screenCaptureActive", FaizaScreenCaptureService.isCaptureActive())
             put("canTakeAccessibilityScreenshot", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
             put("batteryOptimizationIgnored", isBatteryOptimizationIgnored(context))
             put("backgroundVoiceActive", FaizaForegroundVoiceService.isRunning())
+            put("autoReplyRunning", autoReplyRunning)
+            put("backgroundServiceActive", autoReplyRunning || FaizaForegroundVoiceService.isRunning())
             put("floatingOrbActive", FaizaFloatingOverlayService.isRunning())
+            put("checkedAt", System.currentTimeMillis())
         }
     }
 
@@ -189,6 +258,18 @@ object FaizaPermissionManager {
                 ).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            openAppDetailsSettings(context)
+        }
+    }
+
+    fun openNotificationListenerSettings(context: Context): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
             true

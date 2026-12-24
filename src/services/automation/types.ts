@@ -11,7 +11,10 @@ export type AgentLifecycleState =
   | 'CANCELLED';
 
 export type NativePermissionKey =
+  | 'notification_access'
   | 'accessibility'
+  | 'internet'
+  | 'background_service'
   | 'screen_capture'
   | 'contacts'
   | 'microphone'
@@ -19,7 +22,30 @@ export type NativePermissionKey =
   | 'media'
   | 'overlay'
   | 'battery_optimization'
-  | 'notifications';
+  | 'notifications'
+  | 'sms'
+  | 'app_settings';
+
+export type PermissionEngineState =
+  | 'granted'
+  | 'not_granted'
+  | 'denied'
+  | 'permanently_denied'
+  | 'not_applicable';
+
+export interface AutoReplyAgentStatus {
+  running: boolean;
+  startedAt: number;
+  requireAccessibility: boolean;
+  missingPermissions: NativePermissionKey[];
+  lastRevokedPermission?: string;
+  lastRevokedReason?: string;
+  lastRevokedAt?: number;
+  notificationListenerConnected?: boolean;
+  batteryOptimizationIgnored?: boolean;
+  osRestrictionNote?: string;
+  allowedPackages?: string[];
+}
 
 export interface NativeCapabilities {
   isNativeAndroid: boolean;
@@ -47,16 +73,25 @@ export interface NativeCapabilities {
 export interface NativePermissionStatus {
   accessibility: boolean;
   accessibilityConnected: boolean;
+  notificationAccess?: boolean;
+  notificationListenerConnected?: boolean;
+  internet?: boolean;
+  networkConnected?: boolean;
   screenCapture: boolean;
   contacts: boolean;
   microphone: boolean;
   camera?: boolean;
   mediaImages?: boolean;
+  smsDeclared?: boolean;
+  smsGranted?: boolean;
   overlay: boolean;
   batteryOptimizationIgnored?: boolean;
   notifications?: boolean;
   backgroundVoiceActive?: boolean;
+  autoReplyRunning?: boolean;
+  backgroundServiceActive?: boolean;
   floatingOrbActive?: boolean;
+  checkedAt?: number;
   sdkInt: number;
 }
 

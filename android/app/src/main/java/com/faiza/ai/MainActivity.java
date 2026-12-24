@@ -223,6 +223,13 @@ public class MainActivity extends BridgeActivity {
         if (pendingAuthUrl != null) {
             dispatchAuthUrlToWebView(pendingAuthUrl);
         }
+        // Automatically re-verify permissions when returning from Android Settings
+        try {
+            FaizaAutoReplyService.Companion.verifyRunningPermissions(getApplicationContext());
+            JSONObject status = FaizaPermissionManager.INSTANCE.getStatusJson(getApplicationContext());
+            FaizaNativeBridge.INSTANCE.dispatchEvent("faiza-permissions-changed", status);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -240,6 +247,17 @@ public class MainActivity extends BridgeActivity {
                 JSONObject detail = new JSONObject();
                 detail.put("action", overlayAction);
                 FaizaNativeBridge.INSTANCE.dispatchEvent("faiza-overlay-action", detail);
+            } catch (Exception ignored) {
+            }
+        }
+        if (intent.getBooleanExtra("openPermissionCenter", false)) {
+            try {
+                JSONObject detail = new JSONObject();
+                String restoreKey = intent.getStringExtra("restorePermissionKey");
+                if (restoreKey != null && !restoreKey.isEmpty()) {
+                    detail.put("restorePermissionKey", restoreKey);
+                }
+                FaizaNativeBridge.INSTANCE.dispatchEvent("faiza:open-permission-center", detail);
             } catch (Exception ignored) {
             }
         }

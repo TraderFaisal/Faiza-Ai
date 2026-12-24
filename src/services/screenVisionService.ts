@@ -521,16 +521,19 @@ Emit \`featureBreakdown\` across these 6 categories (weights summing near 100):
 Classify marketCondition into one of:
 "Strong Bullish Trend", "Weak Bullish Trend", "Strong Bearish Trend", "Weak Bearish Trend", "Sideways / Range", "Volatility Expansion", "Volatility Compression", or "Transition / Unclear".
 
-STEP 3 — EXACT THREE STRATEGIES & 7 DECISION LABELS:
+STEP 3 — SIX STRATEGIES (A–F) & 7 DECISION LABELS:
 - Strategy A — Trend Continuation (aligned EMA 7/21 + pullback + candle confirmation; no extended chasing)
 - Strategy B — Breakout & Retest (decisive close acceptance + retest hold; reject wick fakeouts)
 - Strategy C — Liquidity Sweep & Reversal (sweep of equal highs/lows or swing + reclaim + rejection + CHoCH/BOS; never 1 candle alone)
+- Strategy D — EMA + MACD Momentum Crossover (only if MACD is visibly plotted; aligned trend + histogram flip)
+- Strategy E — Bollinger Squeeze & Mean Reversion (only if Bollinger Bands are visibly plotted; squeeze breakout or outer-band rejection)
+- Strategy F — Binary/Scalp CALL/PUT Confluence (aligned EMA 7/21 + clean closed candle + room to opposing S/R + momentum turn)
 Set \`suggestedBias\` to ONE of:
 - "INSUFFICIENT DATA": not a chart, blurry, cropped, or unreadable.
 - "NO SIGNAL": timeframe unclear, sideways/choppy, mid-range trap, failed breakout, extended, or contradictory signals.
 - "WAIT": developing setup (60-69) or active candle still FORMING awaiting close confirmation.
-- "CALL BIAS" / "PUT BIAS": directional edge without every strict confirmation.
-- "CONFIRMED BULLISH SETUP" / "CONFIRMED BEARISH SETUP": complete Strategy A/B/C rules satisfied on CLOSED candle with strong alignment (>=70).
+- "CALL BIAS" / "PUT BIAS": UP/CALL/BUY or DOWN/PUT/SELL directional edge without every strict confirmation.
+- "CONFIRMED BULLISH SETUP" / "CONFIRMED BEARISH SETUP": complete Strategy A–F rules satisfied on CLOSED candle with strong alignment (>=70).
 Note explicitly in \`analysisLimitations\` that single screenshot analysis lacks higher-timeframe data unless supplied. Never call any score a win probability.
 
 STEP 4 — VOICE & SUMMARY FOCUS:

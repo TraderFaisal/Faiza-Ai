@@ -924,8 +924,8 @@ export const SavagePage: React.FC = () => {
                 })}
               </div>
               <p className="text-[10px] text-fuchsia-200/60 leading-snug pt-0.5">
-                Emotion voice style ({currentVoiceStyle}) is sent via Gemini TTS metadata; browser
-                speech fallback uses standard rate/pitch without full vocal-emotion modulation.
+                Emotion voice style ({currentVoiceStyle}) is sent exclusively to your configured
+                FAIZA custom voice engine. Robotic browser and system TTS fallbacks are permanently disabled.
               </p>
             </div>
           </section>

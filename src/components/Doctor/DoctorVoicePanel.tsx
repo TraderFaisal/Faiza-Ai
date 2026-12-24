@@ -125,8 +125,10 @@ export const DoctorVoicePanel: React.FC<DoctorVoicePanelProps> = ({
     faizaVoicePlayer.unlockAudio();
     void faizaVoicePlayer.speak({
       text: lastAssistantText,
-      voiceId: voiceName || 'Aoede',
+      voiceId: voiceName || 'Kore',
       speed: voiceRate || 1,
+      allowReplay: true,
+      modeLabel: 'Doctor FAIZA',
       onStart: () => onSpeakingChange(true),
       onLevel: (lvl) => {
         setLevel(lvl);
@@ -138,7 +140,7 @@ export const DoctorVoicePanel: React.FC<DoctorVoicePanelProps> = ({
         onAudioLevelChange(0);
       },
       onError: (msg) => {
-        setError(msg || 'Voice playback failed.');
+        setError(msg || 'Custom FAIZA voice playback failed. Robotic fallback is disabled.');
         onSpeakingChange(false);
       },
     });

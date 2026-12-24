@@ -4,5 +4,5 @@
     <string name="title_activity_main">FAIZA AI</string>
     <string name="package_name">com.faiza.ai</string>
     <string name="custom_url_scheme">com.faiza.ai</string>
-    <string name="faiza_accessibility_description">Enables FAIZA AI to inspect visible screen controls, click buttons, scroll, type into text fields, and verify multi-step mobile tasks you trigger. Tap Stop anytime to halt.</string>
+    <string name="faiza_accessibility_description">Enables optional FAIZA Mobile Assistant actions only when you explicitly trigger them. Never collects password fields, OTP codes, or banking authentication screens. Tap Stop or disable anytime.</string>
 </resources>

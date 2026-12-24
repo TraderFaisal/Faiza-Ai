@@ -42,8 +42,16 @@ import { VOICE_EMOTION_PRESETS } from '../../services/gemini/emotionAnalyzer.ts'
 import { faizaVoicePlayer } from '../../services/voice/speechSynthesis.ts';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
 import { PermissionStatus } from '../../components/Automation/PermissionStatus.tsx';
+import { UniversalPermissionCenter } from '../../components/Permissions/UniversalPermissionCenter.tsx';
 import { getGmailConnectionInfo } from '../../lib/firebase.ts';
 import { FounderBrainTab } from '../../components/Settings/FounderBrainTab.tsx';
+import { VoiceDiagnosticsPanel } from '../../components/Settings/VoiceDiagnosticsPanel.tsx';
+import { Time12HourPicker } from '../../components/Common/Time12HourPicker.tsx';
+import {
+  formatHHMM24h,
+  formatTime12h,
+  parseHHMMTo24h,
+} from '../../utils/timeFormat.ts';
 import type {
   AppPage,
   AvatarVisualMode,
@@ -185,11 +193,13 @@ export const SettingsPage: React.FC = () => {
             (window as unknown as Record<string, unknown>).SpeechRecognition ||
               (window as unknown as Record<string, unknown>).webkitSpeechRecognition
           );
-      const ttsOk = isNative
-        ? Boolean(nativeDiag?.ttsReady)
-        : typeof window !== 'undefined' &&
-          ('speechSynthesis' in window ||
-            Boolean((window as unknown as { AudioContext?: unknown }).AudioContext));
+      const ttsOk =
+        typeof window !== 'undefined' &&
+        Boolean(
+          (window as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown })
+            .AudioContext ||
+            (window as unknown as { webkitAudioContext?: unknown }).webkitAudioContext
+        );
       const screenCapBrowser =
         typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
       const webNotifPerm =
@@ -265,13 +275,11 @@ export const SettingsPage: React.FC = () => {
         },
         {
           id: 'tts',
-          label: '5. Text-to-Speech',
+          label: '5. Exclusive Custom Voice',
           status: ttsOk ? 'Connected' : 'Error',
-          detail: isNative
-            ? nativeDiag?.ttsReady
-              ? 'Android TTS + Gemini PCM voice ready'
-              : 'Android TTS initializing'
-            : 'Gemini streaming PCM + Web Speech fallback ready',
+          detail: ttsOk
+            ? 'FAIZA Custom Voice (Gemini TTS) ready · Browser & native robotic fallbacks disabled'
+            : 'Web Audio output unavailable · Robotic fallback permanently disabled',
         },
         {
           id: 'gemini_api',
@@ -1187,29 +1195,35 @@ export const SettingsPage: React.FC = () => {
                     </select>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium">Quiet Hours Start</label>
-                    <input
-                      type="time"
-                      value={preferences.proactiveQuietStart || '23:00'}
-                      onChange={(e) =>
-                        void updatePreferences({ proactiveQuietStart: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
-                    />
-                  </div>
+                  {(() => {
+                    const start = parseHHMMTo24h(preferences.proactiveQuietStart || '23:00', 23, 0);
+                    return (
+                      <Time12HourPicker
+                        label="Quiet Hours Start"
+                        hour24={start.hour24}
+                        minute={start.minute}
+                        zoneBadge="UTC+6"
+                        onChange={({ hour24, minute }) =>
+                          void updatePreferences({ proactiveQuietStart: formatHHMM24h(hour24, minute) })
+                        }
+                      />
+                    );
+                  })()}
 
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium">Quiet Hours End</label>
-                    <input
-                      type="time"
-                      value={preferences.proactiveQuietEnd || '07:00'}
-                      onChange={(e) =>
-                        void updatePreferences({ proactiveQuietEnd: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-lg text-xs bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10"
-                    />
-                  </div>
+                  {(() => {
+                    const end = parseHHMMTo24h(preferences.proactiveQuietEnd || '07:00', 7, 0);
+                    return (
+                      <Time12HourPicker
+                        label="Quiet Hours End"
+                        hour24={end.hour24}
+                        minute={end.minute}
+                        zoneBadge="UTC+6"
+                        onChange={({ hour24, minute }) =>
+                          void updatePreferences({ proactiveQuietEnd: formatHHMM24h(hour24, minute) })
+                        }
+                      />
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-2">
@@ -1329,6 +1343,12 @@ export const SettingsPage: React.FC = () => {
                   })}
                 </div>
               </div>
+
+              <VoiceDiagnosticsPanel
+                configuredVoiceId={preferences.voiceId}
+                speed={Number(preferences.voiceSpeed) || 0.96}
+                volume={Number(preferences.voiceVolume) || 1.0}
+              />
             </div>
           )}
 
@@ -2198,6 +2218,8 @@ export const SettingsPage: React.FC = () => {
 
           {tab === 'SYSTEM' && (
             <div className="space-y-6">
+              <UniversalPermissionCenter />
+
               <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1020]">
                 <PermissionStatus />
               </div>
@@ -2210,8 +2232,8 @@ export const SettingsPage: React.FC = () => {
                     <span>14-Subsystem Live Diagnostics Center</span>
                   </h3>
                   {diagCheckedAt && (
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
-                      Last verified: {new Date(diagCheckedAt).toLocaleTimeString()}
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2] tabular-nums">
+                      Last verified: {formatTime12h(diagCheckedAt, { includeZone: true })}
                     </p>
                   )}
                 </div>

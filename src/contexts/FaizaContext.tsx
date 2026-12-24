@@ -490,7 +490,12 @@ interface FaizaContextValue {
   stopGeneration: () => void;
   deleteMessage: (id: string) => Promise<void>;
 
-  speakText: (text: string, emotion?: EmotionSignal | null, force?: boolean) => Promise<void>;
+  speakText: (
+    text: string,
+    emotion?: EmotionSignal | null,
+    force?: boolean,
+    opts?: { responseId?: string; modeLabel?: string }
+  ) => Promise<void>;
   stopSpeaking: () => void;
   isSpeaking: boolean;
 
@@ -2358,7 +2363,12 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const speakText = useCallback(
-    async (text: string, emotion?: EmotionSignal | null, force = false) => {
+    async (
+      text: string,
+      emotion?: EmotionSignal | null,
+      force = false,
+      opts?: { responseId?: string; modeLabel?: string }
+    ) => {
       if (!featureFlagsRef.current.voiceAssistant) return;
       if (!text.trim() || (!force && prefsRef.current.quietMode)) return;
       faizaVoicePlayer.unlockAudio();
@@ -2413,6 +2423,23 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               language: detectGirlfriendLanguage(text),
             })
           : undefined;
+      const activeModeLabel = isSavageVoiceActive
+        ? 'Savage Mode'
+        : isGirlfriendVoiceActive
+          ? 'Girlfriend Mode'
+          : businessModeGlobalRef.current || activePageRef.current === 'business'
+            ? 'Businessman Mode'
+            : islamicModeGlobalRef.current || activePageRef.current === 'islamic'
+              ? 'Islamic Mode'
+              : activePageRef.current === 'doctor'
+                ? 'Doctor FAIZA'
+                : activePageRef.current === 'ultron' || avatarModeRef.current === 'ultron'
+                  ? 'OpenUltron Mode'
+                  : activePageRef.current === 'research'
+                    ? 'Research Mode'
+                    : activePageRef.current === 'vision'
+                      ? 'Screen Vision Mode'
+                      : 'Jarvis Mode';
       await faizaVoicePlayer.speak({
         text: isGirlfriendVoiceActive ? sanitizeGirlfriendReplyText(text) : text,
         voiceId: preferences.voiceId,
@@ -2420,6 +2447,9 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         volume: Number(preferences.voiceVolume) ?? 1.0,
         emotion: resolvedEmotion,
         styleOverride: savageVoiceStyleOverride,
+        responseId: opts?.responseId,
+        allowReplay: force,
+        modeLabel: opts?.modeLabel || activeModeLabel,
         onStart: () => {
           setIsSpeaking(true);
           setJarvisState('SPEAKING');
@@ -4479,10 +4509,21 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (DeviceAutomationBridge.isNativeAndroid()) {
           void DeviceAutomationBridge.stopNativeSpeech();
         }
+        const turnResponseId = `turn_${turnEpoch}_${Date.now().toString(36)}`;
         speechQueue = faizaVoicePlayer.createSpeechStreamQueue({
           voiceId: prefsRef.current.voiceId || 'Kore',
           speed: Number(prefsRef.current.voiceSpeed) || 0.98,
           volume: Number(prefsRef.current.voiceVolume) ?? 1.0,
+          responseId: turnResponseId,
+          modeLabel: savageEffective
+            ? 'Savage Mode'
+            : girlfriendEffective
+              ? 'Girlfriend Mode'
+              : businessModeGlobalRef.current
+                ? 'Businessman Mode'
+                : islamicModeGlobalRef.current
+                  ? 'Islamic Mode'
+                  : 'Jarvis Mode',
           getEmotion: () => detectedEmotion,
           getStyleOverride: savageEffective
             ? () =>
@@ -4525,6 +4566,19 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           onLevel: setAudioLevel,
           onEnd: () => {
             setIsSpeaking(false);
+            if (prefsRef.current.quietMode) {
+              setJarvisState('QUIET_MODE');
+            } else if (continuousActiveRef.current) {
+              setJarvisState('LISTENING');
+            } else if (callModeOpenRef.current) {
+              setJarvisState('WAITING_FOR_USER');
+            } else {
+              setJarvisState('READY');
+            }
+          },
+          onError: (errMsg) => {
+            setIsSpeaking(false);
+            setChatError(errMsg);
             if (prefsRef.current.quietMode) {
               setJarvisState('QUIET_MODE');
             } else if (continuousActiveRef.current) {

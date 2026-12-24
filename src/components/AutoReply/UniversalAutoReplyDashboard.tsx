@@ -1,0 +1,399 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Cpu,
+  MessageSquare,
+  OctagonAlert,
+  Power,
+  RefreshCw,
+  ShieldCheck,
+  Sliders,
+  X,
+} from 'lucide-react';
+import { AUTO_REPLY_APP_REGISTRY } from '../../services/autoReply/appRegistry.ts';
+import {
+  autoReplyOrchestrator,
+  type AutoReplySnapshot,
+} from '../../services/autoReply/autoReplyOrchestrator.ts';
+import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
+import { UniversalPermissionCenter } from '../Permissions/UniversalPermissionCenter.tsx';
+import { AutoReplyRuleEditor } from './AutoReplyRuleEditor.tsx';
+import { ReplyFailureDashboard } from './ReplyFailureDashboard.tsx';
+
+type PanelTab = 'overview' | 'rules' | 'dashboard';
+
+export const UniversalAutoReplyDashboard: React.FC = () => {
+  const [snap, setSnap] = useState<AutoReplySnapshot>(() => autoReplyOrchestrator.getSnapshot());
+  const [tab, setTab] = useState<PanelTab>('overview');
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [toggling, setToggling] = useState(false);
+
+  useEffect(() => {
+    return autoReplyOrchestrator.subscribe(setSnap);
+  }, []);
+
+  const { rules, history, processing, activeSender, quota, permissionStatus, nativeStatus, lastError } = snap;
+  const active = rules.masterEnabled && !rules.masterKillSwitch;
+  const isNative = DeviceAutomationBridge.isNativeAndroid();
+
+  const stats = history.reduce(
+    (acc, e) => {
+      if (e.dismissed) return acc;
+      acc[e.status] += 1;
+      return acc;
+    },
+    { replied: 0, pending: 0, failed: 0, ignored: 0 }
+  );
+
+  const handleToggleAgent = async () => {
+    if (toggling) return;
+    setToggling(true);
+    try {
+      if (active) {
+        await autoReplyOrchestrator.disableAgent(false);
+      } else {
+        const res = await autoReplyOrchestrator.enableAgent();
+        if (!res.ok && res.needsWizard) {
+          setWizardOpen(true);
+        }
+      }
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const toggleApp = (appId: string) => {
+    const exists = rules.enabledAppIds.includes(appId);
+    const next = exists
+      ? rules.enabledAppIds.filter((id) => id !== appId)
+      : [...rules.enabledAppIds, appId];
+    void autoReplyOrchestrator.updateRules({ enabledAppIds: next });
+  };
+
+  const notifAccessOk = Boolean(permissionStatus?.notificationAccess);
+  const listenerOk = Boolean(permissionStatus?.notificationListenerConnected || nativeStatus?.notificationListenerConnected);
+
+  return (
+    <div className="space-y-5 text-slate-100">
+      {/* Main Crimson Neon Header */}
+      <div className="p-5 rounded-2xl bg-[#0B070A] border border-red-500/40 shadow-[0_0_28px_rgba(220,38,38,0.14)] space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Bot className="w-5 h-5 text-red-500" />
+              <h2 className="font-display text-lg font-semibold text-white">
+                Universal Smart Auto Reply Agent
+              </h2>
+            </div>
+            <p className="text-xs text-slate-300 max-w-2xl">
+              Detects incoming Android messaging notifications via official NotificationListenerService,
+              generates contextual AI replies with multi-provider failover, and dispatches replies via inline RemoteInput where supported.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={toggling}
+              onClick={() => void handleToggleAgent()}
+              className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                active
+                  ? 'bg-red-600 border-red-400 text-white hover:bg-red-500'
+                  : 'bg-black/60 border-red-500/45 text-red-200 hover:bg-red-500/15'
+              }`}
+            >
+              <Power className="w-4 h-4" />
+              <span>{active ? 'Auto Reply Enabled' : 'Enable Auto Reply'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void autoReplyOrchestrator.triggerKillSwitch()}
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs font-semibold hover:bg-rose-900/70"
+            >
+              <OctagonAlert className="w-4 h-4" />
+              <span>Kill Switch</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void autoReplyOrchestrator.refreshAll()}
+              className="min-h-[44px] inline-flex items-center justify-center px-3 rounded-xl border border-white/15 bg-black/40 text-slate-300 hover:text-white"
+              aria-label="Refresh status"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Status & Processing Row */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { label: 'Replied', value: stats.replied, color: 'text-emerald-300' },
+            { label: 'Pending Drafts', value: stats.pending, color: 'text-amber-300' },
+            { label: 'Failed', value: stats.failed, color: 'text-red-400' },
+            { label: 'Ignored / Guarded', value: stats.ignored, color: 'text-slate-300' },
+          ].map((s) => (
+            <div
+              key={s.label}
+              className="px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/10"
+            >
+              <div className="text-[11px] text-slate-400">{s.label}</div>
+              <div className={`text-xl font-bold tabular-nums font-mono ${s.color}`}>
+                {s.value}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {rules.masterKillSwitch && (
+          <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-100">
+            <div className="flex items-center gap-2">
+              <OctagonAlert className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>Master Kill Switch is engaged. All incoming automation is halted.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void autoReplyOrchestrator.releaseKillSwitch()}
+              className="min-h-[36px] px-3 rounded-lg bg-rose-600 text-white font-semibold"
+            >
+              Release Kill Switch
+            </button>
+          </div>
+        )}
+
+        {processing && (
+          <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-xs text-red-200 flex items-center gap-2">
+            <Activity className="w-4 h-4 animate-pulse shrink-0" />
+            <span>Processing message from {activeSender || 'messaging app'}…</span>
+          </div>
+        )}
+
+        {lastError && !rules.masterKillSwitch && (
+          <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{lastError}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Sub-Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            { id: 'overview', label: 'Apps & Status', icon: MessageSquare },
+            { id: 'rules', label: 'Rules Editor', icon: Sliders },
+            { id: 'dashboard', label: 'Reply & Failure Dashboard', icon: Activity },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const isCurrent = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                isCurrent
+                  ? 'border-red-500 bg-red-500/20 text-white'
+                  : 'border-white/10 bg-[#0D0A0E] text-slate-300 hover:border-red-500/40'
+              }`}
+            >
+              <Icon className="w-4 h-4 text-red-400" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'overview' && (
+        <div className="space-y-4">
+          {/* Permission & API Quota Strip */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl bg-[#0D0A0E] border border-red-500/25 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-red-400" />
+                  <span>Android Permission Status</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setWizardOpen(true)}
+                  className="min-h-[36px] px-3 rounded-lg border border-red-500/40 text-xs font-semibold text-red-200 hover:bg-red-500/15"
+                >
+                  Open Setup Wizard
+                </button>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Runtime Mode</span>
+                  <span className="font-mono text-slate-200">
+                    {isNative ? 'Native Android APK' : 'Web Preview (APK required to send)'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Notification Access</span>
+                  <span className={notifAccessOk ? 'text-emerald-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                    {notifAccessOk ? (listenerOk ? 'Granted & Connected' : 'Granted (Rebinding)') : 'Not Granted'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Battery Optimization</span>
+                  <span className={permissionStatus?.batteryOptimizationIgnored ? 'text-emerald-300' : 'text-amber-300'}>
+                    {permissionStatus?.batteryOptimizationIgnored ? 'Unrestricted' : 'May restrict background'}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                {nativeStatus?.osRestrictionNote ||
+                  'Android OEM battery optimization may pause background listeners; uninterrupted operation cannot be guaranteed by the OS.'}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#0D0A0E] border border-red-500/25 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-red-400" />
+                  <span>AI Provider Quota Status</span>
+                </h3>
+                <span className={quota.hasHealthyProvider ? 'text-xs font-semibold text-emerald-300' : 'text-xs font-semibold text-amber-300'}>
+                  {quota.hasHealthyProvider ? 'Failover Ready' : 'Key Required'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-300">{quota.summary}</p>
+              {quota.activeProviders.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {quota.activeProviders.map((p) => (
+                    <div
+                      key={p.provider}
+                      className="px-2.5 py-2 rounded-lg border border-white/10 bg-black/40 text-[11px]"
+                    >
+                      <div className="font-semibold text-white truncate">{p.label}</div>
+                      <div className="font-mono text-slate-400 tabular-nums">
+                        {p.enabled
+                          ? p.healthyKeys > 0 || p.hasEnvKey
+                            ? `${p.healthyKeys + (p.hasEnvKey ? 1 : 0)} healthy`
+                            : p.rateLimitedOrCooldownKeys > 0
+                              ? 'Cooldown'
+                              : 'No key'
+                          : 'Disabled'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* App Compatibility Cards */}
+          <div className="space-y-2.5">
+            <h3 className="text-sm font-semibold text-white">App Compatibility Registry</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {AUTO_REPLY_APP_REGISTRY.map((app) => {
+                const enabled = rules.enabledAppIds.includes(app.id);
+                const supportsSend = app.canSendInlineReply;
+                return (
+                  <div
+                    key={app.id}
+                    className={`p-4 rounded-xl border bg-[#0D0A0E] flex flex-col justify-between gap-3 ${
+                      enabled ? 'border-red-500/45' : 'border-white/10'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-white">{app.name}</div>
+                          <div className="text-[11px] font-mono text-slate-400">
+                            {app.primaryPackage || 'Dynamic compatible package'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleApp(app.id)}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-semibold border ${
+                            enabled
+                              ? 'bg-red-600/80 border-red-400 text-white'
+                              : 'bg-black/40 border-white/15 text-slate-400'
+                          }`}
+                        >
+                          {enabled ? 'Enabled' : 'Off'}
+                        </button>
+                      </div>
+
+                      <div
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                          supportsSend ? 'text-emerald-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {supportsSend ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{app.mechanismLabel}</span>
+                      </div>
+
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        {app.limitationNote}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'rules' && (
+        <AutoReplyRuleEditor
+          rules={rules}
+          onUpdate={(patch) => void autoReplyOrchestrator.updateRules(patch)}
+        />
+      )}
+
+      {tab === 'dashboard' && (
+        <ReplyFailureDashboard
+          entries={history}
+          onApproveSend={(entry, draft) => autoReplyOrchestrator.approveAndSendEntry(entry, draft)}
+          onRetry={(entry) => autoReplyOrchestrator.retryEntry(entry)}
+          onOpenApp={(entry) => autoReplyOrchestrator.openAppForEntry(entry)}
+          onDismiss={(id) => autoReplyOrchestrator.dismissEntry(id)}
+          onClearHistory={() => autoReplyOrchestrator.clearHistory()}
+        />
+      )}
+
+      {wizardOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Permission Setup Wizard"
+        >
+          <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-red-500/45 bg-[#09070B] p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <span className="text-sm font-semibold text-white">
+                Universal Agent Permission Center &amp; Setup Wizard
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setWizardOpen(false);
+                  void autoReplyOrchestrator.refreshAll();
+                }}
+                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-white/15 text-slate-300 hover:text-white"
+                aria-label="Close setup wizard"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <UniversalPermissionCenter />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

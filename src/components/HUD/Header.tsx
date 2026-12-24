@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatTime12h } from '../../utils/timeFormat.ts';
 import { Bell, BellOff, Check, ChevronDown, Command, LayoutGrid, Mail, Menu, PanelRight, PhoneCall, Shield, User } from 'lucide-react';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
@@ -232,8 +233,8 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Zone 3: Clock, Quiet Toggle, Call Mode */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <span className="hidden xl:inline font-mono text-xs text-slate-500 dark:text-[#8E9BB2] whitespace-nowrap">
-          {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+        <span className="hidden xl:inline font-mono text-xs text-slate-500 dark:text-[#8E9BB2] whitespace-nowrap tabular-nums">
+          {formatTime12h(now, { includeZone: true })}
         </span>
 
         {entitlement && (

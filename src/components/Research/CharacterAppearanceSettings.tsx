@@ -331,6 +331,20 @@ export const CharacterAppearanceSettings: React.FC<CharacterAppearanceSettingsPr
           accent={palette.accent}
           onChange={(checked) => onChange({ reducedMotion: checked })}
         />
+        <ToggleRow
+          label="Itachi Research Mode"
+          description="Enables the Itachi Sharingan Research HUD; disabling restores standard view"
+          checked={settings.researchModeEnabled}
+          accent={palette.accent}
+          onChange={(checked) => onChange({ researchModeEnabled: checked })}
+        />
+        <ToggleRow
+          label="Floating Sharingan Icon"
+          description="Shows a draggable Sharingan shortcut across FAIZA pages"
+          checked={settings.floatingIconEnabled}
+          accent={palette.accent}
+          onChange={(checked) => onChange({ floatingIconEnabled: checked })}
+        />
       </div>
 
       {/* Footer Actions */}

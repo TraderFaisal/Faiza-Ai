@@ -10,6 +10,8 @@ export type ResearchWindowTab =
   | 'facts'
   | 'sources';
 
+export type ResearchDepth = 'quick' | 'standard' | 'deep';
+
 export interface ResearchSource {
   id: string;
   title: string;
@@ -17,6 +19,8 @@ export interface ResearchSource {
   domain: string;
   snippet: string;
   publishedAt?: string;
+  verificationStatus?: 'retrieved' | 'unverified';
+  relevance?: 'high' | 'medium' | 'standard';
 }
 
 export interface ResearchFact {
@@ -91,8 +95,25 @@ export interface ResearchReport {
   relatedTopics: string[];
   images: ResearchImageItem[];
   providerLabel: string;
+  searchProvider?: string;
+  aiProvider?: string;
+  researchDepth?: ResearchDepth;
+  warnings?: string[];
+  conclusions?: string[];
+  fallbackUsed?: boolean;
+  fallbackReason?: string;
+  cached?: boolean;
   createdAt: string;
   savedAt?: string;
+}
+
+export interface ResearchErrorPayload {
+  error: string;
+  code?: string;
+  exhaustedProviders?: string[];
+  searchStatus?: string;
+  aiStatus?: string;
+  retryAfterSec?: number;
 }
 
 export interface SavedResearchReportSummary {
@@ -124,6 +145,8 @@ export interface ItachiResearchSettings extends CharacterAppearanceConfig {
   animationIntensity: ResearchAnimationIntensity;
   hudEffectsEnabled: boolean;
   reducedMotion: boolean;
+  researchModeEnabled: boolean;
+  floatingIconEnabled: boolean;
 }
 
 export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearanceConfig = {
@@ -145,6 +168,8 @@ export const DEFAULT_ITACHI_RESEARCH_SETTINGS: ItachiResearchSettings = {
   animationIntensity: 'balanced',
   hudEffectsEnabled: true,
   reducedMotion: false,
+  researchModeEnabled: true,
+  floatingIconEnabled: true,
 };
 
 export function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -200,6 +225,14 @@ export function normalizeItachiResearchSettings(
       typeof src.reducedMotion === 'boolean'
         ? src.reducedMotion
         : DEFAULT_ITACHI_RESEARCH_SETTINGS.reducedMotion,
+    researchModeEnabled:
+      typeof src.researchModeEnabled === 'boolean'
+        ? src.researchModeEnabled
+        : DEFAULT_ITACHI_RESEARCH_SETTINGS.researchModeEnabled,
+    floatingIconEnabled:
+      typeof src.floatingIconEnabled === 'boolean'
+        ? src.floatingIconEnabled
+        : DEFAULT_ITACHI_RESEARCH_SETTINGS.floatingIconEnabled,
     hasCharacterImage: Boolean(src.hasCharacterImage),
     characterFileName:
       typeof src.characterFileName === 'string' && src.characterFileName.trim()

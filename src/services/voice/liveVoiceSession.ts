@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getStoredDeviceCredentials } from '../deviceClient.ts';
 import { resolveWsUrl } from '../../utils/nativeRuntime.ts';
+import { faizaVoiceManager } from './speechSynthesis.ts';
 import type {
   ChatMessage,
   ClientActionCommand,
@@ -249,8 +250,13 @@ export async function connectLiveVoiceSession(options: {
     if (inputAudioCtx.state !== 'closed') void inputAudioCtx.close().catch(() => {});
     if (outputAudioCtx.state !== 'closed') void outputAudioCtx.close().catch(() => {});
     stream.getTracks().forEach((t) => t.stop());
+    releaseExternalVoiceSession?.();
+    releaseExternalVoiceSession = null;
     options.onLevel(0);
   };
+
+  let releaseExternalVoiceSession: (() => void) | null = null;
+  const liveSessionId = `live_${Date.now().toString(36)}`;
 
   return new Promise<LiveSessionResult>((resolve) => {
     let settled = false;
@@ -284,6 +290,11 @@ export async function connectLiveVoiceSession(options: {
         if (!settled) {
           settled = true;
           clearTimeout(handshakeTimer);
+          // Enforce single exclusive audio session: stop any active TTS before live audio starts
+          releaseExternalVoiceSession = faizaVoiceManager.registerExternalSession(
+            liveSessionId,
+            stopAllOutput
+          );
 
           sourceNode = inputAudioCtx.createMediaStreamSource(stream);
           processor = inputAudioCtx.createScriptProcessor(1024, 1, 1);

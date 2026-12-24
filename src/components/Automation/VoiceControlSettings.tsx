@@ -10,6 +10,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
+import { faizaVoiceManager } from '../../services/voice/speechSynthesis.ts';
 import type { NativeVoiceStatus } from '../../services/automation/types.ts';
 
 const VOICE_LANGUAGES = [
@@ -129,7 +130,13 @@ export const VoiceControlSettings: React.FC = () => {
   };
 
   const handleTestVoice = async () => {
-    await DeviceAutomationBridge.speakNative('হ্যাঁ জান, বলো। আমি শুনছি।', { languageTag });
+    faizaVoiceManager.unlockAudio();
+    await faizaVoiceManager.speak({
+      text: 'হ্যাঁ জান, বলো। আমি শুনছি।',
+      allowReplay: true,
+      modeLabel: 'Voice Control Test',
+      onError: (err) => setFeedback(err),
+    });
   };
 
   return (

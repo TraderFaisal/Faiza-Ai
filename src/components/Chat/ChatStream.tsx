@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatTime12h } from '../../utils/timeFormat.ts';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -320,7 +321,10 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
       setSpeakingMsgId(null);
     } else {
       setSpeakingMsgId(msg.id);
-      await speakText(msg.content, msg.metadata?.emotion, true);
+      await speakText(msg.content, msg.metadata?.emotion, true, {
+        responseId: msg.id,
+        modeLabel: 'Chat Stream',
+      });
       setSpeakingMsgId(null);
     }
   };
@@ -582,10 +586,7 @@ export const ChatStream: React.FC<ChatStreamProps> = ({
 
       {visibleMessages.map((msg) => {
         const isUser = msg.role === 'user';
-        const timeStr = new Date(msg.createdAt).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
+        const timeStr = formatTime12h(msg.createdAt, { includeZone: false });
 
         return (
           <div

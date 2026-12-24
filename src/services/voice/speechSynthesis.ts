@@ -5,6 +5,8 @@ import {
 } from '../gemini/emotionAnalyzer.ts';
 import type { EmotionSignal, VoiceEmotionPreset } from '../../types/faiza.ts';
 
+export const EXCLUSIVE_CUSTOM_VOICE_PROVIDER = 'FAIZA Custom Voice (Gemini TTS)';
+
 function pcmBase64ToFloat32(b64: string): Float32Array {
   const binary = atob(b64);
   const len = binary.length;
@@ -20,8 +22,8 @@ function pcmBase64ToFloat32(b64: string): Float32Array {
   return float32;
 }
 
-function cleanTextForSpeech(raw: string): string {
-  return raw
+export function cleanTextForSpeech(raw: string): string {
+  return String(raw || '')
     .replace(/```[\s\S]*?```/g, ' code snippet omitted ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -37,9 +39,72 @@ export interface SpeechStreamQueue {
   pushDelta: (delta: string) => void;
   flushAndWait: () => Promise<void>;
   cancel: () => void;
+  sessionId: string;
 }
 
-class FaizaVoicePlayer {
+export type VoicePlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+
+export interface VoiceDiagnosticsSnapshot {
+  exclusiveCustomVoiceEnabled: true;
+  roboticFallbackDisabled: true;
+  browserTtsDisabled: true;
+  nativeTtsDisabled: true;
+  activeProvider: string;
+  activeVoiceId: string;
+  sessionId: string | null;
+  status: VoicePlaybackStatus;
+  activeAudioSessions: number;
+  concurrentTtsEngines: number; // Always 0 competing/secondary engines
+  duplicateBlockedCount: number;
+  duplicateDetectionStatus: string;
+  lastError: string | null;
+  lastMode: string;
+  lastResponseId: string | null;
+  lastUpdatedAt: string;
+}
+
+export interface VoiceSpeakParams {
+  text: string;
+  voiceId?: string;
+  speed?: number;
+  volume?: number;
+  emotion?: EmotionSignal | null;
+  styleOverride?: string;
+  /** Stable identifier used to deduplicate StrictMode double-effects, reconnects, and repeated renders. */
+  responseId?: string;
+  /** Explicit user replay bypasses responseId/burst dedupe while still stopping previous audio first. */
+  allowReplay?: boolean;
+  /** Personality mode label for diagnostics only (never changes TTS provider). */
+  modeLabel?: string;
+  onStart?: () => void;
+  onLevel?: (level: number) => void;
+  onEnd?: () => void;
+  onError?: (err: string) => void;
+}
+
+export interface VoiceTtsTransport {
+  speakTextStream: typeof apiClient.speakTextStream;
+  speakText: typeof apiClient.speakText;
+}
+
+type DiagnosticsListener = (snapshot: VoiceDiagnosticsSnapshot) => void;
+
+const RESPONSE_ID_TTL_MS = 60_000;
+const MAX_RECENT_IDS = 120;
+const BURST_DEDUPE_MS = 900;
+
+/**
+ * FAIZA Exclusive Voice Manager — SINGLE AUTHORITATIVE TTS ENGINE.
+ *
+ * Architectural guarantees:
+ * 1. Exclusively uses the configured custom FAIZA voice provider (/api/voice/speak-stream & /api/voice/speak).
+ * 2. Browser SpeechSynthesis fallback is permanently removed (zero SpeechSynthesisUtterance / .speak calls).
+ * 3. Native Android TextToSpeech fallback is permanently disabled.
+ * 4. Strictly enforces ONE active audio playback session across TTS and Live Voice sessions.
+ * 5. Deduplicates repeated responseIds and rapid duplicate playback bursts.
+ * 6. On custom voice API failure, emits a clear error and remains completely silent.
+ */
+export class FaizaVoiceManager {
   private audioCtx: AudioContext | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
   private scheduledSources = new Set<AudioBufferSourceNode>();
@@ -50,8 +115,174 @@ class FaizaVoicePlayer {
   private htmlAudioUrl: string | null = null;
   private rafId = 0;
   private isPaused = false;
-  private fallbackUtterance: SpeechSynthesisUtterance | null = null;
   private activePlayToken = 0;
+
+  // Exclusive session & external live-audio coordination
+  private currentSessionId: string | null = null;
+  private currentStatus: VoicePlaybackStatus = 'idle';
+  private activeVoiceId = 'Kore';
+  private lastMode = 'default';
+  private lastError: string | null = null;
+  private lastResponseId: string | null = null;
+  private lastFailedRequest: Omit<VoiceSpeakParams, 'onStart' | 'onLevel' | 'onEnd' | 'onError'> | null = null;
+  private activeExternalStop: (() => void) | null = null;
+
+  // Deduplication state
+  private recentResponseIds = new Map<string, number>();
+  private lastAutoTextSignature = '';
+  private lastAutoTextAtMs = 0;
+  private duplicateBlockedCount = 0;
+
+  // Diagnostics subscribers
+  private listeners = new Set<DiagnosticsListener>();
+
+  // Injectable transport for deterministic unit testing
+  private transport: VoiceTtsTransport = {
+    speakTextStream: (p) => apiClient.speakTextStream(p),
+    speakText: (text, voiceId, style, emotion, intensity) =>
+      apiClient.speakText(text, voiceId, style, emotion, intensity),
+  };
+
+  public setTransportForTesting(transport: VoiceTtsTransport | null): void {
+    this.transport = transport ?? {
+      speakTextStream: (p) => apiClient.speakTextStream(p),
+      speakText: (text, voiceId, style, emotion, intensity) =>
+        apiClient.speakText(text, voiceId, style, emotion, intensity),
+    };
+  }
+
+  public resetForTesting(): void {
+    this.stop();
+    this.recentResponseIds.clear();
+    this.lastAutoTextSignature = '';
+    this.lastAutoTextAtMs = 0;
+    this.duplicateBlockedCount = 0;
+    this.lastError = null;
+    this.lastResponseId = null;
+    this.lastFailedRequest = null;
+    this.currentStatus = 'idle';
+    this.emitDiagnostics();
+  }
+
+  public subscribeDiagnostics(listener: DiagnosticsListener): () => void {
+    this.listeners.add(listener);
+    listener(this.getDiagnostics());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getDiagnostics(): VoiceDiagnosticsSnapshot {
+    const activeCount =
+      this.currentStatus === 'playing' ||
+      this.currentStatus === 'loading' ||
+      this.currentStatus === 'paused' ||
+      Boolean(this.activeExternalStop)
+        ? 1
+        : 0;
+    return {
+      exclusiveCustomVoiceEnabled: true,
+      roboticFallbackDisabled: true,
+      browserTtsDisabled: true,
+      nativeTtsDisabled: true,
+      activeProvider: EXCLUSIVE_CUSTOM_VOICE_PROVIDER,
+      activeVoiceId: this.activeVoiceId,
+      sessionId: this.currentSessionId,
+      status: this.currentStatus,
+      activeAudioSessions: activeCount,
+      concurrentTtsEngines: 0,
+      duplicateBlockedCount: this.duplicateBlockedCount,
+      duplicateDetectionStatus:
+        this.duplicateBlockedCount > 0
+          ? `Active (${this.duplicateBlockedCount} duplicate${this.duplicateBlockedCount === 1 ? '' : 's'} blocked)`
+          : 'Active (No duplicates detected)',
+      lastError: this.lastError,
+      lastMode: this.lastMode,
+      lastResponseId: this.lastResponseId,
+      lastUpdatedAt: new Date().toISOString(),
+    };
+  }
+
+  private emitDiagnostics(): void {
+    const snap = this.getDiagnostics();
+    for (const listener of this.listeners) {
+      try {
+        listener(snap);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private setStatus(status: VoicePlaybackStatus, err: string | null = this.lastError): void {
+    this.currentStatus = status;
+    this.lastError = err;
+    this.emitDiagnostics();
+  }
+
+  /**
+   * Registers an active external audio session (e.g., Gemini Live WebSocket audio).
+   * Immediately stops any active TTS session so live audio and TTS NEVER overlap.
+   */
+  public registerExternalSession(sessionId: string, stopFn: () => void): () => void {
+    this.stop();
+    this.currentSessionId = sessionId;
+    this.activeExternalStop = stopFn;
+    this.setStatus('playing', null);
+    return () => {
+      if (this.activeExternalStop === stopFn) {
+        this.activeExternalStop = null;
+        if (this.currentSessionId === sessionId) {
+          this.currentSessionId = null;
+          this.setStatus('idle', this.lastError);
+        } else {
+          this.emitDiagnostics();
+        }
+      }
+    };
+  }
+
+  private pruneResponseIds(nowMs: number): void {
+    if (this.recentResponseIds.size <= MAX_RECENT_IDS) return;
+    for (const [id, ts] of this.recentResponseIds.entries()) {
+      if (nowMs - ts > RESPONSE_ID_TTL_MS) {
+        this.recentResponseIds.delete(id);
+      }
+    }
+    if (this.recentResponseIds.size > MAX_RECENT_IDS) {
+      this.recentResponseIds.clear();
+    }
+  }
+
+  private shouldBlockDuplicate(cleanText: string, responseId?: string, allowReplay = false): boolean {
+    if (allowReplay) return false;
+    const nowMs = Date.now();
+    this.pruneResponseIds(nowMs);
+
+    const rid = responseId?.trim();
+    if (rid) {
+      const seenAt = this.recentResponseIds.get(rid);
+      if (seenAt && nowMs - seenAt < RESPONSE_ID_TTL_MS) {
+        this.duplicateBlockedCount += 1;
+        this.emitDiagnostics();
+        return true;
+      }
+      this.recentResponseIds.set(rid, nowMs);
+      this.lastResponseId = rid;
+      return false;
+    }
+
+    // Short burst dedupe protects against StrictMode / rapid double effects when callers omit responseId
+    const sig = cleanText.slice(0, 140).toLowerCase();
+    if (sig && sig === this.lastAutoTextSignature && nowMs - this.lastAutoTextAtMs < BURST_DEDUPE_MS) {
+      this.duplicateBlockedCount += 1;
+      this.emitDiagnostics();
+      return true;
+    }
+    this.lastAutoTextSignature = sig;
+    this.lastAutoTextAtMs = nowMs;
+    return false;
+  }
 
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -72,9 +303,20 @@ class FaizaVoicePlayer {
     return this.audioCtx;
   }
 
+  private cancelStrayBrowserSpeech(): void {
+    // Safety guard ONLY: cancels any stray queue from browser extensions/OS; NEVER speaks!
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   /**
    * Synchronously unlocks Web Audio inside a direct user click/tap gesture
-   * so delayed async TTS playback (e.g. after Gemini reply) is never blocked by browser autoplay policy.
+   * so delayed async custom-voice playback is never blocked by autoplay policy.
    */
   public unlockAudio() {
     if (typeof window === 'undefined') return;
@@ -93,6 +335,18 @@ class FaizaVoicePlayer {
 
   public stop(onLevel?: (lvl: number) => void) {
     this.activePlayToken++;
+    this.currentSessionId = null;
+
+    if (this.activeExternalStop) {
+      const stopExternal = this.activeExternalStop;
+      this.activeExternalStop = null;
+      try {
+        stopExternal();
+      } catch {
+        // ignore external stop error
+      }
+    }
+
     for (const ac of this.activeAbortControllers) {
       try {
         ac.abort();
@@ -146,19 +400,20 @@ class FaizaVoicePlayer {
       this.htmlAudio = null;
     }
     if (this.htmlAudioUrl) {
-      URL.revokeObjectURL(this.htmlAudioUrl);
+      try {
+        URL.revokeObjectURL(this.htmlAudioUrl);
+      } catch {
+        // ignore
+      }
       this.htmlAudioUrl = null;
     }
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       void this.audioCtx.resume().catch(() => {});
     }
     this.isPaused = false;
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    this.fallbackUtterance = null;
+    this.cancelStrayBrowserSpeech();
     onLevel?.(0);
+    this.setStatus('idle', this.lastError);
   }
 
   public pause() {
@@ -169,16 +424,11 @@ class FaizaVoicePlayer {
     ) {
       void this.audioCtx.suspend();
       this.isPaused = true;
+      this.setStatus('paused');
     } else if (this.htmlAudio && !this.htmlAudio.paused) {
       this.htmlAudio.pause();
       this.isPaused = true;
-    } else if (
-      typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
-      window.speechSynthesis.speaking
-    ) {
-      window.speechSynthesis.pause();
-      this.isPaused = true;
+      this.setStatus('paused');
     }
   }
 
@@ -190,21 +440,37 @@ class FaizaVoicePlayer {
     ) {
       void this.audioCtx.resume();
       this.isPaused = false;
+      this.setStatus('playing');
     } else if (this.htmlAudio && this.htmlAudio.paused) {
       void this.htmlAudio.play().catch(() => {});
       this.isPaused = false;
-    } else if (
-      typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
-      window.speechSynthesis.paused
-    ) {
-      window.speechSynthesis.resume();
-      this.isPaused = false;
+      this.setStatus('playing');
     }
   }
 
   public getPaused() {
     return this.isPaused;
+  }
+
+  public getLastFailedRequest() {
+    return this.lastFailedRequest;
+  }
+
+  public async retryLastFailed(callbacks?: {
+    onStart?: () => void;
+    onLevel?: (level: number) => void;
+    onEnd?: () => void;
+    onError?: (err: string) => void;
+  }): Promise<void> {
+    if (!this.lastFailedRequest) {
+      callbacks?.onError?.('No failed voice request available to retry.');
+      return;
+    }
+    await this.speak({
+      ...this.lastFailedRequest,
+      allowReplay: true,
+      ...callbacks,
+    });
   }
 
   private buildStyleHint(emotion?: EmotionSignal | null): string {
@@ -223,6 +489,9 @@ class FaizaVoicePlayer {
     voiceId?: string;
     speed?: number;
     volume?: number;
+    responseId?: string;
+    allowReplay?: boolean;
+    modeLabel?: string;
     onStart?: () => void;
     onLevel?: (level: number) => void;
     onEnd?: () => void;
@@ -235,6 +504,9 @@ class FaizaVoicePlayer {
       speed: params.speed,
       volume: params.volume,
       emotion: signal,
+      responseId: params.responseId,
+      allowReplay: params.allowReplay,
+      modeLabel: params.modeLabel,
       onStart: params.onStart,
       onLevel: params.onLevel,
       onEnd: params.onEnd,
@@ -242,133 +514,14 @@ class FaizaVoicePlayer {
     });
   }
 
-  private async playBrowserSpeechFallback(params: {
-    text: string;
-    playToken: number;
-    effectiveSpeed: number;
-    effectivePitch: number;
-    volume: number;
-    onStart?: () => void;
-    onLevel?: (level: number) => void;
-    onEnd?: () => void;
-    onError?: (err: string) => void;
-  }): Promise<void> {
-    const {
-      text,
-      playToken,
-      effectiveSpeed,
-      effectivePitch,
-      volume,
-      onStart,
-      onLevel,
-      onEnd,
-      onError,
-    } = params;
-
-    if (playToken !== this.activePlayToken) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onError?.('Voice playback is unavailable.');
-      onEnd?.();
-      return;
-    }
-
-    try {
-      const cleanText = cleanTextForSpeech(text);
-      if (!cleanText) {
-        onEnd?.();
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      utterance.rate = effectiveSpeed;
-      utterance.volume = Math.min(1, Math.max(0, volume));
-      utterance.pitch = effectivePitch;
-
-      const voices = window.speechSynthesis.getVoices();
-      const hasBengali = /[\u0980-\u09FF]/.test(cleanText);
-      const preferred = voices.find((v) =>
-        hasBengali
-          ? v.lang.toLowerCase().startsWith('bn')
-          : /female|samantha|karen|victoria|zira|aria|jenny|natural/i.test(v.name) &&
-            v.lang.toLowerCase().startsWith('en')
-      );
-      if (preferred) utterance.voice = preferred;
-
-      this.fallbackUtterance = utterance;
-      let pulsePhase = 0;
-      const pulseLoop = () => {
-        if (!this.fallbackUtterance || playToken !== this.activePlayToken) return;
-        pulsePhase += 0.18;
-        onLevel?.(0.35 + Math.abs(Math.sin(pulsePhase)) * 0.45);
-        this.rafId = requestAnimationFrame(pulseLoop);
-      };
-
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const finish = (errored = false) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(safetyTimer);
-          if (this.rafId) cancelAnimationFrame(this.rafId);
-          this.fallbackUtterance = null;
-          onLevel?.(0);
-          if (playToken !== this.activePlayToken) {
-            resolve();
-            return;
-          }
-          if (errored) onError?.('Voice synthesis could not play audio.');
-          onEnd?.();
-          resolve();
-        };
-
-        const safetyTimer = setTimeout(
-          () => finish(false),
-          Math.min(30000, Math.max(5000, cleanText.length * 95))
-        );
-
-        utterance.onstart = () => {
-          if (playToken !== this.activePlayToken) return;
-          onStart?.();
-          pulseLoop();
-        };
-        utterance.onend = () => finish(false);
-        utterance.onerror = (event) => {
-          const code = (event as SpeechSynthesisErrorEvent)?.error;
-          if (
-            playToken !== this.activePlayToken ||
-            code === 'interrupted' ||
-            code === 'canceled'
-          ) {
-            finish(false);
-          } else {
-            finish(true);
-          }
-        };
-        window.speechSynthesis.speak(utterance);
-      });
-    } catch {
-      if (playToken === this.activePlayToken) {
-        onError?.('Voice playback is unavailable in this browser.');
-        onEnd?.();
-      }
-    }
-  }
-
   /**
-   * Streams raw 24kHz PCM chunks progressively via /api/voice/speak-stream so playback starts ~600ms after trigger,
-   * automatically falling back to unary /api/voice/speak or browser speechSynthesis if streaming fails.
+   * Speaks exclusively through the configured custom FAIZA voice provider:
+   *   1) /api/voice/speak-stream (low-latency PCM chunks)
+   *   2) /api/voice/speak (same custom voice, unary WAV fallback)
+   * If BOTH fail, remains strictly SILENT and invokes onError.
+   * ZERO browser SpeechSynthesis / native Android TTS fallback.
    */
-  public async speak(params: {
-    text: string;
-    voiceId?: string;
-    speed?: number;
-    volume?: number;
-    emotion?: EmotionSignal | null;
-    styleOverride?: string;
-    onStart?: () => void;
-    onLevel?: (level: number) => void;
-    onEnd?: () => void;
-    onError?: (err: string) => void;
-  }) {
+  public async speak(params: VoiceSpeakParams) {
     const {
       text,
       voiceId = 'Kore',
@@ -376,14 +529,14 @@ class FaizaVoicePlayer {
       volume = 1.0,
       emotion,
       styleOverride,
+      responseId,
+      allowReplay = false,
+      modeLabel,
       onStart,
       onLevel,
       onEnd,
       onError,
     } = params;
-
-    this.stop(onLevel);
-    const playToken = this.activePlayToken;
 
     const clean = cleanTextForSpeech(text);
     if (!clean) {
@@ -391,11 +544,41 @@ class FaizaVoicePlayer {
       return;
     }
 
+    if (this.shouldBlockDuplicate(clean, responseId, allowReplay)) {
+      return;
+    }
+
+    this.stop(onLevel);
+    const playToken = this.activePlayToken;
+    const sessionId = `voice_${playToken}_${Date.now().toString(36)}`;
+    this.currentSessionId = sessionId;
+    this.activeVoiceId = voiceId || 'Kore';
+    if (modeLabel) this.lastMode = modeLabel;
+    this.setStatus('loading', null);
+
     const effectiveSpeed = Math.min(1.45, Math.max(0.7, speed * (emotion?.speedFactor || 1.0)));
-    const effectivePitch = Math.min(1.4, Math.max(0.75, emotion?.pitchFactor ?? 1.08));
     const styleHint = styleOverride || this.buildStyleHint(emotion);
 
+    const failSilently = (errMsg: string) => {
+      if (playToken !== this.activePlayToken) return;
+      this.lastFailedRequest = {
+        text: clean,
+        voiceId: this.activeVoiceId,
+        speed,
+        volume,
+        emotion,
+        styleOverride,
+        modeLabel,
+      };
+      this.currentSessionId = null;
+      this.setStatus('error', errMsg);
+      onLevel?.(0);
+      onError?.(errMsg);
+    };
+
     const ctx = this.ensureAudioContext();
+    let streamErrorMessage: string | null = null;
+
     if (ctx) {
       const abortCtrl = new AbortController();
       this.activeAbortControllers.add(abortCtrl);
@@ -444,7 +627,10 @@ class FaizaVoicePlayer {
             cancelAnimationFrame(this.rafId);
             this.rafId = 0;
           }
+          this.lastFailedRequest = null;
+          this.currentSessionId = null;
           onLevel?.(0);
+          this.setStatus('idle', null);
           onEnd?.();
           resolveWaiter();
         }
@@ -454,9 +640,9 @@ class FaizaVoicePlayer {
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
         }
-        const ok = await apiClient.speakTextStream({
+        const ok = await this.transport.speakTextStream({
           text: clean,
-          voiceId,
+          voiceId: this.activeVoiceId,
           style: styleHint,
           emotion: emotion?.emotion,
           intensity: emotion?.intensity,
@@ -485,6 +671,7 @@ class FaizaVoicePlayer {
             if (!started) {
               started = true;
               this.isPaused = false;
+              this.setStatus('playing', null);
               onStart?.();
               updateMeter();
             }
@@ -509,8 +696,9 @@ class FaizaVoicePlayer {
           return;
         }
         resolveWaiter();
-      } catch {
+      } catch (err) {
         this.activeAbortControllers.delete(abortCtrl);
+        streamErrorMessage = err instanceof Error ? err.message : 'Custom voice stream failed.';
         if (playToken !== this.activePlayToken) {
           resolveWaiter();
           return;
@@ -525,16 +713,19 @@ class FaizaVoicePlayer {
       }
     }
 
-    // Unary WAV fallback (/api/voice/speak) -> HTMLAudio -> Web speechSynthesis
+    // Same custom voice provider, unary WAV transport (NO browser/native robotic fallback!)
     try {
-      const { audioBase64, mimeType } = await apiClient.speakText(
+      const { audioBase64, mimeType } = await this.transport.speakText(
         clean,
-        voiceId,
+        this.activeVoiceId,
         styleHint,
         emotion?.emotion,
         emotion?.intensity
       );
       if (playToken !== this.activePlayToken) return;
+      if (!audioBase64) {
+        throw new Error('Custom FAIZA voice returned empty audio data.');
+      }
 
       const binaryStr = atob(audioBase64);
       const bytes = new Uint8Array(binaryStr.length);
@@ -542,29 +733,29 @@ class FaizaVoicePlayer {
         bytes[i] = binaryStr.charCodeAt(i);
       }
 
-      const fallbackCtx = this.ensureAudioContext();
-      if (fallbackCtx) {
-        if (fallbackCtx.state === 'suspended') {
-          await fallbackCtx.resume().catch(() => {});
+      const playbackCtx = this.ensureAudioContext();
+      if (playbackCtx) {
+        if (playbackCtx.state === 'suspended') {
+          await playbackCtx.resume().catch(() => {});
         }
         try {
-          const audioBuffer = await fallbackCtx.decodeAudioData(bytes.buffer.slice(0));
+          const audioBuffer = await playbackCtx.decodeAudioData(bytes.buffer.slice(0));
           if (playToken !== this.activePlayToken) return;
 
-          const source = fallbackCtx.createBufferSource();
+          const source = playbackCtx.createBufferSource();
           source.buffer = audioBuffer;
           source.playbackRate.value = effectiveSpeed;
 
-          const gain = fallbackCtx.createGain();
+          const gain = playbackCtx.createGain();
           gain.gain.value = Math.min(1, Math.max(0, volume));
           this.gainNode = gain;
 
-          const analyser = fallbackCtx.createAnalyser();
+          const analyser = playbackCtx.createAnalyser();
           analyser.fftSize = 256;
 
           source.connect(gain);
           gain.connect(analyser);
-          analyser.connect(fallbackCtx.destination);
+          analyser.connect(playbackCtx.destination);
 
           this.sourceNode = source;
           this.isPaused = false;
@@ -585,21 +776,30 @@ class FaizaVoicePlayer {
             source.onended = () => {
               if (this.rafId) cancelAnimationFrame(this.rafId);
               this.sourceNode = null;
+              this.lastFailedRequest = null;
+              this.currentSessionId = null;
               onLevel?.(0);
+              this.setStatus('idle', null);
               onEnd?.();
               resolve();
             };
+            this.setStatus('playing', null);
             onStart?.();
             source.start(0);
             updateMeter();
           });
           return;
         } catch {
-          // Fallback to HTMLAudioElement below
+          // Try HTMLAudioElement strictly with the SAME custom voice WAV bytes
         }
       }
 
       if (playToken !== this.activePlayToken) return;
+      if (typeof Blob === 'undefined' || typeof Audio === 'undefined' || typeof URL === 'undefined') {
+        failSilently('Custom FAIZA voice could not play: Web Audio output unavailable. Robotic fallback is disabled.');
+        return;
+      }
+
       const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
       const url = URL.createObjectURL(blob);
       this.htmlAudioUrl = url;
@@ -626,71 +826,86 @@ class FaizaVoicePlayer {
             URL.revokeObjectURL(this.htmlAudioUrl);
             this.htmlAudioUrl = null;
           }
+          this.lastFailedRequest = null;
+          this.currentSessionId = null;
           onLevel?.(0);
+          this.setStatus('idle', null);
           onEnd?.();
           resolve();
         };
         audio.onerror = () => {
           if (this.rafId) cancelAnimationFrame(this.rafId);
-          reject(new Error('HTML audio playback failed'));
+          reject(new Error('Custom voice audio playback failed.'));
         };
+        this.setStatus('playing', null);
         onStart?.();
         pulseLoop();
         audio.play().catch(reject);
       });
-    } catch {
-      await this.playBrowserSpeechFallback({
-        text: clean,
-        playToken,
-        effectiveSpeed,
-        effectivePitch,
-        volume,
-        onStart,
-        onLevel,
-        onEnd,
-        onError,
-      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : streamErrorMessage || 'Custom voice API unavailable.';
+      failSilently(
+        `FAIZA Custom Voice (${this.activeVoiceId}) unavailable: ${detail}. Robotic fallback is disabled so playback remained silent.`
+      );
     }
   }
 
   /**
-   * Pipelined sentence-level streaming TTS queue for near-zero delay during SSE text responses.
-   * Starts fetching and playing sentence #1 while Gemini is still streaming sentence #2+.
+   * Pipelined sentence-level streaming TTS queue for the EXCLUSIVE custom FAIZA voice.
+   * Strictly plays chunks in order, aborts stale sessions, and NEVER falls back to robotic speech.
    */
   public createSpeechStreamQueue(params: {
     voiceId?: string;
     speed?: number;
     volume?: number;
+    responseId?: string;
+    modeLabel?: string;
     getEmotion?: () => EmotionSignal | null;
     getStyleOverride?: () => string | undefined;
     styleOverride?: string;
     onStart?: () => void;
     onLevel?: (level: number) => void;
     onEnd?: () => void;
+    onError?: (err: string) => void;
   }): SpeechStreamQueue {
     const {
       voiceId = 'Kore',
       speed = 0.96,
       volume = 1.0,
+      responseId,
+      modeLabel,
       getEmotion,
       getStyleOverride,
       styleOverride,
       onStart,
       onLevel,
       onEnd,
+      onError,
     } = params;
 
     this.stop(onLevel);
     const playToken = this.activePlayToken;
+    const sessionId = `stream_${playToken}_${Date.now().toString(36)}`;
+    this.currentSessionId = sessionId;
+    this.activeVoiceId = voiceId || 'Kore';
+    if (modeLabel) this.lastMode = modeLabel;
+    if (responseId) {
+      this.recentResponseIds.set(responseId, Date.now());
+      this.lastResponseId = responseId;
+    }
+    this.setStatus('loading', null);
 
     let cancelled = false;
     let flushed = false;
     let rawBuffer = '';
     let hasStartedPlayback = false;
     let nextStartTime = 0;
+    let hadFetchError = false;
+    let lastChunkError: string | null = null;
 
     type BufferedChunk = { pcm: string; sampleRate: number };
     interface QueuedUtterance {
+      seq: number;
       text: string;
       chunks: BufferedChunk[];
       fetchDone: boolean;
@@ -698,6 +913,7 @@ class FaizaVoicePlayer {
       notify: (() => void) | null;
     }
 
+    let nextSeq = 0;
     const utterances: QueuedUtterance[] = [];
     let workerRunning = false;
     let doneResolvers: Array<() => void> = [];
@@ -769,9 +985,9 @@ class FaizaVoicePlayer {
         const abortCtrl = new AbortController();
         this.activeAbortControllers.add(abortCtrl);
         try {
-          return await apiClient.speakTextStream({
+          return await this.transport.speakTextStream({
             text: item.text,
-            voiceId,
+            voiceId: this.activeVoiceId,
             style: styleHint,
             emotion: emotion?.emotion,
             intensity: emotion?.intensity,
@@ -806,10 +1022,14 @@ class FaizaVoicePlayer {
         }
         if (!ok && item.chunks.length === 0) {
           item.fetchError = true;
+          hadFetchError = true;
+          lastChunkError = 'Custom FAIZA voice stream returned no audio.';
         }
-      } catch {
+      } catch (err) {
         if (item.chunks.length === 0) {
           item.fetchError = true;
+          hadFetchError = true;
+          lastChunkError = err instanceof Error ? err.message : 'Custom FAIZA voice stream failed.';
         }
       } finally {
         item.fetchDone = true;
@@ -870,6 +1090,7 @@ class FaizaVoicePlayer {
       if (!hasStartedPlayback) {
         hasStartedPlayback = true;
         this.isPaused = false;
+        this.setStatus('playing', null);
         onStart?.();
         startMeterIfNeeded();
       }
@@ -894,55 +1115,31 @@ class FaizaVoicePlayer {
             1.45,
             Math.max(0.7, speed * (emotion?.speedFactor || 1.0))
           );
-          const effectivePitch = Math.min(1.4, Math.max(0.75, emotion?.pitchFactor ?? 1.08));
 
-          if (ctx && gain) {
-            let chunkCursor = 0;
-            while (!cancelled && playToken === this.activePlayToken) {
-              while (chunkCursor < next.chunks.length) {
-                const c = next.chunks[chunkCursor++];
-                schedulePcm(c.pcm, c.sampleRate, effectiveSpeed);
-              }
-              if (next.fetchDone) break;
-              await new Promise<void>((res) => {
-                next.notify = () => {
-                  next.notify = null;
-                  res();
-                };
-              });
-            }
+          if (!ctx || !gain) {
+            hadFetchError = true;
+            lastChunkError = 'Web Audio output is unavailable. Robotic voice fallback is disabled.';
+            break;
+          }
 
-            if (next.fetchError && chunkCursor === 0 && !cancelled && playToken === this.activePlayToken) {
-              await this.playBrowserSpeechFallback({
-                text: next.text,
-                playToken,
-                effectiveSpeed,
-                effectivePitch,
-                volume,
-                onStart: () => {
-                  if (!hasStartedPlayback) {
-                    hasStartedPlayback = true;
-                    onStart?.();
-                  }
-                },
-                onLevel,
-              });
+          let chunkCursor = 0;
+          while (!cancelled && playToken === this.activePlayToken) {
+            while (chunkCursor < next.chunks.length) {
+              const c = next.chunks[chunkCursor++];
+              schedulePcm(c.pcm, c.sampleRate, effectiveSpeed);
             }
-          } else {
-            await this.playBrowserSpeechFallback({
-              text: next.text,
-              playToken,
-              effectiveSpeed,
-              effectivePitch,
-              volume,
-              onStart: () => {
-                if (!hasStartedPlayback) {
-                  hasStartedPlayback = true;
-                  onStart?.();
-                }
-              },
-              onLevel,
+            if (next.fetchDone) break;
+            await new Promise<void>((res) => {
+              next.notify = () => {
+                next.notify = null;
+                res();
+              };
             });
+          }
+
+          // Strict policy: if a custom voice chunk fails, do NOT speak via robotic browser TTS!
+          if (next.fetchError && chunkCursor === 0 && !cancelled && playToken === this.activePlayToken) {
+            hadFetchError = true;
           }
         }
 
@@ -960,8 +1157,18 @@ class FaizaVoicePlayer {
             this.rafId = 0;
           }
           onLevel?.(0);
-          if (hasStartedPlayback && !cancelled && playToken === this.activePlayToken) {
-            onEnd?.();
+          if (playToken === this.activePlayToken) {
+            this.currentSessionId = null;
+            if (!hasStartedPlayback && hadFetchError && !cancelled) {
+              const errMsg = `FAIZA Custom Voice (${this.activeVoiceId}) failed: ${lastChunkError || 'Unavailable'}. Robotic fallback is disabled.`;
+              this.setStatus('error', errMsg);
+              onError?.(errMsg);
+            } else {
+              this.setStatus('idle', hadFetchError ? lastChunkError : null);
+              if (hasStartedPlayback && !cancelled) {
+                onEnd?.();
+              }
+            }
           }
           this.activeQueueCleanups.delete(cleanup);
           resolveDoneWaiters();
@@ -975,6 +1182,7 @@ class FaizaVoicePlayer {
       const cleaned = cleanTextForSpeech(sentence);
       if (!cleaned || cancelled || playToken !== this.activePlayToken) return;
       const item: QueuedUtterance = {
+        seq: nextSeq++,
         text: cleaned,
         chunks: [],
         fetchDone: false,
@@ -987,7 +1195,6 @@ class FaizaVoicePlayer {
     };
 
     const drainCompleteSentences = (forceAll: boolean) => {
-      // Skip incomplete fenced code blocks until closed or forced
       const openFenceIdx = rawBuffer.indexOf('```');
       if (!forceAll && openFenceIdx !== -1 && rawBuffer.indexOf('```', openFenceIdx + 3) === -1) {
         return;
@@ -1005,7 +1212,6 @@ class FaizaVoicePlayer {
           }
         }
 
-        // For long clauses without sentence punctuation, split early at comma/semicolon so voice starts fast
         if (rawBuffer.length >= 95) {
           const clauseMatch = rawBuffer.match(/^([\s\S]{35,160}?[,;—–]\s+)/);
           if (clauseMatch && clauseMatch[1]) {
@@ -1026,6 +1232,7 @@ class FaizaVoicePlayer {
     };
 
     return {
+      sessionId,
       pushDelta: (delta: string) => {
         if (cancelled || playToken !== this.activePlayToken || !delta) return;
         rawBuffer += delta;
@@ -1041,7 +1248,15 @@ class FaizaVoicePlayer {
             this.rafId = 0;
           }
           onLevel?.(0);
-          if (hasStartedPlayback) onEnd?.();
+          this.currentSessionId = null;
+          if (!hasStartedPlayback && hadFetchError && !cancelled) {
+            const errMsg = `FAIZA Custom Voice (${this.activeVoiceId}) failed: ${lastChunkError || 'Unavailable'}. Robotic fallback is disabled.`;
+            this.setStatus('error', errMsg);
+            onError?.(errMsg);
+          } else {
+            this.setStatus('idle', null);
+            if (hasStartedPlayback) onEnd?.();
+          }
           this.activeQueueCleanups.delete(cleanup);
           return;
         }
@@ -1061,4 +1276,5 @@ class FaizaVoicePlayer {
   }
 }
 
-export const faizaVoicePlayer = new FaizaVoicePlayer();
+export const faizaVoiceManager = new FaizaVoiceManager();
+export const faizaVoicePlayer = faizaVoiceManager;

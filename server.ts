@@ -32,6 +32,7 @@ import { createUltronRouter } from './src/routes/ultronRoutes.ts';
 import { createDoctorRouter } from './src/routes/doctorRoutes.ts';
 import { createResearchRouter } from './src/routes/researchRoutes.ts';
 import { createSkydiveRouter } from './src/routes/skydiveRoutes.ts';
+import { createAutoReplyRouter } from './src/routes/autoReplyRoutes.ts';
 import {
   getLatestScreenshot,
   handleCompanionMessage,
@@ -708,6 +709,7 @@ async function startServer() {
   app.use('/api', createDoctorRouter(checkRateLimit));
   app.use('/api', createResearchRouter(checkRateLimit));
   app.use('/api', createSkydiveRouter(checkRateLimit));
+  app.use('/api', createAutoReplyRouter(checkRateLimit));
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {

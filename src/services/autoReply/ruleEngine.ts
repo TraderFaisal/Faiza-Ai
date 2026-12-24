@@ -1,0 +1,433 @@
+import { resolveAppByPackage } from './appRegistry.ts';
+import { getDhakaTimeParts } from '../../utils/timeFormat.ts';
+import type {
+  AutoReplyLanguage,
+  AutoReplyLogEntry,
+  AutoReplyPersonality,
+  AutoReplyRules,
+  IncomingMessageEvent,
+  MessagingAppCapability,
+  ReplyFailureCategory,
+} from '../../types/autoReply.ts';
+
+const SENSITIVE_PATTERNS = [
+  /\botp\b/i,
+  /\bverification\s+code\b/i,
+  /\bone[- ]time\s+(password|code|pin)\b/i,
+  /\bsecurity\s+code\b/i,
+  /\blogin\s+code\b/i,
+  /\b2fa\b/i,
+  /\bpin\b/i,
+  /\bcvv\b/i,
+  /\bpasscode\b/i,
+  /\bpassword\b/i,
+  /\bbank\s+(alert|otp|login|transaction)\b/i,
+  /\bauth(entication)?\s+code\b/i,
+  /\bdo not share\b.{0,24}\bcode\b/i,
+  /\b(bkash|nagad|rocket)\b.{0,24}\b(pin|otp|code)\b/i,
+];
+
+const SPAM_PATTERNS = [
+  /\b(claim|won|winner|lottery|prize|jackpot)\b/i,
+  /\b(urgent|immediately).{0,24}\b(account|suspended|verify|bank|transfer)\b/i,
+  /\b(crypto|bitcoin|usdt|forex).{0,24}\b(guaranteed|double|profit|airdrop)\b/i,
+  /https?:\/\/(bit\.ly|tinyurl\.com|shorturl\.)/i,
+];
+
+const AUTOMATED_LOOP_PATTERNS = [
+  /\bauto[- ]?repl(y|ied)\b/i,
+  /\bout of (the )?office\b/i,
+  /\bautomated (message|response)\b/i,
+  /\bthis is an automatic\b/i,
+  /\bi am currently (away|unavailable)\b.{0,40}\breply soon\b/i,
+  /\b\[faiza auto[- ]?reply\]/i,
+];
+
+export function containsSensitiveSecret(text: string): boolean {
+  const s = String(text || '');
+  if (!s) return false;
+  return SENSITIVE_PATTERNS.some((re) => re.test(s));
+}
+
+export function looksLikeSpamOrSuspicious(text: string): boolean {
+  const s = String(text || '');
+  if (!s) return false;
+  return SPAM_PATTERNS.some((re) => re.test(s));
+}
+
+export function looksLikeAutomatedReply(text: string): boolean {
+  const s = String(text || '');
+  if (!s) return false;
+  return AUTOMATED_LOOP_PATTERNS.some((re) => re.test(s));
+}
+
+export function isWithinWorkingHours(rules: AutoReplyRules, nowDate: Date = new Date()): boolean {
+  const wh = rules.workingHours;
+  if (!wh.enabled) return true;
+  // Always evaluate Auto Reply schedules in UTC+6 (Asia/Dhaka)
+  const dhaka = getDhakaTimeParts(nowDate);
+  if (!wh.days.includes(dhaka.weekday)) return false;
+  const nowMinutes = dhaka.hour * 60 + dhaka.minute;
+  const startMinutes = wh.startHour * 60 + wh.startMinute;
+  const endMinutes = wh.endHour * 60 + wh.endMinute;
+  if (startMinutes <= endMinutes) {
+    return nowMinutes >= startMinutes && nowMinutes <= endMinutes;
+  }
+  // Overnight window (e.g. 10:00 PM -> 7:00 AM UTC+6)
+  return nowMinutes >= startMinutes || nowMinutes <= endMinutes;
+}
+
+export interface RuleEvaluationResult {
+  action: 'ai_reply' | 'custom_reply' | 'draft_only' | 'ignore' | 'fail';
+  status: 'replied' | 'pending' | 'failed' | 'ignored';
+  failureCategory?: ReplyFailureCategory;
+  reason: string;
+  app: MessagingAppCapability;
+  customReplyText?: string;
+  language: AutoReplyLanguage;
+  personality: AutoReplyPersonality;
+  requiresManualApproval: boolean;
+}
+
+export interface RuleEvaluationContext {
+  rules: AutoReplyRules;
+  event: IncomingMessageEvent;
+  history: AutoReplyLogEntry[];
+  now?: Date;
+}
+
+/**
+ * Pure, deterministic safety & rule evaluator for incoming notifications.
+ * Runs BEFORE calling any AI API to protect user privacy, secrets, and quota.
+ */
+export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluationResult {
+  const { rules, event, history } = ctx;
+  const now = ctx.now ?? new Date();
+  const nowMs = now.getTime();
+  const app = resolveAppByPackage(event.packageName);
+  const senderLower = String(event.sender || '').trim().toLowerCase();
+  const textClean = String(event.messagePreview || '').trim();
+
+  // Check contact-specific overrides
+  const contactRule = rules.contactRules.find(
+    (cr) =>
+      (cr.appId === 'all' || cr.appId === app.id) &&
+      cr.contactName.trim().toLowerCase() === senderLower
+  );
+
+  const effectiveLang: AutoReplyLanguage = contactRule?.preferredLanguage ?? rules.language;
+  const requestedPersonality: AutoReplyPersonality = contactRule?.preferredPersonality ?? rules.personality;
+  const effectivePersonality: AutoReplyPersonality =
+    requestedPersonality === 'savage' && !rules.allowSavageMode ? 'normal' : requestedPersonality;
+
+  // 1. Master kill switch / global toggle
+  if (rules.masterKillSwitch || !rules.masterEnabled) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'auto_reply_disabled',
+      reason: rules.masterKillSwitch
+        ? 'Master kill switch is active.'
+        : 'Universal Auto Reply is disabled.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 2. Per-app enable toggle
+  if (!rules.enabledAppIds.includes(app.id)) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'auto_reply_disabled',
+      reason: `Auto reply is turned off for ${app.name}.`,
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 3. Hard OTP / banking / security filter
+  if (event.isSensitive || (rules.ignoreOtpAndSecurity && containsSensitiveSecret(`${event.sender}\n${textClean}`))) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'sensitive_message_blocked',
+      reason: 'Blocked automatically because this looks like an OTP, banking, password, or verification message.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 4. Hidden / redacted notification content
+  if (event.contentHidden || !textClean) {
+    return {
+      action: 'fail',
+      status: 'failed',
+      failureCategory: 'notification_content_hidden',
+      reason: 'Notification content is hidden by Android privacy or app settings.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 5. Spam / suspicious message guard
+  if (rules.ignoreSpamAndSuspicious && (event.isSuspicious || looksLikeSpamOrSuspicious(textClean))) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'spam_or_loop_blocked',
+      reason: 'Skipped because the message matched spam or suspicious phishing heuristics.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 6. Automated reply loop guard
+  if (rules.preventAutomatedLoops && looksLikeAutomatedReply(textClean)) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'spam_or_loop_blocked',
+      reason: 'Skipped to prevent an infinite loop with another automated responder.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 7. Per-contact block rule
+  if (contactRule?.mode === 'block') {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'contact_excluded',
+      reason: `${event.sender || 'This contact'} is excluded by your contact rules.`,
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 8. Group chat default exclusion
+  if (event.isGroup && rules.ignoreGroupChats) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'group_chat_ignored',
+      reason: 'Group chat replies are disabled by default.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 9. Working hours schedule
+  if (!isWithinWorkingHours(rules, now)) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'outside_working_hours',
+      reason: 'Skipped outside configured working hours.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 10. Ignore unknown contacts (when enabled & allowlist exists or no explicit allow rule)
+  if (rules.ignoreUnknownContacts && contactRule?.mode !== 'allow') {
+    const knownSet = new Set(rules.knownContacts.map((c) => c.trim().toLowerCase()));
+    if (!knownSet.has(senderLower)) {
+      return {
+        action: 'ignore',
+        status: 'ignored',
+        failureCategory: 'unknown_contact_ignored',
+        reason: 'Sender is not in your known contacts allowlist.',
+        app,
+        language: effectiveLang,
+        personality: effectivePersonality,
+        requiresManualApproval: false,
+      };
+    }
+  }
+
+  // 11. Per-contact cooldown & max replies per conversation
+  const conversationReplies = history.filter(
+    (entry) =>
+      entry.status === 'replied' &&
+      entry.packageName === event.packageName &&
+      entry.sender.trim().toLowerCase() === senderLower
+  );
+
+  if (conversationReplies.length >= rules.maxRepliesPerConversation) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'max_replies_reached',
+      reason: `Reached maximum of ${rules.maxRepliesPerConversation} auto-replies for this conversation.`,
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  const latestReplyMs = conversationReplies.reduce((max, item) => {
+    const t = Date.parse(item.timestamp);
+    return Number.isFinite(t) ? Math.max(max, t) : max;
+  }, 0);
+
+  if (event.cooldownActive || (latestReplyMs > 0 && nowMs - latestReplyMs < rules.cooldownSeconds * 1000)) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'cooldown_active',
+      reason: `Cooldown (${rules.cooldownSeconds}s) is active for ${event.sender || 'this contact'}.`,
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+    };
+  }
+
+  // 12. Keyword rules
+  const lowerText = textClean.toLowerCase();
+  for (const kw of rules.keywordRules) {
+    if (!kw.enabled) continue;
+    if (kw.appId !== 'all' && kw.appId !== app.id) continue;
+    const needle = kw.keyword.trim().toLowerCase();
+    if (!needle) continue;
+    const matched = kw.matchType === 'exact' ? lowerText === needle : lowerText.includes(needle);
+    if (!matched) continue;
+
+    if (kw.action === 'ignore') {
+      return {
+        action: 'ignore',
+        status: 'ignored',
+        failureCategory: 'contact_excluded',
+        reason: `Ignored by keyword rule "${kw.keyword}".`,
+        app,
+        language: effectiveLang,
+        personality: effectivePersonality,
+        requiresManualApproval: false,
+      };
+    }
+
+    if (kw.action === 'custom_reply' && kw.replyText?.trim()) {
+      const canSendNow = app.canSendInlineReply && event.hasReplyAction;
+      if (!canSendNow) {
+        return {
+          action: 'draft_only',
+          status: 'pending',
+          failureCategory: app.canSendInlineReply ? 'no_reply_action' : 'app_unsupported',
+          reason: app.canSendInlineReply
+            ? 'Keyword matched, but notification had no inline reply action. Saved as draft.'
+            : `${app.name} supports notification detection only. Keyword reply saved as draft.`,
+          app,
+          customReplyText: kw.replyText.trim(),
+          language: effectiveLang,
+          personality: effectivePersonality,
+          requiresManualApproval: true,
+        };
+      }
+      return {
+        action: 'custom_reply',
+        status: rules.manualApprovalMode ? 'pending' : 'replied',
+        failureCategory: rules.manualApprovalMode ? 'manual_approval_required' : undefined,
+        reason: rules.manualApprovalMode
+          ? `Keyword rule "${kw.keyword}" matched. Ready for manual approval.`
+          : `Keyword rule "${kw.keyword}" matched.`,
+        app,
+        customReplyText: kw.replyText.trim(),
+        language: effectiveLang,
+        personality: effectivePersonality,
+        requiresManualApproval: rules.manualApprovalMode,
+      };
+    }
+  }
+
+  // 13. Determine reply source (contact custom / global custom / AI)
+  const contactCustom = contactRule?.customReply?.trim();
+  const baseCustom = contactCustom || (rules.replyMode === 'custom_only' ? rules.defaultCustomReply.trim() : '');
+  const canSendInline = app.canSendInlineReply && event.hasReplyAction;
+
+  if (!canSendInline) {
+    return {
+      action: baseCustom ? 'draft_only' : 'ai_reply',
+      status: 'pending',
+      failureCategory: app.canSendInlineReply ? 'no_reply_action' : 'app_unsupported',
+      reason: app.canSendInlineReply
+        ? 'No inline RemoteInput reply action found on this notification. Draft prepared for manual sending.'
+        : `${app.name} does not reliably support automatic inline sending. Draft prepared — use Open App to send.`,
+      app,
+      customReplyText: baseCustom || undefined,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: true,
+    };
+  }
+
+  if (baseCustom) {
+    return {
+      action: 'custom_reply',
+      status: rules.manualApprovalMode ? 'pending' : 'replied',
+      failureCategory: rules.manualApprovalMode ? 'manual_approval_required' : undefined,
+      reason: rules.manualApprovalMode
+        ? 'Custom reply prepared for manual approval.'
+        : 'Custom reply ready to send.',
+      app,
+      customReplyText: baseCustom,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: rules.manualApprovalMode,
+    };
+  }
+
+  return {
+    action: 'ai_reply',
+    status: rules.manualApprovalMode ? 'pending' : 'replied',
+    failureCategory: rules.manualApprovalMode ? 'manual_approval_required' : undefined,
+    reason: rules.manualApprovalMode
+      ? 'AI reply draft ready for manual approval.'
+      : 'Eligible for AI Smart Reply via inline RemoteInput.',
+    app,
+    language: effectiveLang,
+    personality: effectivePersonality,
+    requiresManualApproval: rules.manualApprovalMode,
+  };
+}
+
+export function sanitizeMessageForStorage(text: string, isSensitive = false): string {
+  if (isSensitive) return '[Redacted sensitive message]';
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  if (containsSensitiveSecret(clean)) return '[Redacted security/OTP content]';
+  return clean.slice(0, 320);
+}
+
+export function pruneLogsByRetention(
+  logs: AutoReplyLogEntry[],
+  retentionDays: number,
+  nowMs: number = Date.now()
+): AutoReplyLogEntry[] {
+  const days = Math.max(1, Math.min(90, Number(retentionDays) || 7));
+  const cutoff = nowMs - days * 24 * 60 * 60 * 1000;
+  return logs.filter((entry) => {
+    const t = Date.parse(entry.timestamp);
+    return Number.isFinite(t) ? t >= cutoff : true;
+  });
+}

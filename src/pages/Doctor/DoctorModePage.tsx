@@ -181,8 +181,9 @@ export const DoctorModePage: React.FC = () => {
       faizaVoicePlayer.unlockAudio();
       void faizaVoicePlayer.speak({
         text,
-        voiceId: settings.voiceName || 'Aoede',
+        voiceId: settings.voiceName || 'Kore',
         speed: settings.voiceRate || 1,
+        modeLabel: 'Doctor FAIZA',
         onStart: () => {
           setIsSpeaking(true);
           setCharacterState('SPEAKING');

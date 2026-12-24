@@ -5,6 +5,7 @@ import type {
   MarketDataSourceClassification,
   MarketDataValidationReport,
   OhlcvCandle,
+  TradingActionPlan,
   TradingChartAnalysis,
   TradingMarketRegime,
   TradingMarketType,
@@ -15,6 +16,7 @@ import type {
   TradingStrategyId,
   TradingValidationChecklistItem,
 } from '../../types/faiza.ts';
+import { getTradingSessionInfo } from '../../utils/timeFormat.ts';
 import {
   formatMarketRegimeLabel,
   formatPrice,
@@ -32,10 +34,13 @@ import {
   evaluateStrategyA_TrendContinuation,
   evaluateStrategyB_BreakoutRetest,
   evaluateStrategyC_LiquiditySweepReversal,
+  evaluateStrategyD_EmaMacdMomentum,
+  evaluateStrategyE_BollingerSqueezeReversion,
+  evaluateStrategyF_BinaryConfluenceScalp,
   type StrategyCandidateResult,
 } from './strategies.ts';
 
-export const STRATEGY_VERSION = '3.0.0';
+export const STRATEGY_VERSION = '4.0.0';
 
 export interface MtfFeedInput {
   htfTimeframe?: string;
@@ -236,7 +241,10 @@ export function evaluateNumericalConfluence(
   const sA = evaluateStrategyA_TrendContinuation(candles, engines);
   const sB = evaluateStrategyB_BreakoutRetest(candles, engines);
   const sC = evaluateStrategyC_LiquiditySweepReversal(candles, engines);
-  const strategies = [sA, sB, sC];
+  const sD = evaluateStrategyD_EmaMacdMomentum(candles, engines);
+  const sE = evaluateStrategyE_BollingerSqueezeReversion(candles, engines);
+  const sF = evaluateStrategyF_BinaryConfluenceScalp(candles, engines);
+  const strategies = [sA, sB, sC, sD, sE, sF];
 
   const features: FeatureConfluenceItem[] = [];
 
@@ -594,7 +602,7 @@ export function evaluateNumericalConfluence(
     },
     {
       id: '13_strategy_matched',
-      label: '13. Exact Strategy A, B, or C rule set satisfied',
+      label: '13. Exact Strategy A–F rule set satisfied',
       passed: Boolean(matchedStrategy),
       note: matchedStrategy ? matchedStrategy.strategyName : 'Unconfirmed',
     },
@@ -658,7 +666,7 @@ export function evaluateNumericalConfluence(
     decision = 'NO SIGNAL';
     setupStrength = Math.min(59, scoreBreakdown.total);
     if (!matchedStrategy) {
-      conflictingEvidence.push('No complete Strategy A, B, or C confirmation satisfied.');
+      conflictingEvidence.push('No complete Strategy A–F confirmation satisfied.');
     }
   }
 
@@ -811,6 +819,16 @@ export function buildOhlcvTradingAnalysis(params: {
     riskOptions: params.riskOptions,
   });
 
+  const tradePlan = buildActionableTradePlan({
+    decision,
+    setupStrength,
+    timeframe: params.timeframe,
+    lastClose: engines.metrics.lastClose,
+    engines,
+    matchedStrategy,
+    riskOptions: params.riskOptions,
+  });
+
   const regimeLabel = formatMarketRegimeLabel(engines.trend.regime);
 
   const summary =
@@ -885,6 +903,7 @@ export function buildOhlcvTradingAnalysis(params: {
     analysisLimitations: evalRes.analysisLimitations,
     multiTimeframe: evalRes.multiTimeframe,
     riskAndExpiry,
+    tradePlan,
     summary,
     spokenSummary,
     chartDetected: true,
@@ -892,7 +911,14 @@ export function buildOhlcvTradingAnalysis(params: {
     chartType: 'Numerical OHLCV Candles',
     candleState,
     zoomAndVisibility: `${params.candles.length} exact OHLCV bars supplied.`,
-    visibleIndicators: ['EMA 7 (Calculated)', 'EMA 21 (Calculated)', 'RSI 14 (Calculated)', 'ATR 14 (Calculated)'],
+    visibleIndicators: [
+      'EMA 7 / 21 / 50 (Calculated)',
+      'RSI 14 (Calculated)',
+      'MACD 12/26/9 (Calculated)',
+      'Bollinger Bands 20/2 (Calculated)',
+      'Stochastic 14/3 (Calculated)',
+      'ADX 14 & ATR 14 (Calculated)',
+    ],
     isBlurryOrObstructed: false,
     featureBreakdown: features,
     numericalMetrics: engines.metrics,
@@ -1291,6 +1317,13 @@ export function normalizeAndScoreTradingReport(params: {
         'Visual screenshot estimates are approximate — supply numerical OHLCV for exact EMA/RSI/ATR calculations.',
       ],
     },
+    tradePlan: buildVisualTradePlan({
+      decision,
+      setupStrength,
+      timeframe: v.timeframe || 'Unspecified',
+      invalidation: v.invalidationConditions || 'Place stop beyond nearest swing structure.',
+      evidence: Array.isArray(v.evidence) ? v.evidence : [],
+    }),
     summary:
       v.summary ||
       `${decision} on ${v.asset || 'chart'} (${v.timeframe || 'unknown timeframe'}). Confluence ${setupStrength}/100 (${scoreBreakdown.setupQualityBand} — NOT win probability).`,
@@ -1312,3 +1345,150 @@ export function normalizeAndScoreTradingReport(params: {
     analyzedAt: new Date().toISOString(),
   };
 }
+
+function resolveSuggestedExpiry(timeframe: string, isBinary: boolean): string {
+  const tf = (timeframe || '').toLowerCase();
+  if (!isBinary) {
+    if (tf.includes('1m') || tf.includes('5m')) return 'Intraday scalp (manage with SL/TP)';
+    if (tf.includes('15m') || tf.includes('30m')) return 'Short swing (2–6 hours)';
+    return 'Swing / position (manage at S/R zones)';
+  }
+  if (/^1\s*m|1min/.test(tf)) return '2–3 minutes (2–3 candles after close)';
+  if (/^5\s*m|5min/.test(tf)) return '10–15 minutes (2–3 candles after close)';
+  if (/^15\s*m|15min/.test(tf)) return '30–45 minutes (2–3 candles after close)';
+  return '2–3 candle closes from confirmed entry (never mid-bar spike)';
+}
+
+export function buildActionableTradePlan(params: {
+  decision: TradingSignalDecision;
+  setupStrength: number;
+  timeframe: string;
+  lastClose: number;
+  engines: FullEngineAnalysis;
+  matchedStrategy: StrategyCandidateResult | null;
+  riskOptions?: RiskExpiryOptions;
+}): TradingActionPlan {
+  const session = getTradingSessionInfo(new Date());
+  const isBull =
+    params.decision === 'CONFIRMED BULLISH SETUP' || params.decision === 'CALL BIAS';
+  const isBear =
+    params.decision === 'CONFIRMED BEARISH SETUP' || params.decision === 'PUT BIAS';
+  const isConfirmed =
+    params.decision === 'CONFIRMED BULLISH SETUP' || params.decision === 'CONFIRMED BEARISH SETUP';
+
+  const atr =
+    params.engines.momentum.atr14 ||
+    Math.max(params.lastClose * 0.001, 1e-6);
+  const entryLow = params.lastClose - atr * 0.15;
+  const entryHigh = params.lastClose + atr * 0.15;
+  const isBinary = params.riskOptions?.contractStyle === 'BINARY';
+
+  const rationale: string[] = [];
+  if (params.matchedStrategy) {
+    rationale.push(`${params.matchedStrategy.strategyName}: ${params.matchedStrategy.summary}`);
+  }
+  if (params.engines.advanced.summary) {
+    rationale.push(params.engines.advanced.summary);
+  }
+  if (params.engines.trend.summary) {
+    rationale.push(params.engines.trend.summary);
+  }
+
+  if (!isBull && !isBear) {
+    return {
+      action: 'WAIT / NO TRADE',
+      binaryAction: 'WAIT',
+      spotAction: 'NO TRADE',
+      confidenceTier: params.decision === 'WAIT' ? 'DEVELOPING' : 'NO EDGE',
+      entryZone: 'Stand aside — wait for confirmed closed candle',
+      stopLoss: 'N/A',
+      takeProfit1: 'N/A',
+      takeProfit2: 'N/A',
+      riskRewardRatio: '—',
+      suggestedExpiry: 'Wait until setup passes A–F rules',
+      sessionLabel: `${session.label} (${session.dhakaTime12h})`,
+      sessionVolatility: session.volatility,
+      bestPairsNote: session.bestPairs,
+      rationale: rationale.slice(0, 3),
+      caution:
+        'Capital preservation comes first. Do not force a CALL/PUT or BUY/SELL trade without multi-indicator confluence.',
+    };
+  }
+
+  const slDist = atr * 1.4;
+  const stopLossVal = isBull
+    ? Math.min(
+        params.engines.supportResistance.nearestSupport
+          ? params.engines.supportResistance.nearestSupport - atr * 0.25
+          : params.lastClose - slDist,
+        params.lastClose - atr * 0.9
+      )
+    : Math.max(
+        params.engines.supportResistance.nearestResistance
+          ? params.engines.supportResistance.nearestResistance + atr * 0.25
+          : params.lastClose + slDist,
+        params.lastClose + atr * 0.9
+      );
+
+  const actualRisk = Math.max(Math.abs(params.lastClose - stopLossVal), atr * 0.5);
+  const tp1Val = isBull ? params.lastClose + actualRisk * 1.5 : params.lastClose - actualRisk * 1.5;
+  const tp2Val = isBull ? params.lastClose + actualRisk * 2.5 : params.lastClose - actualRisk * 2.5;
+
+  return {
+    action: isBull ? 'UP / CALL / BUY' : 'DOWN / PUT / SELL',
+    binaryAction: isBull ? 'CALL (UP)' : 'PUT (DOWN)',
+    spotAction: isBull ? 'BUY (LONG)' : 'SELL (SHORT)',
+    confidenceTier: isConfirmed && params.setupStrength >= 75 ? 'HIGH CONFLUENCE' : 'MODERATE CONFLUENCE',
+    entryZone: `${formatPrice(entryLow)} – ${formatPrice(entryHigh)} (close confirmation)`,
+    stopLoss: formatPrice(stopLossVal),
+    takeProfit1: formatPrice(tp1Val),
+    takeProfit2: formatPrice(tp2Val),
+    riskRewardRatio: '1:1.5 (TP1) / 1:2.5 (TP2)',
+    suggestedExpiry: resolveSuggestedExpiry(params.timeframe, isBinary),
+    sessionLabel: `${session.label} (${session.dhakaTime12h})`,
+    sessionVolatility: session.volatility,
+    bestPairsNote: session.bestPairs,
+    rationale: rationale.slice(0, 3),
+    caution:
+      'Analytical confluence only — NOT a guaranteed win. Risk max 1% per trade and never use martingale.',
+  };
+}
+
+function buildVisualTradePlan(params: {
+  decision: TradingSignalDecision;
+  setupStrength: number;
+  timeframe: string;
+  invalidation: string;
+  evidence: string[];
+}): TradingActionPlan {
+  const session = getTradingSessionInfo(new Date());
+  const isBull =
+    params.decision === 'CONFIRMED BULLISH SETUP' || params.decision === 'CALL BIAS';
+  const isBear =
+    params.decision === 'CONFIRMED BEARISH SETUP' || params.decision === 'PUT BIAS';
+  return {
+    action: isBull ? 'UP / CALL / BUY' : isBear ? 'DOWN / PUT / SELL' : 'WAIT / NO TRADE',
+    binaryAction: isBull ? 'CALL (UP)' : isBear ? 'PUT (DOWN)' : 'WAIT',
+    spotAction: isBull ? 'BUY (LONG)' : isBear ? 'SELL (SHORT)' : 'NO TRADE',
+    confidenceTier: !isBull && !isBear
+      ? params.decision === 'WAIT'
+        ? 'DEVELOPING'
+        : 'NO EDGE'
+      : params.setupStrength >= 75
+        ? 'HIGH CONFLUENCE'
+        : 'MODERATE CONFLUENCE',
+    entryZone: isBull || isBear ? 'Verify live candle close on broker chart before entry' : 'Stand aside',
+    stopLoss: params.invalidation,
+    takeProfit1: isBull || isBear ? 'Next visible S/R reaction zone (~1.5R)' : 'N/A',
+    takeProfit2: isBull || isBear ? 'Major swing liquidity target (~2.5R)' : 'N/A',
+    riskRewardRatio: isBull || isBear ? 'Verify visually (>= 1:1.5)' : '—',
+    suggestedExpiry: isBull || isBear ? resolveSuggestedExpiry(params.timeframe, true) : 'Wait',
+    sessionLabel: `${session.label} (${session.dhakaTime12h})`,
+    sessionVolatility: session.volatility,
+    bestPairsNote: session.bestPairs,
+    rationale: params.evidence.slice(0, 3),
+    caution:
+      'Visual screenshot estimation only — supply numerical OHLCV or live market feed for exact SL/TP prices.',
+  };
+}
+

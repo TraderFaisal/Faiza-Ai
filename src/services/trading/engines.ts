@@ -4,9 +4,13 @@ import type {
   TradingNumericalMetrics,
 } from '../../types/faiza.ts';
 import {
+  calculateADX,
   calculateATR,
+  calculateBollingerBands,
   calculateEMA,
+  calculateMACD,
   calculateRSI,
+  calculateStochastic,
   formatPrice,
   inspectOhlcvDataQuality,
 } from './indicators.ts';
@@ -138,6 +142,28 @@ export interface MarketStructureEngineResult {
   summary: string;
 }
 
+export interface AdvancedIndicatorsResult {
+  ema50: number | null;
+  macdLine: number | null;
+  macdSignal: number | null;
+  macdHistogram: number | null;
+  prevMacdHistogram: number | null;
+  macdCross: 'BULLISH_CROSS' | 'BEARISH_CROSS' | 'NONE';
+  bollingerUpper: number | null;
+  bollingerMiddle: number | null;
+  bollingerLower: number | null;
+  bollingerBandwidthPct: number | null;
+  bollingerPercentB: number | null;
+  bollingerSqueeze: boolean;
+  stochasticK: number | null;
+  stochasticD: number | null;
+  prevStochasticK: number | null;
+  prevStochasticD: number | null;
+  stochCross: 'BULLISH_CROSS' | 'BEARISH_CROSS' | 'NONE';
+  adx14: number | null;
+  summary: string;
+}
+
 export interface FullEngineAnalysis {
   trend: TrendEngineResult;
   priceAction: PriceActionEngineResult;
@@ -145,6 +171,7 @@ export interface FullEngineAnalysis {
   liquidity: LiquidityEngineResult;
   momentum: MomentumEngineResult;
   marketStructure: MarketStructureEngineResult;
+  advanced: AdvancedIndicatorsResult;
   metrics: TradingNumericalMetrics;
 }
 
@@ -1052,12 +1079,114 @@ export function classifyMarketRegime(
   return 'TRANSITION_UNCLEAR';
 }
 
+export function analyzeAdvancedIndicatorsEngine(
+  candles: OhlcvCandle[]
+): AdvancedIndicatorsResult {
+  const n = candles.length - 1;
+  const closes = candles.map((c) => c.close);
+  const ema50Series = calculateEMA(closes, 50);
+  const macdRes = calculateMACD(closes, 12, 26, 9);
+  const bb = calculateBollingerBands(closes, 20, 2);
+  const stoch = calculateStochastic(candles, 14, 3);
+  const adxSeries = calculateADX(candles, 14);
+
+  const ema50 = n >= 0 ? ema50Series[n] : null;
+  const macdLine = n >= 0 ? macdRes.macd[n] : null;
+  const macdSignal = n >= 0 ? macdRes.signal[n] : null;
+  const macdHistogram = n >= 0 ? macdRes.histogram[n] : null;
+  const prevMacdHistogram = n >= 1 ? macdRes.histogram[n - 1] : null;
+
+  let macdCross: AdvancedIndicatorsResult['macdCross'] = 'NONE';
+  if (macdHistogram !== null && prevMacdHistogram !== null) {
+    if (prevMacdHistogram <= 0 && macdHistogram > 0) macdCross = 'BULLISH_CROSS';
+    else if (prevMacdHistogram >= 0 && macdHistogram < 0) macdCross = 'BEARISH_CROSS';
+  }
+
+  const bollingerUpper = n >= 0 ? bb.upper[n] : null;
+  const bollingerMiddle = n >= 0 ? bb.middle[n] : null;
+  const bollingerLower = n >= 0 ? bb.lower[n] : null;
+  const bollingerBandwidthPct = n >= 0 ? bb.bandwidthPct[n] : null;
+  const bollingerPercentB = n >= 0 ? bb.percentB[n] : null;
+
+  // Squeeze: current bandwidth below 35th percentile of last 25 bars
+  let bollingerSqueeze = false;
+  if (bollingerBandwidthPct !== null && n >= 25) {
+    const bwSlice = bb.bandwidthPct
+      .slice(Math.max(0, n - 25), n)
+      .filter((v): v is number => v !== null);
+    if (bwSlice.length >= 10) {
+      const avgBw = bwSlice.reduce((a, b) => a + b, 0) / bwSlice.length;
+      bollingerSqueeze = bollingerBandwidthPct <= avgBw * 0.78;
+    }
+  }
+
+  const stochasticK = n >= 0 ? stoch.k[n] : null;
+  const stochasticD = n >= 0 ? stoch.d[n] : null;
+  const prevStochasticK = n >= 1 ? stoch.k[n - 1] : null;
+  const prevStochasticD = n >= 1 ? stoch.d[n - 1] : null;
+
+  let stochCross: AdvancedIndicatorsResult['stochCross'] = 'NONE';
+  if (
+    stochasticK !== null &&
+    stochasticD !== null &&
+    prevStochasticK !== null &&
+    prevStochasticD !== null
+  ) {
+    if (prevStochasticK <= prevStochasticD && stochasticK > stochasticD) stochCross = 'BULLISH_CROSS';
+    else if (prevStochasticK >= prevStochasticD && stochasticK < stochasticD) stochCross = 'BEARISH_CROSS';
+  }
+
+  const adx14 = n >= 0 ? adxSeries[n] : null;
+  const parts: string[] = [];
+  if (macdHistogram !== null) {
+    parts.push(
+      `MACD Hist ${macdHistogram >= 0 ? '+' : ''}${macdHistogram.toFixed(5)}${macdCross !== 'NONE' ? ` (${macdCross.toLowerCase().replace('_', ' ')})` : ''}`
+    );
+  }
+  if (stochasticK !== null && stochasticD !== null) {
+    parts.push(
+      `Stoch ${stochasticK.toFixed(1)}/${stochasticD.toFixed(1)}${stochCross !== 'NONE' ? ` (${stochCross.toLowerCase().replace('_', ' ')})` : ''}`
+    );
+  }
+  if (adx14 !== null) {
+    parts.push(`ADX(14) ${adx14.toFixed(1)}${adx14 >= 25 ? ' (strong trend)' : adx14 < 18 ? ' (weak/range)' : ''}`);
+  }
+  if (bollingerBandwidthPct !== null) {
+    parts.push(
+      `BB Width ${bollingerBandwidthPct.toFixed(3)}%${bollingerSqueeze ? ' (squeeze)' : ''}`
+    );
+  }
+
+  return {
+    ema50,
+    macdLine,
+    macdSignal,
+    macdHistogram,
+    prevMacdHistogram,
+    macdCross,
+    bollingerUpper,
+    bollingerMiddle,
+    bollingerLower,
+    bollingerBandwidthPct,
+    bollingerPercentB,
+    bollingerSqueeze,
+    stochasticK,
+    stochasticD,
+    prevStochasticK,
+    prevStochasticD,
+    stochCross,
+    adx14,
+    summary: parts.join(' · ') || 'Advanced indicators require more candle history.',
+  };
+}
+
 export function runAllAnalysisEngines(candles: OhlcvCandle[]): FullEngineAnalysis {
   const trend = analyzeTrendEngine(candles);
   const priceAction = analyzePriceActionEngine(candles);
   const supportResistance = analyzeSupportResistanceEngine(candles);
   const momentum = analyzeMomentumEngine(candles, trend, supportResistance);
   const marketStructure = analyzeMarketStructureEngine(candles, supportResistance);
+  const advanced = analyzeAdvancedIndicatorsEngine(candles);
   trend.regime = classifyMarketRegime(trend, momentum, marketStructure);
 
   const liquidity = analyzeLiquidityEngine(candles, supportResistance, priceAction, marketStructure);
@@ -1067,11 +1196,22 @@ export function runAllAnalysisEngines(candles: OhlcvCandle[]): FullEngineAnalysi
     lastClose: candles[candles.length - 1]?.close ?? 0,
     ema7: trend.ema7,
     ema21: trend.ema21,
+    ema50: advanced.ema50,
     ema7SlopePct: trend.ema7SlopePct,
     ema21SlopePct: trend.ema21SlopePct,
     emaSeparationPct: trend.emaSeparationPct,
     rsi14: momentum.rsi14,
     atr14: momentum.atr14,
+    macdLine: advanced.macdLine,
+    macdSignal: advanced.macdSignal,
+    macdHistogram: advanced.macdHistogram,
+    bollingerUpper: advanced.bollingerUpper,
+    bollingerMiddle: advanced.bollingerMiddle,
+    bollingerLower: advanced.bollingerLower,
+    bollingerBandwidthPct: advanced.bollingerBandwidthPct,
+    stochasticK: advanced.stochasticK,
+    stochasticD: advanced.stochasticD,
+    adx14: advanced.adx14,
     volatilityPct: momentum.volatilityPct,
     hasMeaningfulVolume: momentum.hasMeaningfulVolume,
     supportLevels: supportResistance.supportZones.map((z) => z.level),
@@ -1088,6 +1228,7 @@ export function runAllAnalysisEngines(candles: OhlcvCandle[]): FullEngineAnalysi
     liquidity,
     momentum,
     marketStructure,
+    advanced,
     metrics,
   };
 }

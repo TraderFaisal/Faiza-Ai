@@ -2,7 +2,6 @@ package com.faiza.ai
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -12,11 +11,8 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
 import java.util.Locale
-import java.util.UUID
 
 object FaizaSpeechEngine {
     enum class VoiceState {
@@ -28,8 +24,10 @@ object FaizaSpeechEngine {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    // Robotic Android system TextToSpeech is permanently disabled.
+    // All audible speech must come exclusively from the configured custom FAIZA voice engine.
+    private val ttsReady = false
+    private val nativeTtsDisabled = true
     private var speechRecognizer: SpeechRecognizer? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var appContextRef: Context? = null
@@ -100,9 +98,6 @@ object FaizaSpeechEngine {
                 else -> tag.trim()
             }
             languageTag = normalized
-            mainHandler.post {
-                applyTtsLanguage()
-            }
         }
     }
 
@@ -141,32 +136,6 @@ object FaizaSpeechEngine {
         return (baseRate * rateMul).coerceIn(0.65f, 1.55f) to pitch.coerceIn(0.70f, 1.40f)
     }
 
-    private fun requestAudioFocus(ctx: Context) {
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setOnAudioFocusChangeListener(audioFocusChangeListener)
-                    .build().also { audioFocusRequest = it }
-                am.requestAudioFocus(req)
-            } else {
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(
-                    audioFocusChangeListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-                )
-            }
-        } catch (_: Exception) {
-        }
-    }
-
     private fun abandonAudioFocus(ctx: Context?) {
         val safeCtx = ctx ?: appContextRef ?: return
         val am = safeCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -181,63 +150,11 @@ object FaizaSpeechEngine {
         }
     }
 
-    private fun applyTtsLanguage() {
-        val engine = tts ?: return
-        if (!ttsReady) return
-        val locale = Locale.forLanguageTag(languageTag)
-        val res = engine.setLanguage(locale)
-        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            engine.setLanguage(Locale.US)
-        }
-    }
-
     @JvmOverloads
     fun ensureTts(context: Context, onReady: (() -> Unit)? = null) {
         appContextRef = context.applicationContext
-        mainHandler.post {
-            if (tts != null && ttsReady) {
-                onReady?.invoke()
-                return@post
-            }
-            if (tts != null) {
-                onReady?.invoke()
-                return@post
-            }
-            val appCtx = context.applicationContext
-            tts = TextToSpeech(appCtx) { status ->
-                ttsReady = (status == TextToSpeech.SUCCESS)
-                if (ttsReady) {
-                    applyTtsLanguage()
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            if (currentState != VoiceState.SPEAKING) {
-                                updateState(VoiceState.SPEAKING, "Speaking")
-                            }
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            abandonAudioFocus(appCtx)
-                            if (continuousMode) {
-                                mainHandler.postDelayed({
-                                    if (continuousMode) {
-                                        startListeningInternal(appCtx, continuousMode, wakeWordRequired, languageTag)
-                                    }
-                                }, 280L)
-                            } else {
-                                updateState(VoiceState.IDLE, "")
-                            }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            abandonAudioFocus(appCtx)
-                            updateState(VoiceState.IDLE, "")
-                        }
-                    })
-                    onReady?.invoke()
-                }
-            }
-        }
+        // Native Android TextToSpeech initialization is permanently disabled.
+        onReady?.invoke()
     }
 
     @JvmOverloads
@@ -248,28 +165,16 @@ object FaizaSpeechEngine {
         pitch: Float = 1.02f,
         customOrbState: String? = null
     ) {
+        // Strictly blocked: Android system/robotic TTS must never speak.
+        appContextRef = context.applicationContext
         val clean = text.trim()
         if (clean.isEmpty()) return
-        val appCtx = context.applicationContext
-        appContextRef = appCtx
-        ensureTts(appCtx) {
-            mainHandler.post {
-                try {
-                    val engine = tts ?: return@post
-                    speechRecognizer?.cancel()
-                    requestAudioFocus(appCtx)
-                    applyTtsLanguage()
-                    engine.setSpeechRate(rate.coerceIn(0.6f, 1.8f))
-                    engine.setPitch(pitch.coerceIn(0.6f, 1.5f))
-                    updateState(VoiceState.SPEAKING, clean.take(28), customOrbState ?: "SPEAKING")
-                    val id = "faiza_${UUID.randomUUID()}"
-                    engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
-                } catch (_: Exception) {
-                    abandonAudioFocus(appCtx)
-                    updateState(VoiceState.IDLE, "")
-                }
-            }
+        val detail = JSONObject().apply {
+            put("blocked", true)
+            put("reason", "Native Android robotic TTS is permanently disabled. Exclusive custom FAIZA voice required.")
+            put("preview", clean.take(60))
         }
+        FaizaNativeBridge.dispatchEvent("faiza-native-tts-blocked", detail)
     }
 
     @JvmOverloads
@@ -279,25 +184,11 @@ object FaizaSpeechEngine {
         preset: String = "Normal",
         customOrbState: String? = null
     ) {
-        val baseRate = FaizaCompanionStore.getVoiceRate(context)
-        val (rate, pitch) = resolveEmotionPresetParams(preset, baseRate)
-        val orb = customOrbState ?: when (preset.trim().lowercase(Locale.ROOT)) {
-            "happy" -> "HAPPY"
-            "excited" -> "EXCITED"
-            "curious" -> "CURIOUS"
-            "comforting", "gentle" -> "COMFORTING"
-            "professional" -> "PROFESSIONAL"
-            else -> "SPEAKING"
-        }
-        speak(context, text, rate, pitch, orb)
+        speak(context, text, 1.0f, 1.0f, customOrbState)
     }
 
     fun stopSpeaking() {
         mainHandler.post {
-            try {
-                tts?.stop()
-            } catch (_: Exception) {
-            }
             abandonAudioFocus(appContextRef)
             if (!continuousMode && currentState == VoiceState.SPEAKING) {
                 updateState(VoiceState.IDLE, "")
@@ -343,11 +234,7 @@ object FaizaSpeechEngine {
             return
         }
 
-        // Barge-in: stop TTS when starting mic
-        try {
-            tts?.stop()
-        } catch (_: Exception) {
-        }
+        // Barge-in: abandon focus when starting mic (native robotic TTS is disabled)
         abandonAudioFocus(appCtx)
 
         try {
@@ -482,9 +369,9 @@ object FaizaSpeechEngine {
         }
 
         if (hasWakeWord && cleanedCommand.isEmpty()) {
-            updateState(VoiceState.SPEAKING, "হ্যাঁ জান, বলো। আমি শুনছি।", "WAKING")
+            updateState(VoiceState.IDLE, "Listening...")
             listener?.onTranscript(raw, false, true)
-            speakWithPreset(appCtx, "হ্যাঁ জান, বলো। আমি শুনছি।", "Gentle", "HAPPY")
+            // Do NOT speak robotic Android TTS greeting; let the exclusive custom voice engine respond if active.
             return
         }
 
@@ -530,14 +417,7 @@ object FaizaSpeechEngine {
     fun destroyAll() {
         stopListening()
         mainHandler.post {
-            try {
-                tts?.stop()
-                tts?.shutdown()
-            } catch (_: Exception) {
-            }
             abandonAudioFocus(appContextRef)
-            tts = null
-            ttsReady = false
         }
     }
 
@@ -547,7 +427,8 @@ object FaizaSpeechEngine {
             put("continuousMode", continuousMode)
             put("wakeWordRequired", wakeWordRequired)
             put("languageTag", languageTag)
-            put("ttsReady", ttsReady)
+            put("ttsReady", false)
+            put("nativeTtsDisabled", nativeTtsDisabled)
         }
     }
 

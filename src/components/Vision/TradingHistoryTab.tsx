@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatDateTime12h } from '../../utils/timeFormat.ts';
 import {
   CheckCircle2,
   Filter,
@@ -250,7 +251,7 @@ export const TradingHistoryTab: React.FC = () => {
                   <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2]">
                     <span>{rec.dataSource}</span>
                     <span>·</span>
-                    <span>{new Date(rec.analyzedAt).toLocaleString()}</span>
+                    <span>{formatDateTime12h(rec.analyzedAt)}</span>
                     {rec.hasSnapshot && rec.snapshotDataUrl && (
                       <button
                         type="button"

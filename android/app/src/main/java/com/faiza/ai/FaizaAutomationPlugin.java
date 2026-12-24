@@ -280,6 +280,40 @@ public class FaizaAutomationPlugin extends Plugin {
                 call.resolve(res);
                 return;
             }
+            case "notification_access": {
+                boolean opened = FaizaPermissionManager.INSTANCE.openNotificationListenerSettings(ctx);
+                JSObject res = new JSObject();
+                res.put("openedSettings", opened);
+                res.put("granted", FaizaPermissionManager.INSTANCE.isNotificationAccessEnabled(ctx));
+                res.put("message", "Enable 'FAIZA Universal Auto Reply' inside Android Notification Access Settings, then return.");
+                call.resolve(res);
+                return;
+            }
+            case "app_settings": {
+                boolean opened = FaizaPermissionManager.INSTANCE.openAppDetailsSettings(ctx);
+                JSObject res = new JSObject();
+                res.put("openedSettings", opened);
+                call.resolve(res);
+                return;
+            }
+            case "internet": {
+                JSObject res = new JSObject();
+                res.put("granted", FaizaPermissionManager.INSTANCE.hasInternetPermission(ctx));
+                res.put("networkConnected", FaizaPermissionManager.INSTANCE.isNetworkConnected(ctx));
+                call.resolve(res);
+                return;
+            }
+            case "sms": {
+                JSObject res = new JSObject();
+                boolean declared = FaizaPermissionManager.INSTANCE.isSmsDeclaredInManifest(ctx);
+                res.put("granted", declared && FaizaPermissionManager.INSTANCE.hasSmsPermission(ctx));
+                res.put("notApplicable", !declared);
+                res.put("message", declared
+                        ? "SMS access is only used when SMS auto-reply is explicitly enabled."
+                        : "SMS permissions are not requested in this build unless an SMS module is explicitly enabled.");
+                call.resolve(res);
+                return;
+            }
             case "notifications": {
                 if (hasNotificationPermission()) {
                     JSObject res = new JSObject();
@@ -930,16 +964,11 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void speakNative(PluginCall call) {
-        String text = optString(call, "text", "");
-        float rate = optFloat(call, "rate", 1.0f);
-        float pitch = optFloat(call, "pitch", 1.0f);
-        String lang = optString(call, "languageTag", "");
-        if (!lang.trim().isEmpty()) {
-            FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
-        }
-        FaizaSpeechEngine.INSTANCE.speak(getContext(), text, rate, pitch);
         JSObject res = new JSObject();
-        res.put("queued", !text.trim().isEmpty());
+        res.put("queued", false);
+        res.put("blocked", true);
+        res.put("nativeTtsDisabled", true);
+        res.put("reason", "Native Android robotic TTS is permanently disabled. Use exclusive custom FAIZA voice.");
         call.resolve(res);
     }
 
@@ -1084,16 +1113,12 @@ public class FaizaAutomationPlugin extends Plugin {
 
     @PluginMethod
     public void speakWithPreset(PluginCall call) {
-        String text = optString(call, "text", "");
-        String preset = optString(call, "preset", "Normal");
-        String lang = optString(call, "languageTag", "");
-        if (!lang.trim().isEmpty()) {
-            FaizaSpeechEngine.INSTANCE.setLanguageTag(lang);
-        }
-        FaizaSpeechEngine.INSTANCE.speakWithPreset(getContext(), text, preset);
         JSObject res = new JSObject();
-        res.put("queued", !text.trim().isEmpty());
-        res.put("preset", preset);
+        res.put("queued", false);
+        res.put("blocked", true);
+        res.put("nativeTtsDisabled", true);
+        res.put("preset", optString(call, "preset", "Normal"));
+        res.put("reason", "Native Android robotic TTS is permanently disabled. Use exclusive custom FAIZA voice.");
         call.resolve(res);
     }
 
@@ -1180,13 +1205,92 @@ public class FaizaAutomationPlugin extends Plugin {
 
         JSObject res = jsonToJsObject(perm);
         res.put("speechRecognizerAvailable", FaizaSpeechEngine.INSTANCE.isSpeechRecognitionAvailable(ctx));
-        res.put("ttsReady", FaizaSpeechEngine.INSTANCE.isTtsReady());
+        res.put("ttsReady", false);
+        res.put("nativeTtsDisabled", true);
         res.put("speechState", FaizaSpeechEngine.INSTANCE.getState().name());
         res.put("exactAlarmsPermitted", FaizaReminderReceiver.Companion.canScheduleExact(ctx));
         res.put("keyboardInstalled", ime.optBoolean("installed", true));
         res.put("keyboardEnabled", ime.optBoolean("enabled", false));
         res.put("keyboardSelected", ime.optBoolean("selectedAsDefault", false));
         res.put("companionAuthSynced", FaizaCompanionStore.INSTANCE.hasSyncedAuth(ctx));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void getAutoReplyStatus(PluginCall call) {
+        call.resolve(jsonToJsObject(FaizaAutoReplyService.Companion.getStatusJson(getContext())));
+    }
+
+    @PluginMethod
+    public void startAutoReplyAgent(PluginCall call) {
+        boolean requireAccessibility = Boolean.TRUE.equals(call.getBoolean("requireAccessibility", false));
+        List<String> allowedPackages = new ArrayList<>();
+        try {
+            JSArray arr = call.getArray("allowedPackages");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String pkg = arr.getString(i);
+                    if (pkg != null && !pkg.trim().isEmpty()) {
+                        allowedPackages.add(pkg.trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        JSONObject result = FaizaAutoReplyService.Companion.start(
+                getContext(),
+                allowedPackages,
+                requireAccessibility
+        );
+        call.resolve(jsonToJsObject(result));
+    }
+
+    @PluginMethod
+    public void stopAutoReplyAgent(PluginCall call) {
+        FaizaAutoReplyService.Companion.stop(getContext());
+        JSObject res = new JSObject();
+        res.put("stopped", true);
+        res.put("running", false);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void sendAutoReplyInline(PluginCall call) {
+        String notificationKey = optString(call, "notificationKey", "").trim();
+        String replyText = optString(call, "replyText", "").trim();
+        if (notificationKey.isEmpty() || replyText.isEmpty()) {
+            JSObject res = new JSObject();
+            res.put("sent", false);
+            res.put("failureCategory", "send_rejected");
+            res.put("error", "notificationKey and replyText are required.");
+            call.resolve(res);
+            return;
+        }
+        JSONObject result = FaizaNotificationListenerService.Companion.sendInlineReplyDetailed(notificationKey, replyText);
+        call.resolve(jsonToJsObject(result));
+    }
+
+    @PluginMethod
+    public void openNotificationListenerSettings(PluginCall call) {
+        boolean opened = FaizaPermissionManager.INSTANCE.openNotificationListenerSettings(getContext());
+        JSObject res = new JSObject();
+        res.put("opened", opened);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openAppDetailsSettings(PluginCall call) {
+        boolean opened = FaizaPermissionManager.INSTANCE.openAppDetailsSettings(getContext());
+        JSObject res = new JSObject();
+        res.put("opened", opened);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearAutoReplyData(PluginCall call) {
+        FaizaAutoReplyService.Companion.clearStoredData(getContext());
+        JSObject res = new JSObject();
+        res.put("cleared", true);
         call.resolve(res);
     }
 }

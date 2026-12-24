@@ -1454,6 +1454,9 @@ export type TradingStrategyId =
   | 'STRATEGY_A_TREND_CONTINUATION'
   | 'STRATEGY_B_BREAKOUT_RETEST'
   | 'STRATEGY_C_LIQUIDITY_SWEEP_REVERSAL'
+  | 'STRATEGY_D_EMA_MACD_MOMENTUM'
+  | 'STRATEGY_E_BOLLINGER_SQUEEZE_REVERSION'
+  | 'STRATEGY_F_BINARY_CONFLUENCE_SCALP'
   | 'NONE';
 
 export type CandleFormationState = 'FORMING' | 'CLOSED' | 'UNKNOWN';
@@ -1537,16 +1540,45 @@ export interface TradingRiskAndExpiry {
   riskWarnings: string[];
 }
 
+export interface TradingActionPlan {
+  action: 'UP / CALL / BUY' | 'DOWN / PUT / SELL' | 'WAIT / NO TRADE';
+  binaryAction: 'CALL (UP)' | 'PUT (DOWN)' | 'WAIT';
+  spotAction: 'BUY (LONG)' | 'SELL (SHORT)' | 'NO TRADE';
+  confidenceTier: 'HIGH CONFLUENCE' | 'MODERATE CONFLUENCE' | 'DEVELOPING' | 'NO EDGE';
+  entryZone: string;
+  stopLoss: string;
+  takeProfit1: string;
+  takeProfit2: string;
+  riskRewardRatio: string;
+  suggestedExpiry: string;
+  sessionLabel: string;
+  sessionVolatility: string;
+  bestPairsNote: string;
+  rationale: string[];
+  caution: string;
+}
+
 export interface TradingNumericalMetrics {
   candleCount: number;
   lastClose: number;
   ema7: number | null;
   ema21: number | null;
+  ema50?: number | null;
   ema7SlopePct: number | null;
   ema21SlopePct: number | null;
   emaSeparationPct: number | null;
   rsi14: number | null;
   atr14: number | null;
+  macdLine?: number | null;
+  macdSignal?: number | null;
+  macdHistogram?: number | null;
+  bollingerUpper?: number | null;
+  bollingerMiddle?: number | null;
+  bollingerLower?: number | null;
+  bollingerBandwidthPct?: number | null;
+  stochasticK?: number | null;
+  stochasticD?: number | null;
+  adx14?: number | null;
   volatilityPct: number | null;
   hasMeaningfulVolume: boolean;
   supportLevels: number[];
@@ -1597,6 +1629,7 @@ export interface TradingChartAnalysis {
   analysisLimitations: string[];
   multiTimeframe: TradingMultiTimeframeContext;
   riskAndExpiry: TradingRiskAndExpiry;
+  tradePlan?: TradingActionPlan;
   summary: string;
   spokenSummary: string;
   chartDetected: boolean;

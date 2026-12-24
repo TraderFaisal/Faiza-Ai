@@ -187,8 +187,15 @@ class FaizaReminderReceiver : BroadcastReceiver() {
                     }
                 }
 
+                // Native robotic TTS is permanently disabled; reminders alert via system notification only.
                 if (speakAloud) {
-                    FaizaSpeechEngine.speakWithPreset(context, "$title. $body", "Gentle")
+                    FaizaNativeBridge.dispatchEvent(
+                        "faiza-custom-voice-reminder",
+                        org.json.JSONObject().apply {
+                            put("title", title)
+                            put("body", body)
+                        }
+                    )
                 }
 
                 // Auto-reschedule recurring reminders

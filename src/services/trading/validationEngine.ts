@@ -305,6 +305,15 @@ export function runValidationFramework(params: {
       id: 'STRATEGY_C_LIQUIDITY_SWEEP_REVERSAL',
       name: 'Strategy C — Liquidity Sweep & Reversal',
     },
+    { id: 'STRATEGY_D_EMA_MACD_MOMENTUM', name: 'Strategy D — EMA + MACD Momentum' },
+    {
+      id: 'STRATEGY_E_BOLLINGER_SQUEEZE_REVERSION',
+      name: 'Strategy E — Bollinger Squeeze & Reversion',
+    },
+    {
+      id: 'STRATEGY_F_BINARY_CONFLUENCE_SCALP',
+      name: 'Strategy F — Binary/Scalp CALL/PUT Confluence',
+    },
   ];
   const strategyComparison: StrategyPerformanceStats[] = strategyDefs.map((s) => {
     const rows = signals.filter((e) => e.strategyId === s.id);

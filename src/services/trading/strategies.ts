@@ -491,3 +491,427 @@ export function evaluateStrategyC_LiquiditySweepReversal(
     summary: 'No liquidity sweep reversal detected.',
   };
 }
+
+/**
+ * Strategy D — EMA + MACD Momentum Crossover (Up/Buy or Down/Sell)
+ * Confirms trend alignment (EMA7/21 + optional EMA50), MACD histogram flip or rising momentum,
+ * ADX >= 18 trend filter (avoids dead chop), and RSI room (not extreme against entry).
+ */
+export function evaluateStrategyD_EmaMacdMomentum(
+  candles: OhlcvCandle[],
+  engines: FullEngineAnalysis
+): StrategyCandidateResult {
+  const strategyId: TradingStrategyId = 'STRATEGY_D_EMA_MACD_MOMENTUM';
+  const strategyName = 'Strategy D — EMA + MACD Momentum';
+  const passedRules: string[] = [];
+  const failedRules: string[] = [];
+  const { trend, momentum, advanced, priceAction } = engines;
+
+  if (candles.length < 36 || advanced.macdHistogram === null || trend.ema7 === null || trend.ema21 === null) {
+    return {
+      strategyId,
+      strategyName,
+      matched: false,
+      developing: false,
+      direction: 'NEUTRAL',
+      confidenceBoost: 0,
+      passedRules,
+      failedRules: ['Need >= 36 candles for MACD(12,26,9) + EMA momentum confirmation.'],
+      summary: 'Insufficient candle history for MACD momentum.',
+    };
+  }
+
+  if (trend.isWhipsaw) {
+    return {
+      strategyId,
+      strategyName,
+      matched: false,
+      developing: false,
+      direction: 'NEUTRAL',
+      confidenceBoost: 0,
+      passedRules,
+      failedRules: ['Whipsaw EMA crossings — MACD crossover disqualified.'],
+      summary: 'Disqualified due to whipsaw chop.',
+    };
+  }
+
+  const hist = advanced.macdHistogram;
+  const prevHist = advanced.prevMacdHistogram ?? 0;
+  const adxOk = advanced.adx14 === null || advanced.adx14 >= 18;
+  const curr = candles[candles.length - 1];
+
+  const isBull =
+    trend.ema7 > trend.ema21 &&
+    hist > 0 &&
+    (advanced.macdCross === 'BULLISH_CROSS' || hist > prevHist) &&
+    !momentum.overbought;
+
+  const isBear =
+    trend.ema7 < trend.ema21 &&
+    hist < 0 &&
+    (advanced.macdCross === 'BEARISH_CROSS' || hist < prevHist) &&
+    !momentum.oversold;
+
+  if (isBull) {
+    passedRules.push('EMA 7 > EMA 21 bullish alignment with positive expanding MACD histogram.');
+    if (advanced.ema50 === null || curr.close >= advanced.ema50) {
+      passedRules.push('Price trading above macro EMA 50 baseline.');
+    } else {
+      failedRules.push('Price still below EMA 50 — counter-macro momentum caution.');
+    }
+    if (adxOk) passedRules.push(`ADX trend filter healthy (${advanced.adx14?.toFixed(1) ?? 'N/A'}).`);
+    else failedRules.push(`ADX weak (${advanced.adx14?.toFixed(1)} < 18) — lacks trend conviction.`);
+    if (priceAction.latestBullish && !trend.isExtended) {
+      passedRules.push('Bullish closed candle without over-extension.');
+    } else {
+      failedRules.push('Need bullish non-extended candle close.');
+    }
+    const matched = failedRules.length === 0;
+    return {
+      strategyId,
+      strategyName,
+      matched,
+      developing: !matched && failedRules.length === 1,
+      direction: 'BULLISH',
+      confidenceBoost: matched ? 25 : 0,
+      passedRules,
+      failedRules,
+      summary: matched
+        ? 'Bullish EMA + MACD momentum confirmed for UP / CALL / BUY bias.'
+        : failedRules[0] || 'Bullish MACD momentum developing.',
+    };
+  }
+
+  if (isBear) {
+    passedRules.push('EMA 7 < EMA 21 bearish alignment with negative expanding MACD histogram.');
+    if (advanced.ema50 === null || curr.close <= advanced.ema50) {
+      passedRules.push('Price trading below macro EMA 50 baseline.');
+    } else {
+      failedRules.push('Price still above EMA 50 — counter-macro momentum caution.');
+    }
+    if (adxOk) passedRules.push(`ADX trend filter healthy (${advanced.adx14?.toFixed(1) ?? 'N/A'}).`);
+    else failedRules.push(`ADX weak (${advanced.adx14?.toFixed(1)} < 18) — lacks trend conviction.`);
+    if (!priceAction.latestBullish && !trend.isExtended) {
+      passedRules.push('Bearish closed candle without over-extension.');
+    } else {
+      failedRules.push('Need bearish non-extended candle close.');
+    }
+    const matched = failedRules.length === 0;
+    return {
+      strategyId,
+      strategyName,
+      matched,
+      developing: !matched && failedRules.length === 1,
+      direction: 'BEARISH',
+      confidenceBoost: matched ? 25 : 0,
+      passedRules,
+      failedRules,
+      summary: matched
+        ? 'Bearish EMA + MACD momentum confirmed for DOWN / PUT / SELL bias.'
+        : failedRules[0] || 'Bearish MACD momentum developing.',
+    };
+  }
+
+  return {
+    strategyId,
+    strategyName,
+    matched: false,
+    developing: false,
+    direction: 'NEUTRAL',
+    confidenceBoost: 0,
+    passedRules,
+    failedRules: ['EMA and MACD histogram are not aligned with momentum expansion.'],
+    summary: 'No EMA + MACD momentum setup active.',
+  };
+}
+
+/**
+ * Strategy E — Bollinger Band Squeeze Breakout & Range Mean Reversion
+ * Two clean modes:
+ * 1) Range Reversion (CALL/BUY at lower band rejection + oversold Stoch/RSI; PUT/SELL at upper band rejection + overbought Stoch/RSI)
+ * 2) Squeeze Breakout (decisive momentum close outside band after bandwidth compression)
+ */
+export function evaluateStrategyE_BollingerSqueezeReversion(
+  candles: OhlcvCandle[],
+  engines: FullEngineAnalysis
+): StrategyCandidateResult {
+  const strategyId: TradingStrategyId = 'STRATEGY_E_BOLLINGER_SQUEEZE_REVERSION';
+  const strategyName = 'Strategy E — Bollinger Squeeze & Reversion';
+  const passedRules: string[] = [];
+  const failedRules: string[] = [];
+  const { advanced, priceAction, momentum, trend } = engines;
+
+  if (
+    candles.length < 25 ||
+    advanced.bollingerUpper === null ||
+    advanced.bollingerLower === null ||
+    advanced.bollingerMiddle === null
+  ) {
+    return {
+      strategyId,
+      strategyName,
+      matched: false,
+      developing: false,
+      direction: 'NEUTRAL',
+      confidenceBoost: 0,
+      passedRules,
+      failedRules: ['Need >= 25 candles for Bollinger Bands(20,2) analysis.'],
+      summary: 'Insufficient candle history for Bollinger Bands.',
+    };
+  }
+
+  const curr = candles[candles.length - 1];
+  const up = advanced.bollingerUpper;
+  const lo = advanced.bollingerLower;
+  const k = advanced.stochasticK;
+
+  // Mode 1: Squeeze Breakout
+  if (advanced.bollingerSqueeze && priceAction.isMomentumCandle) {
+    if (curr.close > up && priceAction.latestBullish) {
+      passedRules.push('Bullish momentum breakout above upper Bollinger Band after volatility squeeze.');
+      if (momentum.rsi14 === null || momentum.rsi14 < 76) {
+        passedRules.push('RSI has expansion room without extreme exhaustion.');
+      } else {
+        failedRules.push('RSI extremely overbought (>76) on squeeze breakout.');
+      }
+      return {
+        strategyId,
+        strategyName,
+        matched: failedRules.length === 0,
+        developing: failedRules.length === 1,
+        direction: 'BULLISH',
+        confidenceBoost: failedRules.length === 0 ? 23 : 0,
+        passedRules,
+        failedRules,
+        summary: 'Bullish Bollinger squeeze breakout confirmed (UP / CALL / BUY).',
+      };
+    }
+    if (curr.close < lo && !priceAction.latestBullish) {
+      passedRules.push('Bearish momentum breakdown below lower Bollinger Band after volatility squeeze.');
+      if (momentum.rsi14 === null || momentum.rsi14 > 24) {
+        passedRules.push('RSI has downside room without extreme exhaustion.');
+      } else {
+        failedRules.push('RSI extremely oversold (<24) on squeeze breakdown.');
+      }
+      return {
+        strategyId,
+        strategyName,
+        matched: failedRules.length === 0,
+        developing: failedRules.length === 1,
+        direction: 'BEARISH',
+        confidenceBoost: failedRules.length === 0 ? 23 : 0,
+        passedRules,
+        failedRules,
+        summary: 'Bearish Bollinger squeeze breakdown confirmed (DOWN / PUT / SELL).',
+      };
+    }
+  }
+
+  // Mode 2: Mean Reversion inside non-parabolic market
+  const touchedLower = curr.low <= lo && curr.close >= lo;
+  const touchedUpper = curr.high >= up && curr.close <= up;
+  const notRunawayBear = trend.strength < 72 || trend.isSideways;
+  const notRunawayBull = trend.strength < 72 || trend.isSideways;
+
+  if (touchedLower && notRunawayBear) {
+    passedRules.push('Lower Bollinger Band pierced and reclaimed inside band.');
+    if (priceAction.rejectionBias === 'BULLISH' || priceAction.latestBullish) {
+      passedRules.push('Bullish rejection/close reversal candle verified.');
+    } else {
+      failedRules.push('Awaiting bullish close back inside lower band.');
+    }
+    if ((k !== null && k <= 30) || (momentum.rsi14 !== null && momentum.rsi14 <= 38)) {
+      passedRules.push('Oversold Stochastic/RSI exhaustion supports mean reversion UP/CALL.');
+    } else {
+      failedRules.push('Oscillator not oversold enough for mean-reversion CALL/BUY.');
+    }
+    const matched = failedRules.length === 0;
+    return {
+      strategyId,
+      strategyName,
+      matched,
+      developing: !matched && failedRules.length === 1,
+      direction: 'BULLISH',
+      confidenceBoost: matched ? 22 : 0,
+      passedRules,
+      failedRules,
+      summary: matched
+        ? 'Bollinger lower-band rejection + oversold oscillator — mean reversion UP / CALL / BUY.'
+        : failedRules[0] || 'Bollinger lower-band bounce developing.',
+    };
+  }
+
+  if (touchedUpper && notRunawayBull) {
+    passedRules.push('Upper Bollinger Band pierced and rejected back inside band.');
+    if (priceAction.rejectionBias === 'BEARISH' || !priceAction.latestBullish) {
+      passedRules.push('Bearish rejection/close reversal candle verified.');
+    } else {
+      failedRules.push('Awaiting bearish close back inside upper band.');
+    }
+    if ((k !== null && k >= 70) || (momentum.rsi14 !== null && momentum.rsi14 >= 62)) {
+      passedRules.push('Overbought Stochastic/RSI exhaustion supports mean reversion DOWN/PUT.');
+    } else {
+      failedRules.push('Oscillator not overbought enough for mean-reversion PUT/SELL.');
+    }
+    const matched = failedRules.length === 0;
+    return {
+      strategyId,
+      strategyName,
+      matched,
+      developing: !matched && failedRules.length === 1,
+      direction: 'BEARISH',
+      confidenceBoost: matched ? 22 : 0,
+      passedRules,
+      failedRules,
+      summary: matched
+        ? 'Bollinger upper-band rejection + overbought oscillator — mean reversion DOWN / PUT / SELL.'
+        : failedRules[0] || 'Bollinger upper-band rejection developing.',
+    };
+  }
+
+  return {
+    strategyId,
+    strategyName,
+    matched: false,
+    developing: false,
+    direction: 'NEUTRAL',
+    confidenceBoost: 0,
+    passedRules,
+    failedRules: ['No Bollinger Band squeeze breakout or outer-band rejection active.'],
+    summary: 'No Bollinger Band setup active.',
+  };
+}
+
+/**
+ * Strategy F — Binary / Options Candle-Close Scalp (1m–5m CALL/PUT)
+ * High-precision short-duration setup requiring triple confluence:
+ * 1) EMA 7/21 directional alignment (not whipsaw)
+ * 2) Stochastic hook or RSI directional turn in pullback zone
+ * 3) Clean rejection / engulfing / momentum candle closing in direction
+ */
+export function evaluateStrategyF_BinaryConfluenceScalp(
+  candles: OhlcvCandle[],
+  engines: FullEngineAnalysis
+): StrategyCandidateResult {
+  const strategyId: TradingStrategyId = 'STRATEGY_F_BINARY_CONFLUENCE_SCALP';
+  const strategyName = 'Strategy F — Binary/Scalp CALL/PUT Confluence';
+  const passedRules: string[] = [];
+  const failedRules: string[] = [];
+  const { trend, momentum, priceAction, advanced, supportResistance } = engines;
+
+  if (candles.length < 25 || trend.ema7 === null || trend.ema21 === null) {
+    return {
+      strategyId,
+      strategyName,
+      matched: false,
+      developing: false,
+      direction: 'NEUTRAL',
+      confidenceBoost: 0,
+      passedRules,
+      failedRules: ['Need >= 25 closed candles for Binary/Scalp CALL/PUT confluence.'],
+      summary: 'Insufficient candle history.',
+    };
+  }
+
+  if (trend.isWhipsaw || trend.isExtended || supportResistance.stuckMidRange) {
+    return {
+      strategyId,
+      strategyName,
+      matched: false,
+      developing: false,
+      direction: 'NEUTRAL',
+      confidenceBoost: 0,
+      passedRules,
+      failedRules: ['Avoid short-expiry CALL/PUT during whipsaw, extension, or mid-range chop.'],
+      summary: 'Filtered out for binary/scalp safety.',
+    };
+  }
+
+  const bullSignal = trend.direction === 'BULLISH' && priceAction.latestBullish;
+  const bearSignal = trend.direction === 'BEARISH' && !priceAction.latestBullish;
+  const k = advanced.stochasticK;
+  const d = advanced.stochasticD;
+
+  if (bullSignal) {
+    passedRules.push('EMA 7 > EMA 21 uptrend with bullish signal candle close.');
+    const stochOk =
+      (k !== null && d !== null && k > d && k < 82) ||
+      (momentum.rsi14 !== null && momentum.rsi14 >= 45 && momentum.rsi14 <= 68 && momentum.rsiDirection === 'RISING');
+    if (stochOk) passedRules.push('Stochastic K>D or rising RSI confirms bullish short-term impulse.');
+    else failedRules.push('Stochastic/RSI not confirming upward turn.');
+
+    const cleanCandle =
+      priceAction.latestUpperWickRatio <= 0.35 &&
+      (priceAction.latestBodyRatio >= 0.42 || priceAction.rejectionBias === 'BULLISH');
+    if (cleanCandle) passedRules.push('Clean candle close with low upper rejection wick.');
+    else failedRules.push('Upper wick rejection too heavy for immediate CALL.');
+
+    const roomOk =
+      supportResistance.roomToTargetAtr === null || supportResistance.roomToTargetAtr >= 0.9;
+    if (roomOk) passedRules.push('Sufficient room before nearest resistance zone.');
+    else failedRules.push('Too close to overhead resistance (<0.9 ATR) for CALL.');
+
+    const matched = failedRules.length === 0;
+    return {
+      strategyId,
+      strategyName,
+      matched,
+      developing: !matched && failedRules.length === 1,
+      direction: 'BULLISH',
+      confidenceBoost: matched ? 24 : 0,
+      passedRules,
+      failedRules,
+      summary: matched
+        ? 'Triple-confluence CALL (UP) scalp ready on next candle open (2–3 bar expiry).'
+        : failedRules[0] || 'CALL scalp developing.',
+    };
+  }
+
+  if (bearSignal) {
+    passedRules.push('EMA 7 < EMA 21 downtrend with bearish signal candle close.');
+    const stochOk =
+      (k !== null && d !== null && k < d && k > 18) ||
+      (momentum.rsi14 !== null && momentum.rsi14 <= 55 && momentum.rsi14 >= 32 && momentum.rsiDirection === 'FALLING');
+    if (stochOk) passedRules.push('Stochastic K<D or falling RSI confirms bearish short-term impulse.');
+    else failedRules.push('Stochastic/RSI not confirming downward turn.');
+
+    const cleanCandle =
+      priceAction.latestLowerWickRatio <= 0.35 &&
+      (priceAction.latestBodyRatio >= 0.42 || priceAction.rejectionBias === 'BEARISH');
+    if (cleanCandle) passedRules.push('Clean candle close with low lower rejection wick.');
+    else failedRules.push('Lower wick rejection too heavy for immediate PUT.');
+
+    const roomOk =
+      supportResistance.roomToTargetAtr === null || supportResistance.roomToTargetAtr >= 0.9;
+    if (roomOk) passedRules.push('Sufficient room before nearest support zone.');
+    else failedRules.push('Too close to nearby support (<0.9 ATR) for PUT.');
+
+    const matched = failedRules.length === 0;
+    return {
+      strategyId,
+      strategyName,
+      matched,
+      developing: !matched && failedRules.length === 1,
+      direction: 'BEARISH',
+      confidenceBoost: matched ? 24 : 0,
+      passedRules,
+      failedRules,
+      summary: matched
+        ? 'Triple-confluence PUT (DOWN) scalp ready on next candle open (2–3 bar expiry).'
+        : failedRules[0] || 'PUT scalp developing.',
+    };
+  }
+
+  return {
+    strategyId,
+    strategyName,
+    matched: false,
+    developing: false,
+    direction: 'NEUTRAL',
+    confidenceBoost: 0,
+    passedRules,
+    failedRules: ['Trend direction and latest closed candle do not align for binary/scalp entry.'],
+    summary: 'No CALL/PUT scalp setup active.',
+  };
+}
+

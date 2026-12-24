@@ -9,11 +9,13 @@ import {
   saveLocalItachiSettings,
   saveLocalReport,
 } from '../../services/research/characterStorage.ts';
-import { researchClient } from '../../services/research/researchClient.ts';
+import { ResearchClientError, researchClient } from '../../services/research/researchClient.ts';
 import {
   DEFAULT_ITACHI_RESEARCH_SETTINGS,
   normalizeItachiResearchSettings,
   type ItachiResearchSettings,
+  type ResearchDepth,
+  type ResearchErrorPayload,
   type ResearchFollowUpMessage,
   type ResearchReport,
   type SavedResearchReportSummary,
@@ -48,7 +50,12 @@ export const ItachiResearchPage: React.FC = () => {
   const [characterImageUrl, setCharacterImageUrl] = useState<string | null>(null);
   const [report, setReport] = useState<ResearchReport | null>(null);
   const [isResearching, setIsResearching] = useState(false);
+  const [researchDepth, setResearchDepth] = useState<ResearchDepth>('standard');
   const [researchError, setResearchError] = useState<string | null>(null);
+  const [researchErrorDetail, setResearchErrorDetail] = useState<ResearchErrorPayload | null>(null);
+  const [lastAttemptedTopic, setLastAttemptedTopic] = useState<string | null>(null);
+  const [pausedTopic, setPausedTopic] = useState<string | null>(null);
+  const [pausedDepth, setPausedDepth] = useState<ResearchDepth>('standard');
   const [savedReports, setSavedReports] = useState<SavedResearchReportSummary[]>(() =>
     loadLocalSavedReports(userKey)
   );
@@ -58,23 +65,89 @@ export const ItachiResearchPage: React.FC = () => {
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const followUpAbortRef = useRef<AbortController | null>(null);
+  const depthRef = useRef<ResearchDepth>(researchDepth);
+  depthRef.current = researchDepth;
 
-  const runResearch = useCallback(async (topic: string) => {
-    const clean = topic.trim();
-    if (!clean) return;
-    setIsResearching(true);
-    setResearchError(null);
-    setFollowUps([]);
-    setFollowUpError(null);
-    try {
-      const nextReport = await researchClient.runResearch(clean);
-      setReport(nextReport);
-    } catch (err) {
-      setResearchError(err instanceof Error ? err.message : 'Research request failed.');
-    } finally {
-      setIsResearching(false);
-    }
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort();
+      followUpAbortRef.current?.abort();
+    };
   }, []);
+
+  const runResearch = useCallback(
+    async (topic: string, options?: { forceRefresh?: boolean; depth?: ResearchDepth }) => {
+      const clean = topic.trim();
+      if (!clean) return;
+      const targetDepth = options?.depth || depthRef.current;
+
+      // Cancel any previous in-flight research cleanly
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+
+      setLastAttemptedTopic(clean);
+      setPausedTopic(null);
+      setIsResearching(true);
+      setResearchError(null);
+      setResearchErrorDetail(null);
+      setFollowUps([]);
+      setFollowUpError(null);
+
+      try {
+        const nextReport = await researchClient.runResearch(clean, {
+          forceRefresh: options?.forceRefresh,
+          depth: targetDepth,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setReport(nextReport);
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          setPausedTopic(clean);
+          setPausedDepth(targetDepth);
+          return;
+        }
+        if (err instanceof ResearchClientError) {
+          setResearchError(err.message);
+          setResearchErrorDetail(err.toPayload());
+        } else {
+          const msg = err instanceof Error ? err.message : 'Research request failed.';
+          setResearchError(msg);
+          setResearchErrorDetail({ error: msg });
+        }
+      } finally {
+        if (activeAbortRef.current === controller) {
+          activeAbortRef.current = null;
+          setIsResearching(false);
+        }
+      }
+    },
+    []
+  );
+
+  const handleStopResearch = useCallback(() => {
+    if (activeAbortRef.current) {
+      const topic = lastAttemptedTopic;
+      const d = depthRef.current;
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+      setIsResearching(false);
+      if (topic) {
+        setPausedTopic(topic);
+        setPausedDepth(d);
+      }
+    }
+  }, [lastAttemptedTopic]);
+
+  const handleResumeResearch = useCallback(() => {
+    if (pausedTopic) {
+      void runResearch(pausedTopic, { depth: pausedDepth });
+    }
+  }, [pausedDepth, pausedTopic, runResearch]);
 
   // Load private character image, settings, and saved reports
   useEffect(() => {
@@ -116,7 +189,13 @@ export const ItachiResearchPage: React.FC = () => {
   useEffect(() => {
     const onSettingsUpdated = (e: Event) => {
       const detail = (e as CustomEvent<ItachiResearchSettings>).detail;
-      if (detail) setSettings(normalizeItachiResearchSettings(detail));
+      if (detail) {
+        const normalized = normalizeItachiResearchSettings(detail);
+        setSettings(normalized);
+        if (!normalized.researchModeEnabled) {
+          setActivePage('hud');
+        }
+      }
     };
     const onCharacterUpdated = () => {
       void loadPrivateCharacterImage(userKey).then((stored) => {
@@ -143,7 +222,7 @@ export const ItachiResearchPage: React.FC = () => {
       window.removeEventListener('faiza:itachi-character-updated', onCharacterUpdated);
       window.removeEventListener('faiza:run-research', onRunTopicEvent);
     };
-  }, [runResearch, userKey]);
+  }, [runResearch, setActivePage, userKey]);
 
   // Consume pending topic queued from chat/voice command before page mounted
   useEffect(() => {
@@ -158,9 +237,19 @@ export const ItachiResearchPage: React.FC = () => {
     }
   }, [runResearch]);
 
-  const handleChangeSettings = useCallback((patch: Partial<ItachiResearchSettings>) => {
-    setSettings((prev) => normalizeItachiResearchSettings({ ...prev, ...patch }));
-  }, []);
+  const handleChangeSettings = useCallback(
+    (patch: Partial<ItachiResearchSettings>) => {
+      setSettings((prev) => {
+        const next = normalizeItachiResearchSettings({ ...prev, ...patch });
+        saveLocalItachiSettings(next, userKey);
+        if (!next.researchModeEnabled) {
+          window.setTimeout(() => setActivePage('hud'), 0);
+        }
+        return next;
+      });
+    },
+    [setActivePage, userKey]
+  );
 
   const handleSaveSettings = useCallback(async () => {
     const saved = saveLocalItachiSettings(settingsRef.current, userKey);
@@ -203,6 +292,10 @@ export const ItachiResearchPage: React.FC = () => {
   const handleAskFollowUp = useCallback(
     async (question: string) => {
       if (!report) return;
+      followUpAbortRef.current?.abort();
+      const controller = new AbortController();
+      followUpAbortRef.current = controller;
+
       const userMsg: ResearchFollowUpMessage = {
         id: `fu_u_${Date.now()}`,
         role: 'user',
@@ -219,19 +312,32 @@ export const ItachiResearchPage: React.FC = () => {
           summary: report.summary,
           overview: report.overview,
           keyFindings: report.keyFindings,
+          signal: controller.signal,
         });
-        const aiMsg: ResearchFollowUpMessage = {
-          id: `fu_a_${Date.now()}`,
-          role: 'assistant',
-          content: result.answer,
-          sourceIds: result.sources.map((s) => s.id),
-          createdAt: new Date().toISOString(),
-        };
-        setFollowUps((prev) => [...prev, aiMsg]);
+        if (!controller.signal.aborted) {
+          const aiMsg: ResearchFollowUpMessage = {
+            id: `fu_a_${Date.now()}`,
+            role: 'assistant',
+            content: result.answer,
+            sourceIds: result.sources.map((s) => s.id),
+            createdAt: new Date().toISOString(),
+          };
+          setFollowUps((prev) => [...prev, aiMsg]);
+        }
       } catch (err) {
-        setFollowUpError(err instanceof Error ? err.message : 'Follow-up request failed.');
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        if (err instanceof ResearchClientError && err.exhaustedProviders?.length) {
+          setFollowUpError(`${err.message} (Limit hit on: ${err.exhaustedProviders.join(', ')})`);
+        } else {
+          setFollowUpError(err instanceof Error ? err.message : 'Follow-up request failed.');
+        }
       } finally {
-        setFollowUpLoading(false);
+        if (followUpAbortRef.current === controller) {
+          followUpAbortRef.current = null;
+          setFollowUpLoading(false);
+        }
       }
     },
     [report]
@@ -273,13 +379,30 @@ export const ItachiResearchPage: React.FC = () => {
       characterImageUrl={characterImageUrl}
       report={report}
       isResearching={isResearching}
+      researchDepth={researchDepth}
       researchError={researchError}
+      researchErrorDetail={researchErrorDetail}
+      lastAttemptedTopic={lastAttemptedTopic}
+      pausedTopic={pausedTopic}
       savedReports={savedReports}
       followUps={followUps}
       followUpLoading={followUpLoading}
       followUpError={followUpError}
       telemetry={telemetry}
+      onChangeDepth={setResearchDepth}
       onRunResearch={(topic) => void runResearch(topic)}
+      onStopResearch={handleStopResearch}
+      onResumeResearch={handleResumeResearch}
+      onRetryResearch={
+        lastAttemptedTopic
+          ? () => void runResearch(lastAttemptedTopic, { forceRefresh: true })
+          : undefined
+      }
+      onRefreshResearch={
+        report
+          ? () => void runResearch(report.topic, { forceRefresh: true, depth: researchDepth })
+          : undefined
+      }
       onClearReport={() => {
         setReport(null);
         setFollowUps([]);

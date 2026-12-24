@@ -93,11 +93,68 @@ public class FaizaAccessibilityService extends AccessibilityService {
         // Required override
     }
 
+    private static final String[] SENSITIVE_PACKAGE_KEYWORDS = new String[]{
+            "authenticator",
+            "banking",
+            "bkash",
+            "nagad",
+            "nexus.pay",
+            "citytouch",
+            "bracbank",
+            "paypal",
+            "lastpass",
+            "1password",
+            "bitwarden",
+            "keepass"
+    };
+
+    private static final String[] SENSITIVE_FIELD_KEYWORDS = new String[]{
+            "password",
+            "passwd",
+            "passcode",
+            "otp",
+            "one-time",
+            "verification code",
+            "pin",
+            "cvv",
+            "2fa",
+            "security code"
+    };
+
+    private boolean isSensitiveAuthPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        for (String kw : SENSITIVE_PACKAGE_KEYWORDS) {
+            if (lower.contains(kw)) return true;
+        }
+        return false;
+    }
+
+    private boolean isSensitiveInputNode(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        if (node.isPassword()) return true;
+        String viewId = safeStr(node.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+        String desc = safeStr(node.getContentDescription()).toLowerCase(Locale.ROOT);
+        String hint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? safeStr(node.getHintText()).toLowerCase(Locale.ROOT)
+                : "";
+        String combined = viewId + " " + desc + " " + hint;
+        for (String kw : SENSITIVE_FIELD_KEYWORDS) {
+            if (combined.contains(kw)) return true;
+        }
+        return false;
+    }
+
     @Override
     public boolean onUnbind(Intent intent) {
         if (instance == this) {
             instance = null;
         }
+        FaizaAutoReplyService.Companion.verifyRunningPermissions(getApplicationContext());
+        FaizaNativeBridge.INSTANCE.dispatchEvent(
+                "faiza-permissions-changed",
+                FaizaPermissionManager.INSTANCE.getStatusJson(getApplicationContext())
+        );
         return super.onUnbind(intent);
     }
 
@@ -106,6 +163,7 @@ public class FaizaAccessibilityService extends AccessibilityService {
         if (instance == this) {
             instance = null;
         }
+        FaizaAutoReplyService.Companion.verifyRunningPermissions(getApplicationContext());
         if (workerThread != null) {
             workerThread.quitSafely();
             workerThread = null;
@@ -264,11 +322,17 @@ public class FaizaAccessibilityService extends AccessibilityService {
                 && rect.left < screenW
                 && rect.top < screenH;
 
-        String text = safeStr(node.getText());
-        String desc = safeStr(node.getContentDescription());
         String viewId = safeStr(node.getViewIdResourceName());
         String cls = safeStr(node.getClassName());
         String pkg = safeStr(node.getPackageName());
+
+        // Security guardrail: never inspect banking/auth apps or password/OTP/PIN fields
+        if (isSensitiveAuthPackage(pkg) || isSensitiveInputNode(node)) {
+            return;
+        }
+
+        String text = safeStr(node.getText());
+        String desc = safeStr(node.getContentDescription());
 
         boolean meaningful = visible && (
                 !text.isEmpty()
@@ -786,6 +850,12 @@ public class FaizaAccessibilityService extends AccessibilityService {
             if (targetNode == null) {
                 res.put("success", false);
                 res.put("error", "No editable input field found on screen.");
+                return res;
+            }
+
+            if (isSensitiveInputNode(targetNode) || isSensitiveAuthPackage(safeStr(targetNode.getPackageName()))) {
+                res.put("success", false);
+                res.put("error", "Blocked for your privacy: FAIZA never types into password, OTP, PIN, or banking authentication fields.");
                 return res;
             }
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatDate12h, formatTime12h } from '../../utils/timeFormat.ts';
 import {
   Activity,
   Bookmark,
@@ -7,12 +8,14 @@ import {
   HardDrive,
   Keyboard,
   Link2,
-  Loader2,
   Mail,
   Mic,
   MicOff,
+  Play,
+  RotateCw,
   Search,
   Settings,
+  Square,
   Trash2,
   Wifi,
   WifiOff,
@@ -21,6 +24,8 @@ import {
 import {
   getResearchThemePalette,
   type ItachiResearchSettings,
+  type ResearchDepth,
+  type ResearchErrorPayload,
   type ResearchFollowUpMessage,
   type ResearchReport,
   type ResearchThemeId,
@@ -51,13 +56,22 @@ interface ItachiSharinganHUDProps {
   characterImageUrl: string | null;
   report: ResearchReport | null;
   isResearching: boolean;
+  researchDepth?: ResearchDepth;
   researchError: string | null;
+  researchErrorDetail?: ResearchErrorPayload | null;
+  lastAttemptedTopic?: string | null;
+  pausedTopic?: string | null;
   savedReports: SavedResearchReportSummary[];
   followUps: ResearchFollowUpMessage[];
   followUpLoading: boolean;
   followUpError: string | null;
   telemetry: HudLiveTelemetry;
+  onChangeDepth?: (depth: ResearchDepth) => void;
   onRunResearch: (topic: string) => void;
+  onStopResearch?: () => void;
+  onResumeResearch?: () => void;
+  onRetryResearch?: () => void;
+  onRefreshResearch?: () => void;
   onClearReport: () => void;
   onSaveReport: (report: ResearchReport) => void;
   onOpenSavedReport: (summary: SavedResearchReportSummary) => void;
@@ -82,9 +96,9 @@ function useLiveClock() {
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const dateStr = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
-  const shortDate = now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  const timeStr = formatTime12h(now, { includeZone: true });
+  const dateStr = formatDate12h(now, { weekday: 'long' });
+  const shortDate = formatDate12h(now, { weekday: 'short' });
   return { timeStr, dateStr, shortDate };
 }
 
@@ -224,13 +238,22 @@ export const ItachiSharinganHUD: React.FC<ItachiSharinganHUDProps> = ({
   characterImageUrl,
   report,
   isResearching,
+  researchDepth = 'standard',
   researchError,
+  researchErrorDetail,
+  lastAttemptedTopic,
+  pausedTopic,
   savedReports,
   followUps,
   followUpLoading,
   followUpError,
   telemetry,
+  onChangeDepth,
   onRunResearch,
+  onStopResearch,
+  onResumeResearch,
+  onRetryResearch,
+  onRefreshResearch,
   onClearReport,
   onSaveReport,
   onOpenSavedReport,
@@ -382,6 +405,39 @@ export const ItachiSharinganHUD: React.FC<ItachiSharinganHUDProps> = ({
               FAIZA · ITACHI
             </span>
           </div>
+          {/* Subtle compositor-only ambient crimson embers */}
+          {!settings.reducedMotion && (
+            <div className="absolute inset-0 overflow-hidden pointer-events-none">
+              {[
+                { left: '8%', bottom: '18%', dx: '12px', dur: '7.5s', delay: '0s', size: 3 },
+                { left: '19%', bottom: '28%', dx: '-10px', dur: '9s', delay: '1.2s', size: 2 },
+                { left: '32%', bottom: '14%', dx: '16px', dur: '8.2s', delay: '2.4s', size: 3 },
+                { left: '48%', bottom: '22%', dx: '-14px', dur: '10s', delay: '0.7s', size: 2 },
+                { left: '63%', bottom: '16%', dx: '10px', dur: '7.8s', delay: '1.9s', size: 3 },
+                { left: '76%', bottom: '30%', dx: '-12px', dur: '8.8s', delay: '0.4s', size: 2 },
+                { left: '88%', bottom: '20%', dx: '-16px', dur: '9.4s', delay: '2.8s', size: 3 },
+                { left: '93%', bottom: '36%', dx: '-8px', dur: '7.2s', delay: '1.5s', size: 2 },
+              ].map((pt, idx) => (
+                <span
+                  key={idx}
+                  className="animate-sharingan-particle absolute rounded-full"
+                  style={
+                    {
+                      left: pt.left,
+                      bottom: pt.bottom,
+                      width: `${pt.size}px`,
+                      height: `${pt.size}px`,
+                      backgroundColor: palette.accent,
+                      boxShadow: `0 0 8px ${palette.accent}`,
+                      '--sp-dx': pt.dx,
+                      '--sp-dur': pt.dur,
+                      '--sp-delay': pt.delay,
+                    } as React.CSSProperties
+                  }
+                />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -478,19 +534,50 @@ export const ItachiSharinganHUD: React.FC<ItachiSharinganHUDProps> = ({
           </div>
         </header>
 
-        {/* ACTIVE RESEARCH STATE (Screenshot 2) */}
+        {/* ACTIVE RESEARCH LOADING STATE */}
         {isResearching && (
-          <div className="my-auto max-w-md mx-auto w-full itachi-chamfer p-[1px]" style={{ background: palette.accent }}>
-            <div className="itachi-chamfer p-6 text-center backdrop-blur-xl space-y-3" style={{ backgroundColor: `rgba(${palette.panelBg}, 0.9)` }}>
-              <Loader2 className="w-6 h-6 mx-auto animate-spin" style={{ color: palette.accent }} />
-              <p className="text-sm font-semibold text-white">Gathering live web intelligence...</p>
-              <p className="text-xs text-white/65">Searching grounded web sources and public-license imagery.</p>
+          <div className="my-auto max-w-md mx-auto w-full itachi-chamfer p-[1.2px] animate-sharingan-enter" style={{ background: palette.accent }}>
+            <div className="itachi-chamfer p-6 text-center backdrop-blur-xl space-y-4" style={{ backgroundColor: `rgba(${palette.panelBg}, 0.94)` }}>
+              <div className="flex justify-center">
+                <SharinganCore
+                  theme={settings.uiTheme}
+                  active
+                  size="sm"
+                  animationIntensity={settings.animationIntensity}
+                  reducedMotion={settings.reducedMotion}
+                />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-white">
+                  Researching “{lastAttemptedTopic || 'topic'}”...
+                </p>
+                <p className="text-xs text-white/65">
+                  Retrieving live web sources, public-license imagery, and {researchDepth} AI synthesis.
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-4 text-[11px] text-white/55 font-mono">
+                <span className={!settings.reducedMotion ? 'animate-sharingan-ray' : ''}>Sources</span>
+                <span aria-hidden="true">·</span>
+                <span className={!settings.reducedMotion ? 'animate-sharingan-ray' : ''}>Images</span>
+                <span aria-hidden="true">·</span>
+                <span className={!settings.reducedMotion ? 'animate-sharingan-ray' : ''}>Synthesis</span>
+              </div>
+              {onStopResearch && (
+                <button
+                  type="button"
+                  onClick={onStopResearch}
+                  className="itachi-chamfer-sm inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium border border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 transition-colors"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop Research</span>
+                </button>
+              )}
             </div>
           </div>
         )}
 
         {!isResearching && report && (
-          <div className={minimized ? 'mt-auto w-full' : 'my-auto w-full'}>
+          <div className={minimized ? 'mt-auto w-full' : 'my-auto w-full pb-4'}>
             <ResearchWindow
               report={report}
               theme={settings.uiTheme}
@@ -515,6 +602,13 @@ export const ItachiSharinganHUD: React.FC<ItachiSharinganHUDProps> = ({
               onAskFollowUp={onAskFollowUp}
               onSpeakReport={onSpeakText}
               onStopSpeaking={onStopSpeaking}
+              onNewResearch={() => {
+                setMinimized(false);
+                onClearReport();
+                setTypeModalOpen(true);
+              }}
+              onRefreshResearch={onRefreshResearch}
+              onOpenHistory={() => setDrawerMode('saved')}
             />
           </div>
         )}
@@ -650,9 +744,69 @@ export const ItachiSharinganHUD: React.FC<ItachiSharinganHUDProps> = ({
               <div className="h-4" />
               <div className="w-full max-w-md mt-auto space-y-2.5 text-center">
                 {researchError && (
-                  <p className="itachi-chamfer-sm text-xs text-rose-200 bg-rose-500/20 border border-rose-500/40 px-3 py-2">
-                    {researchError}
-                  </p>
+                  <div className="itachi-chamfer-sm text-left text-xs text-rose-100 bg-rose-950/75 border border-rose-500/50 px-3 py-2.5 space-y-2 backdrop-blur-md">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="leading-snug">{researchError}</p>
+                      {onRetryResearch && lastAttemptedTopic && (
+                        <button
+                          type="button"
+                          onClick={onRetryResearch}
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-medium border border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/35 text-rose-50 transition-colors"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                    {(researchErrorDetail?.searchStatus || researchErrorDetail?.aiStatus) && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                        {researchErrorDetail.searchStatus && (
+                          <span className="px-1.5 py-0.5 border border-white/15 bg-black/40 text-white/80">
+                            Search: {researchErrorDetail.searchStatus}
+                          </span>
+                        )}
+                        {researchErrorDetail.aiStatus && (
+                          <span className="px-1.5 py-0.5 border border-white/15 bg-black/40 text-white/80">
+                            AI: {researchErrorDetail.aiStatus}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {researchErrorDetail?.exhaustedProviders &&
+                      researchErrorDetail.exhaustedProviders.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                          <span className="text-rose-200/75 font-mono uppercase tracking-[0.06em]">
+                            Limit hit:
+                          </span>
+                          {researchErrorDetail.exhaustedProviders.map((prov) => (
+                            <span
+                              key={prov}
+                              className="px-1.5 py-0.5 border border-rose-400/40 bg-rose-500/15 text-rose-100"
+                            >
+                              {prov}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                )}
+                {pausedTopic && !researchError && (
+                  <div className="itachi-chamfer-sm flex items-center justify-between gap-2 text-left text-xs text-white/90 bg-black/75 border px-3 py-2 backdrop-blur-md" style={{ borderColor: palette.border }}>
+                    <span className="truncate">
+                      Paused research for <strong>{pausedTopic}</strong>.
+                    </span>
+                    {onResumeResearch && (
+                      <button
+                        type="button"
+                        onClick={onResumeResearch}
+                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium border text-white hover:bg-white/10 transition-colors"
+                        style={{ borderColor: palette.accent, backgroundColor: palette.accentSoft }}
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        Resume
+                      </button>
+                    )}
+                  </div>
                 )}
                 <form onSubmit={handleSubmit} className="flex items-center gap-1.5 backdrop-blur-md">
                   <div className="relative flex-1 min-w-0 itachi-chamfer-sm p-[1px]" style={{ background: palette.border }}>
@@ -677,6 +831,28 @@ export const ItachiSharinganHUD: React.FC<ItachiSharinganHUDProps> = ({
                     Research
                   </button>
                 </form>
+                {onChangeDepth && (
+                  <div className="flex items-center justify-center gap-1" role="group" aria-label="Research depth">
+                    {(['quick', 'standard', 'deep'] as ResearchDepth[]).map((d) => {
+                      const active = researchDepth === d;
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => onChangeDepth(d)}
+                          className="px-2.5 py-1 text-[11px] font-medium border capitalize transition-colors"
+                          style={{
+                            borderColor: active ? palette.accent : 'rgba(255,255,255,0.14)',
+                            backgroundColor: active ? palette.accentSoft : 'rgba(0,0,0,0.45)',
+                            color: active ? '#FFFFFF' : 'rgba(255,255,255,0.65)',
+                          }}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {EXAMPLE_TOPICS.map((topic) => (
                     <button

@@ -220,10 +220,7 @@ class AutonomousTaskExecutor {
   private speak(text: string) {
     if (!text.trim()) return;
     try {
-      if (typeof document !== 'undefined' && document.hidden && DeviceAutomationBridge.isNativeAndroid()) {
-        void DeviceAutomationBridge.speakNative(text);
-        return;
-      }
+      // Strictly route through centralized exclusive custom FAIZA voice hook; never native robotic TTS.
       this.hooks.onSpeak?.(text);
     } catch {
       // ignore speech errors

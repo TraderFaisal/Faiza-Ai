@@ -425,3 +425,199 @@ export function calculateATR(candles: OhlcvCandle[], period = 14): Array<number 
   }
   return out;
 }
+
+export interface MacdResult {
+  macd: Array<number | null>;
+  signal: Array<number | null>;
+  histogram: Array<number | null>;
+}
+
+/** Standard MACD (12, 26, 9) computed purely from closing prices. */
+export function calculateMACD(
+  closes: number[],
+  fastPeriod = 12,
+  slowPeriod = 26,
+  signalPeriod = 9
+): MacdResult {
+  const len = closes.length;
+  const macd: Array<number | null> = new Array(len).fill(null);
+  const signal: Array<number | null> = new Array(len).fill(null);
+  const histogram: Array<number | null> = new Array(len).fill(null);
+  if (len < slowPeriod) return { macd, signal, histogram };
+
+  const fastEma = calculateEMA(closes, fastPeriod);
+  const slowEma = calculateEMA(closes, slowPeriod);
+
+  const validMacd: number[] = [];
+  const validIndices: number[] = [];
+  for (let i = 0; i < len; i++) {
+    if (fastEma[i] !== null && slowEma[i] !== null) {
+      const m = (fastEma[i] as number) - (slowEma[i] as number);
+      macd[i] = m;
+      validMacd.push(m);
+      validIndices.push(i);
+    }
+  }
+
+  const sigEma = calculateEMA(validMacd, signalPeriod);
+  for (let j = 0; j < sigEma.length; j++) {
+    const idx = validIndices[j];
+    const s = sigEma[j];
+    if (s !== null && macd[idx] !== null) {
+      signal[idx] = s;
+      histogram[idx] = (macd[idx] as number) - s;
+    }
+  }
+  return { macd, signal, histogram };
+}
+
+export interface BollingerBandsResult {
+  upper: Array<number | null>;
+  middle: Array<number | null>;
+  lower: Array<number | null>;
+  bandwidthPct: Array<number | null>;
+  percentB: Array<number | null>;
+}
+
+/** Bollinger Bands (20, 2) with bandwidth percentage and %B position. */
+export function calculateBollingerBands(
+  closes: number[],
+  period = 20,
+  stdDevMult = 2
+): BollingerBandsResult {
+  const len = closes.length;
+  const upper: Array<number | null> = new Array(len).fill(null);
+  const middle: Array<number | null> = new Array(len).fill(null);
+  const lower: Array<number | null> = new Array(len).fill(null);
+  const bandwidthPct: Array<number | null> = new Array(len).fill(null);
+  const percentB: Array<number | null> = new Array(len).fill(null);
+  if (len < period) return { upper, middle, lower, bandwidthPct, percentB };
+
+  for (let i = period - 1; i < len; i++) {
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j++) sum += closes[j];
+    const mean = sum / period;
+    let varSum = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const diff = closes[j] - mean;
+      varSum += diff * diff;
+    }
+    const sd = Math.sqrt(varSum / period);
+    const up = mean + stdDevMult * sd;
+    const lo = mean - stdDevMult * sd;
+    middle[i] = mean;
+    upper[i] = up;
+    lower[i] = lo;
+    bandwidthPct[i] = mean > 0 ? ((up - lo) / mean) * 100 : null;
+    percentB[i] = up - lo > 1e-12 ? (closes[i] - lo) / (up - lo) : 0.5;
+  }
+  return { upper, middle, lower, bandwidthPct, percentB };
+}
+
+export interface StochasticResult {
+  k: Array<number | null>;
+  d: Array<number | null>;
+}
+
+/** Slow-smoothed Stochastic Oscillator (14, 3). */
+export function calculateStochastic(
+  candles: OhlcvCandle[],
+  kPeriod = 14,
+  dPeriod = 3
+): StochasticResult {
+  const len = candles.length;
+  const k: Array<number | null> = new Array(len).fill(null);
+  const d: Array<number | null> = new Array(len).fill(null);
+  if (len < kPeriod) return { k, d };
+
+  for (let i = kPeriod - 1; i < len; i++) {
+    let highest = -Infinity;
+    let lowest = Infinity;
+    for (let j = i - kPeriod + 1; j <= i; j++) {
+      if (candles[j].high > highest) highest = candles[j].high;
+      if (candles[j].low < lowest) lowest = candles[j].low;
+    }
+    const span = highest - lowest;
+    k[i] = span <= 1e-12 ? 50 : ((candles[i].close - lowest) / span) * 100;
+  }
+
+  for (let i = kPeriod - 1 + dPeriod - 1; i < len; i++) {
+    let sum = 0;
+    let count = 0;
+    for (let j = i - dPeriod + 1; j <= i; j++) {
+      if (k[j] !== null) {
+        sum += k[j] as number;
+        count += 1;
+      }
+    }
+    if (count === dPeriod) d[i] = sum / dPeriod;
+  }
+  return { k, d };
+}
+
+/** Wilder Average Directional Index (ADX 14) measuring trend strength (0–100). */
+export function calculateADX(candles: OhlcvCandle[], period = 14): Array<number | null> {
+  const len = candles.length;
+  const out: Array<number | null> = new Array(len).fill(null);
+  if (len < period * 2 + 1) return out;
+
+  const tr: number[] = [0];
+  const plusDm: number[] = [0];
+  const minusDm: number[] = [0];
+
+  for (let i = 1; i < len; i++) {
+    const curr = candles[i];
+    const prev = candles[i - 1];
+    const upMove = curr.high - prev.high;
+    const downMove = prev.low - curr.low;
+    plusDm.push(upMove > downMove && upMove > 0 ? upMove : 0);
+    minusDm.push(downMove > upMove && downMove > 0 ? downMove : 0);
+    tr.push(
+      Math.max(
+        curr.high - curr.low,
+        Math.abs(curr.high - prev.close),
+        Math.abs(curr.low - prev.close)
+      )
+    );
+  }
+
+  let smoothTr = 0;
+  let smoothPlus = 0;
+  let smoothMinus = 0;
+  for (let i = 1; i <= period; i++) {
+    smoothTr += tr[i];
+    smoothPlus += plusDm[i];
+    smoothMinus += minusDm[i];
+  }
+
+  const dxValues: number[] = [];
+  const dxIndices: number[] = [];
+  const calcDx = (sTr: number, sP: number, sM: number) => {
+    if (sTr <= 1e-12) return 0;
+    const pDi = (sP / sTr) * 100;
+    const mDi = (sM / sTr) * 100;
+    const sum = pDi + mDi;
+    return sum <= 1e-12 ? 0 : (Math.abs(pDi - mDi) / sum) * 100;
+  };
+
+  dxValues.push(calcDx(smoothTr, smoothPlus, smoothMinus));
+  dxIndices.push(period);
+
+  for (let i = period + 1; i < len; i++) {
+    smoothTr = smoothTr - smoothTr / period + tr[i];
+    smoothPlus = smoothPlus - smoothPlus / period + plusDm[i];
+    smoothMinus = smoothMinus - smoothMinus / period + minusDm[i];
+    dxValues.push(calcDx(smoothTr, smoothPlus, smoothMinus));
+    dxIndices.push(i);
+  }
+
+  if (dxValues.length < period) return out;
+  let adx = dxValues.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  out[dxIndices[period - 1]] = adx;
+  for (let j = period; j < dxValues.length; j++) {
+    adx = (adx * (period - 1) + dxValues[j]) / period;
+    out[dxIndices[j]] = adx;
+  }
+  return out;
+}
+

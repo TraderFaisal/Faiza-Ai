@@ -961,12 +961,7 @@ class FaizaFloatingOverlayService : Service() {
                     responseView?.text = result.reply
                     appendConversationBubble(isUser = false, text = result.reply)
                     resetSleepTimer()
-                    FaizaSpeechEngine.speakWithPreset(
-                        this,
-                        result.reply,
-                        result.voicePreset,
-                        result.avatarState
-                    )
+                    // Native robotic TTS permanently disabled; WebView plays replies exclusively through custom FAIZA voice.
                     // Sync updated turn into WebView if active
                     val detail = JSONObject().apply {
                         put("action", "overlay_turn_completed")
@@ -982,7 +977,7 @@ class FaizaFloatingOverlayService : Service() {
                     updateOrbState("ERROR", "Sync error")
                     responseView?.text = err
                     appendConversationBubble(isUser = false, text = err)
-                    FaizaSpeechEngine.speakWithPreset(this, err, "Gentle", "ERROR")
+                    // Never speak robotic system TTS errors.
                 }
             }
         )

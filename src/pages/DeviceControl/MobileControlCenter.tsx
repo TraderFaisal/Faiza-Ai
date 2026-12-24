@@ -17,13 +17,15 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { PermissionStatus } from '../../components/Automation/PermissionStatus.tsx';
+import { UniversalPermissionCenter } from '../../components/Permissions/UniversalPermissionCenter.tsx';
 import { KeyboardControlPanel } from '../../components/Automation/KeyboardControlPanel.tsx';
 import { VoiceControlSettings } from '../../components/Automation/VoiceControlSettings.tsx';
 import { AutomationMonitor } from '../../components/Automation/AutomationMonitor.tsx';
+import { UniversalAutoReplyDashboard } from '../../components/AutoReply/UniversalAutoReplyDashboard.tsx';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
 import { apiClient } from '../../services/apiClient.ts';
 
-type ControlTab = 'permissions' | 'voice' | 'keyboard' | 'monitor';
+type ControlTab = 'auto-reply' | 'permissions' | 'voice' | 'keyboard' | 'monitor';
 
 export const MobileControlCenter: React.FC = () => {
   const { runDeviceCommand, emergencyStopAll, setActivePage } = useFaiza();
@@ -59,6 +61,17 @@ export const MobileControlCenter: React.FC = () => {
       void loadImeStatus();
     }
   }, [tab, loadImeStatus]);
+
+  useEffect(() => {
+    const onOpenPermissionCenter = () => setTab('permissions');
+    const onOpenAutoReply = () => setTab('auto-reply');
+    window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
+    window.addEventListener('faiza:open-auto-reply', onOpenAutoReply);
+    return () => {
+      window.removeEventListener('faiza:open-permission-center', onOpenPermissionCenter);
+      window.removeEventListener('faiza:open-auto-reply', onOpenAutoReply);
+    };
+  }, []);
 
   const handleRun = async (text?: string) => {
     const cmd = (text || command).trim();
@@ -252,6 +265,7 @@ export const MobileControlCenter: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         {(
           [
+            { id: 'auto-reply', label: 'Universal Auto Reply', icon: Bot },
             { id: 'permissions', label: 'Permissions & Safety', icon: ShieldCheck },
             { id: 'voice', label: 'Voice & Floating Orb', icon: Radio },
             { id: 'keyboard', label: 'Keyboard Control', icon: Keyboard },
@@ -279,7 +293,15 @@ export const MobileControlCenter: React.FC = () => {
       </div>
 
       <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] space-y-5">
-        {tab === 'permissions' && <PermissionStatus />}
+        {tab === 'auto-reply' && <UniversalAutoReplyDashboard />}
+        {tab === 'permissions' && (
+          <div className="space-y-6">
+            <UniversalPermissionCenter />
+            <div className="pt-5 border-t border-slate-200 dark:border-white/10">
+              <PermissionStatus />
+            </div>
+          </div>
+        )}
         {tab === 'voice' && <VoiceControlSettings />}
         {tab === 'keyboard' && (
           <div className="space-y-5">

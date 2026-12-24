@@ -12,12 +12,19 @@
         <package android:name="com.spotify.music" />
         <package android:name="com.instagram.android" />
         <package android:name="com.facebook.katana" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="com.facebook.mlite" />
+        <package android:name="com.imo.android.imoim" />
+        <package android:name="com.zhiliaoapp.musically" />
+        <package android:name="com.ss.android.ugc.trill" />
         <package android:name="com.android.settings" />
         <package android:name="com.google.android.calculator" />
         <package android:name="com.sec.android.app.popupcalculator" />
         <package android:name="com.android.calculator2" />
         <package android:name="com.google.android.dialer" />
         <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.samsung.android.messaging" />
+        <package android:name="com.android.mms" />
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.google.android.apps.docs" />
         <package android:name="com.android.vending" />
@@ -117,6 +124,27 @@
             <meta-data
                 android:name="android.view.im"
                 android:resource="@xml/faiza_ime_method" />
+        </service>
+
+        <service
+            android:name=".FaizaNotificationListenerService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="FAIZA Universal Auto Reply"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".FaizaAutoReplyService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled Universal Auto Reply notification monitor" />
         </service>
 
         <receiver
