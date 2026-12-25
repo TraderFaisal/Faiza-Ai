@@ -45,8 +45,9 @@ export function looksLikeDeviceControlCommand(text: string): boolean {
     /\b(play|search|find|watch)\s+.+\s+(on|in)\s+(youtube|yt)\b/i,
     /(হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|ইউটিউব|ক্রোম|ক্যালকুলেটর|সেটিংস|স্ক্রিনটা|স্ক্রিন)/,
     /(পাঠিয়ে দাও|পাঠিয়ে দাও|পাঠাও|খোলো|খুলে|সার্চ করো|সার্চ করে|চালাও|চালিয়ে|চালিয়ে|দেখে.*বুঝিয়ে|দেখে.*বলো|লিখে দাও|মুছে|নতুন করে লিখো)/,
-    /^(scroll\s+(up|down|left|right)|go\s+back|back|go\s+home|notifications|recents|scroll\s+koro|back\s+koro)$/i,
-    /\b(tap|click|press)\s+(on\s+)?["']?[\w\s]{2,30}["']?$/i,
+    /^(scroll\s+(up|down|left|right)|go\s+back|back|go\s+home|recent\s*apps?|recents|open\s+notifications?|notifications?|scroll\s+koro|back\s+koro)$/i,
+    /\b(tap|click|press|long\s+press)\s+(on\s+)?(the\s+)?["']?[\w\u0980-\u09FF\s]{2,36}["']?$/i,
+    /ক্লিক\s*করো|ট্যাপ\s*করো|প্রেস\s*করো/,
     /\b(what('?s| is)\s+on\s+(my\s+)?screen|read\s+(my\s+)?screen|explain\s+(this\s+)?screen)\b/i,
     /\b(send|write)\s+.+\s+(to|on)\s+whatsapp\b/i,
     /\bwhatsapp\s+(to|e|te)\s+.+\s+(bolo|likho|send|message)\b/i,
@@ -164,6 +165,46 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
     };
   }
 
+  if (/^(recents?|recent\s+apps|open\s+recents?|রিসেন্ট\s*অ্যাপ)$/i.test(lower)) {
+    return {
+      isDeviceTask: true,
+      intentType: 'navigate_system',
+      taskTitle: 'Open Recent Apps',
+      targetApp: 'Android',
+      spokenAck: 'Opening recent apps.',
+      requiresConfirmation: false,
+      systemAction: 'recents',
+      steps: [
+        {
+          actionType: 'open_recents',
+          description: 'Open Android Recent Apps switcher',
+          target: 'recents',
+          requiresConfirmation: false,
+        },
+      ],
+    };
+  }
+
+  if (/^(notifications?|open\s+notifications?|নোটিফিকেশন\s*খোলো)$/i.test(lower)) {
+    return {
+      isDeviceTask: true,
+      intentType: 'navigate_system',
+      taskTitle: 'Open Notifications',
+      targetApp: 'Android',
+      spokenAck: 'Opening notification shade.',
+      requiresConfirmation: false,
+      systemAction: 'notifications',
+      steps: [
+        {
+          actionType: 'open_notifications',
+          description: 'Pull down Android notification shade',
+          target: 'notifications',
+          requiresConfirmation: false,
+        },
+      ],
+    };
+  }
+
   const scrollMatch = lower.match(
     /^(?:scroll|swipe)\s+(down|up|left|right)(?:\s+koro)?$/i
   );
@@ -186,6 +227,61 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
         },
       ],
     };
+  }
+
+  // 1b. Direct deterministic UI tap / click / press ("click Search", "tap OK", "Search এ ক্লিক করো")
+  const tapMatch =
+    raw.match(/^(?:tap|click|press)\s+(?:on\s+)?(?:the\s+)?["“']?([a-zA-Z0-9\u0980-\u09FF\s._-]{2,36}?)["”']?(?:\s+button)?$/i) ||
+    raw.match(/^["“']?([a-zA-Z0-9\u0980-\u09FF\s._-]{2,32}?)["”']?\s*(?:-এ|-তে|এ|তে)?\s*(?:ক্লিক|ট্যাপ|প্রেস)\s*করো$/i);
+  if (tapMatch) {
+    const targetLabel = tapMatch[1].trim();
+    if (targetLabel && !/^(back|home|recents)$/i.test(targetLabel)) {
+      return {
+        isDeviceTask: true,
+        intentType: 'ui_interact',
+        taskTitle: `Tap "${targetLabel}"`,
+        targetApp: 'Current App',
+        spokenAck: `Tapping "${targetLabel}".`,
+        requiresConfirmation: /\b(send|delete|remove|buy|pay|purchase|confirm|transfer|uninstall)\b/i.test(targetLabel),
+        elementTarget: targetLabel,
+        steps: [
+          {
+            actionType: 'locate_target',
+            description: `Locate "${targetLabel}" on screen`,
+            target: targetLabel,
+            requiresConfirmation: false,
+          },
+          {
+            actionType: 'tap_element',
+            description: `Click "${targetLabel}" & verify UI change`,
+            target: targetLabel,
+            requiresConfirmation: /\b(send|delete|remove|buy|pay|purchase|confirm|transfer|uninstall)\b/i.test(targetLabel),
+          },
+        ],
+      };
+    }
+  }
+
+  // 1c. Direct simple type ("type Hello", "write good morning")
+  const simpleTypeMatch = raw.match(/^(?:type|write)\s+["“']?(.+?)["”']?$/i);
+  if (simpleTypeMatch && !/whatsapp|message\s+to/i.test(raw)) {
+    const textVal = simpleTypeMatch[1].trim();
+    if (textVal.length > 0 && textVal.length <= 200) {
+      return {
+        isDeviceTask: true,
+        intentType: 'keyboard_edit',
+        taskTitle: `Type "${textVal.slice(0, 32)}"`,
+        targetApp: 'Active Input',
+        spokenAck: `Typing "${textVal.slice(0, 40)}".`,
+        requiresConfirmation: false,
+        keyboardMode: 'type',
+        messageText: textVal,
+        steps: [
+          { actionType: 'inspect_input', description: 'Find active editable text input', target: 'Active Input', requiresConfirmation: false },
+          { actionType: 'keyboard_edit', description: `Enter "${textVal.slice(0, 32)}" & verify`, target: textVal, requiresConfirmation: false },
+        ],
+      };
+    }
   }
 
   // 2. Screen read / explain (English + Bangla)

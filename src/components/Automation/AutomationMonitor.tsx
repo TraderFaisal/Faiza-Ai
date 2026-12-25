@@ -72,12 +72,50 @@ export const AutomationMonitor: React.FC = () => {
       </div>
 
       {session && (
-        <div className="p-4 rounded-xl border border-[#77DDF7]/35 bg-[#77DDF7]/5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        <div className="p-4 rounded-xl border border-[#77DDF7]/35 bg-[#77DDF7]/5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold">{session.taskTitle}</span>
-            <span className="font-mono text-[11px] text-[#77DDF7]">{session.state}</span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] text-[#77DDF7]">{session.state}</span>
+              {!['COMPLETED', 'FAILED', 'CANCELLED', 'IDLE'].includes(session.state) && (
+                <button
+                  type="button"
+                  onClick={() => void taskExecutor.stopTask('Stopped from Live Monitor')}
+                  className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-500"
+                >
+                  Stop Agent
+                </button>
+              )}
+            </div>
           </div>
           <p className="text-xs text-slate-600 dark:text-[#9AA8C7]">{session.statusText}</p>
+          {session.steps.length > 0 && (
+            <div className="space-y-1 pt-1 border-t border-white/10">
+              {session.steps.map((st, idx) => (
+                <div
+                  key={st.id}
+                  className="flex items-start justify-between gap-2 text-[11px] font-mono"
+                >
+                  <span className="text-slate-700 dark:text-[#C9D6EE] truncate">
+                    {idx + 1}. {st.label}
+                  </span>
+                  <span
+                    className={`shrink-0 ${
+                      st.status === 'VERIFIED'
+                        ? 'text-emerald-400'
+                        : st.status === 'FAILED'
+                          ? 'text-rose-400'
+                          : st.status === 'RUNNING'
+                            ? 'text-[#77DDF7]'
+                            : 'text-slate-400'
+                    }`}
+                  >
+                    {st.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

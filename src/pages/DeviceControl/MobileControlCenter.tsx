@@ -4,6 +4,7 @@ import {
   Bot,
   CheckCircle2,
   Compass,
+  Cpu,
   Keyboard,
   MessageSquare,
   OctagonAlert,
@@ -21,11 +22,12 @@ import { UniversalPermissionCenter } from '../../components/Permissions/Universa
 import { KeyboardControlPanel } from '../../components/Automation/KeyboardControlPanel.tsx';
 import { VoiceControlSettings } from '../../components/Automation/VoiceControlSettings.tsx';
 import { AutomationMonitor } from '../../components/Automation/AutomationMonitor.tsx';
+import { MobileSkillsPanel } from '../../components/Automation/MobileSkillsPanel.tsx';
 import { UniversalAutoReplyDashboard } from '../../components/AutoReply/UniversalAutoReplyDashboard.tsx';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
 import { apiClient } from '../../services/apiClient.ts';
 
-type ControlTab = 'auto-reply' | 'permissions' | 'voice' | 'keyboard' | 'monitor';
+type ControlTab = 'auto-reply' | 'permissions' | 'skills' | 'voice' | 'keyboard' | 'monitor';
 
 export const MobileControlCenter: React.FC = () => {
   const { runDeviceCommand, emergencyStopAll, setActivePage } = useFaiza();
@@ -267,6 +269,7 @@ export const MobileControlCenter: React.FC = () => {
           [
             { id: 'auto-reply', label: 'Universal Auto Reply', icon: Bot },
             { id: 'permissions', label: 'Permissions & Safety', icon: ShieldCheck },
+            { id: 'skills', label: 'Skills & Repos', icon: Cpu },
             { id: 'voice', label: 'Voice & Floating Orb', icon: Radio },
             { id: 'keyboard', label: 'Keyboard Control', icon: Keyboard },
             { id: 'monitor', label: 'Live Monitor & Logs', icon: Activity },
@@ -302,6 +305,7 @@ export const MobileControlCenter: React.FC = () => {
             </div>
           </div>
         )}
+        {tab === 'skills' && <MobileSkillsPanel />}
         {tab === 'voice' && <VoiceControlSettings />}
         {tab === 'keyboard' && (
           <div className="space-y-5">

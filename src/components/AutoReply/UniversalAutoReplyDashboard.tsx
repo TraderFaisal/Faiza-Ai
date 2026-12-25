@@ -29,13 +29,26 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
   const [snap, setSnap] = useState<AutoReplySnapshot>(() => autoReplyOrchestrator.getSnapshot());
   const [tab, setTab] = useState<PanelTab>('overview');
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [toggling, setToggling] = useState(false);
 
   useEffect(() => {
     return autoReplyOrchestrator.subscribe(setSnap);
   }, []);
 
-  const { rules, history, processing, activeSender, quota, permissionStatus, nativeStatus, lastError } = snap;
+  const {
+    rules,
+    history,
+    processing,
+    activeSender,
+    quota,
+    permissionStatus,
+    nativeStatus,
+    detectedCapabilities,
+    lastError,
+  } = snap;
   const active = rules.masterEnabled && !rules.masterKillSwitch;
   const isNative = DeviceAutomationBridge.isNativeAndroid();
 
@@ -56,7 +69,10 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
         await autoReplyOrchestrator.disableAgent(false);
       } else {
         const res = await autoReplyOrchestrator.enableAgent();
-        if (!res.ok && res.needsWizard) {
+        if (!res.ok && res.needsConsent) {
+          setConsentChecked(false);
+          setConsentOpen(true);
+        } else if (!res.ok && res.needsWizard) {
           setWizardOpen(true);
         }
       }
@@ -65,12 +81,41 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
     }
   };
 
+  const handleConfirmConsentAndEnable = async () => {
+    if (!consentChecked || toggling) return;
+    setToggling(true);
+    try {
+      await autoReplyOrchestrator.grantConsent();
+      setConsentOpen(false);
+      const res = await autoReplyOrchestrator.enableAgent();
+      if (!res.ok && res.needsWizard) {
+        setWizardOpen(true);
+      }
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const handleInspectNotifications = async () => {
+    if (inspecting) return;
+    setInspecting(true);
+    try {
+      await autoReplyOrchestrator.inspectActiveNotificationCapabilities();
+    } finally {
+      setInspecting(false);
+    }
+  };
+
   const toggleApp = (appId: string) => {
     const exists = rules.enabledAppIds.includes(appId);
     const next = exists
       ? rules.enabledAppIds.filter((id) => id !== appId)
       : [...rules.enabledAppIds, appId];
-    void autoReplyOrchestrator.updateRules({ enabledAppIds: next });
+    const patch: Parameters<typeof autoReplyOrchestrator.updateRules>[0] = { enabledAppIds: next };
+    if (appId === 'other') {
+      patch.allowOtherCompatibleApps = !exists;
+    }
+    void autoReplyOrchestrator.updateRules(patch);
   };
 
   const notifAccessOk = Boolean(permissionStatus?.notificationAccess);
@@ -115,7 +160,7 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
               className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs font-semibold hover:bg-rose-900/70"
             >
               <OctagonAlert className="w-4 h-4" />
-              <span>Kill Switch</span>
+              <span>Emergency Stop</span>
             </button>
 
             <button
@@ -246,6 +291,31 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
                     {permissionStatus?.batteryOptimizationIgnored ? 'Unrestricted' : 'May restrict background'}
                   </span>
                 </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">User Consent</span>
+                  <span className={rules.consentAccepted ? 'text-emerald-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                    {rules.consentAccepted ? 'Accepted' : 'Required before enabling'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {rules.consentAccepted && (
+                  <button
+                    type="button"
+                    onClick={() => void autoReplyOrchestrator.revokeConsent()}
+                    className="min-h-[34px] px-2.5 rounded-lg border border-white/15 text-[11px] text-slate-300 hover:border-red-500/40"
+                  >
+                    Revoke Consent
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={inspecting}
+                  onClick={() => void handleInspectNotifications()}
+                  className="min-h-[34px] px-2.5 rounded-lg border border-red-500/35 text-[11px] font-medium text-red-200 hover:bg-red-500/15 disabled:opacity-50"
+                >
+                  {inspecting ? 'Inspecting…' : 'Inspect Live Reply Actions'}
+                </button>
               </div>
               <p className="text-[11px] text-slate-400">
                 {nativeStatus?.osRestrictionNote ||
@@ -287,6 +357,53 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
               )}
             </div>
           </div>
+
+          {/* Live Notification Reply Capability Inspection */}
+          {detectedCapabilities && (
+            <div className="p-4 rounded-xl bg-[#0D0A0E] border border-red-500/25 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white">Live Notification Reply Action Inspection</h3>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {detectedCapabilities.listenerConnected ? 'Listener Connected' : 'Offline / APK Required'}
+                </span>
+              </div>
+              {detectedCapabilities.note && (
+                <p className="text-[11px] text-amber-200">{detectedCapabilities.note}</p>
+              )}
+              {detectedCapabilities.apps.length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  No active messaging notifications with inspectable actions were found.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {detectedCapabilities.apps.map((item) => (
+                    <div
+                      key={item.packageName}
+                      className="p-2.5 rounded-lg border border-white/10 bg-black/45 space-y-1"
+                    >
+                      <div className="font-mono text-[11px] text-white truncate">{item.packageName}</div>
+                      <div
+                        className={`text-[11px] font-semibold ${
+                          item.allowFreeFormInput ? 'text-emerald-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {item.allowFreeFormInput
+                          ? 'Free-form RemoteInput Ready'
+                          : item.hasRemoteInput
+                            ? 'Preset Reply Only'
+                            : 'No Inline Reply Action'}
+                      </div>
+                      <div className="text-[10px] text-slate-400 tabular-nums">
+                        {item.notificationCount} active
+                        {item.hasGroupConversation ? ' · Group' : ''}
+                        {item.hasSensitiveNotification ? ' · Sensitive blocked' : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* App Compatibility Cards */}
           <div className="space-y-2.5">
@@ -352,6 +469,7 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
         <AutoReplyRuleEditor
           rules={rules}
           onUpdate={(patch) => void autoReplyOrchestrator.updateRules(patch)}
+          onPreviewReply={(input) => autoReplyOrchestrator.previewReply(input)}
         />
       )}
 
@@ -364,6 +482,66 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
           onDismiss={(id) => autoReplyOrchestrator.dismissEntry(id)}
           onClearHistory={() => autoReplyOrchestrator.clearHistory()}
         />
+      )}
+
+      {consentOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Universal Auto Reply Consent"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-red-500/45 bg-[#09070B] p-5 space-y-4 text-xs text-slate-200">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-red-400 shrink-0" />
+                <h3 className="text-sm font-semibold text-white">Explicit Auto Reply Consent</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConsentOpen(false)}
+                className="text-slate-400 hover:text-white"
+                aria-label="Close consent dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-slate-300 list-disc pl-5 leading-relaxed">
+              <li>FAIZA reads incoming notifications only for apps you explicitly enable after Android Notification Access is granted.</li>
+              <li>Replies are dispatched strictly via official Android Notification RemoteInput actions — never using SMS permissions for chat apps.</li>
+              <li>OTP, banking, password, verification, and group chat notifications are blocked automatically by default.</li>
+              <li>Minimal redacted history is stored locally with retention pruning, and you can stop instantly with Emergency Stop or Revoke Consent.</li>
+            </ul>
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-white/10 bg-black/45 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={(e) => setConsentChecked(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-red-500 shrink-0"
+              />
+              <span className="text-slate-100">
+                I understand how notification reading and inline RemoteInput replies work, and I explicitly authorize FAIZA to enable Universal Auto Reply.
+              </span>
+            </label>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConsentOpen(false)}
+                className="min-h-[42px] px-4 rounded-lg border border-white/15 text-slate-300 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!consentChecked || toggling}
+                onClick={() => void handleConfirmConsentAndEnable()}
+                className="min-h-[42px] px-4 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-45 text-white font-semibold"
+              >
+                Grant Consent &amp; Enable
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {wizardOpen && (

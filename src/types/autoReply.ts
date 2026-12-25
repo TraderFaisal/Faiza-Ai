@@ -99,6 +99,31 @@ export interface AutoReplyRules {
   contactRules: AutoReplyContactRule[];
   keywordRules: AutoReplyKeywordRule[];
   knownContacts: string[]; // Optional allowlist for unknown-contact filtering
+  consentAccepted: boolean; // Explicit user consent required before unattended auto-replies
+  consentAcceptedAt?: number;
+  replyDelaySeconds: number; // Delay before dispatching inline reply (0-120s)
+  customPersonalityPrompt: string; // Optional custom AI tone instructions
+  preserveActiveFaizaPersonality: boolean; // Inherit active FAIZA personality tone
+  allowOtherCompatibleApps: boolean; // Opt-in dynamic RemoteInput detection for unlisted chat apps
+  enableAccessibilityFallback: boolean; // Opt-in Accessibility UI fallback for non-RemoteInput apps (IMO, TikTok)
+}
+
+export interface DetectedAppReplyCapability {
+  packageName: string;
+  notificationCount: number;
+  hasRemoteInput: boolean;
+  allowFreeFormInput: boolean;
+  isKnownMessagingApp: boolean;
+  hasGroupConversation: boolean;
+  hasSensitiveNotification: boolean;
+}
+
+export interface DetectedAppCapabilitiesResponse {
+  notificationAccess: boolean;
+  listenerConnected: boolean;
+  apps: DetectedAppReplyCapability[];
+  inspectedAt?: number;
+  note?: string;
 }
 
 export interface IncomingContextMessage {
@@ -139,7 +164,7 @@ export interface AutoReplyLogEntry {
   technicalDetails?: string;
   retryEligible: boolean;
   notificationKey?: string;
-  mechanism?: 'REMOTE_INPUT' | 'DRAFT_ONLY';
+  mechanism?: 'REMOTE_INPUT' | 'ACCESSIBILITY_FALLBACK' | 'DRAFT_ONLY';
   providerUsed?: string;
   modelUsed?: string;
   dismissed?: boolean;
@@ -313,7 +338,7 @@ export const DEFAULT_AUTO_REPLY_RULES: AutoReplyRules = {
   masterEnabled: false,
   masterKillSwitch: false,
   manualApprovalMode: true,
-  enabledAppIds: ['whatsapp', 'whatsapp_business', 'telegram', 'messenger', 'instagram', 'sms'],
+  enabledAppIds: ['whatsapp', 'whatsapp_business', 'telegram', 'messenger', 'instagram', 'signal', 'sms'],
   language: 'banglish',
   personality: 'normal',
   allowSavageMode: false,
@@ -338,6 +363,12 @@ export const DEFAULT_AUTO_REPLY_RULES: AutoReplyRules = {
   contactRules: [],
   keywordRules: [],
   knownContacts: [],
+  consentAccepted: false,
+  replyDelaySeconds: 2,
+  customPersonalityPrompt: '',
+  preserveActiveFaizaPersonality: true,
+  allowOtherCompatibleApps: false,
+  enableAccessibilityFallback: false,
 };
 
 export function normalizeAutoReplyRules(input: Partial<AutoReplyRules> | null | undefined): AutoReplyRules {
@@ -404,5 +435,15 @@ export function normalizeAutoReplyRules(input: Partial<AutoReplyRules> | null | 
     knownContacts: Array.isArray(src.knownContacts)
       ? Array.from(new Set(src.knownContacts.map((c) => String(c || '').trim()).filter(Boolean))).slice(0, 500)
       : [],
+    consentAccepted: Boolean(src.consentAccepted),
+    consentAcceptedAt:
+      typeof src.consentAcceptedAt === 'number' && Number.isFinite(src.consentAcceptedAt)
+        ? src.consentAcceptedAt
+        : undefined,
+    replyDelaySeconds: clamp(src.replyDelaySeconds, 0, 120, 2),
+    customPersonalityPrompt: String(src.customPersonalityPrompt ?? '').trim().slice(0, 400),
+    preserveActiveFaizaPersonality: src.preserveActiveFaizaPersonality !== false,
+    allowOtherCompatibleApps: Boolean(src.allowOtherCompatibleApps),
+    enableAccessibilityFallback: Boolean(src.enableAccessibilityFallback),
   };
 }

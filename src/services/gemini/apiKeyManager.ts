@@ -1247,6 +1247,66 @@ export async function pingProviderApiKey(
     });
   }
 
+  if (provider === 'OPENAI') {
+    return openAiCompatPing('OpenAI', 'https://api.openai.com/v1/models');
+  }
+
+  if (provider === 'DEEPSEEK') {
+    const dsBase = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '');
+    return openAiCompatPing('DeepSeek', `${dsBase}/models`);
+  }
+
+  if (provider === 'TOGETHER') {
+    return openAiCompatPing('Together AI', 'https://api.together.xyz/v1/models');
+  }
+
+  if (provider === 'CEREBRAS') {
+    return openAiCompatPing('Cerebras', 'https://api.cerebras.ai/v1/models');
+  }
+
+  if (provider === 'FREEMODEL') {
+    const fmBase = (process.env.FREEMODEL_BASE_URL || 'https://api.freemodel.ai/v1').trim().replace(/\/+$/, '');
+    return openAiCompatPing('FreeModel', `${fmBase}/models`);
+  }
+
+  if (provider === 'ANTHROPIC') {
+    try {
+      const resp = await fetch('https://api.anthropic.com/v1/models', {
+        headers: {
+          Accept: 'application/json',
+          'x-api-key': rawKey.trim(),
+          'anthropic-version': '2023-06-01',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        return {
+          status: 'VALID',
+          latencyMs: Date.now() - started,
+          message: 'Anthropic Claude API key verified and responding normally.',
+        };
+      }
+      if (resp.status === 429) {
+        return {
+          status: 'RATE_LIMITED',
+          latencyMs: Date.now() - started,
+          message: 'Anthropic API key is valid but currently rate-limited (HTTP 429).',
+        };
+      }
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: `Anthropic rejected this key (HTTP ${resp.status}).`,
+      };
+    } catch {
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: 'Unable to reach Anthropic API for verification.',
+      };
+    }
+  }
+
   if (provider === 'OPENAI_COMPAT') {
     const rawBase = (process.env.OPENAI_COMPAT_BASE_URL || '').trim().replace(/\/+$/, '');
     if (rawBase && /^https:\/\//i.test(rawBase)) {
@@ -1408,21 +1468,42 @@ export async function getProviderPoolSummary(): Promise<ProviderPoolStatusEntry[
       label: 'Gemini API',
       enabled: true,
       hasEnvKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      defaultEndpoint: 'Google GenAI Interactions',
+      defaultEndpoint: 'Google GenAI',
     },
     {
-      provider: 'ARENA',
-      label: 'Arena.ai',
-      enabled: controls.arenaEnabled === true,
-      hasEnvKey: Boolean(process.env.ARENA_API_KEY?.trim()),
-      defaultEndpoint: 'https://api.arena.ai/v1',
+      provider: 'DEEPSEEK',
+      label: 'DeepSeek AI',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.deepseek.com/v1',
     },
     {
-      provider: 'GROQ',
-      label: 'Groq',
-      enabled: controls.groqEnabled === true,
-      hasEnvKey: Boolean(process.env.GROQ_API_KEY?.trim()),
-      defaultEndpoint: 'https://api.groq.com/openai/v1',
+      provider: 'FREEMODEL',
+      label: 'FreeModel',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.FREEMODEL_API_KEY?.trim()),
+      defaultEndpoint: process.env.FREEMODEL_BASE_URL?.trim() || 'https://api.freemodel.ai/v1',
+    },
+    {
+      provider: 'OPENROUTER',
+      label: 'OpenRouter',
+      enabled: controls.openRouterEnabled === true,
+      hasEnvKey: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      defaultEndpoint: 'https://openrouter.ai/api/v1',
+    },
+    {
+      provider: 'OPENAI',
+      label: 'OpenAI',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.openai.com/v1',
+    },
+    {
+      provider: 'ANTHROPIC',
+      label: 'Anthropic Claude',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.anthropic.com/v1',
     },
     {
       provider: 'XAI',
@@ -1432,11 +1513,32 @@ export async function getProviderPoolSummary(): Promise<ProviderPoolStatusEntry[
       defaultEndpoint: 'https://api.x.ai/v1',
     },
     {
-      provider: 'OPENROUTER',
-      label: 'OpenRouter',
-      enabled: controls.openRouterEnabled === true,
-      hasEnvKey: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
-      defaultEndpoint: 'https://openrouter.ai/api/v1',
+      provider: 'GROQ',
+      label: 'Groq',
+      enabled: controls.groqEnabled === true,
+      hasEnvKey: Boolean(process.env.GROQ_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.groq.com/openai/v1',
+    },
+    {
+      provider: 'TOGETHER',
+      label: 'Together AI',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.TOGETHER_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.together.xyz/v1',
+    },
+    {
+      provider: 'CEREBRAS',
+      label: 'Cerebras',
+      enabled: true,
+      hasEnvKey: Boolean(process.env.CEREBRAS_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.cerebras.ai/v1',
+    },
+    {
+      provider: 'ARENA',
+      label: 'Arena.ai',
+      enabled: controls.arenaEnabled === true,
+      hasEnvKey: Boolean(process.env.ARENA_API_KEY?.trim()),
+      defaultEndpoint: 'https://api.arena.ai/v1',
     },
     {
       provider: 'OPENAI_COMPAT',

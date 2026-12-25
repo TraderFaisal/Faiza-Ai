@@ -19,6 +19,7 @@ import {
   sanitizeGeminiError,
   withRetryAndTimeout,
 } from './gemini/serverClient.ts';
+import { executeOrchestratedCompletion } from './aiOrchestrator/orchestrator.ts';
 import { assertSafePublicUrl, safeExternalFetch } from './publicApisEngine.ts';
 
 function decodeHtmlEntities(input: string): string {
@@ -353,13 +354,40 @@ export async function searchWebWithGemini(
       provider: 'Google Search Grounding (Gemini)',
     };
   } catch (err) {
+    // Seamless cross-provider failover via Universal AI Orchestrator
+    try {
+      const orch = await executeOrchestratedCompletion({
+        userId,
+        module: 'browser_search',
+        systemInstruction:
+          'You are FAIZA Browser AI. Give a clear, factual, concise synthesis for the user search query. Be transparent that live grounding links are unavailable during failover.',
+        messages: [{ role: 'user', content: `Query: "${query}"` }],
+      });
+      if (orch.text.trim()) {
+        await recordBrowserHistory({
+          userId,
+          url: `faiza://search?q=${encodeURIComponent(query)}`,
+          title: `Search: ${query}`,
+          entryType: 'SEARCH',
+          query,
+        });
+        return {
+          query,
+          answerSummary: orch.text.trim(),
+          results: [],
+          provider: `${orch.provider} (${orch.model}) — Failover`,
+        };
+      }
+    } catch {
+      // Fall through to honest error message below
+    }
     const clean = sanitizeGeminiError(err);
     return {
       query,
       answerSummary: '',
       results: [],
       provider: 'Google Search Grounding (Gemini)',
-      error: `${clean.message} Configure an active Gemini API key in Admin Panel > API Keys or Settings > Secrets to enable live web search.`,
+      error: `${clean.message} Configure an active AI provider key in Settings > AI Providers or Admin Panel > API Keys.`,
     };
   }
 }

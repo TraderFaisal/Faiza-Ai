@@ -245,6 +245,16 @@ export const CommandPaletteModal: React.FC = () => {
         run: closeAndRun(() => setActivePage('retro-sms')),
       },
       {
+        id: 'nav-poster-studio',
+        section: 'Navigation',
+        label: 'FAIZA Poster Studio',
+        subtitle: '108+ editable Bengali, Islamic & motivational poster templates',
+        keywords: 'poster studio bangla islamic hadith quote motivational design editor cutout highlight export',
+        isActive: activePage === 'poster-studio',
+        icon: Palette,
+        run: closeAndRun(() => setActivePage('poster-studio')),
+      },
+      {
         id: 'nav-nokia-games',
         section: 'Navigation',
         label: 'Nokia Retro Arcade',

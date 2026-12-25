@@ -328,12 +328,15 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
     }
 
     if (kw.action === 'custom_reply' && kw.replyText?.trim()) {
-      const canSendNow = app.canSendInlineReply && event.hasReplyAction;
+      const appInlineCapable =
+        app.canSendInlineReply || (app.id === 'other' && rules.allowOtherCompatibleApps);
+      const canSendNow =
+        (appInlineCapable && event.hasReplyAction) || rules.enableAccessibilityFallback;
       if (!canSendNow) {
         return {
           action: 'draft_only',
           status: 'pending',
-          failureCategory: app.canSendInlineReply ? 'no_reply_action' : 'app_unsupported',
+          failureCategory: appInlineCapable ? 'no_reply_action' : 'app_unsupported',
           reason: app.canSendInlineReply
             ? 'Keyword matched, but notification had no inline reply action. Saved as draft.'
             : `${app.name} supports notification detection only. Keyword reply saved as draft.`,
@@ -363,14 +366,17 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
   // 13. Determine reply source (contact custom / global custom / AI)
   const contactCustom = contactRule?.customReply?.trim();
   const baseCustom = contactCustom || (rules.replyMode === 'custom_only' ? rules.defaultCustomReply.trim() : '');
-  const canSendInline = app.canSendInlineReply && event.hasReplyAction;
+  const appInlineCapable =
+    app.canSendInlineReply || (app.id === 'other' && rules.allowOtherCompatibleApps);
+  const canSendInline = appInlineCapable && event.hasReplyAction;
+  const canSendViaFallback = !canSendInline && rules.enableAccessibilityFallback;
 
-  if (!canSendInline) {
+  if (!canSendInline && !canSendViaFallback) {
     return {
       action: baseCustom ? 'draft_only' : 'ai_reply',
       status: 'pending',
-      failureCategory: app.canSendInlineReply ? 'no_reply_action' : 'app_unsupported',
-      reason: app.canSendInlineReply
+      failureCategory: appInlineCapable ? 'no_reply_action' : 'app_unsupported',
+      reason: appInlineCapable
         ? 'No inline RemoteInput reply action found on this notification. Draft prepared for manual sending.'
         : `${app.name} does not reliably support automatic inline sending. Draft prepared — use Open App to send.`,
       app,

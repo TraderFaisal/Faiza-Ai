@@ -14,6 +14,8 @@ import type {
   MultiAgentProviderId,
   ProviderAvailabilityInfo,
 } from '../../types/multiAgent.ts';
+import type { UniversalProviderId } from '../../types/aiOrchestrator.ts';
+import { executeOrchestratedCompletion } from '../aiOrchestrator/orchestrator.ts';
 
 export interface ProviderCompletionRequest {
   userId?: number | null;
@@ -667,11 +669,54 @@ async function executeOpenAiCompatKeyPool(params: {
 /**
  * Executes a completion with multi-provider failover, multi-key rotation,
  * exponential backoff retries, rate-limit awareness, timeout protection,
- * and AbortSignal cancellation.
+ * and AbortSignal cancellation via the centralized FAIZA Universal AI Orchestrator.
  */
 export async function executeProviderCompletion(
   req: ProviderCompletionRequest
 ): Promise<ProviderCompletionResult> {
+  // Primary path: centralized Universal AI Orchestration Engine
+  // (Gemini -> DeepSeek -> FreeModel -> OpenRouter -> OpenAI -> Claude -> Grok -> Groq -> Together -> Cerebras -> Arena -> Custom)
+  try {
+    const orchRes = await executeOrchestratedCompletion({
+      userId: req.userId,
+      module: req.agentId || 'multi_agent',
+      taskId: req.taskId,
+      preferredProvider: req.preferredProvider as UniversalProviderId | undefined,
+      preferredModel: req.preferredModel,
+      systemInstruction: req.systemInstruction,
+      messages: [{ role: 'user', content: req.userPrompt }],
+      jsonMode: req.jsonMode,
+      thinkingLevel: req.thinkingLevel,
+      timeoutMs: req.timeoutMs,
+      maxRetries: req.maxRetries,
+      signal: req.signal,
+    });
+    const providerMap: Record<string, MultiAgentProviderId> = {
+      gemini: 'gemini',
+      arena: 'arena',
+      groq: 'groq',
+      xai: 'xai',
+      openrouter: 'openrouter',
+    };
+    const mappedProvider: MultiAgentProviderId = providerMap[orchRes.provider] || 'openai_compatible';
+    return {
+      text: orchRes.text,
+      provider: mappedProvider,
+      model: `${orchRes.provider}:${orchRes.model}`,
+      promptTokens: orchRes.promptTokens,
+      completionTokens: orchRes.completionTokens,
+      totalTokens: orchRes.totalTokens,
+      estimatedCostUsd: orchRes.estimatedCostUsd,
+      latencyMs: orchRes.latencyMs,
+      attempts: orchRes.attempts,
+    };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError' || req.signal?.aborted) {
+      throw err;
+    }
+    // Fall through to legacy key-pool runner strictly as an extra safety net
+  }
+
   const timeoutMs = req.timeoutMs ?? 45_000;
   const maxRetries = Math.max(0, Math.min(4, req.maxRetries ?? 2));
   const controls = await getApiKeyControls().catch(() => ({

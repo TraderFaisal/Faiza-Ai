@@ -35,14 +35,49 @@ interface FaizaAutomationPluginApi {
     granted?: boolean;
   }>;
   getAutoReplyStatus?(): Promise<AutoReplyAgentStatus>;
-  startAutoReplyAgent?(opts: { allowedPackages?: string[]; requireAccessibility?: boolean }): Promise<{
+  startAutoReplyAgent?(opts: {
+    allowedPackages?: string[];
+    requireAccessibility?: boolean;
+    allowOtherCompatible?: boolean;
+  }): Promise<{
     started: boolean;
     missingPermissions?: NativePermissionKey[];
     error?: string;
   }>;
+  getDetectedAppCapabilities?(): Promise<{
+    notificationAccess: boolean;
+    listenerConnected: boolean;
+    apps: Array<{
+      packageName: string;
+      notificationCount: number;
+      hasRemoteInput: boolean;
+      allowFreeFormInput: boolean;
+      isKnownMessagingApp: boolean;
+      hasGroupConversation: boolean;
+      hasSensitiveNotification: boolean;
+    }>;
+    inspectedAt?: number;
+    note?: string;
+  }>;
   stopAutoReplyAgent?(): Promise<{ stopped: boolean; running: boolean }>;
   sendAutoReplyInline?(opts: { notificationKey: string; replyText: string }): Promise<{
     sent: boolean;
+    mechanism?: string;
+    packageName?: string;
+    failureCategory?: string;
+    error?: string;
+  }>;
+  sendAutoReplyViaAccessibility?(opts: {
+    notificationKey: string;
+    packageName: string;
+    replyText: string;
+  }): Promise<{
+    sent: boolean;
+    verified?: boolean;
+    mechanism?: string;
+    method?: string;
+    packageName?: string;
+    failureCategory?: string;
     error?: string;
   }>;
   openNotificationListenerSettings?(): Promise<{ opened: boolean }>;
@@ -74,7 +109,22 @@ interface FaizaAutomationPluginApi {
     windowTitle?: string;
     generation?: number;
   }>;
-  getScreenSnapshot(opts: { includeScreenshot?: boolean }): Promise<ScreenSnapshot>;
+  getScreenSnapshot(opts: { includeScreenshot?: boolean; forceFreshScreenshot?: boolean }): Promise<ScreenSnapshot>;
+  getDisplayMetrics?(): Promise<{
+    realWidth: number;
+    realHeight: number;
+    usableWidth?: number;
+    usableHeight?: number;
+    density?: number;
+    densityDpi?: number;
+    statusBarHeight?: number;
+    navigationBarHeight?: number;
+    rotationDegrees?: number;
+    orientation?: 'portrait' | 'landscape';
+    screenshotWidth?: number;
+    screenshotHeight?: number;
+    keyboardVisible?: boolean;
+  }>;
   findElement(opts: { selector: UiSelector }): Promise<{
     found: boolean;
     count: number;
@@ -83,16 +133,54 @@ interface FaizaAutomationPluginApi {
   tapElement(opts: { selector: UiSelector }): Promise<{
     success: boolean;
     method?: string;
+    fallbackUsed?: boolean;
+    beforeGeneration?: number;
+    newGeneration?: number;
+    screenChanged?: boolean;
+    errorCategory?: string;
     element?: AccessibilityNodeItem;
     error?: string;
   }>;
   longPressElement(opts: { selector: UiSelector }): Promise<{
     success: boolean;
     method?: string;
+    screenChanged?: boolean;
+    errorCategory?: string;
     element?: AccessibilityNodeItem;
     error?: string;
   }>;
-  tapCoordinates(opts: { x: number; y: number }): Promise<{ success: boolean }>;
+  tapCoordinates(opts: { x: number; y: number }): Promise<{
+    success: boolean;
+    method?: string;
+    x?: number;
+    y?: number;
+    screenChanged?: boolean;
+    error?: string;
+  }>;
+  doubleTapCoordinates?(opts: { x: number; y: number }): Promise<{
+    success: boolean;
+    method?: string;
+    screenChanged?: boolean;
+    error?: string;
+  }>;
+  longPressCoordinates?(opts: { x: number; y: number; durationMs?: number }): Promise<{
+    success: boolean;
+    method?: string;
+    screenChanged?: boolean;
+    error?: string;
+  }>;
+  dragCoordinates?(opts: {
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+    durationMs?: number;
+  }): Promise<{
+    success: boolean;
+    method?: string;
+    screenChanged?: boolean;
+    error?: string;
+  }>;
   typeText(opts: {
     selector?: UiSelector;
     text: string;
@@ -513,13 +601,29 @@ export const DeviceAutomationBridge = {
     };
   },
 
-  async getScreenSnapshot(includeScreenshot = false): Promise<ScreenSnapshot | null> {
+  async getScreenSnapshot(includeScreenshot = false, forceFreshScreenshot = false): Promise<ScreenSnapshot | null> {
     if (!hasPluginMethod('getScreenSnapshot')) return null;
     try {
-      return await nativePlugin.getScreenSnapshot({ includeScreenshot });
+      return await nativePlugin.getScreenSnapshot({ includeScreenshot, forceFreshScreenshot });
     } catch {
       return null;
     }
+  },
+
+  async getDisplayMetrics() {
+    if (hasPluginMethod('getDisplayMetrics') && nativePlugin.getDisplayMetrics) {
+      try {
+        return await nativePlugin.getDisplayMetrics();
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      realWidth: typeof window !== 'undefined' ? window.innerWidth : 1080,
+      realHeight: typeof window !== 'undefined' ? window.innerHeight : 2400,
+      orientation: 'portrait' as const,
+      keyboardVisible: false,
+    };
   },
 
   async findElement(selector: UiSelector) {
@@ -547,7 +651,28 @@ export const DeviceAutomationBridge = {
     if (hasPluginMethod('tapCoordinates')) {
       return nativePlugin.tapCoordinates({ x, y });
     }
-    return { success: false };
+    return { success: false, error: 'Accessibility plugin unavailable.' };
+  },
+
+  async doubleTapCoordinates(x: number, y: number) {
+    if (hasPluginMethod('doubleTapCoordinates') && nativePlugin.doubleTapCoordinates) {
+      return nativePlugin.doubleTapCoordinates({ x, y });
+    }
+    return { success: false, error: 'Double tap requires updated FAIZA Android APK.' };
+  },
+
+  async longPressCoordinates(x: number, y: number, durationMs = 650) {
+    if (hasPluginMethod('longPressCoordinates') && nativePlugin.longPressCoordinates) {
+      return nativePlugin.longPressCoordinates({ x, y, durationMs });
+    }
+    return { success: false, error: 'Coordinate long press requires updated FAIZA Android APK.' };
+  },
+
+  async dragCoordinates(startX: number, startY: number, endX: number, endY: number, durationMs = 320) {
+    if (hasPluginMethod('dragCoordinates') && nativePlugin.dragCoordinates) {
+      return nativePlugin.dragCoordinates({ startX, startY, endX, endY, durationMs });
+    }
+    return { success: false, error: 'Drag/swipe gesture requires updated FAIZA Android APK.' };
   },
 
   async typeText(params: {
@@ -906,7 +1031,11 @@ export const DeviceAutomationBridge = {
     };
   },
 
-  async startAutoReplyAgent(opts: { allowedPackages?: string[]; requireAccessibility?: boolean }) {
+  async startAutoReplyAgent(opts: {
+    allowedPackages?: string[];
+    requireAccessibility?: boolean;
+    allowOtherCompatible?: boolean;
+  }) {
     if (hasPluginMethod('startAutoReplyAgent') && nativePlugin.startAutoReplyAgent) {
       return nativePlugin.startAutoReplyAgent(opts);
     }
@@ -914,6 +1043,22 @@ export const DeviceAutomationBridge = {
       started: false,
       missingPermissions: ['notification_access'] as NativePermissionKey[],
       error: 'Universal Auto Reply Agent requires the FAIZA Android APK with Notification Access granted.',
+    };
+  },
+
+  async getDetectedAppCapabilities() {
+    if (hasPluginMethod('getDetectedAppCapabilities') && nativePlugin.getDetectedAppCapabilities) {
+      try {
+        return await nativePlugin.getDetectedAppCapabilities();
+      } catch {
+        // fall through safely
+      }
+    }
+    return {
+      notificationAccess: false,
+      listenerConnected: false,
+      apps: [],
+      note: 'Live notification inspection requires the FAIZA Android APK with Notification Access granted.',
     };
   },
 
@@ -945,6 +1090,29 @@ export const DeviceAutomationBridge = {
       sent: false,
       failureCategory: 'permission_missing',
       error: 'Inline RemoteInput replies require the FAIZA Android APK.',
+    };
+  },
+
+  async sendAutoReplyViaAccessibility(
+    notificationKey: string,
+    packageName: string,
+    replyText: string
+  ): Promise<{
+    sent: boolean;
+    verified?: boolean;
+    mechanism?: string;
+    method?: string;
+    packageName?: string;
+    failureCategory?: string;
+    error?: string;
+  }> {
+    if (hasPluginMethod('sendAutoReplyViaAccessibility') && nativePlugin.sendAutoReplyViaAccessibility) {
+      return nativePlugin.sendAutoReplyViaAccessibility({ notificationKey, packageName, replyText });
+    }
+    return {
+      sent: false,
+      failureCategory: 'permission_missing',
+      error: 'Accessibility auto-reply fallback requires the FAIZA Android APK with Accessibility Service enabled.',
     };
   },
 

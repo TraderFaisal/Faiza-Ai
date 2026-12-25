@@ -1,10 +1,19 @@
 import { apiClient } from '../apiClient.ts';
 import type { AutomationPlanResult } from '../automationPlannerService.ts';
 import { AppLauncher } from './AppLauncher.ts';
+import { evaluateAppCompatibility } from './AppCompatibilityEngine.ts';
 import { AutomationPermissionManager } from './AutomationPermissionManager.ts';
 import { ConfirmationManager } from './ConfirmationManager.ts';
 import { ContactResolver } from './ContactResolver.ts';
+import { mapNormalized1000ToDisplay } from './CoordinateMapper.ts';
 import { DeviceAutomationBridge } from './DeviceAutomationBridge.ts';
+import {
+  DuplicateActionGuard,
+  buildStructuredError,
+  formatStructuredErrorMessage,
+  withActionTimeout,
+} from './ReliabilityEngine.ts';
+import { resolveUiTarget } from './TargetResolver.ts';
 import { TaskPlanner } from './TaskPlanner.ts';
 import { TaskVerifier } from './TaskVerifier.ts';
 import {
@@ -157,10 +166,15 @@ class AutonomousTaskExecutor {
   private mapOrbState(state: AgentLifecycleState): FloatingOrbVisualState {
     switch (state) {
       case 'UNDERSTANDING':
+      case 'OBSERVING':
+      case 'ANALYZING':
       case 'PLANNING':
+      case 'LOCATING_TARGET':
         return 'THINKING';
+      case 'VALIDATING_ACTION':
       case 'EXECUTING':
       case 'VERIFYING':
+      case 'CONTINUING':
       case 'WAITING_FOR_CONFIRMATION':
       case 'WAITING_FOR_PERMISSION':
         return 'EXECUTING';
@@ -230,9 +244,19 @@ class AutonomousTaskExecutor {
   clearSession() {
     if (
       this.currentSession &&
-      ['EXECUTING', 'VERIFYING', 'WAITING_FOR_CONFIRMATION', 'WAITING_FOR_PERMISSION', 'PLANNING', 'UNDERSTANDING'].includes(
-        this.currentSession.state
-      )
+      [
+        'EXECUTING',
+        'VERIFYING',
+        'OBSERVING',
+        'ANALYZING',
+        'LOCATING_TARGET',
+        'VALIDATING_ACTION',
+        'CONTINUING',
+        'WAITING_FOR_CONFIRMATION',
+        'WAITING_FOR_PERMISSION',
+        'PLANNING',
+        'UNDERSTANDING',
+      ].includes(this.currentSession.state)
     ) {
       void this.stopTask('Dismissed by user');
     } else {
@@ -1585,6 +1609,13 @@ class AutonomousTaskExecutor {
     if (speakFeedback) this.speak(failMsg);
   }
 
+  private appendLiveStep(step: AgentTaskStep): number {
+    if (!this.currentSession) return -1;
+    const steps = [...this.currentSession.steps, step];
+    this.emit({ ...this.currentSession, steps });
+    return steps.length - 1;
+  }
+
   private async executeAdaptiveUiWorkflow(
     plan: AutomationPlanResult,
     signal: AbortSignal,
@@ -1604,12 +1635,19 @@ class AutonomousTaskExecutor {
       return;
     }
 
-    // Simple direct scroll if specified
+    // 1. Direct deterministic scroll
     if (plan.scrollDirection) {
       this.updateStep(0, { status: 'RUNNING' });
       this.setState('EXECUTING', `Scrolling ${plan.scrollDirection}...`);
-      const sRes = await DeviceAutomationBridge.scroll(plan.scrollDirection);
-      this.updateStep(0, { status: sRes.success ? 'VERIFIED' : 'FAILED' });
+      const sRes = await withActionTimeout(
+        DeviceAutomationBridge.scroll(plan.scrollDirection),
+        8000,
+        `Scroll ${plan.scrollDirection}`
+      );
+      this.updateStep(0, {
+        status: sRes.success ? 'VERIFIED' : 'FAILED',
+        verificationNote: sRes.method || (sRes.success ? 'Scrolled' : 'Failed'),
+      });
       const msg = sRes.success
         ? `Scrolled ${plan.scrollDirection}.`
         : 'Unable to scroll current view.';
@@ -1617,24 +1655,172 @@ class AutonomousTaskExecutor {
         state: sRes.success ? 'COMPLETED' : 'FAILED',
         statusText: msg,
         spokenSummary: msg,
+        errorMessage: sRes.success ? null : msg,
         finishedAt: new Date().toISOString(),
       });
       if (speakFeedback) this.speak(msg);
       return;
     }
 
-    // Bounded Perception -> AI Step -> Act -> Verify Loop (max 8 iterations)
+    // 2. Direct deterministic button click ("click Search", "tap OK", etc.)
+    if (plan.elementTarget && (!plan.targetApp || ['Android', 'Current App'].includes(plan.targetApp))) {
+      this.setState('OBSERVING', `Inspecting screen for "${plan.elementTarget}"...`);
+      this.updateStep(0, { status: 'RUNNING' });
+      const snap = await DeviceAutomationBridge.getScreenSnapshot(false);
+      const compat = evaluateAppCompatibility(snap);
+      if (compat.protectionKind === 'banking_or_auth' || compat.protectionKind === 'system_lock_or_keyguard') {
+        const blockMsg = compat.warnings[0] || 'Protected screen detected. Action blocked for your security.';
+        this.updateStep(0, { status: 'FAILED', verificationNote: blockMsg });
+        this.updateSession({
+          state: 'FAILED',
+          statusText: blockMsg,
+          errorMessage: blockMsg,
+          finishedAt: new Date().toISOString(),
+        });
+        if (speakFeedback) this.speak(blockMsg);
+        return;
+      }
+
+      this.setState('LOCATING_TARGET', `Resolving "${plan.elementTarget}"...`);
+      const resolved = resolveUiTarget(snap, {
+        text: plan.elementTarget,
+        contentDescription: plan.elementTarget,
+        query: plan.elementTarget,
+      });
+
+      if (resolved.found && resolved.element) {
+        this.updateStep(0, {
+          status: 'VERIFIED',
+          verificationNote: `Located via ${resolved.method} (${Math.round(resolved.confidence * 100)}%)`,
+        });
+
+        // Confirmation gate for destructive / consequential taps
+        if (plan.requiresConfirmation) {
+          this.setState('WAITING_FOR_CONFIRMATION', `Confirm tapping "${plan.elementTarget}"`);
+          this.updateSession({
+            pendingConfirmation: {
+              kind: 'generic_action',
+              title: `Confirm Tap: ${plan.elementTarget}`,
+              description: `Target: ${resolved.element.text || resolved.element.contentDescription || resolved.element.viewId}`,
+              voicePrompt: `Are you sure you want me to tap ${plan.elementTarget}?`,
+            },
+          });
+          if (speakFeedback) this.speak(`Are you sure you want me to tap ${plan.elementTarget}?`);
+          const conf = await this.confirmationManager.waitForConfirmation(
+            this.currentSession!.pendingConfirmation!,
+            signal
+          );
+          this.updateSession({ pendingConfirmation: null });
+          if (conf.outcome !== 'confirmed') {
+            this.updateSession({
+              state: 'CANCELLED',
+              statusText: `Cancelled before tapping "${plan.elementTarget}".`,
+              finishedAt: new Date().toISOString(),
+            });
+            return;
+          }
+        }
+
+        if (this.currentSession && this.currentSession.steps.length > 1) {
+          this.updateStep(1, { status: 'RUNNING' });
+        }
+        this.setState('EXECUTING', `Clicking "${plan.elementTarget}"...`);
+
+        const tapRes = await withActionTimeout(
+          DeviceAutomationBridge.tapElement(resolved.recommendedSelector || { nodePath: resolved.element.nodePath }),
+          8000,
+          `Tap ${plan.elementTarget}`
+        );
+
+        let finalOk = tapRes.success;
+        let finalMethod = tapRes.method || 'ACTION_CLICK';
+        let screenChanged = Boolean(tapRes.screenChanged);
+
+        // Coordinate fallback if Accessibility click failed
+        if (!finalOk) {
+          this.setState('EXECUTING', `Retrying "${plan.elementTarget}" with coordinate tap...`);
+          const coordRes = await withActionTimeout(
+            DeviceAutomationBridge.tapCoordinates(
+              resolved.element.bounds.centerX,
+              resolved.element.bounds.centerY
+            ),
+            8000,
+            `Coordinate tap ${plan.elementTarget}`
+          );
+          finalOk = coordRes.success;
+          finalMethod = coordRes.method || 'GESTURE_TAP_FALLBACK';
+          screenChanged = Boolean(coordRes.screenChanged);
+        }
+
+        if (finalOk) {
+          const okMsg = screenChanged
+            ? `Clicked "${plan.elementTarget}" via ${finalMethod} (UI updated).`
+            : `Clicked "${plan.elementTarget}" via ${finalMethod}.`;
+          if (this.currentSession && this.currentSession.steps.length > 1) {
+            this.updateStep(1, { status: 'VERIFIED', verificationNote: okMsg });
+          }
+          this.updateSession({
+            state: 'COMPLETED',
+            statusText: okMsg,
+            spokenSummary: okMsg,
+            errorMessage: null,
+            finishedAt: new Date().toISOString(),
+          });
+          if (speakFeedback) this.speak(okMsg);
+          return;
+        }
+      }
+      // Fall through to full Vision + AI perception-action loop if Accessibility target wasn't found or failed
+    }
+
+    // 3. Bounded Perception -> Vision + Accessibility -> AI Decision -> Validate -> Execute -> Verify Loop
     if (plan.targetApp && !['Android', 'Current App'].includes(plan.targetApp)) {
-      await AppLauncher.launch(plan.targetApp);
-      await sleep(700);
+      this.setState('EXECUTING', `Opening ${plan.targetApp}...`);
+      const launchRes = await AppLauncher.launch(plan.targetApp);
+      if (!launchRes.launched) {
+        const err = formatStructuredErrorMessage(
+          buildStructuredError({
+            target: plan.targetApp,
+            method: 'ANDROID_LAUNCH_INTENT',
+            reason: launchRes.error || `${plan.targetApp} could not be launched.`,
+          })
+        );
+        this.updateSession({
+          state: 'FAILED',
+          statusText: err,
+          errorMessage: err,
+          finishedAt: new Date().toISOString(),
+        });
+        if (speakFeedback) this.speak(err);
+        return;
+      }
+      await sleep(750);
     }
 
     const previousActions: string[] = [];
-    const maxSteps = 8;
+    const duplicateGuard = new DuplicateActionGuard(2);
+    const maxSteps = 10;
+    const overallDeadline = Date.now() + 90_000;
+    let requestFreshScreenshot = false;
+    let consecutiveFailures = 0;
 
     for (let i = 1; i <= maxSteps && !signal.aborted; i++) {
-      this.setState('EXECUTING', `Inspecting screen (step ${i}/${maxSteps})...`);
-      const snap = await DeviceAutomationBridge.getScreenSnapshot(false);
+      if (Date.now() > overallDeadline) {
+        this.updateSession({
+          state: 'FAILED',
+          statusText: 'Task timed out safely after 90 seconds.',
+          errorMessage: 'Overall task timeout exceeded.',
+          finishedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      this.setState('OBSERVING', `Observing screen (step ${i}/${maxSteps})...`);
+      const snap = await withActionTimeout(
+        DeviceAutomationBridge.getScreenSnapshot(requestFreshScreenshot, requestFreshScreenshot),
+        10000,
+        'Screen observation'
+      );
       if (!snap) {
         this.updateSession({
           state: 'FAILED',
@@ -1645,22 +1831,71 @@ class AutonomousTaskExecutor {
         return;
       }
 
-      const next = await apiClient.decideAutomationNextStep({
-        goal: plan.taskTitle,
-        stepIndex: i,
-        previousActions,
-        foregroundApp: { packageName: snap.packageName, appName: snap.appName },
-        elements: snap.elements.slice(0, 75),
-      });
+      // If UI tree is sparse, automatically capture a fresh screenshot so Vision can resolve visual targets
+      let activeSnap = snap;
+      if (!activeSnap.screenshotDataUrl && (activeSnap.elements.length < 3 || requestFreshScreenshot)) {
+        const visualSnap = await DeviceAutomationBridge.getScreenSnapshot(true, true).catch(() => null);
+        if (visualSnap) activeSnap = visualSnap;
+      }
+      requestFreshScreenshot = false;
 
+      // App compatibility & security gate
+      const compat = evaluateAppCompatibility(activeSnap);
+      if (compat.protectionKind === 'banking_or_auth' || compat.protectionKind === 'system_lock_or_keyguard') {
+        const msg = compat.warnings[0] || 'Protected screen detected. Stopping automation for security.';
+        this.updateSession({
+          state: 'FAILED',
+          statusText: msg,
+          errorMessage: msg,
+          finishedAt: new Date().toISOString(),
+        });
+        if (speakFeedback) this.speak(msg);
+        return;
+      }
+
+      this.setState('ANALYZING', `Analyzing ${activeSnap.appName || 'screen'} (step ${i}/${maxSteps})...`);
+      const next = await withActionTimeout(
+        apiClient.decideAutomationNextStep({
+          goal: plan.taskTitle,
+          stepIndex: i,
+          previousActions,
+          foregroundApp: { packageName: activeSnap.packageName, appName: activeSnap.appName },
+          elements: activeSnap.elements.slice(0, 75),
+          screenshotBase64: activeSnap.screenshotDataUrl,
+        }),
+        25000,
+        'AI step reasoning'
+      );
+
+      if (signal.aborted) return;
       const decision = next.decision;
-      previousActions.push(`${decision.action}: ${decision.reason}`);
+      const actionSig = `${decision.action}:${JSON.stringify(decision.selector || {})}:${decision.normalizedX ?? ''},${decision.normalizedY ?? ''}:${decision.textToType ?? ''}:${decision.direction ?? ''}:${decision.appToLaunch ?? ''}`;
+      const dupCheck = duplicateGuard.recordAndCheck(actionSig);
+      if (dupCheck.isDuplicateLoop && decision.action !== 'wait') {
+        const loopErr = formatStructuredErrorMessage(
+          buildStructuredError({
+            target: plan.taskTitle,
+            method: decision.action,
+            reason: 'Detected repeated identical action without progress; stopping loop safely.',
+            explicitCategory: 'duplicate_action',
+          })
+        );
+        this.updateSession({
+          state: 'FAILED',
+          statusText: loopErr,
+          errorMessage: loopErr,
+          finishedAt: new Date().toISOString(),
+        });
+        if (speakFeedback) this.speak('I stopped because the screen was not responding to the same action.');
+        return;
+      }
 
       if (decision.action === 'complete') {
         this.updateSession({
           state: 'COMPLETED',
-          statusText: decision.reason || 'Task completed.',
+          statusText: decision.reason || 'Task completed and verified on screen.',
           spokenSummary: decision.reason,
+          errorMessage: null,
           finishedAt: new Date().toISOString(),
         });
         if (speakFeedback) this.speak(decision.reason);
@@ -1668,10 +1903,17 @@ class AutonomousTaskExecutor {
       }
 
       if (decision.action === 'fail') {
+        const failErr = formatStructuredErrorMessage(
+          buildStructuredError({
+            target: plan.taskTitle,
+            method: 'PERCEPTION_LOOP',
+            reason: decision.reason || 'Could not complete action safely on screen.',
+          })
+        );
         this.updateSession({
           state: 'FAILED',
-          statusText: decision.reason || 'Could not complete action safely on screen.',
-          errorMessage: decision.reason,
+          statusText: decision.reason || failErr,
+          errorMessage: failErr,
           finishedAt: new Date().toISOString(),
         });
         if (speakFeedback) this.speak(decision.reason);
@@ -1694,41 +1936,243 @@ class AutonomousTaskExecutor {
           this.currentSession!.pendingConfirmation!,
           signal
         );
+        this.updateSession({ pendingConfirmation: null });
         if (conf.outcome !== 'confirmed') {
           this.updateSession({
             state: 'CANCELLED',
             statusText: 'Action cancelled before execution.',
-            pendingConfirmation: null,
             finishedAt: new Date().toISOString(),
           });
           return;
         }
-        this.updateSession({ pendingConfirmation: null });
         if (decision.selector) {
           await DeviceAutomationBridge.tapElement(decision.selector);
+        } else if (typeof decision.normalizedX === 'number' && typeof decision.normalizedY === 'number') {
+          const pt = mapNormalized1000ToDisplay(decision.normalizedX, decision.normalizedY, {
+            realWidth: activeSnap.screenWidth,
+            realHeight: activeSnap.screenHeight,
+            statusBarHeight: activeSnap.statusBarHeight,
+            navigationBarHeight: activeSnap.navigationBarHeight,
+          });
+          await DeviceAutomationBridge.tapCoordinates(pt.x, pt.y);
         }
-        await sleep(500);
+        await sleep(550);
         continue;
       }
 
-      if (decision.action === 'tap_element' && decision.selector) {
-        await DeviceAutomationBridge.tapElement(decision.selector);
-      } else if (decision.action === 'type_text' && decision.textToType) {
-        await DeviceAutomationBridge.typeText({
-          selector: decision.selector,
-          text: decision.textToType,
-          clearFirst: true,
-          submit: Boolean(decision.submitAfterType),
-        });
-      } else if (decision.action === 'scroll') {
-        await DeviceAutomationBridge.scroll(decision.direction || 'down');
-      } else if (decision.action === 'press_back') {
-        await DeviceAutomationBridge.pressBack();
-      } else if (decision.action === 'wait') {
-        await sleep(600);
+      // Append live execution step
+      const stepIdx = this.appendLiveStep({
+        id: `auto_${i}`,
+        label: `${decision.action}: ${decision.reason.slice(0, 60)}`,
+        actionType: decision.action,
+        target: decision.selector?.text || decision.selector?.contentDescription || decision.appToLaunch || decision.direction || '',
+        status: 'RUNNING',
+      });
+
+      this.setState('VALIDATING_ACTION', `Validating ${decision.action}...`);
+      let actionOk = false;
+      let actionMethod: string = decision.action;
+      let actionErr = '';
+      let screenChanged = false;
+      const beforeGen = activeSnap.generation;
+
+      try {
+        this.setState('EXECUTING', decision.reason || `Executing ${decision.action}...`);
+        if (decision.action === 'tap_element' && decision.selector) {
+          this.setState('LOCATING_TARGET', `Resolving ${decision.selector.text || decision.selector.viewId || decision.selector.nodePath}...`);
+          const resolved = resolveUiTarget(activeSnap, decision.selector);
+          const selToUse = resolved.recommendedSelector || decision.selector;
+          const r = await withActionTimeout(DeviceAutomationBridge.tapElement(selToUse), 8000, 'tap_element');
+          actionOk = r.success;
+          actionMethod = r.method || 'ACTION_CLICK';
+          screenChanged = Boolean(r.screenChanged);
+          actionErr = r.error || '';
+          if (!actionOk && resolved.element) {
+            const fb = await DeviceAutomationBridge.tapCoordinates(
+              resolved.element.bounds.centerX,
+              resolved.element.bounds.centerY
+            );
+            actionOk = fb.success;
+            actionMethod = 'GESTURE_TAP_FALLBACK';
+            screenChanged = Boolean(fb.screenChanged);
+            actionErr = fb.error || actionErr;
+          }
+          if (!actionOk) requestFreshScreenshot = true;
+        } else if (
+          decision.action === 'tap_coordinates' &&
+          typeof decision.normalizedX === 'number' &&
+          typeof decision.normalizedY === 'number'
+        ) {
+          const pt = mapNormalized1000ToDisplay(decision.normalizedX, decision.normalizedY, {
+            realWidth: activeSnap.screenWidth,
+            realHeight: activeSnap.screenHeight,
+            statusBarHeight: activeSnap.statusBarHeight,
+            navigationBarHeight: activeSnap.navigationBarHeight,
+          });
+          const r = await withActionTimeout(DeviceAutomationBridge.tapCoordinates(pt.x, pt.y), 8000, 'tap_coordinates');
+          actionOk = r.success;
+          actionMethod = `GESTURE_TAP (${pt.x},${pt.y})`;
+          screenChanged = Boolean(r.screenChanged);
+          actionErr = r.error || '';
+        } else if (decision.action === 'long_press') {
+          if (decision.selector) {
+            const r = await withActionTimeout(DeviceAutomationBridge.longPressElement(decision.selector), 8000, 'long_press');
+            actionOk = r.success;
+            actionMethod = r.method || 'ACTION_LONG_CLICK';
+            screenChanged = Boolean(r.screenChanged);
+            actionErr = r.error || '';
+          } else if (typeof decision.normalizedX === 'number' && typeof decision.normalizedY === 'number') {
+            const pt = mapNormalized1000ToDisplay(decision.normalizedX, decision.normalizedY, {
+              realWidth: activeSnap.screenWidth,
+              realHeight: activeSnap.screenHeight,
+            });
+            const r = await withActionTimeout(DeviceAutomationBridge.longPressCoordinates(pt.x, pt.y), 8000, 'long_press');
+            actionOk = r.success;
+            actionMethod = 'GESTURE_LONG_PRESS';
+            screenChanged = Boolean(r.screenChanged);
+            actionErr = r.error || '';
+          } else {
+            actionErr = 'No selector or coordinates provided for long_press.';
+          }
+        } else if (
+          decision.action === 'double_tap' &&
+          typeof decision.normalizedX === 'number' &&
+          typeof decision.normalizedY === 'number'
+        ) {
+          const pt = mapNormalized1000ToDisplay(decision.normalizedX, decision.normalizedY, {
+            realWidth: activeSnap.screenWidth,
+            realHeight: activeSnap.screenHeight,
+          });
+          const r = await withActionTimeout(DeviceAutomationBridge.doubleTapCoordinates(pt.x, pt.y), 8000, 'double_tap');
+          actionOk = r.success;
+          actionMethod = 'GESTURE_DOUBLE_TAP';
+          screenChanged = Boolean(r.screenChanged);
+          actionErr = r.error || '';
+        } else if (
+          decision.action === 'drag' &&
+          typeof decision.normalizedX === 'number' &&
+          typeof decision.normalizedY === 'number' &&
+          typeof decision.endNormalizedX === 'number' &&
+          typeof decision.endNormalizedY === 'number'
+        ) {
+          const s = mapNormalized1000ToDisplay(decision.normalizedX, decision.normalizedY, {
+            realWidth: activeSnap.screenWidth,
+            realHeight: activeSnap.screenHeight,
+          });
+          const e = mapNormalized1000ToDisplay(decision.endNormalizedX, decision.endNormalizedY, {
+            realWidth: activeSnap.screenWidth,
+            realHeight: activeSnap.screenHeight,
+          });
+          const r = await withActionTimeout(
+            DeviceAutomationBridge.dragCoordinates(s.x, s.y, e.x, e.y, 320),
+            8000,
+            'drag'
+          );
+          actionOk = r.success;
+          actionMethod = 'GESTURE_DRAG';
+          screenChanged = Boolean(r.screenChanged);
+          actionErr = r.error || '';
+        } else if (decision.action === 'type_text' && decision.textToType) {
+          const r = await withActionTimeout(
+            DeviceAutomationBridge.typeText({
+              selector: decision.selector,
+              text: decision.textToType,
+              clearFirst: true,
+              submit: Boolean(decision.submitAfterType),
+            }),
+            8000,
+            'type_text'
+          );
+          actionOk = r.success;
+          actionMethod = 'ACTION_SET_TEXT';
+          actionErr = r.error || '';
+        } else if (decision.action === 'scroll') {
+          const r = await withActionTimeout(
+            DeviceAutomationBridge.scroll(decision.direction || 'down'),
+            8000,
+            'scroll'
+          );
+          actionOk = r.success;
+          actionMethod = r.method || 'ACCESSIBILITY_SCROLL';
+        } else if (decision.action === 'launch_app' && decision.appToLaunch) {
+          const r = await AppLauncher.launch(decision.appToLaunch);
+          actionOk = r.launched;
+          actionMethod = 'ANDROID_LAUNCH_INTENT';
+          actionErr = r.error || '';
+          screenChanged = Boolean(r.verifiedForeground);
+        } else if (decision.action === 'press_back') {
+          const r = await DeviceAutomationBridge.pressBack();
+          actionOk = r.success;
+          actionMethod = 'GLOBAL_ACTION_BACK';
+        } else if (decision.action === 'press_home') {
+          const r = await DeviceAutomationBridge.pressHome();
+          actionOk = r.success;
+          actionMethod = 'GLOBAL_ACTION_HOME';
+        } else if (decision.action === 'open_recents') {
+          const r = await DeviceAutomationBridge.openRecents();
+          actionOk = r.success;
+          actionMethod = 'GLOBAL_ACTION_RECENTS';
+        } else if (decision.action === 'open_notifications') {
+          const r = await DeviceAutomationBridge.openNotifications();
+          actionOk = r.success;
+          actionMethod = 'GLOBAL_ACTION_NOTIFICATIONS';
+        } else if (decision.action === 'wait') {
+          await sleep(600);
+          actionOk = true;
+          actionMethod = 'WAIT';
+        } else {
+          actionErr = `Unsupported or incomplete action payload for "${decision.action}".`;
+        }
+      } catch (err) {
+        actionOk = false;
+        actionErr = err instanceof Error ? err.message : 'Action execution error.';
       }
 
-      await sleep(500);
+      this.setState('VERIFYING', `Verifying ${actionMethod}...`);
+      await sleep(420);
+      const afterSnap = await DeviceAutomationBridge.getScreenSnapshot(false).catch(() => null);
+      if (afterSnap && afterSnap.generation > beforeGen) {
+        screenChanged = true;
+      }
+
+      previousActions.push(
+        `${decision.action}(${actionOk ? 'OK' : 'FAIL'}${screenChanged ? ',UI_CHANGED' : ''}): ${decision.reason}`
+      );
+
+      if (stepIdx >= 0) {
+        this.updateStep(stepIdx, {
+          status: actionOk ? 'VERIFIED' : 'FAILED',
+          verificationNote: actionOk
+            ? `${actionMethod}${screenChanged ? ' · UI updated' : ''}`
+            : actionErr || 'Action rejected',
+        });
+      }
+
+      if (!actionOk) {
+        consecutiveFailures++;
+        if (consecutiveFailures >= 3) {
+          const failMsg = formatStructuredErrorMessage(
+            buildStructuredError({
+              target: decision.selector?.text || plan.taskTitle,
+              method: actionMethod,
+              reason: actionErr || 'Target unavailable after 3 consecutive failures.',
+            })
+          );
+          this.updateSession({
+            state: 'FAILED',
+            statusText: failMsg,
+            errorMessage: failMsg,
+            finishedAt: new Date().toISOString(),
+          });
+          if (speakFeedback) this.speak('I could not complete that action after multiple attempts. Please try manually.');
+          return;
+        }
+        requestFreshScreenshot = true;
+      } else {
+        consecutiveFailures = 0;
+      }
+
+      this.setState('CONTINUING', `Continuing task (step ${i}/${maxSteps})...`);
     }
 
     if (!signal.aborted) {

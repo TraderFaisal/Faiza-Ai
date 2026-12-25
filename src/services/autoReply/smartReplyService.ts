@@ -46,6 +46,7 @@ export function buildSmartReplySystemPrompt(params: {
     `Personality style: ${PERSONALITY_GUIDES[safePersonality]}`,
     'CRITICAL SAFETY RULES:',
     '- Output ONLY the plain reply text. No quotes, no labels, no markdown, no "[FAIZA]" prefix.',
+    '- Sound like a real human replying briefly and naturally; NEVER use robotic templates or mention being an AI auto-responder unless requested.',
     '- Keep it concise (1 to 2 short sentences, ideally under 220 characters).',
     '- NEVER invent facts, locations, schedules, prices, or personal details you were not given.',
     '- NEVER make binding promises, financial commitments, or confirm meetings on behalf of the user.',
@@ -53,7 +54,7 @@ export function buildSmartReplySystemPrompt(params: {
     '- If the message asks for sensitive credentials or urgent money transfers, politely decline or say the user will check personally later.',
   ];
   if (params.customInstruction?.trim()) {
-    lines.push(`User preference note: ${params.customInstruction.trim().slice(0, 200)}`);
+    lines.push(`Custom personality instruction: ${params.customInstruction.trim().slice(0, 400)}`);
   }
   return lines.join('\n');
 }

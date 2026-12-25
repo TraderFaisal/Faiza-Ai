@@ -112,7 +112,9 @@ export function createAutoReplyRouter(checkRateLimit: RateLimitFn): express.Rout
         language: body.language || rules.language,
         personality: body.personality || rules.personality,
         allowSavageMode: rules.allowSavageMode && body.allowSavageMode !== false,
-        customInstruction: body.customInstruction ? String(body.customInstruction).slice(0, 200) : undefined,
+        customInstruction: body.customInstruction
+          ? String(body.customInstruction).slice(0, 400)
+          : rules.customPersonalityPrompt || undefined,
         preferredProvider: body.preferredProvider,
       });
 
@@ -182,7 +184,12 @@ export function createAutoReplyRouter(checkRateLimit: RateLimitFn): express.Rout
         technicalDetails: b.technicalDetails ? String(b.technicalDetails).slice(0, 400) : undefined,
         retryEligible: Boolean(b.retryEligible),
         notificationKey: b.notificationKey ? String(b.notificationKey).slice(0, 200) : undefined,
-        mechanism: b.mechanism === 'REMOTE_INPUT' ? 'REMOTE_INPUT' : 'DRAFT_ONLY',
+        mechanism:
+          b.mechanism === 'REMOTE_INPUT'
+            ? 'REMOTE_INPUT'
+            : b.mechanism === 'ACCESSIBILITY_FALLBACK'
+              ? 'ACCESSIBILITY_FALLBACK'
+              : 'DRAFT_ONLY',
         providerUsed: b.providerUsed ? String(b.providerUsed).slice(0, 40) : undefined,
         modelUsed: b.modelUsed ? String(b.modelUsed).slice(0, 80) : undefined,
         dismissed: Boolean(b.dismissed),

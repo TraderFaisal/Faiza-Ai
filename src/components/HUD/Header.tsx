@@ -68,6 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
   const secondaryNavItems: Array<{ id: AppPage; label: string; hint: string }> = [
     { id: 'agents', label: 'Multi-Agent Mode', hint: '8-agent autonomous AI team' },
     { id: 'retro-sms', label: 'Retro SMS Studio', hint: 'Vintage Nokia Bengali SMS maker' },
+    { id: 'poster-studio', label: 'Poster Studio', hint: 'Pro Bengali & Islamic poster editor' },
     { id: 'nokia-games', label: 'Nokia Retro Arcade', hint: '9 classic games on Nokia 3310 LCD' },
     { id: 'tasks', label: 'Tasks & Reminders', hint: 'Notes, to-dos & alerts' },
     { id: 'memory', label: 'Memory Vault', hint: 'Saved personal context' },

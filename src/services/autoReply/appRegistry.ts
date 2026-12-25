@@ -72,6 +72,18 @@ export const AUTO_REPLY_APP_REGISTRY: MessagingAppCapability[] = [
     defaultEnabled: false,
   },
   {
+    id: 'signal',
+    name: 'Signal',
+    packages: ['org.thoughtcrime.securesms'],
+    primaryPackage: 'org.thoughtcrime.securesms',
+    supportTier: 'remote_input_supported',
+    canDetectNotifications: true,
+    canSendInlineReply: true,
+    mechanismLabel: 'Inline RemoteInput Reply',
+    limitationNote: 'Works when Signal notification preview displays sender & message (not "No name or message").',
+    defaultEnabled: true,
+  },
+  {
     id: 'sms',
     name: 'SMS / Messages',
     packages: ['com.google.android.apps.messaging', 'com.samsung.android.messaging', 'com.android.mms'],
@@ -116,7 +128,7 @@ export const AUTO_REPLY_APP_REGISTRY: MessagingAppCapability[] = [
     canDetectNotifications: true,
     canSendInlineReply: false,
     mechanismLabel: 'Detection / Dynamic RemoteInput',
-    limitationNote: 'If an unknown messaging app exposes a standard RemoteInput action and is enabled, inline reply may be attempted; otherwise draft only.',
+    limitationNote: 'Unlisted messaging apps are never assumed compatible; when opted in, FAIZA replies only if a free-form RemoteInput action is detected live.',
     defaultEnabled: false,
   },
 ];

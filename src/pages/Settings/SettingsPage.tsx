@@ -46,6 +46,7 @@ import { UniversalPermissionCenter } from '../../components/Permissions/Universa
 import { getGmailConnectionInfo } from '../../lib/firebase.ts';
 import { FounderBrainTab } from '../../components/Settings/FounderBrainTab.tsx';
 import { VoiceDiagnosticsPanel } from '../../components/Settings/VoiceDiagnosticsPanel.tsx';
+import { AiProviderControlCenter } from '../../components/Settings/AiProviderControlCenter.tsx';
 import { Time12HourPicker } from '../../components/Common/Time12HourPicker.tsx';
 import {
   formatHHMM24h,
@@ -1471,6 +1472,10 @@ export const SettingsPage: React.FC = () => {
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Manage in User Panel</span>
                 </button>
+              </div>
+
+              <div className="pt-4 border-t border-slate-200 dark:border-white/10">
+                <AiProviderControlCenter />
               </div>
             </div>
           )}

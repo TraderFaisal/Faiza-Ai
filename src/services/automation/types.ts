@@ -1,11 +1,16 @@
 export type AgentLifecycleState =
   | 'IDLE'
   | 'UNDERSTANDING'
+  | 'OBSERVING'
+  | 'ANALYZING'
   | 'PLANNING'
+  | 'LOCATING_TARGET'
+  | 'VALIDATING_ACTION'
   | 'WAITING_FOR_PERMISSION'
   | 'WAITING_FOR_CONFIRMATION'
   | 'EXECUTING'
   | 'VERIFYING'
+  | 'CONTINUING'
   | 'COMPLETED'
   | 'FAILED'
   | 'CANCELLED';
@@ -126,6 +131,17 @@ export interface ScreenSnapshot {
   generation: number;
   screenWidth: number;
   screenHeight: number;
+  screenshotWidth?: number;
+  screenshotHeight?: number;
+  densityDpi?: number;
+  statusBarHeight?: number;
+  navigationBarHeight?: number;
+  rotationDegrees?: number;
+  orientation?: 'portrait' | 'landscape';
+  keyboardVisible?: boolean;
+  isSensitivePackage?: boolean;
+  hasEditableField?: boolean;
+  uiAccessible?: boolean;
   elementCount: number;
   elements: AccessibilityNodeItem[];
   screenshotDataUrl?: string;

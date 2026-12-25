@@ -38,6 +38,7 @@ class FaizaAutoReplyService : Service() {
         private const val KEY_LAST_REVOKED_REASON = "lastRevokedReason"
         private const val KEY_LAST_REVOKED_AT = "lastRevokedAt"
         private const val KEY_ALLOWED_PACKAGES = "allowedPackagesJson"
+        private const val KEY_ALLOW_OTHER_COMPATIBLE = "allowOtherCompatible"
         private const val KEY_REQUIRE_ACCESSIBILITY = "requireAccessibility"
 
         private const val CHANNEL_STATUS = "faiza_auto_reply_status"
@@ -72,6 +73,10 @@ class FaizaAutoReplyService : Service() {
             }
         }
 
+        fun isOtherCompatibleAllowed(context: Context): Boolean {
+            return prefs(context).getBoolean(KEY_ALLOW_OTHER_COMPATIBLE, false)
+        }
+
         fun getMissingRequiredPermissions(
             context: Context,
             requireAccessibility: Boolean = false
@@ -100,7 +105,8 @@ class FaizaAutoReplyService : Service() {
         fun start(
             context: Context,
             allowedPackages: List<String> = emptyList(),
-            requireAccessibility: Boolean = false
+            requireAccessibility: Boolean = false,
+            allowOtherCompatible: Boolean = false
         ): JSONObject {
             val missing = getMissingRequiredPermissions(context, requireAccessibility)
             if (missing.isNotEmpty()) {
@@ -117,6 +123,7 @@ class FaizaAutoReplyService : Service() {
             allowedPackages.filter { it.isNotBlank() }.forEach { pkgJson.put(it.trim()) }
             prefs(context).edit()
                 .putString(KEY_ALLOWED_PACKAGES, pkgJson.toString())
+                .putBoolean(KEY_ALLOW_OTHER_COMPATIBLE, allowOtherCompatible)
                 .putBoolean(KEY_REQUIRE_ACCESSIBILITY, requireAccessibility)
                 .remove(KEY_LAST_REVOKED_KEY)
                 .remove(KEY_LAST_REVOKED_REASON)
@@ -235,6 +242,7 @@ class FaizaAutoReplyService : Service() {
                 put("notificationListenerConnected", FaizaNotificationListenerService.isConnected())
                 put("batteryOptimizationIgnored", FaizaPermissionManager.isBatteryOptimizationIgnored(context))
                 put("allowedPackages", JSONArray(sp.getString(KEY_ALLOWED_PACKAGES, "[]") ?: "[]"))
+                put("allowOtherCompatible", sp.getBoolean(KEY_ALLOW_OTHER_COMPATIBLE, false))
                 put(
                     "osRestrictionNote",
                     "Android battery optimization and OEM task killers may pause background listeners. Disable battery optimization for best reliability."

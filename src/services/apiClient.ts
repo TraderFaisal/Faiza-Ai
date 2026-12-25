@@ -1669,9 +1669,17 @@ export const apiClient = {
       decision: {
         action:
           | 'tap_element'
+          | 'tap_coordinates'
+          | 'long_press'
+          | 'double_tap'
+          | 'drag'
           | 'type_text'
           | 'scroll'
           | 'press_back'
+          | 'press_home'
+          | 'open_recents'
+          | 'open_notifications'
+          | 'launch_app'
           | 'wait'
           | 'ask_confirmation'
           | 'complete'
@@ -1682,6 +1690,11 @@ export const apiClient = {
           contentDescription?: string;
           viewId?: string;
         };
+        normalizedX?: number;
+        normalizedY?: number;
+        endNormalizedX?: number;
+        endNormalizedY?: number;
+        appToLaunch?: string;
         textToType?: string;
         submitAfterType?: boolean;
         direction?: 'up' | 'down' | 'left' | 'right';

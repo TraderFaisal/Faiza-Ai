@@ -38,6 +38,11 @@ import {
 const DesignLabPage = React.lazy(() =>
   import('./pages/DesignLab/DesignLabPage.tsx').then((m) => ({ default: m.DesignLabPage }))
 );
+const PosterStudioPage = React.lazy(() =>
+  import('./pages/PosterStudio/PosterStudioPage.tsx').then((m) => ({
+    default: m.PosterStudioPage,
+  }))
+);
 const TaskCenter = React.lazy(() =>
   import('./pages/Tasks/TaskCenter.tsx').then((m) => ({ default: m.TaskCenter }))
 );
@@ -526,6 +531,7 @@ const FaizaShell: React.FC = () => {
             {activePage === 'skydive' && <SkydiveModePage />}
             {activePage === 'agents' && <AgentModePage />}
             {activePage === 'retro-sms' && <RetroSmsStudioPage />}
+            {activePage === 'poster-studio' && <PosterStudioPage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
             {activePage === 'tools' && <ToolsCenterPage />}
             {activePage === 'browser' && <BrowserPage />}

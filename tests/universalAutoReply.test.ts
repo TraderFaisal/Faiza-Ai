@@ -294,3 +294,201 @@ test('native Android manifest and notification listener enforce privacy invarian
   assert.ok(listener.includes('isDuplicate'));
   assert.equal(listener.includes('Log.d('), false);
 });
+
+test('Signal support, consent default, delay clamping, custom personality prompt, and dynamic RemoteInput opt-in work', () => {
+  const signal = resolveAppByPackage('org.thoughtcrime.securesms');
+  assert.equal(signal.id, 'signal');
+  assert.equal(signal.canSendInlineReply, true);
+  assert.equal(signal.supportTier, 'remote_input_supported');
+  assert.ok(DEFAULT_AUTO_REPLY_RULES.enabledAppIds.includes('signal'));
+
+  const signalPkgs = getPackagesForEnabledAppIds(['signal']);
+  assert.ok(signalPkgs.includes('org.thoughtcrime.securesms'));
+
+  // Safe defaults
+  assert.equal(DEFAULT_AUTO_REPLY_RULES.consentAccepted, false);
+  assert.equal(DEFAULT_AUTO_REPLY_RULES.allowOtherCompatibleApps, false);
+  assert.equal(DEFAULT_AUTO_REPLY_RULES.preserveActiveFaizaPersonality, true);
+
+  // Normalization clamping & custom personality truncation
+  const normalized = normalizeAutoReplyRules({
+    replyDelaySeconds: 999,
+    customPersonalityPrompt: 'A'.repeat(500),
+    consentAccepted: true,
+    consentAcceptedAt: 1234567890,
+  });
+  assert.equal(normalized.replyDelaySeconds, 120);
+  assert.equal(normalized.customPersonalityPrompt.length, 400);
+  assert.equal(normalized.consentAccepted, true);
+  assert.equal(normalized.consentAcceptedAt, 1234567890);
+
+  const negativeDelay = normalizeAutoReplyRules({ replyDelaySeconds: -10 });
+  assert.equal(negativeDelay.replyDelaySeconds, 0);
+
+  // Dynamic RemoteInput opt-in for unlisted compatible app
+  const baseOtherEvent = baseEvent({
+    packageName: 'com.custom.chatapp',
+    hasReplyAction: true,
+    replyMechanism: 'REMOTE_INPUT',
+  });
+  const optOutRules = normalizeAutoReplyRules({
+    ...DEFAULT_AUTO_REPLY_RULES,
+    masterEnabled: true,
+    manualApprovalMode: false,
+    enabledAppIds: ['other'],
+    allowOtherCompatibleApps: false,
+  });
+  const optOutRes = evaluateIncomingMessage({ rules: optOutRules, event: baseOtherEvent, history: [] });
+  assert.equal(optOutRes.status, 'pending');
+  assert.equal(optOutRes.failureCategory, 'app_unsupported');
+
+  const optInRules = normalizeAutoReplyRules({
+    ...optOutRules,
+    allowOtherCompatibleApps: true,
+  });
+  const optInRes = evaluateIncomingMessage({ rules: optInRules, event: baseOtherEvent, history: [] });
+  assert.equal(optInRes.action, 'ai_reply');
+  assert.equal(optInRes.status, 'replied');
+
+  // Opt-in still saves draft if notification has NO RemoteInput action
+  const optInNoInput = evaluateIncomingMessage({
+    rules: optInRules,
+    event: baseEvent({ packageName: 'com.custom.chatapp', hasReplyAction: false, replyMechanism: 'NONE' }),
+    history: [],
+  });
+  assert.equal(optInNoInput.status, 'pending');
+  assert.equal(optInNoInput.failureCategory, 'no_reply_action');
+});
+
+test('per-contact language/personality overrides and custom AI instruction apply cleanly', () => {
+  const rules = normalizeAutoReplyRules({
+    ...DEFAULT_AUTO_REPLY_RULES,
+    masterEnabled: true,
+    manualApprovalMode: false,
+    language: 'banglish',
+    personality: 'normal',
+    enabledAppIds: ['signal', 'whatsapp'],
+    contactRules: [
+      {
+        id: 'cr_boss',
+        contactName: 'Boss',
+        appId: 'signal',
+        mode: 'allow',
+        preferredLanguage: 'english',
+        preferredPersonality: 'professional',
+      },
+    ],
+  });
+
+  const evalRes = evaluateIncomingMessage({
+    rules,
+    event: baseEvent({ packageName: 'org.thoughtcrime.securesms', sender: 'Boss', messagePreview: 'Status update?' }),
+    history: [],
+  });
+  assert.equal(evalRes.language, 'english');
+  assert.equal(evalRes.personality, 'professional');
+
+  const prompt = buildSmartReplySystemPrompt({
+    language: evalRes.language,
+    personality: evalRes.personality,
+    appName: 'Signal',
+    customInstruction: 'Keep it concise and never commit to a deadline.',
+  });
+  assert.ok(prompt.includes('NEVER use robotic templates'));
+  assert.ok(prompt.includes('Keep it concise and never commit to a deadline.'));
+});
+
+test('native Android files include Signal query, free-form RemoteInput validation, and capability inspection', () => {
+  const manifest = fs.readFileSync(
+    path.resolve('android/app/src/main/AndroidManifest.xml'),
+    'utf8'
+  );
+  assert.ok(manifest.includes('org.thoughtcrime.securesms'));
+
+  const listener = fs.readFileSync(
+    path.resolve('android/app/src/main/java/com/faiza/ai/FaizaNotificationListenerService.kt'),
+    'utf8'
+  );
+  assert.ok(listener.includes('org.thoughtcrime.securesms'));
+  assert.ok(listener.includes('getDetectedAppCapabilitiesJson'));
+  assert.ok(listener.includes('allowFreeFormInput'));
+  assert.ok(listener.includes('isOtherCompatibleAllowed'));
+  assert.ok(listener.includes('foundChoiceOnlyRemoteInput'));
+
+  const service = fs.readFileSync(
+    path.resolve('android/app/src/main/java/com/faiza/ai/FaizaAutoReplyService.kt'),
+    'utf8'
+  );
+  assert.ok(service.includes('KEY_ALLOW_OTHER_COMPATIBLE'));
+
+  const plugin = fs.readFileSync(
+    path.resolve('android/app/src/main/java/com/faiza/ai/FaizaAutomationPlugin.java'),
+    'utf8'
+  );
+  assert.ok(plugin.includes('public void getDetectedAppCapabilities('));
+  assert.ok(plugin.includes('allowOtherCompatible'));
+});
+
+test('opt-in Accessibility fallback enables non-RemoteInput apps safely with native guards', () => {
+  assert.equal(DEFAULT_AUTO_REPLY_RULES.enableAccessibilityFallback, false);
+
+  const imoEvent = baseEvent({
+    packageName: 'com.imo.android.imoim',
+    hasReplyAction: false,
+    replyMechanism: 'NONE',
+  });
+
+  const withoutFallback = normalizeAutoReplyRules({
+    ...DEFAULT_AUTO_REPLY_RULES,
+    masterEnabled: true,
+    manualApprovalMode: false,
+    enabledAppIds: ['imo'],
+    enableAccessibilityFallback: false,
+  });
+  const resOff = evaluateIncomingMessage({ rules: withoutFallback, event: imoEvent, history: [] });
+  assert.equal(resOff.status, 'pending');
+  assert.equal(resOff.failureCategory, 'app_unsupported');
+
+  const withFallback = normalizeAutoReplyRules({
+    ...withoutFallback,
+    enableAccessibilityFallback: true,
+  });
+  const resOn = evaluateIncomingMessage({ rules: withFallback, event: imoEvent, history: [] });
+  assert.equal(resOn.action, 'ai_reply');
+  assert.equal(resOn.status, 'replied');
+
+  // OTP still strictly blocked even with Accessibility fallback enabled
+  const otpRes = evaluateIncomingMessage({
+    rules: withFallback,
+    event: baseEvent({
+      packageName: 'com.imo.android.imoim',
+      hasReplyAction: false,
+      replyMechanism: 'NONE',
+      messagePreview: 'Your OTP code is 552211',
+    }),
+    history: [],
+  });
+  assert.equal(otpRes.action, 'ignore');
+  assert.equal(otpRes.failureCategory, 'sensitive_message_blocked');
+
+  const listener = fs.readFileSync(
+    path.resolve('android/app/src/main/java/com/faiza/ai/FaizaNotificationListenerService.kt'),
+    'utf8'
+  );
+  assert.ok(listener.includes('openNotificationContentIntentDetailed'));
+
+  const acc = fs.readFileSync(
+    path.resolve('android/app/src/main/java/com/faiza/ai/FaizaAccessibilityService.java'),
+    'utf8'
+  );
+  assert.ok(acc.includes('sendAutoReplyViaAccessibilityJson'));
+  assert.ok(acc.includes('isKeyguardLocked'));
+  assert.ok(acc.includes('isSearchLikeInput'));
+  assert.ok(acc.includes('isSensitiveAuthPackage(expectedPkg)'));
+
+  const plugin = fs.readFileSync(
+    path.resolve('android/app/src/main/java/com/faiza/ai/FaizaAutomationPlugin.java'),
+    'utf8'
+  );
+  assert.ok(plugin.includes('public void sendAutoReplyViaAccessibility('));
+});

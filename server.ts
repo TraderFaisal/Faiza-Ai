@@ -33,6 +33,10 @@ import { createDoctorRouter } from './src/routes/doctorRoutes.ts';
 import { createResearchRouter } from './src/routes/researchRoutes.ts';
 import { createSkydiveRouter } from './src/routes/skydiveRoutes.ts';
 import { createAutoReplyRouter } from './src/routes/autoReplyRoutes.ts';
+import { createPosterStudioRouter } from './src/routes/posterStudioRoutes.ts';
+import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
+import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
+import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
 import {
   getLatestScreenshot,
   handleCompanionMessage,
@@ -710,6 +714,8 @@ async function startServer() {
   app.use('/api', createResearchRouter(checkRateLimit));
   app.use('/api', createSkydiveRouter(checkRateLimit));
   app.use('/api', createAutoReplyRouter(checkRateLimit));
+  app.use('/api', createPosterStudioRouter(checkRateLimit));
+  app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
@@ -2086,7 +2092,83 @@ async function startServer() {
           }
         }
 
-        throw lastErr || new Error('FAIZA AI models are temporarily busy. Please try again.');
+        // Cross-provider automatic failover via FAIZA Universal AI Orchestrator
+        // Preserves full system prompt, personality, conversation history, already-executed tool results,
+        // and already-emitted text so there are zero duplicated side effects or repeated spoken phrases.
+        try {
+          const normalizedMessages: NormalizedMessage[] = turnContents.map((c) => {
+            const textParts: string[] = [];
+            const attachments: NormalizedAttachment[] = [];
+            for (const p of (c.parts || []) as Array<Record<string, unknown>>) {
+              if (typeof p.text === 'string' && p.text.trim()) textParts.push(p.text);
+              const inline = p.inlineData as { mimeType?: string; data?: string } | undefined;
+              if (inline?.mimeType && inline?.data) {
+                attachments.push({ mimeType: inline.mimeType, dataBase64: inline.data });
+              }
+            }
+            return {
+              role: c.role === 'model' ? 'assistant' : 'user',
+              content: textParts.join('\n'),
+              ...(attachments.length > 0 ? { attachments } : {}),
+            };
+          });
+
+          const alreadyExecuted: NormalizedToolResult[] = executedTools.map((t, idx) => ({
+            toolCallId: `exec_${idx}_${t.name}`,
+            name: t.name,
+            result: (t.result || {}) as Record<string, unknown>,
+          }));
+
+          const hasImages = normalizedMessages.some((m) =>
+            Boolean(m.attachments?.some((a) => a.mimeType.startsWith('image/')))
+          );
+
+          const orchRes = await executeOrchestratedStream(
+            {
+              userId,
+              module: activeStrictMode ? `chat:${activeStrictMode}` : 'chat',
+              taskId: conversationId || undefined,
+              systemInstruction,
+              personalityLabel: activeStrictMode || undefined,
+              messages: normalizedMessages,
+              executedToolResults: alreadyExecuted.length > 0 ? alreadyExecuted : undefined,
+              alreadyEmittedText: assistantText || undefined,
+              requirements: {
+                streaming: true,
+                vision: hasImages,
+              },
+              signal: abortController.signal,
+            },
+            {
+              onStatus: (st) => {
+                if (st.phase === 'SWITCHING' || st.phase === 'RESUMING') {
+                  sendEvent('status', { state: 'THINKING' });
+                }
+              },
+              onChunk: (deltaText) => {
+                if (!deltaText) return;
+                assistantText += deltaText;
+                if (activeStrictMode === 'savage') {
+                  const prevVisible = extractStreamingSavageReply(
+                    assistantText.slice(0, -deltaText.length)
+                  );
+                  const nextVisible = extractStreamingSavageReply(assistantText);
+                  if (nextVisible.length > prevVisible.length) {
+                    sendEvent('chunk', { text: nextVisible.slice(prevVisible.length) });
+                  }
+                } else if (activeStrictMode === 'girlfriend') {
+                  sendEvent('chunk', { text: sanitizeGirlfriendReplyText(deltaText) });
+                } else {
+                  sendEvent('chunk', { text: deltaText });
+                }
+              },
+            }
+          );
+          activeModel = `${orchRes.provider}:${orchRes.model}`;
+          return { modelParts: [], pendingFunctionCalls: [] };
+        } catch (orchErr) {
+          throw lastErr || orchErr || new Error('FAIZA AI models are temporarily busy. Please try again.');
+        }
       };
 
       let turnContents = [...contents];

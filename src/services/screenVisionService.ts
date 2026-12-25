@@ -21,6 +21,7 @@ import {
   sanitizeGeminiError,
   withRetryAndTimeout,
 } from './gemini/serverClient.ts';
+import { executeOrchestratedCompletion } from './aiOrchestrator/orchestrator.ts';
 import { parseOhlcvInput } from './trading/indicators.ts';
 import {
   normalizeAndScoreTradingReport,
@@ -315,6 +316,28 @@ export async function analyzeScreenFrame(
         }
       }
       throw lastErr;
+    }).catch(async (geminiErr) => {
+      // Capability-aware failover strictly to vision-capable configured providers
+      try {
+        const orch = await executeOrchestratedCompletion({
+          userId,
+          module: 'screen_vision',
+          systemInstruction:
+            'You are FAIZA Screen Vision Inspector. Return ONLY valid JSON with keys: summary (string), ocrText (string), visibleApps (string[]), uiElements ({label,elementType,locationHint}[]), detectedErrors (string[]), suggestedNextStep (string). Never invent UI elements not visible.',
+          messages: [
+            {
+              role: 'user',
+              content: userQuestion,
+              attachments: [{ mimeType, dataBase64: cleanBase64 }],
+            },
+          ],
+          jsonMode: true,
+          requirements: { vision: true },
+        });
+        return { text: orch.text };
+      } catch {
+        throw geminiErr;
+      }
     });
 
     const parsed = JSON.parse((resp.text || '{}').trim()) as Partial<ScreenVisionAnalysis>;

@@ -242,7 +242,11 @@ export const ReplyFailureDashboard: React.FC<ReplyFailureDashboardProps> = ({
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono tabular-nums">
                       {formatDateTime12h(entry.timestamp)}
-                      {entry.mechanism === 'REMOTE_INPUT' ? ' · RemoteInput' : ' · Draft Only'}
+                      {entry.mechanism === 'REMOTE_INPUT'
+                        ? ' · RemoteInput'
+                        : entry.mechanism === 'ACCESSIBILITY_FALLBACK'
+                          ? ' · Accessibility Fallback'
+                          : ' · Draft Only'}
                       {entry.providerUsed ? ` · ${entry.providerUsed}` : ''}
                     </div>
                   </div>

@@ -11,6 +11,7 @@ import {
   sanitizeGeminiError,
   withRetryAndTimeout,
 } from '../services/gemini/serverClient.ts';
+import { executeOrchestratedCompletion } from '../services/aiOrchestrator/orchestrator.ts';
 import {
   buildDoctorSystemPrompt,
   detectMedicalEmergency,
@@ -272,6 +273,20 @@ async function callGeminiGrounded(params: {
       }
       throw err;
     }
+  }
+  // Cross-provider failover via Universal AI Orchestrator (DeepSeek, FreeModel, OpenRouter, OpenAI, Claude, etc.)
+  try {
+    const orch = await executeOrchestratedCompletion({
+      userId: params.userId,
+      module: `doctor:${params.endpoint}`,
+      systemInstruction: params.systemInstruction,
+      messages: [{ role: 'user', content: params.prompt }],
+    });
+    if (orch.text.trim()) {
+      return { text: orch.text.trim(), sources: [] };
+    }
+  } catch {
+    // Throw original error below if every configured provider failed
   }
   throw lastError || new Error('Medical web search failed.');
 }

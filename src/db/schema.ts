@@ -1428,3 +1428,89 @@ export const multiAgentWorkspaceEntriesRelations = relations(
     }),
   })
 );
+
+// ---------------- FAIZA AI Poster Studio Tables ----------------
+
+export const posterProjects = pgTable(
+  'poster_projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    category: text('category').notNull().default('Islamic'),
+    width: integer('width').notNull().default(1080),
+    height: integer('height').notNull().default(1080),
+    thumbnailDataUrl: text('thumbnail_data_url'),
+    documentJson: jsonb('document_json').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('poster_projects_user_id_idx').on(table.userId),
+    index('poster_projects_updated_at_idx').on(table.updatedAt),
+  ]
+);
+
+export const posterCustomTemplates = pgTable(
+  'poster_custom_templates',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: text('name').notNull(),
+    category: text('category').notNull().default('Islamic'),
+    subCategory: text('sub_category').notNull().default('Custom'),
+    width: integer('width').notNull().default(1080),
+    height: integer('height').notNull().default(1080),
+    thumbnailDataUrl: text('thumbnail_data_url'),
+    templateJson: jsonb('template_json').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('poster_custom_templates_user_id_idx').on(table.userId),
+  ]
+);
+
+export const posterAssets = pgTable(
+  'poster_assets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: text('name').notNull(),
+    assetType: text('asset_type').notNull().default('character'), // character | background | element
+    mimeType: text('mime_type').notNull(),
+    dataUrl: text('data_url').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('poster_assets_user_id_idx').on(table.userId),
+    index('poster_assets_type_idx').on(table.assetType),
+  ]
+);
+
+export const posterFonts = pgTable(
+  'poster_fonts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    familyName: text('family_name').notNull(),
+    format: text('format').notNull(), // ttf | otf | woff | woff2
+    dataUrl: text('data_url').notNull(),
+    isFavorite: boolean('is_favorite').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('poster_fonts_user_id_idx').on(table.userId),
+  ]
+);
+

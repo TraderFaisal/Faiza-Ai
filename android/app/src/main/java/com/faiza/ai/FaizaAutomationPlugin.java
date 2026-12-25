@@ -832,7 +832,15 @@ public class FaizaAutomationPlugin extends Plugin {
         FaizaAccessibilityService svc = requireAccessibility(call);
         if (svc == null) return;
         boolean includeScreenshot = Boolean.TRUE.equals(call.getBoolean("includeScreenshot", false));
-        executor.execute(() -> call.resolve(jsonToJsObject(svc.getScreenSnapshotJson(includeScreenshot))));
+        boolean forceFreshScreenshot = Boolean.TRUE.equals(call.getBoolean("forceFreshScreenshot", false));
+        executor.execute(() -> call.resolve(jsonToJsObject(svc.getScreenSnapshotJson(includeScreenshot, forceFreshScreenshot))));
+    }
+
+    @PluginMethod
+    public void getDisplayMetrics(PluginCall call) {
+        FaizaAccessibilityService svc = requireAccessibility(call);
+        if (svc == null) return;
+        call.resolve(jsonToJsObject(svc.getDisplayMetricsJson()));
     }
 
     @PluginMethod
@@ -866,6 +874,37 @@ public class FaizaAutomationPlugin extends Plugin {
         float x = optFloat(call, "x", 0f);
         float y = optFloat(call, "y", 0f);
         executor.execute(() -> call.resolve(jsonToJsObject(svc.tapCoordinatesJson(x, y))));
+    }
+
+    @PluginMethod
+    public void doubleTapCoordinates(PluginCall call) {
+        FaizaAccessibilityService svc = requireAccessibility(call);
+        if (svc == null) return;
+        float x = optFloat(call, "x", 0f);
+        float y = optFloat(call, "y", 0f);
+        executor.execute(() -> call.resolve(jsonToJsObject(svc.doubleTapCoordinatesJson(x, y))));
+    }
+
+    @PluginMethod
+    public void longPressCoordinates(PluginCall call) {
+        FaizaAccessibilityService svc = requireAccessibility(call);
+        if (svc == null) return;
+        float x = optFloat(call, "x", 0f);
+        float y = optFloat(call, "y", 0f);
+        long durationMs = optInt(call, "durationMs", 650);
+        executor.execute(() -> call.resolve(jsonToJsObject(svc.longPressCoordinatesJson(x, y, durationMs))));
+    }
+
+    @PluginMethod
+    public void dragCoordinates(PluginCall call) {
+        FaizaAccessibilityService svc = requireAccessibility(call);
+        if (svc == null) return;
+        float startX = optFloat(call, "startX", 0f);
+        float startY = optFloat(call, "startY", 0f);
+        float endX = optFloat(call, "endX", 0f);
+        float endY = optFloat(call, "endY", 0f);
+        long durationMs = optInt(call, "durationMs", 320);
+        executor.execute(() -> call.resolve(jsonToJsObject(svc.dragCoordinatesJson(startX, startY, endX, endY, durationMs))));
     }
 
     @PluginMethod
@@ -1224,6 +1263,7 @@ public class FaizaAutomationPlugin extends Plugin {
     @PluginMethod
     public void startAutoReplyAgent(PluginCall call) {
         boolean requireAccessibility = Boolean.TRUE.equals(call.getBoolean("requireAccessibility", false));
+        boolean allowOtherCompatible = Boolean.TRUE.equals(call.getBoolean("allowOtherCompatible", false));
         List<String> allowedPackages = new ArrayList<>();
         try {
             JSArray arr = call.getArray("allowedPackages");
@@ -1240,8 +1280,15 @@ public class FaizaAutomationPlugin extends Plugin {
         JSONObject result = FaizaAutoReplyService.Companion.start(
                 getContext(),
                 allowedPackages,
-                requireAccessibility
+                requireAccessibility,
+                allowOtherCompatible
         );
+        call.resolve(jsonToJsObject(result));
+    }
+
+    @PluginMethod
+    public void getDetectedAppCapabilities(PluginCall call) {
+        JSONObject result = FaizaNotificationListenerService.Companion.getDetectedAppCapabilitiesJson(getContext());
         call.resolve(jsonToJsObject(result));
     }
 
@@ -1268,6 +1315,53 @@ public class FaizaAutomationPlugin extends Plugin {
         }
         JSONObject result = FaizaNotificationListenerService.Companion.sendInlineReplyDetailed(notificationKey, replyText);
         call.resolve(jsonToJsObject(result));
+    }
+
+    @PluginMethod
+    public void sendAutoReplyViaAccessibility(PluginCall call) {
+        String notificationKey = optString(call, "notificationKey", "").trim();
+        String packageName = optString(call, "packageName", "").trim();
+        String replyText = optString(call, "replyText", "").trim();
+        if (notificationKey.isEmpty() || packageName.isEmpty() || replyText.isEmpty()) {
+            JSObject res = new JSObject();
+            res.put("sent", false);
+            res.put("failureCategory", "send_rejected");
+            res.put("error", "notificationKey, packageName, and replyText are required.");
+            call.resolve(res);
+            return;
+        }
+
+        Context ctx = getContext();
+        if (!FaizaNotificationListenerService.Companion.isNotificationAccessEnabled(ctx)) {
+            JSObject res = new JSObject();
+            res.put("sent", false);
+            res.put("failureCategory", "notification_access_disabled");
+            res.put("error", "Notification Access must be enabled in Android Settings.");
+            call.resolve(res);
+            return;
+        }
+
+        FaizaAccessibilityService acc = FaizaAccessibilityService.getInstance();
+        if (acc == null || !FaizaPermissionManager.INSTANCE.isAccessibilityEnabled(ctx)) {
+            JSObject res = new JSObject();
+            res.put("sent", false);
+            res.put("failureCategory", "permission_missing");
+            res.put("error", "Accessibility Service must be enabled in Android Settings for fallback auto-reply.");
+            call.resolve(res);
+            return;
+        }
+
+        JSONObject openRes = FaizaNotificationListenerService.Companion.openNotificationContentIntentDetailed(notificationKey);
+        if (!openRes.optBoolean("opened", false)) {
+            JSObject res = jsonToJsObject(openRes);
+            res.put("sent", false);
+            call.resolve(res);
+            return;
+        }
+
+        String openedPkg = openRes.optString("packageName", packageName);
+        JSONObject sendRes = acc.sendAutoReplyViaAccessibilityJson(openedPkg, replyText, 5000L);
+        call.resolve(jsonToJsObject(sendRes));
     }
 
     @PluginMethod

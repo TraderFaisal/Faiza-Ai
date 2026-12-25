@@ -74,9 +74,17 @@ export interface AutomationPlanResult {
 export interface NextUiStepDecision {
   action:
     | 'tap_element'
+    | 'tap_coordinates'
+    | 'long_press'
+    | 'double_tap'
+    | 'drag'
     | 'type_text'
     | 'scroll'
     | 'press_back'
+    | 'press_home'
+    | 'open_recents'
+    | 'open_notifications'
+    | 'launch_app'
     | 'wait'
     | 'ask_confirmation'
     | 'complete'
@@ -87,6 +95,11 @@ export interface NextUiStepDecision {
     contentDescription?: string;
     viewId?: string;
   };
+  normalizedX?: number;
+  normalizedY?: number;
+  endNormalizedX?: number;
+  endNormalizedY?: number;
+  appToLaunch?: string;
   textToType?: string;
   submitAfterType?: boolean;
   direction?: 'up' | 'down' | 'left' | 'right';
@@ -348,7 +361,7 @@ export async function decideNextUiStep(
   }
 
   parts.push({
-    text: `You are FAIZA's Android Perception-Action UI Agent.
+    text: `You are FAIZA's Android Perception-Action UI Control Agent.
 Goal: "${goal}"
 Step #: ${payload.stepIndex}
 Foreground App: ${payload.foregroundApp?.appName || 'Unknown'} (${payload.foregroundApp?.packageName || ''})
@@ -357,14 +370,22 @@ Previous Actions Taken: ${(payload.previousActions || []).slice(-6).join(' -> ')
 Accessible UI Nodes on Current Screen:
 ${JSON.stringify(trimmedElements)}
 
+CRITICAL EXECUTION RULE:
+Whenever an action is needed, emit the REAL executable action immediately. Never describe an intended click without outputting the action.
+
 Choose the single safest next atomic action:
-- Use "tap_element" with exact nodePath or text/contentDescription/viewId from the list above.
+- Use "tap_element" with exact nodePath, viewId, text, or contentDescription from the accessible nodes above (preferred).
+- Use "tap_coordinates" with normalizedX and normalizedY in [0..1000] (relative to screenshot width/height) ONLY when a visible target has no usable accessible node.
+- Use "long_press" with selector (or normalizedX/normalizedY) for context menus or long-press interactions.
+- Use "double_tap" with normalizedX/normalizedY for double-tap gestures.
+- Use "drag" with normalizedX, normalizedY, endNormalizedX, endNormalizedY in [0..1000].
 - Use "type_text" with selector for an editable node + textToType (+ submitAfterType true if searching).
-- Use "scroll" ("down" or "up") if target isn't visible yet.
-- Use "press_back" if on a wrong popup/dialog.
-- Use "ask_confirmation" BEFORE sending any message, deleting, purchasing, or modifying security settings.
-- Use "complete" ONLY when visible UI nodes confirm the goal is already satisfied.
-- Use "fail" if the goal cannot be completed safely on this screen.`,
+- Use "scroll" ("down", "up", "left", or "right") if the target isn't visible yet.
+- Use "launch_app" with appToLaunch to open/switch apps.
+- Use "press_back", "press_home", "open_recents", or "open_notifications" for system navigation.
+- Use "ask_confirmation" BEFORE sending any message, deleting, purchasing, posting publicly, or modifying security settings.
+- Use "complete" ONLY when fresh visible UI evidence confirms the goal is satisfied.
+- Use "fail" if the goal cannot be completed safely (e.g., protected screen, missing target after retries).`,
   });
 
   try {
@@ -396,6 +417,11 @@ Choose the single safest next atomic action:
                       textToType: { type: Type.STRING },
                       submitAfterType: { type: Type.BOOLEAN },
                       direction: { type: Type.STRING },
+                      normalizedX: { type: Type.NUMBER },
+                      normalizedY: { type: Type.NUMBER },
+                      endNormalizedX: { type: Type.NUMBER },
+                      endNormalizedY: { type: Type.NUMBER },
+                      appToLaunch: { type: Type.STRING },
                       reason: { type: Type.STRING },
                       verificationNote: { type: Type.STRING },
                     },
@@ -423,9 +449,17 @@ Choose the single safest next atomic action:
     const parsed = JSON.parse((resp.text || '{}').trim()) as Partial<NextUiStepDecision>;
     const allowedActions: NextUiStepDecision['action'][] = [
       'tap_element',
+      'tap_coordinates',
+      'long_press',
+      'double_tap',
+      'drag',
       'type_text',
       'scroll',
       'press_back',
+      'press_home',
+      'open_recents',
+      'open_notifications',
+      'launch_app',
       'wait',
       'ask_confirmation',
       'complete',
@@ -445,6 +479,11 @@ Choose the single safest next atomic action:
             viewId: parsed.selector.viewId || undefined,
           }
         : undefined,
+      normalizedX: typeof parsed.normalizedX === 'number' && Number.isFinite(parsed.normalizedX) ? parsed.normalizedX : undefined,
+      normalizedY: typeof parsed.normalizedY === 'number' && Number.isFinite(parsed.normalizedY) ? parsed.normalizedY : undefined,
+      endNormalizedX: typeof parsed.endNormalizedX === 'number' && Number.isFinite(parsed.endNormalizedX) ? parsed.endNormalizedX : undefined,
+      endNormalizedY: typeof parsed.endNormalizedY === 'number' && Number.isFinite(parsed.endNormalizedY) ? parsed.endNormalizedY : undefined,
+      appToLaunch: typeof parsed.appToLaunch === 'string' && parsed.appToLaunch.trim() ? parsed.appToLaunch.trim() : undefined,
       textToType: typeof parsed.textToType === 'string' ? parsed.textToType : undefined,
       submitAfterType: Boolean(parsed.submitAfterType),
       direction:

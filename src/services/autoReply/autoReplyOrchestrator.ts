@@ -2,6 +2,7 @@ import { DeviceAutomationBridge } from '../automation/DeviceAutomationBridge.ts'
 import {
   evaluateAgentActivation,
   loadAutoReplyPreferences,
+  saveAutoReplyPreferences,
 } from '../automation/permissionCenterEngine.ts';
 import { autoReplyClient } from './autoReplyClient.ts';
 import { getPackagesForEnabledAppIds, resolveAppByPackage } from './appRegistry.ts';
@@ -17,6 +18,9 @@ import {
   type AutoReplyLogEntry,
   type AutoReplyQuotaEntry,
   type AutoReplyRules,
+  type DetectedAppCapabilitiesResponse,
+  type GenerateSmartReplyRequest,
+  type GenerateSmartReplyResponse,
   type IncomingMessageEvent,
   type ReplyFailureCategory,
 } from '../../types/autoReply.ts';
@@ -29,6 +33,7 @@ export interface AutoReplySnapshot {
   activeSender: string | null;
   nativeStatus: AutoReplyAgentStatus | null;
   permissionStatus: NativePermissionStatus | null;
+  detectedCapabilities: DetectedAppCapabilitiesResponse | null;
   quota: {
     hasHealthyProvider: boolean;
     activeProviders: AutoReplyQuotaEntry[];
@@ -46,6 +51,8 @@ class AutoReplyOrchestrator {
   private activeSender: string | null = null;
   private nativeStatus: AutoReplyAgentStatus | null = null;
   private permissionStatus: NativePermissionStatus | null = null;
+  private detectedCapabilities: DetectedAppCapabilitiesResponse | null = null;
+  private activeFaizaPersonalityHint: string | null = null;
   private quota: AutoReplySnapshot['quota'] = {
     hasHealthyProvider: false,
     activeProviders: [],
@@ -89,9 +96,90 @@ class AutoReplyOrchestrator {
       activeSender: this.activeSender,
       nativeStatus: this.nativeStatus,
       permissionStatus: this.permissionStatus,
+      detectedCapabilities: this.detectedCapabilities,
       quota: this.quota,
       lastError: this.lastError,
     };
+  }
+
+  setActiveFaizaPersonalityHint(hint: string | null): void {
+    this.activeFaizaPersonalityHint = hint ? String(hint).trim().slice(0, 120) : null;
+  }
+
+  private buildCustomInstruction(): string | undefined {
+    const parts: string[] = [];
+    if (this.rules.preserveActiveFaizaPersonality && this.activeFaizaPersonalityHint) {
+      parts.push(`Match active FAIZA persona: ${this.activeFaizaPersonalityHint}`);
+    }
+    if (this.rules.customPersonalityPrompt?.trim()) {
+      parts.push(this.rules.customPersonalityPrompt.trim());
+    }
+    if (parts.length === 0) return undefined;
+    return parts.join(' | ').slice(0, 400);
+  }
+
+  async inspectActiveNotificationCapabilities(): Promise<DetectedAppCapabilitiesResponse> {
+    const res = await DeviceAutomationBridge.getDetectedAppCapabilities();
+    this.detectedCapabilities = res;
+    this.emit();
+    return res;
+  }
+
+  async grantConsent(): Promise<AutoReplyRules> {
+    return this.updateRules({
+      consentAccepted: true,
+      consentAcceptedAt: Date.now(),
+    });
+  }
+
+  async revokeConsent(): Promise<void> {
+    await this.updateRules({
+      consentAccepted: false,
+      consentAcceptedAt: undefined,
+      masterEnabled: false,
+    });
+    if (DeviceAutomationBridge.isNativeAndroid()) {
+      await DeviceAutomationBridge.stopAutoReplyAgent();
+    }
+    this.nativeStatus = await DeviceAutomationBridge.getAutoReplyStatus().catch(() => this.nativeStatus);
+    this.emit();
+  }
+
+  async previewReply(input: {
+    appId: string;
+    sender: string;
+    messageText: string;
+  }): Promise<GenerateSmartReplyResponse> {
+    const app = resolveAppByPackage(
+      input.appId === 'whatsapp'
+        ? 'com.whatsapp'
+        : input.appId === 'whatsapp_business'
+          ? 'com.whatsapp.w4b'
+          : input.appId === 'telegram'
+            ? 'org.telegram.messenger'
+            : input.appId === 'messenger'
+              ? 'com.facebook.orca'
+              : input.appId === 'instagram'
+                ? 'com.instagram.android'
+                : input.appId === 'signal'
+                  ? 'org.thoughtcrime.securesms'
+                  : input.appId === 'imo'
+                    ? 'com.imo.android.imoim'
+                    : ''
+    );
+    const reqPayload: GenerateSmartReplyRequest = {
+      appId: app.id,
+      appName: app.name,
+      packageName: app.primaryPackage,
+      sender: input.sender.trim() || 'Contact',
+      messageText: input.messageText.trim(),
+      isGroup: false,
+      language: this.rules.language,
+      personality: this.rules.personality,
+      allowSavageMode: this.rules.allowSavageMode,
+      customInstruction: this.buildCustomInstruction(),
+    };
+    return autoReplyClient.generateReply(reqPayload);
   }
 
   private emit(): void {
@@ -139,6 +227,15 @@ class AutoReplyOrchestrator {
         : this.rules.workingHours,
     });
     this.rules = next;
+    if (typeof patch.enableAccessibilityFallback === 'boolean') {
+      const prefs = loadAutoReplyPreferences();
+      if (prefs.requireAccessibilityFeature !== patch.enableAccessibilityFallback) {
+        saveAutoReplyPreferences({
+          ...prefs,
+          requireAccessibilityFeature: patch.enableAccessibilityFallback,
+        });
+      }
+    }
     this.emit();
 
     try {
@@ -152,7 +249,19 @@ class AutoReplyOrchestrator {
     return this.rules;
   }
 
-  async enableAgent(): Promise<{ ok: boolean; needsWizard: boolean; message?: string }> {
+  async enableAgent(): Promise<{
+    ok: boolean;
+    needsWizard: boolean;
+    needsConsent?: boolean;
+    message?: string;
+  }> {
+    if (!this.rules.consentAccepted) {
+      const msg = 'Explicit user consent is required before enabling Universal Auto Reply.';
+      this.lastError = msg;
+      this.emit();
+      return { ok: false, needsWizard: false, needsConsent: true, message: msg };
+    }
+
     const perm = await DeviceAutomationBridge.getPermissionStatus();
     this.permissionStatus = perm;
     const isNative = DeviceAutomationBridge.isNativeAndroid();
@@ -167,10 +276,13 @@ class AutoReplyOrchestrator {
     }
 
     const allowedPackages = getPackagesForEnabledAppIds(this.rules.enabledAppIds);
+    const allowOtherCompatible =
+      this.rules.allowOtherCompatibleApps || this.rules.enabledAppIds.includes('other');
     if (isNative) {
       const res = await DeviceAutomationBridge.startAutoReplyAgent({
         allowedPackages,
-        requireAccessibility: false,
+        requireAccessibility: this.rules.enableAccessibilityFallback,
+        allowOtherCompatible,
       });
       if (!res.started) {
         this.lastError = res.error || 'Could not start Android Auto Reply foreground service.';
@@ -284,6 +396,7 @@ class AutoReplyOrchestrator {
           language: evaluation.language,
           personality: evaluation.personality,
           allowSavageMode: this.rules.allowSavageMode,
+          customInstruction: this.buildCustomInstruction(),
         });
 
         if (!aiRes.ok || !aiRes.replyText) {
@@ -312,28 +425,34 @@ class AutoReplyOrchestrator {
         modelUsed = aiRes.model;
       }
 
-      // If manual approval is required or inline sending is unsupported, save honestly as pending draft
+      // Prefer official RemoteInput first; only use Accessibility fallback when explicitly enabled by the user
+      const appInlineCapable =
+        app.canSendInlineReply || (app.id === 'other' && this.rules.allowOtherCompatibleApps);
+      const useRemoteInput = appInlineCapable && event.hasReplyAction;
+      const useAccessibilityFallback = !useRemoteInput && this.rules.enableAccessibilityFallback;
       const canSendNow =
-        app.canSendInlineReply &&
-        event.hasReplyAction &&
+        (useRemoteInput || useAccessibilityFallback) &&
         !evaluation.requiresManualApproval &&
+        this.rules.consentAccepted &&
         DeviceAutomationBridge.isNativeAndroid();
 
       if (!canSendNow) {
-        const reason = !app.canSendInlineReply
-          ? `${app.name} supports notification detection only. Reply saved as draft — use Open App to send.`
-          : !event.hasReplyAction
-            ? 'Notification does not include an inline RemoteInput reply action. Reply saved as draft.'
+        const reason = !useRemoteInput && !useAccessibilityFallback
+          ? !appInlineCapable
+            ? `${app.name} supports notification detection only. Enable Accessibility Fallback or use Open App to send.`
+            : 'Notification does not include an inline RemoteInput reply action. Enable Accessibility Fallback or send manually.'
+          : !this.rules.consentAccepted
+            ? 'Explicit user consent is required before sending automatic replies. Draft saved.'
             : evaluation.requiresManualApproval
               ? 'Manual approval mode saved this reply draft for your review.'
-              : 'Android APK required to dispatch inline replies. Draft saved safely.';
-        const failureCategory: ReplyFailureCategory = !app.canSendInlineReply
-          ? 'app_unsupported'
-          : !event.hasReplyAction
-            ? 'no_reply_action'
-            : evaluation.requiresManualApproval
-              ? 'manual_approval_required'
-              : 'permission_missing';
+              : 'Android APK required to dispatch replies. Draft saved safely.';
+        const failureCategory: ReplyFailureCategory = !useRemoteInput && !useAccessibilityFallback
+          ? !appInlineCapable
+            ? 'app_unsupported'
+            : 'no_reply_action'
+          : !this.rules.consentAccepted || evaluation.requiresManualApproval
+            ? 'manual_approval_required'
+            : 'permission_missing';
 
         await this.recordEntry({
           id: baseId,
@@ -357,28 +476,113 @@ class AutoReplyOrchestrator {
         return;
       }
 
-      // Attempt genuine official RemoteInput inline reply
-      const sendRes = await DeviceAutomationBridge.sendAutoReplyInline(event.notificationKey, draftText);
-      if (sendRes.sent) {
-        await this.recordEntry({
-          id: baseId,
-          timestamp: new Date().toISOString(),
-          appId: app.id,
-          appName: app.name,
-          packageName: event.packageName,
-          sender: event.sender || 'Unknown',
-          messagePreview: event.messagePreview,
-          replyDraft: draftText,
-          status: 'replied',
-          reason: 'Dispatched via Android inline RemoteInput reply action.',
-          retryEligible: false,
-          notificationKey: event.notificationKey,
-          mechanism: 'REMOTE_INPUT',
-          providerUsed,
-          modelUsed,
-          isGroup: event.isGroup,
-        });
-      } else {
+      // Honor configured reply delay with emergency stop cancellation check
+      const delaySec = Math.max(0, Math.min(120, Number(this.rules.replyDelaySeconds) || 0));
+      if (delaySec > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delaySec * 1000));
+        if (!this.rules.masterEnabled || this.rules.masterKillSwitch || !this.rules.consentAccepted) {
+          await this.recordEntry({
+            id: baseId,
+            timestamp: new Date().toISOString(),
+            appId: app.id,
+            appName: app.name,
+            packageName: event.packageName,
+            sender: event.sender || 'Unknown',
+            messagePreview: event.messagePreview,
+            replyDraft: draftText,
+            status: 'ignored',
+            failureCategory: 'auto_reply_disabled',
+            reason: 'Cancelled during reply delay because Auto Reply was stopped or Kill Switch was engaged.',
+            retryEligible: false,
+            notificationKey: event.notificationKey,
+            mechanism: 'DRAFT_ONLY',
+            providerUsed,
+            modelUsed,
+            isGroup: event.isGroup,
+          });
+          return;
+        }
+      }
+
+      if (useRemoteInput) {
+        // Attempt genuine official RemoteInput inline reply first
+        const sendRes = await DeviceAutomationBridge.sendAutoReplyInline(event.notificationKey, draftText);
+        if (sendRes.sent) {
+          await this.recordEntry({
+            id: baseId,
+            timestamp: new Date().toISOString(),
+            appId: app.id,
+            appName: app.name,
+            packageName: event.packageName,
+            sender: event.sender || 'Unknown',
+            messagePreview: event.messagePreview,
+            replyDraft: draftText,
+            status: 'replied',
+            reason: 'Dispatched via Android inline RemoteInput reply action.',
+            retryEligible: false,
+            notificationKey: event.notificationKey,
+            mechanism: 'REMOTE_INPUT',
+            providerUsed,
+            modelUsed,
+            isGroup: event.isGroup,
+          });
+          return;
+        }
+        // If RemoteInput failed solely because no action was available and fallback is enabled, try Accessibility
+        if (
+          this.rules.enableAccessibilityFallback &&
+          (sendRes.failureCategory === 'no_reply_action' || sendRes.failureCategory === 'app_unsupported')
+        ) {
+          const accRes = await DeviceAutomationBridge.sendAutoReplyViaAccessibility(
+            event.notificationKey,
+            event.packageName,
+            draftText
+          );
+          if (accRes.sent) {
+            await this.recordEntry({
+              id: baseId,
+              timestamp: new Date().toISOString(),
+              appId: app.id,
+              appName: app.name,
+              packageName: event.packageName,
+              sender: event.sender || 'Unknown',
+              messagePreview: event.messagePreview,
+              replyDraft: draftText,
+              status: 'replied',
+              reason: accRes.verified
+                ? 'Sent via Accessibility fallback (input cleared and verified).'
+                : 'Sent via Accessibility fallback (Send button clicked; verify inside app).',
+              retryEligible: false,
+              notificationKey: event.notificationKey,
+              mechanism: 'ACCESSIBILITY_FALLBACK',
+              providerUsed,
+              modelUsed,
+              isGroup: event.isGroup,
+            });
+            return;
+          }
+          const accFail = (accRes.failureCategory as ReplyFailureCategory) || 'send_rejected';
+          await this.recordEntry({
+            id: baseId,
+            timestamp: new Date().toISOString(),
+            appId: app.id,
+            appName: app.name,
+            packageName: event.packageName,
+            sender: event.sender || 'Unknown',
+            messagePreview: event.messagePreview,
+            replyDraft: draftText,
+            status: 'failed',
+            failureCategory: accFail,
+            reason: accRes.error || 'Accessibility fallback could not send this reply.',
+            retryEligible: accFail === 'permission_missing' || accFail === 'notification_access_disabled',
+            notificationKey: event.notificationKey,
+            mechanism: 'DRAFT_ONLY',
+            providerUsed,
+            modelUsed,
+            isGroup: event.isGroup,
+          });
+          return;
+        }
         const failCat = (sendRes.failureCategory as ReplyFailureCategory) || 'send_rejected';
         await this.recordEntry({
           id: baseId,
@@ -399,6 +603,56 @@ class AutoReplyOrchestrator {
           modelUsed,
           isGroup: event.isGroup,
         });
+      } else {
+        // Explicit opt-in Accessibility fallback path for IMO, TikTok & non-RemoteInput apps
+        const accRes = await DeviceAutomationBridge.sendAutoReplyViaAccessibility(
+          event.notificationKey,
+          event.packageName,
+          draftText
+        );
+        if (accRes.sent) {
+          await this.recordEntry({
+            id: baseId,
+            timestamp: new Date().toISOString(),
+            appId: app.id,
+            appName: app.name,
+            packageName: event.packageName,
+            sender: event.sender || 'Unknown',
+            messagePreview: event.messagePreview,
+            replyDraft: draftText,
+            status: 'replied',
+            reason: accRes.verified
+              ? 'Sent via Accessibility fallback (input cleared and verified).'
+              : 'Sent via Accessibility fallback (Send button clicked; verify inside app).',
+            retryEligible: false,
+            notificationKey: event.notificationKey,
+            mechanism: 'ACCESSIBILITY_FALLBACK',
+            providerUsed,
+            modelUsed,
+            isGroup: event.isGroup,
+          });
+        } else {
+          const accFail = (accRes.failureCategory as ReplyFailureCategory) || 'send_rejected';
+          await this.recordEntry({
+            id: baseId,
+            timestamp: new Date().toISOString(),
+            appId: app.id,
+            appName: app.name,
+            packageName: event.packageName,
+            sender: event.sender || 'Unknown',
+            messagePreview: event.messagePreview,
+            replyDraft: draftText,
+            status: 'failed',
+            failureCategory: accFail,
+            reason: accRes.error || 'Accessibility fallback could not send this reply.',
+            retryEligible: accFail === 'permission_missing' || accFail === 'notification_access_disabled',
+            notificationKey: event.notificationKey,
+            mechanism: 'DRAFT_ONLY',
+            providerUsed,
+            modelUsed,
+            isGroup: event.isGroup,
+          });
+        }
       }
     } finally {
       this.processing = false;
@@ -426,6 +680,41 @@ class AutoReplyOrchestrator {
         timestamp: new Date().toISOString(),
       });
       return { ok: true, message: 'Reply dispatched via inline notification action.' };
+    }
+    if (
+      this.rules.enableAccessibilityFallback &&
+      (res.failureCategory === 'no_reply_action' || res.failureCategory === 'app_unsupported')
+    ) {
+      const accRes = await DeviceAutomationBridge.sendAutoReplyViaAccessibility(
+        entry.notificationKey,
+        entry.packageName,
+        replyText
+      );
+      if (accRes.sent) {
+        await this.recordEntry({
+          ...entry,
+          replyDraft: replyText,
+          status: 'replied',
+          failureCategory: undefined,
+          reason: accRes.verified
+            ? 'Approved and sent via Accessibility fallback (verified).'
+            : 'Approved and sent via Accessibility fallback (verify inside app).',
+          mechanism: 'ACCESSIBILITY_FALLBACK',
+          retryEligible: false,
+          timestamp: new Date().toISOString(),
+        });
+        return { ok: true, message: 'Reply sent via Accessibility fallback.' };
+      }
+      await this.recordEntry({
+        ...entry,
+        replyDraft: replyText,
+        status: 'failed',
+        failureCategory: (accRes.failureCategory as ReplyFailureCategory) || 'send_rejected',
+        reason: accRes.error || 'Accessibility fallback could not send this reply.',
+        mechanism: 'DRAFT_ONLY',
+        retryEligible: false,
+      });
+      return { ok: false, message: accRes.error || 'Accessibility fallback failed.' };
     }
     await this.recordEntry({
       ...entry,
@@ -455,6 +744,7 @@ class AutoReplyOrchestrator {
       language: this.rules.language,
       personality: this.rules.personality,
       allowSavageMode: this.rules.allowSavageMode,
+      customInstruction: this.buildCustomInstruction(),
     });
     if (!aiRes.ok || !aiRes.replyText) {
       await this.recordEntry({

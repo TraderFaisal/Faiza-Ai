@@ -70,6 +70,7 @@ class FaizaNotificationListenerService : NotificationListenerService() {
             "com.facebook.orca",
             "com.facebook.mlite",
             "com.instagram.android",
+            "org.thoughtcrime.securesms",
             "com.google.android.apps.messaging",
             "com.samsung.android.messaging",
             "com.android.mms",
@@ -211,12 +212,29 @@ class FaizaNotificationListenerService : NotificationListenerService() {
                     put("error", "This notification does not expose an inline RemoteInput reply action.")
                 }
 
+                val extras = notification.extras ?: Bundle()
+                val titleCheck = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                val textCheck = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                    ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+                if (isSensitiveOrAuthNotification(target.packageName, titleCheck, textCheck)) {
+                    return JSONObject().apply {
+                        put("sent", false)
+                        put("failureCategory", "sensitive_message_blocked")
+                        put("error", "Refused to reply to a sensitive OTP, banking, or security notification.")
+                    }
+                }
+
                 var foundRemoteInput = false
+                var foundChoiceOnlyRemoteInput = false
                 for (action in actions) {
                     val inputs = action.remoteInputs ?: continue
                     if (inputs.isEmpty()) continue
                     foundRemoteInput = true
-                    val targetInput = inputs.firstOrNull { it.allowFreeFormInput } ?: inputs.firstOrNull() ?: continue
+                    val targetInput = inputs.firstOrNull { it.allowFreeFormInput }
+                    if (targetInput == null) {
+                        foundChoiceOnlyRemoteInput = true
+                        continue
+                    }
                     val actionIntent = action.actionIntent ?: continue
                     val replyIntent = Intent()
                     val bundle = Bundle()
@@ -224,7 +242,7 @@ class FaizaNotificationListenerService : NotificationListenerService() {
                     RemoteInput.addResultsToIntent(inputs, replyIntent, bundle)
                     try {
                         actionIntent.send(svc, 0, replyIntent)
-                        val senderTitle = notification.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                        val senderTitle = titleCheck
                         lastReplyTimestamps["${target.packageName}:$senderTitle"] = System.currentTimeMillis()
                         return JSONObject().apply {
                             put("sent", true)
@@ -248,11 +266,21 @@ class FaizaNotificationListenerService : NotificationListenerService() {
 
                 JSONObject().apply {
                     put("sent", false)
-                    put("failureCategory", if (foundRemoteInput) "reply_action_expired" else "no_reply_action")
+                    put(
+                        "failureCategory",
+                        when {
+                            foundChoiceOnlyRemoteInput -> "no_reply_action"
+                            foundRemoteInput -> "reply_action_expired"
+                            else -> "no_reply_action"
+                        }
+                    )
                     put(
                         "error",
-                        if (foundRemoteInput) "Reply action intent is unavailable or expired."
-                        else "This app notification does not provide an inline reply button."
+                        when {
+                            foundChoiceOnlyRemoteInput -> "This notification only provides preset quick replies, not free-form RemoteInput text."
+                            foundRemoteInput -> "Reply action intent is unavailable or expired."
+                            else -> "This app notification does not provide an inline reply button."
+                        }
                     )
                 }
             } catch (_: Exception) {
@@ -261,6 +289,166 @@ class FaizaNotificationListenerService : NotificationListenerService() {
                     put("failureCategory", "send_rejected")
                     put("error", "Inline reply dispatch failed unexpectedly.")
                 }
+            }
+        }
+
+        /**
+         * Opens the target notification's contentIntent for the opt-in Accessibility fallback
+         * when an app (e.g., IMO, TikTok) does not expose a free-form RemoteInput action.
+         * Never opens sensitive/OTP/banking notifications.
+         */
+        fun openNotificationContentIntentDetailed(sbnKey: String): JSONObject {
+            val svc = instance ?: return JSONObject().apply {
+                put("opened", false)
+                put("failureCategory", "notification_access_disabled")
+                put("error", "Notification Access listener is not connected.")
+            }
+            if (!isNotificationAccessEnabled(svc.applicationContext)) {
+                return JSONObject().apply {
+                    put("opened", false)
+                    put("failureCategory", "notification_access_disabled")
+                    put("error", "Notification Access permission is disabled in Android Settings.")
+                }
+            }
+            return try {
+                val active = svc.activeNotifications ?: return JSONObject().apply {
+                    put("opened", false)
+                    put("failureCategory", "reply_action_expired")
+                    put("error", "Active notifications could not be read.")
+                }
+                val target = active.firstOrNull { it.key == sbnKey } ?: return JSONObject().apply {
+                    put("opened", false)
+                    put("failureCategory", "reply_action_expired")
+                    put("error", "Original notification was dismissed or expired.")
+                }
+                val notification = target.notification ?: return JSONObject().apply {
+                    put("opened", false)
+                    put("failureCategory", "reply_action_expired")
+                    put("error", "Notification payload is unavailable.")
+                }
+                val extras = notification.extras ?: Bundle()
+                val titleCheck = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                val textCheck = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                    ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+                if (isSensitiveOrAuthNotification(target.packageName, titleCheck, textCheck)) {
+                    return JSONObject().apply {
+                        put("opened", false)
+                        put("failureCategory", "sensitive_message_blocked")
+                        put("error", "Blocked opening a sensitive OTP, banking, or security notification.")
+                    }
+                }
+                val contentIntent = notification.contentIntent ?: return JSONObject().apply {
+                    put("opened", false)
+                    put("failureCategory", "no_reply_action")
+                    put("error", "Notification does not provide an intent to open the conversation.")
+                }
+                try {
+                    contentIntent.send()
+                    lastReplyTimestamps["${target.packageName}:$titleCheck"] = System.currentTimeMillis()
+                    JSONObject().apply {
+                        put("opened", true)
+                        put("packageName", target.packageName)
+                    }
+                } catch (_: PendingIntent.CanceledException) {
+                    JSONObject().apply {
+                        put("opened", false)
+                        put("failureCategory", "reply_action_expired")
+                        put("error", "Notification open intent expired or was canceled.")
+                    }
+                } catch (_: SecurityException) {
+                    JSONObject().apply {
+                        put("opened", false)
+                        put("failureCategory", "send_rejected")
+                        put("error", "Android blocked launching this notification from background.")
+                    }
+                }
+            } catch (_: Exception) {
+                JSONObject().apply {
+                    put("opened", false)
+                    put("failureCategory", "send_rejected")
+                    put("error", "Could not open target notification.")
+                }
+            }
+        }
+
+        /**
+         * Inspects currently active notifications for RemoteInput reply support without
+         * exposing any message text, sender names, or notification contents.
+         */
+        fun getDetectedAppCapabilitiesJson(context: Context): JSONObject {
+            val accessGranted = isNotificationAccessEnabled(context)
+            val listenerConnected = isConnected()
+            val appsMap = LinkedHashMap<String, JSONObject>()
+
+            if (!accessGranted || !listenerConnected) {
+                return JSONObject().apply {
+                    put("notificationAccess", accessGranted)
+                    put("listenerConnected", listenerConnected)
+                    put("apps", JSONArray())
+                    put("note", if (!accessGranted) "Notification Access is disabled." else "Notification listener is rebinding.")
+                }
+            }
+
+            val svc = instance
+            val active = try {
+                svc?.activeNotifications ?: emptyArray()
+            } catch (_: Exception) {
+                emptyArray()
+            }
+
+            for (sbn in active) {
+                val pkg = sbn.packageName ?: continue
+                if (pkg == context.packageName || sbn.isOngoing) continue
+                val n = sbn.notification ?: continue
+                if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
+
+                val hasAnyRemoteInput = n.actions?.any { action ->
+                    val inputs = action.remoteInputs
+                    inputs != null && inputs.isNotEmpty() && action.actionIntent != null
+                } == true
+                val hasFreeFormInput = n.actions?.any { action ->
+                    val inputs = action.remoteInputs
+                    inputs != null && inputs.any { it.allowFreeFormInput } && action.actionIntent != null
+                } == true
+                val isKnownMessaging = SUPPORTED_DISCOVERY_PACKAGES.contains(pkg)
+                if (!isKnownMessaging && !hasAnyRemoteInput) continue
+
+                val extras = n.extras ?: Bundle()
+                val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                    ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+                val isSensitive = isSensitiveOrAuthNotification(pkg, title, text)
+                val isGroup = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)) ||
+                    extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.isNotEmpty() == true
+
+                val existing = appsMap[pkg]
+                if (existing == null) {
+                    appsMap[pkg] = JSONObject().apply {
+                        put("packageName", pkg)
+                        put("notificationCount", 1)
+                        put("hasRemoteInput", hasAnyRemoteInput)
+                        put("allowFreeFormInput", hasFreeFormInput)
+                        put("isKnownMessagingApp", isKnownMessaging)
+                        put("hasGroupConversation", isGroup)
+                        put("hasSensitiveNotification", isSensitive)
+                    }
+                } else {
+                    existing.put("notificationCount", existing.optInt("notificationCount", 0) + 1)
+                    if (hasAnyRemoteInput) existing.put("hasRemoteInput", true)
+                    if (hasFreeFormInput) existing.put("allowFreeFormInput", true)
+                    if (isGroup) existing.put("hasGroupConversation", true)
+                    if (isSensitive) existing.put("hasSensitiveNotification", true)
+                }
+            }
+
+            val arr = JSONArray()
+            appsMap.values.forEach { arr.put(it) }
+            return JSONObject().apply {
+                put("notificationAccess", true)
+                put("listenerConnected", true)
+                put("apps", arr)
+                put("inspectedAt", System.currentTimeMillis())
             }
         }
 
@@ -322,15 +510,17 @@ class FaizaNotificationListenerService : NotificationListenerService() {
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-        // Restrict processing to user-allowed apps or recognized messaging packages
+        // Restrict processing to user-allowed apps, or dynamic RemoteInput messaging apps when explicitly opted in
         val allowedApps = FaizaAutoReplyService.getAllowedPackages(applicationContext)
+        val allowOtherCompatible = FaizaAutoReplyService.isOtherCompatibleAllowed(applicationContext)
         val isExplicitlyAllowed = allowedApps.contains(sbn.packageName)
         val hasInlineReply = notification.actions?.any { action ->
             val inputs = action.remoteInputs
-            inputs != null && inputs.isNotEmpty() && action.actionIntent != null
+            inputs != null && inputs.any { it.allowFreeFormInput } && action.actionIntent != null
         } == true
 
-        if (allowedApps.isNotEmpty() && !isExplicitlyAllowed) return
+        val allowedViaOther = allowOtherCompatible && hasInlineReply
+        if (allowedApps.isNotEmpty() && !isExplicitlyAllowed && !allowedViaOther) return
         if (allowedApps.isEmpty() && !SUPPORTED_DISCOVERY_PACKAGES.contains(sbn.packageName) && !hasInlineReply) {
             return
         }

@@ -18,11 +18,17 @@ import type {
   AutoReplyLanguage,
   AutoReplyPersonality,
   AutoReplyRules,
+  GenerateSmartReplyResponse,
 } from '../../types/autoReply.ts';
 
 interface AutoReplyRuleEditorProps {
   rules: AutoReplyRules;
   onUpdate: (patch: Partial<AutoReplyRules>) => Promise<void> | void;
+  onPreviewReply?: (input: {
+    appId: string;
+    sender: string;
+    messageText: string;
+  }) => Promise<GenerateSmartReplyResponse>;
 }
 
 const LANGUAGES: Array<{ id: AutoReplyLanguage; label: string; hint: string }> = [
@@ -47,11 +53,23 @@ const PERSONALITIES: Array<{
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules, onUpdate }) => {
+export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({
+  rules,
+  onUpdate,
+  onPreviewReply,
+}) => {
   const [contactName, setContactName] = useState('');
   const [contactAppId, setContactAppId] = useState('all');
   const [contactMode, setContactMode] = useState<'allow' | 'block'>('block');
+  const [contactLanguage, setContactLanguage] = useState<'' | AutoReplyLanguage>('');
+  const [contactPersonality, setContactPersonality] = useState<'' | AutoReplyPersonality>('');
   const [contactCustom, setContactCustom] = useState('');
+
+  const [previewAppId, setPreviewAppId] = useState('whatsapp');
+  const [previewSender, setPreviewSender] = useState('Rahim');
+  const [previewText, setPreviewText] = useState('Bhai, ajke free acho?');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewResult, setPreviewResult] = useState<GenerateSmartReplyResponse | null>(null);
 
   const [keyword, setKeyword] = useState('');
   const [keywordMatch, setKeywordMatch] = useState<'contains' | 'exact'>('contains');
@@ -68,11 +86,37 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
       contactName: clean,
       appId: contactAppId,
       mode: contactMode,
+      preferredLanguage: contactLanguage || undefined,
+      preferredPersonality: contactPersonality || undefined,
       customReply: contactCustom.trim() || undefined,
     };
     void onUpdate({ contactRules: [item, ...rules.contactRules] });
     setContactName('');
+    setContactLanguage('');
+    setContactPersonality('');
     setContactCustom('');
+  };
+
+  const handleRunPreview = async () => {
+    if (!onPreviewReply || previewLoading || !previewText.trim()) return;
+    setPreviewLoading(true);
+    setPreviewResult(null);
+    try {
+      const res = await onPreviewReply({
+        appId: previewAppId,
+        sender: previewSender,
+        messageText: previewText,
+      });
+      setPreviewResult(res);
+    } catch (err) {
+      setPreviewResult({
+        ok: false,
+        failureCategory: 'network_unavailable',
+        reason: err instanceof Error ? err.message : 'Preview request failed.',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   const removeContactRule = (id: string) => {
@@ -237,8 +281,112 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
               <span>Savage mode uses playful roasts only. Never use with clients or emergency contacts.</span>
             </p>
           )}
+
+          <div className="space-y-2 pt-2 border-t border-white/10">
+            <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+              <span className="text-slate-200 font-medium">Preserve active FAIZA personality</span>
+              <input
+                type="checkbox"
+                checked={rules.preserveActiveFaizaPersonality}
+                onChange={(e) => void onUpdate({ preserveActiveFaizaPersonality: e.target.checked })}
+                className="h-4 w-4 accent-red-500"
+              />
+            </label>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <label htmlFor="ar-custom-personality">Custom AI Personality Prompt (optional)</label>
+                <span className="font-mono tabular-nums">{rules.customPersonalityPrompt.length}/400</span>
+              </div>
+              <textarea
+                id="ar-custom-personality"
+                rows={2}
+                maxLength={400}
+                value={rules.customPersonalityPrompt}
+                onChange={(e) => void onUpdate({ customPersonalityPrompt: e.target.value })}
+                placeholder="Example: Reply warmly like me, keep sentences short, never promise a meeting time."
+                className="w-full px-3 py-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white focus:outline-none focus:border-red-500"
+              />
+            </div>
+          </div>
         </div>
       </div>
+
+      {/* Live Preview Reply (Real Backend) */}
+      {onPreviewReply && (
+        <div className="p-4 rounded-xl bg-[#0D0A0E] border border-red-500/25 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-red-400" />
+              <span>Live Reply Preview</span>
+            </h3>
+            <span className="text-[11px] text-slate-400">
+              Uses the real FAIZA AI backend with your selected language, personality &amp; custom prompt.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <select
+              value={previewAppId}
+              onChange={(e) => setPreviewAppId(e.target.value)}
+              className="min-h-[42px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+            >
+              {AUTO_REPLY_APP_REGISTRY.filter((a) => a.id !== 'other').map((app) => (
+                <option key={app.id} value={app.id}>
+                  {app.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={previewSender}
+              onChange={(e) => setPreviewSender(e.target.value)}
+              placeholder="Sample sender name..."
+              className="min-h-[42px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+            />
+            <input
+              type="text"
+              value={previewText}
+              onChange={(e) => setPreviewText(e.target.value)}
+              placeholder="Sample incoming message..."
+              className="min-h-[42px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white sm:col-span-2"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={previewLoading || !previewText.trim()}
+              onClick={() => void handleRunPreview()}
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-semibold text-white"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>{previewLoading ? 'Generating Preview…' : 'Preview Reply'}</span>
+            </button>
+            <span className="text-[11px] text-slate-400">
+              Preview only — never sends anything to any messaging app.
+            </span>
+          </div>
+          {previewResult && (
+            <div
+              className={`p-3 rounded-lg border text-xs ${
+                previewResult.ok
+                  ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-100'
+                  : 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+              }`}
+            >
+              {previewResult.ok ? (
+                <div className="space-y-1">
+                  <div className="font-medium text-white">{previewResult.replyText}</div>
+                  <div className="text-[10px] font-mono text-emerald-300">
+                    {previewResult.provider || 'AI'} · {previewResult.model || 'default'}
+                    {previewResult.latencyMs ? ` · ${previewResult.latencyMs}ms` : ''}
+                  </div>
+                </div>
+              ) : (
+                <div>{previewResult.reason || 'Could not generate preview reply.'}</div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Safety Guards, Rate Limits & Retention */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -277,6 +425,16 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
                   label: 'Ignore Unknown Contacts',
                   hint: 'Only reply to senders on your allowlist or explicit contact rules.',
                 },
+                {
+                  key: 'allowOtherCompatibleApps',
+                  label: 'Opt in: Other Compatible RemoteInput Apps',
+                  hint: 'Allows replies to unlisted chat apps ONLY when a live free-form RemoteInput action exists.',
+                },
+                {
+                  key: 'enableAccessibilityFallback',
+                  label: 'Opt in: Accessibility Fallback (IMO, TikTok & Non-RemoteInput)',
+                  hint: 'When RemoteInput is unavailable and the phone is unlocked, opens the chat via Android Accessibility Service to type & tap Send. Requires explicit Accessibility permission.',
+                },
               ] as const
             ).map((item) => (
               <label key={item.key} className="flex items-start justify-between gap-3 cursor-pointer">
@@ -301,7 +459,18 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
             <span>Working Hours, Rate Limits & Retention</span>
           </h3>
 
-          <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <label className="space-y-1">
+              <span className="text-[11px] text-slate-400 block">Reply Delay (sec)</span>
+              <input
+                type="number"
+                min={0}
+                max={120}
+                value={rules.replyDelaySeconds}
+                onChange={(e) => void onUpdate({ replyDelaySeconds: Number(e.target.value) })}
+                className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 tabular-nums text-white"
+              />
+            </label>
             <label className="space-y-1">
               <span className="text-[11px] text-slate-400 block">Cooldown (sec)</span>
               <input
@@ -348,12 +517,15 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
                   }
                   className="h-4 w-4 accent-red-500"
                 />
-                <span className="font-medium text-white">Enable Working Hours Schedule (UTC+6 · 12h)</span>
+                <span className="font-medium text-white">Active Hours / Quiet Hours Window (UTC+6 · 12h)</span>
               </label>
               <span className="font-mono text-[10px] text-red-300 tabular-nums">
                 Now: {formatTime12h(new Date(), { includeZone: true })}
               </span>
             </div>
+            <p className="text-[11px] text-slate-400">
+              Outside this window, FAIZA stays silent (Quiet Hours). Overnight ranges like 10:00 PM → 7:00 AM are supported.
+            </p>
             {rules.workingHours.enabled && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -497,13 +669,39 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
           </button>
         </div>
         {contactMode === 'allow' && (
-          <input
-            type="text"
-            value={contactCustom}
-            onChange={(e) => setContactCustom(e.target.value)}
-            placeholder="Optional custom reply for this contact (leave blank for AI)..."
-            className="w-full min-h-[40px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select
+              value={contactLanguage}
+              onChange={(e) => setContactLanguage(e.target.value as '' | AutoReplyLanguage)}
+              className="min-h-[40px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+            >
+              <option value="">Default Language</option>
+              {LANGUAGES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label} ({l.hint})
+                </option>
+              ))}
+            </select>
+            <select
+              value={contactPersonality}
+              onChange={(e) => setContactPersonality(e.target.value as '' | AutoReplyPersonality)}
+              className="min-h-[40px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+            >
+              <option value="">Default Personality</option>
+              {PERSONALITIES.filter((p) => !p.restricted || rules.allowSavageMode).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={contactCustom}
+              onChange={(e) => setContactCustom(e.target.value)}
+              placeholder="Optional custom reply (blank = AI)..."
+              className="min-h-[40px] px-3 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+            />
+          </div>
         )}
         {rules.contactRules.length > 0 && (
           <div className="divide-y divide-white/10 border border-white/10 rounded-lg overflow-hidden">
@@ -518,6 +716,11 @@ export const AutoReplyRuleEditor: React.FC<AutoReplyRuleEditorProps> = ({ rules,
                   <div className="truncate">
                     <span className="font-semibold text-white">{cr.contactName}</span>
                     <span className="text-slate-400 ml-2">({cr.appId === 'all' ? 'All Apps' : cr.appId})</span>
+                    {(cr.preferredLanguage || cr.preferredPersonality) && (
+                      <span className="text-[11px] text-red-300 ml-2">
+                        {[cr.preferredLanguage, cr.preferredPersonality].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                     {cr.customReply && <div className="text-[11px] text-slate-400 truncate">Reply: {cr.customReply}</div>}
                   </div>
                 </div>
