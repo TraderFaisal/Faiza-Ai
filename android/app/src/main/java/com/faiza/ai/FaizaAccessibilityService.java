@@ -115,10 +115,18 @@ public class FaizaAccessibilityService extends AccessibilityService {
             "banking",
             "bkash",
             "nagad",
+            "rocket",
+            "upay",
+            "dbbl",
             "nexus.pay",
             "citytouch",
             "bracbank",
             "paypal",
+            "paytm",
+            "phonepe",
+            "wallet",
+            "payment",
+            "upi",
             "lastpass",
             "1password",
             "bitwarden",
@@ -131,11 +139,32 @@ public class FaizaAccessibilityService extends AccessibilityService {
             "passcode",
             "otp",
             "one-time",
+            "one time",
             "verification code",
             "pin",
             "cvv",
+            "cvc",
             "2fa",
-            "security code"
+            "security code",
+            "card number",
+            "credit card",
+            "debit card",
+            "payment",
+            "upi",
+            "routing",
+            "bkash",
+            "nagad",
+            "rocket",
+            "upay",
+            "ওটিপি",
+            "পাসওয়ার্ড",
+            "পাসওয়ার্ড",
+            "পিন",
+            "বিকাশ",
+            "নগদ",
+            "রকেট",
+            "পেমেন্ট",
+            "কার্ড"
     };
 
     private boolean isSensitiveAuthPackage(String pkg) {
@@ -1561,14 +1590,10 @@ public class FaizaAccessibilityService extends AccessibilityService {
                 String method = "";
                 if (!sendButtons.isEmpty()) {
                     AccessibilityNodeInfo sendBtn = sendButtons.get(sendButtons.size() - 1);
-                    triggered = sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                    if (!triggered) {
-                        sendBtn.getBoundsInScreen(rect);
-                        if (!rect.isEmpty()) {
-                            triggered = tapCoordinatesInternal(rect.centerX(), rect.centerY(), 60L);
-                        }
+                    if (sendBtn.isClickable() && sendBtn.isEnabled()) {
+                        triggered = sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        method = "send_button";
                     }
-                    method = "send_button";
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     triggered = inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
                     method = "ime_enter";
@@ -1576,12 +1601,17 @@ public class FaizaAccessibilityService extends AccessibilityService {
 
                 if (!triggered) {
                     res.put("sent", false);
+                    res.put("verified", false);
                     res.put("failureCategory", "send_rejected");
-                    res.put("error", "Typed reply but could not locate or tap the Send button.");
+                    res.put("error", "Typed reply but could not click a verified Send button (blind coordinate tapping disabled for safety).");
+                    FaizaMessagingDiagnostics.INSTANCE.recordSendOutcome(
+                            getApplicationContext(), expectedPkg, false, "ACCESSIBILITY_FALLBACK",
+                            "send_rejected", "Could not click a verified Send button.", System.currentTimeMillis()
+                    );
                     return res;
                 }
 
-                Thread.sleep(320L);
+                Thread.sleep(360L);
                 boolean verifiedCleared = false;
                 try {
                     if (inputNode.refresh()) {
@@ -1591,11 +1621,30 @@ public class FaizaAccessibilityService extends AccessibilityService {
                 } catch (Exception ignored) {
                 }
 
+                if (!verifiedCleared) {
+                    res.put("sent", false);
+                    res.put("verified", false);
+                    res.put("mechanism", "ACCESSIBILITY_FALLBACK");
+                    res.put("method", method);
+                    res.put("packageName", expectedPkg);
+                    res.put("failureCategory", "send_rejected");
+                    res.put("error", "Send was triggered, but the message composer did not clear. Reply was not verified as sent.");
+                    FaizaMessagingDiagnostics.INSTANCE.recordSendOutcome(
+                            getApplicationContext(), expectedPkg, false, "ACCESSIBILITY_FALLBACK",
+                            "send_rejected", "Message composer did not clear after clicking Send.", System.currentTimeMillis()
+                    );
+                    return res;
+                }
+
                 res.put("sent", true);
-                res.put("verified", verifiedCleared);
+                res.put("verified", true);
                 res.put("mechanism", "ACCESSIBILITY_FALLBACK");
                 res.put("method", method);
                 res.put("packageName", expectedPkg);
+                FaizaMessagingDiagnostics.INSTANCE.recordSendOutcome(
+                        getApplicationContext(), expectedPkg, true, "ACCESSIBILITY_FALLBACK",
+                        "", "", System.currentTimeMillis()
+                );
                 return res;
             } finally {
                 matchedRoot.recycle();

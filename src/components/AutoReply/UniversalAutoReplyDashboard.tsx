@@ -19,11 +19,12 @@ import {
   type AutoReplySnapshot,
 } from '../../services/autoReply/autoReplyOrchestrator.ts';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
+import { formatDateTime12h } from '../../utils/timeFormat.ts';
 import { UniversalPermissionCenter } from '../Permissions/UniversalPermissionCenter.tsx';
 import { AutoReplyRuleEditor } from './AutoReplyRuleEditor.tsx';
 import { ReplyFailureDashboard } from './ReplyFailureDashboard.tsx';
 
-type PanelTab = 'overview' | 'rules' | 'dashboard';
+type PanelTab = 'overview' | 'rules' | 'dashboard' | 'diagnostics';
 
 export const UniversalAutoReplyDashboard: React.FC = () => {
   const [snap, setSnap] = useState<AutoReplySnapshot>(() => autoReplyOrchestrator.getSnapshot());
@@ -32,6 +33,8 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
   const [consentOpen, setConsentOpen] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
   const [inspecting, setInspecting] = useState(false);
+  const [rebinding, setRebinding] = useState(false);
+  const [diagNotice, setDiagNotice] = useState<string | null>(null);
   const [toggling, setToggling] = useState(false);
 
   useEffect(() => {
@@ -47,6 +50,7 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
     permissionStatus,
     nativeStatus,
     detectedCapabilities,
+    messagingDiagnostics,
     lastError,
   } = snap;
   const active = rules.masterEnabled && !rules.masterKillSwitch;
@@ -103,6 +107,17 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
       await autoReplyOrchestrator.inspectActiveNotificationCapabilities();
     } finally {
       setInspecting(false);
+    }
+  };
+
+  const handleRebindListener = async () => {
+    if (rebinding) return;
+    setRebinding(true);
+    try {
+      const res = await autoReplyOrchestrator.rebindNotificationListener();
+      setDiagNotice(res.message);
+    } finally {
+      setRebinding(false);
     }
   };
 
@@ -232,6 +247,7 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
             { id: 'overview', label: 'Apps & Status', icon: MessageSquare },
             { id: 'rules', label: 'Rules Editor', icon: Sliders },
             { id: 'dashboard', label: 'Reply & Failure Dashboard', icon: Activity },
+            { id: 'diagnostics', label: 'Messaging Diagnostics', icon: ShieldCheck },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -482,6 +498,171 @@ export const UniversalAutoReplyDashboard: React.FC = () => {
           onDismiss={(id) => autoReplyOrchestrator.dismissEntry(id)}
           onClearHistory={() => autoReplyOrchestrator.clearHistory()}
         />
+      )}
+
+      {tab === 'diagnostics' && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-[#0D0A0E] border border-red-500/30 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Messaging Diagnostics (Privacy-Safe)</h3>
+              <p className="text-[11px] text-slate-400">
+                Tracks service health and failure reasons without storing API keys, tokens, OTPs, or private message text.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={rebinding}
+                onClick={() => void handleRebindListener()}
+                className="min-h-[38px] px-3 rounded-lg border border-red-500/40 text-red-200 hover:bg-red-500/15 font-semibold disabled:opacity-50"
+              >
+                {rebinding ? 'Rebinding…' : 'Rebind Listener'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void autoReplyOrchestrator.refreshDiagnostics()}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-lg border border-white/15 text-slate-200 hover:border-red-500/40"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Diagnostics</span>
+              </button>
+            </div>
+          </div>
+
+          {diagNotice && (
+            <div className="p-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-100">
+              {diagNotice}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {[
+              {
+                label: 'Notification Listener',
+                value: messagingDiagnostics?.notificationListenerStatus ?? (listenerOk ? 'Connected' : 'Disconnected'),
+                ok: (messagingDiagnostics?.notificationListenerStatus ?? (listenerOk ? 'Connected' : 'Disconnected')) === 'Connected',
+              },
+              {
+                label: 'Accessibility Service',
+                value:
+                  messagingDiagnostics?.accessibilityServiceStatus ??
+                  (permissionStatus?.accessibility && permissionStatus?.accessibilityConnected ? 'Enabled' : 'Disabled'),
+                ok:
+                  (messagingDiagnostics?.accessibilityServiceStatus ??
+                    (permissionStatus?.accessibility && permissionStatus?.accessibilityConnected ? 'Enabled' : 'Disabled')) === 'Enabled',
+              },
+              {
+                label: 'Incoming Message Detection',
+                value: messagingDiagnostics?.incomingDetectionStatus ?? 'Idle',
+                ok: messagingDiagnostics?.incomingDetectionStatus === 'Working',
+              },
+              {
+                label: 'AI Reply Generation',
+                value: messagingDiagnostics?.aiReplyStatus ?? 'Idle',
+                ok: messagingDiagnostics?.aiReplyStatus === 'Working',
+              },
+              {
+                label: 'RemoteInput Availability',
+                value: messagingDiagnostics?.remoteInputStatus ?? 'Unknown',
+                ok: messagingDiagnostics?.remoteInputStatus === 'Supported',
+              },
+              {
+                label: 'Message Sending',
+                value: messagingDiagnostics?.messageSendStatus ?? 'Idle',
+                ok: messagingDiagnostics?.messageSendStatus === 'Success',
+              },
+            ].map((row) => (
+              <div key={row.label} className="p-3 rounded-xl border border-white/10 bg-black/45 space-y-1">
+                <div className="text-[11px] text-slate-400">{row.label}</div>
+                <div
+                  className={`text-sm font-semibold ${
+                    row.ok
+                      ? 'text-emerald-300'
+                      : row.value === 'Idle' || row.value === 'Unknown'
+                        ? 'text-slate-300'
+                        : 'text-amber-300'
+                  }`}
+                >
+                  {row.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-xl border border-white/10 bg-black/40 space-y-1.5">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Last Incoming (UTC+6)</span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  {messagingDiagnostics?.lastIncomingTimestamp
+                    ? formatDateTime12h(messagingDiagnostics.lastIncomingTimestamp)
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Last Reply (UTC+6)</span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  {messagingDiagnostics?.lastReplyTimestamp
+                    ? formatDateTime12h(messagingDiagnostics.lastReplyTimestamp)
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Target Application</span>
+                <span className="font-mono text-slate-200 truncate">
+                  {messagingDiagnostics?.lastTargetAppName || messagingDiagnostics?.lastTargetPackage || '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Last Delivery Mechanism</span>
+                <span className="font-mono text-slate-200">{messagingDiagnostics?.lastMechanism || 'NONE'}</span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl border border-white/10 bg-black/40 space-y-1.5">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Detected / Replied / Failed</span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  {messagingDiagnostics?.incomingCount ?? 0} / {messagingDiagnostics?.repliedCount ?? 0} /{' '}
+                  {messagingDiagnostics?.failedCount ?? 0}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Duplicates Skipped</span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  {messagingDiagnostics?.duplicateSkippedCount ?? 0}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Sensitive / OTP Blocked</span>
+                <span className="font-mono text-emerald-300 tabular-nums">
+                  {messagingDiagnostics?.sensitiveBlockedCount ?? 0}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Failure Category</span>
+                <span className="font-mono text-amber-300">
+                  {messagingDiagnostics?.lastFailureCategory || 'None'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {(messagingDiagnostics?.lastFailureReason || messagingDiagnostics?.lastError) && (
+            <div className="p-3 rounded-xl border border-amber-500/35 bg-amber-950/30 space-y-1">
+              <div className="text-[11px] font-semibold text-amber-200">Last Failure Reason / Error</div>
+              <div className="text-xs text-amber-100">
+                {messagingDiagnostics.lastFailureReason || messagingDiagnostics.lastError}
+              </div>
+            </div>
+          )}
+
+          {!isNative && (
+            <div className="p-3 rounded-xl border border-white/10 bg-black/50 text-[11px] text-slate-300">
+              Web preview mode: live NotificationListenerService health, Kotlin unit tests, and Android APK compilation require the Android APK built via GitHub Actions and installed on a physical Android device.
+            </div>
+          )}
+        </div>
       )}
 
       {consentOpen && (

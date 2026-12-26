@@ -20,6 +20,7 @@ import {
   Monitor,
   Moon,
   Network,
+  Newspaper,
   OctagonAlert,
   Palette,
   PhoneCall,
@@ -38,6 +39,7 @@ import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts
 import { UI_DESIGN_OPTIONS } from './hudHelpers.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { dispatchOpenHandyDictation } from '../../services/voice/handyDictation.ts';
+import { parseAppControlCommand } from '../../services/appControl/commandParser.ts';
 import type { AvatarVisualMode } from '../../types/faiza.ts';
 import { NokiaPhoneIcon } from '../Nokia/NokiaPhoneIcon.tsx';
 
@@ -91,6 +93,7 @@ export const CommandPaletteModal: React.FC = () => {
     deactivateSavageMode,
     openNokiaGames,
     openNokiaSection,
+    executeAppControlCommand,
   } = useFaiza();
 
   const [query, setQuery] = useState('');
@@ -119,8 +122,33 @@ export const CommandPaletteModal: React.FC = () => {
     };
 
     const trimmedQuery = query.trim();
+    const parsedControl = trimmedQuery
+      ? parseAppControlCommand(trimmedQuery, {
+          currentPage: activePage,
+          currentSettingsTab: null,
+          lastActiveFeatureId: null,
+          lastActiveSettingId: null,
+          history: [],
+          historyIndex: -1,
+        })
+      : null;
     const instantCommands: CommandItem[] = trimmedQuery
       ? [
+          ...(parsedControl?.matched && parsedControl.intent !== 'unknown'
+            ? [
+                {
+                  id: 'instant-app-control',
+                  section: 'Instant AI' as const,
+                  label: `Run Command: ${parsedControl.responseText || trimmedQuery}`,
+                  subtitle: `Universal App Control · ${parsedControl.intent.replace(/_/g, ' ').toUpperCase()}`,
+                  keywords: `${trimmedQuery} command navigate setting`,
+                  icon: Command,
+                  run: closeAndRun(async () => {
+                    await executeAppControlCommand(trimmedQuery, { speakFeedback: false });
+                  }),
+                },
+              ]
+            : []),
           {
             id: 'instant-ask',
             section: 'Instant AI',
@@ -253,6 +281,26 @@ export const CommandPaletteModal: React.FC = () => {
         isActive: activePage === 'poster-studio',
         icon: Palette,
         run: closeAndRun(() => setActivePage('poster-studio')),
+      },
+      {
+        id: 'nav-news-card-studio',
+        section: 'Navigation',
+        label: 'News Card Studio Pro',
+        subtitle: 'Editorial Bengali news cards across 7 categories with reference layouts',
+        keywords: 'news card studio breaking news bangla editorial headline press card journalism',
+        isActive: activePage === 'news-card-studio',
+        icon: Newspaper,
+        run: closeAndRun(() => setActivePage('news-card-studio')),
+      },
+      {
+        id: 'nav-logo-studio',
+        section: 'Navigation',
+        label: 'FAIZA Mascot Logo Studio',
+        subtitle: 'Original AI esports, anime & creator mascot logos with exact text overlay',
+        keywords: 'logo studio mascot esports anime gaming avatar creator emblem cyberpunk logo maker',
+        isActive: activePage === 'logo-studio',
+        icon: Palette,
+        run: closeAndRun(() => setActivePage('logo-studio')),
       },
       {
         id: 'nav-nokia-games',
@@ -746,6 +794,7 @@ export const CommandPaletteModal: React.FC = () => {
     setHudChatOpen,
     setHudToolModal,
     updatePreferences,
+    executeAppControlCommand,
   ]);
 
   const filtered = useMemo(() => {

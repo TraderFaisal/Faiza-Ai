@@ -82,25 +82,43 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --version
 
-      # 12. Build Debug APK
+      # 12. Run Kotlin Unit Tests
+      - name: Run Android Unit Tests
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      # 13. Build Debug APK
       - name: Build Debug APK
         working-directory: android
         run: ./gradlew --no-daemon --stacktrace assembleDebug
 
-      # 13. Verify APK
-      - name: Verify APK
+      # 14. Verify APK & Manifest Services
+      - name: Verify APK and Native Services
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
-
           if [ ! -f "$APK" ]; then
             echo "ERROR: Debug APK was not generated"
             exit 1
           fi
-
           echo "APK successfully generated:"
           ls -lh "$APK"
 
-      # 14. Upload APK artifact
+          # Verify critical Android services and boot receiver exist in merged manifest
+          MERGED="android/app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml"
+          if [ ! -f "$MERGED" ]; then
+            MERGED=$(find android/app/build/intermediates/merged_manifests -name "AndroidManifest.xml" | head -n 1)
+          fi
+          if [ -n "$MERGED" ] && [ -f "$MERGED" ]; then
+            for COMP in FaizaNotificationListenerService FaizaAccessibilityService FaizaAutoReplyService FaizaBootReceiver; do
+              if ! grep -q "$COMP" "$MERGED"; then
+                echo "ERROR: Missing $COMP in merged AndroidManifest.xml"
+                exit 1
+              fi
+              echo "Verified component in merged manifest: $COMP"
+            done
+          fi
+
+      # 15. Upload Debug APK artifact
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -108,3 +126,31 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # 16. Optional Signed Release APK (only runs when signing secrets are configured)
+      - name: Build Signed Release APK
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        env:
+          HAS_SIGNING: ${{ secrets.FAIZA_KEYSTORE_BASE64 != '' && secrets.FAIZA_KEYSTORE_PASSWORD != '' && secrets.FAIZA_KEY_ALIAS != '' && secrets.FAIZA_KEY_PASSWORD != '' }}
+          FAIZA_KEYSTORE_BASE64: ${{ secrets.FAIZA_KEYSTORE_BASE64 }}
+          FAIZA_KEYSTORE_PASSWORD: ${{ secrets.FAIZA_KEYSTORE_PASSWORD }}
+          FAIZA_KEY_ALIAS: ${{ secrets.FAIZA_KEY_ALIAS }}
+          FAIZA_KEY_PASSWORD: ${{ secrets.FAIZA_KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          echo "$FAIZA_KEYSTORE_BASE64" | base64 --decode > app/faiza-release-ci.jks
+          export FAIZA_KEYSTORE_PATH="$(pwd)/app/faiza-release-ci.jks"
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          rm -f app/faiza-release-ci.jks
+
+      - name: Upload Signed Release APK
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        env:
+          HAS_SIGNING: ${{ secrets.FAIZA_KEYSTORE_BASE64 != '' && secrets.FAIZA_KEYSTORE_PASSWORD != '' && secrets.FAIZA_KEY_ALIAS != '' && secrets.FAIZA_KEY_PASSWORD != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FAIZA-AI-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: warn
+          retention-days: 14
+

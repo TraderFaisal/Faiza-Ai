@@ -302,7 +302,7 @@ export interface PosterExportOptions {
   filename: string;
 }
 
-export type LeftDockTab = 'templates' | 'text' | 'uploads' | 'backgrounds' | 'elements' | 'fonts';
+export type LeftDockTab = 'templates' | 'references' | 'text' | 'uploads' | 'backgrounds' | 'elements' | 'fonts';
 export type RightDockTab = 'properties' | 'layers' | 'export';
 
 export const DEFAULT_SHADOW: ShadowConfig = {

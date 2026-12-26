@@ -21,23 +21,33 @@ android {
         checkReleaseBuilds false
         abortOnError false
     }
+    def releaseKeystorePath = System.getenv('FAIZA_KEYSTORE_PATH') ?: (findProperty('FAIZA_KEYSTORE_PATH') ?: 'faiza-signing.jks')
+    def releaseStorePassword = System.getenv('FAIZA_KEYSTORE_PASSWORD') ?: findProperty('FAIZA_KEYSTORE_PASSWORD')
+    def releaseKeyAlias = System.getenv('FAIZA_KEY_ALIAS') ?: findProperty('FAIZA_KEY_ALIAS')
+    def releaseKeyPassword = System.getenv('FAIZA_KEY_PASSWORD') ?: findProperty('FAIZA_KEY_PASSWORD')
+    def hasReleaseSigning = file(releaseKeystorePath).exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
     signingConfigs {
-        release {
-            storeFile file('faiza-signing.jks')
-            storePassword 'faizaai2026'
-            keyAlias 'faiza-release'
-            keyPassword 'faizaai2026'
-            enableV1Signing true
-            enableV2Signing true
-            enableV3Signing true
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.release
+            // Uses standard Android debug keystore; never embeds release credentials
         }
         release {
-            signingConfig signingConfigs.release
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             debuggable false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

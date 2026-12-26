@@ -57,6 +57,8 @@ public class FaizaAutomationPlugin extends Plugin {
         APP_ALIAS_PACKAGES.put("youtube", Arrays.asList("com.google.android.youtube"));
         APP_ALIAS_PACKAGES.put("yt", Arrays.asList("com.google.android.youtube"));
         APP_ALIAS_PACKAGES.put("whatsapp", Arrays.asList("com.whatsapp", "com.whatsapp.w4b"));
+        APP_ALIAS_PACKAGES.put("whatsapp business", Arrays.asList("com.whatsapp.w4b", "com.whatsapp"));
+        APP_ALIAS_PACKAGES.put("wa business", Arrays.asList("com.whatsapp.w4b", "com.whatsapp"));
         APP_ALIAS_PACKAGES.put("wa", Arrays.asList("com.whatsapp", "com.whatsapp.w4b"));
         APP_ALIAS_PACKAGES.put("wp", Arrays.asList("com.whatsapp", "com.whatsapp.w4b"));
         APP_ALIAS_PACKAGES.put("chrome", Arrays.asList("com.android.chrome", "com.chrome.beta"));
@@ -75,13 +77,18 @@ public class FaizaAutomationPlugin extends Plugin {
         APP_ALIAS_PACKAGES.put("gmail", Arrays.asList("com.google.android.gm"));
         APP_ALIAS_PACKAGES.put("mail", Arrays.asList("com.google.android.gm"));
         APP_ALIAS_PACKAGES.put("telegram", Arrays.asList("org.telegram.messenger", "org.telegram.plus"));
+        APP_ALIAS_PACKAGES.put("messenger", Arrays.asList("com.facebook.orca", "com.facebook.mlite"));
+        APP_ALIAS_PACKAGES.put("imo", Arrays.asList("com.imo.android.imoim", "com.imo.android.imoim.beta"));
+        APP_ALIAS_PACKAGES.put("signal", Arrays.asList("org.thoughtcrime.securesms"));
+        APP_ALIAS_PACKAGES.put("tiktok", Arrays.asList("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"));
         APP_ALIAS_PACKAGES.put("spotify", Arrays.asList("com.spotify.music"));
         APP_ALIAS_PACKAGES.put("instagram", Arrays.asList("com.instagram.android"));
         APP_ALIAS_PACKAGES.put("facebook", Arrays.asList("com.facebook.katana", "com.facebook.lite"));
         APP_ALIAS_PACKAGES.put("fb", Arrays.asList("com.facebook.katana", "com.facebook.lite"));
         APP_ALIAS_PACKAGES.put("play store", Arrays.asList("com.android.vending"));
         APP_ALIAS_PACKAGES.put("playstore", Arrays.asList("com.android.vending"));
-        APP_ALIAS_PACKAGES.put("messages", Arrays.asList("com.google.android.apps.messaging", "com.samsung.android.messaging"));
+        APP_ALIAS_PACKAGES.put("messages", Arrays.asList("com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms"));
+        APP_ALIAS_PACKAGES.put("sms", Arrays.asList("com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms"));
         APP_ALIAS_PACKAGES.put("clock", Arrays.asList("com.google.android.deskclock", "com.sec.android.app.clockpackage"));
         APP_ALIAS_PACKAGES.put("settings", Arrays.asList("com.android.settings"));
     }
@@ -1381,8 +1388,45 @@ public class FaizaAutomationPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getMessagingDiagnostics(PluginCall call) {
+        call.resolve(jsonToJsObject(FaizaMessagingDiagnostics.INSTANCE.getJson(getContext())));
+    }
+
+    @PluginMethod
+    public void syncAutoReplyRules(PluginCall call) {
+        try {
+            JSONObject data = new JSONObject(call.getData().toString());
+            FaizaAutoReplyService.Companion.syncRules(getContext(), data);
+            JSObject res = new JSObject();
+            res.put("synced", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            JSObject res = new JSObject();
+            res.put("synced", false);
+            res.put("error", e.getMessage() != null ? e.getMessage() : "Failed to sync auto-reply rules.");
+            call.resolve(res);
+        }
+    }
+
+    @PluginMethod
+    public void requestNotificationListenerRebind(PluginCall call) {
+        Context ctx = getContext();
+        boolean accessGranted = FaizaNotificationListenerService.Companion.isNotificationAccessEnabled(ctx);
+        boolean requested = FaizaNotificationListenerService.Companion.requestListenerRebind(ctx);
+        JSObject res = new JSObject();
+        res.put("requested", requested);
+        res.put("notificationAccessGranted", accessGranted);
+        res.put("listenerConnected", FaizaNotificationListenerService.Companion.isConnected());
+        if (!accessGranted) {
+            res.put("error", "Notification Access is not granted in Android Settings.");
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void clearAutoReplyData(PluginCall call) {
         FaizaAutoReplyService.Companion.clearStoredData(getContext());
+        FaizaMessagingDiagnostics.INSTANCE.clear(getContext());
         JSObject res = new JSObject();
         res.put("cleared", true);
         call.resolve(res);

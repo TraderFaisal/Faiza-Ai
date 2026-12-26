@@ -322,39 +322,70 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
 
             {layer.type === 'image' && (
               layer.isCharacterPlaceholder && !layer.src ? (
-                <button
-                  type="button"
-                  data-poster-editor-only="true"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlaceholderClick?.(layer);
-                  }}
-                  className="w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/10 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 text-slate-900 hover:bg-black/20 transition-colors px-4 text-center"
-                >
-                  <div className="w-16 h-16 rounded-full bg-white/85 flex items-center justify-center shadow-lg">
-                    <ImagePlus className="w-8 h-8 text-rose-700" />
+                onPlaceholderClick ? (
+                  <button
+                    type="button"
+                    data-poster-editor-only="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlaceholderClick(layer);
+                    }}
+                    className="w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/10 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 text-slate-900 hover:bg-black/20 transition-colors px-4 text-center"
+                  >
+                    <div className="w-16 h-16 rounded-full bg-white/85 flex items-center justify-center shadow-lg">
+                      <ImagePlus className="w-8 h-8 text-rose-700" />
+                    </div>
+                    <span
+                      className="font-semibold leading-snug"
+                      style={{
+                        fontSize: `${Math.max(18, Math.min(28, Math.round(layer.width * 0.065)))}px`,
+                        color: '#ffffff',
+                        textShadow: '0 2px 10px rgba(0,0,0,0.85)',
+                      }}
+                    >
+                      {layer.placeholderLabel || 'Add Portrait Cutout'}
+                    </span>
+                    <span
+                      className="font-medium opacity-90"
+                      style={{
+                        fontSize: `${Math.max(13, Math.min(18, Math.round(layer.width * 0.042)))}px`,
+                        color: '#ffffff',
+                        textShadow: '0 2px 8px rgba(0,0,0,0.85)',
+                      }}
+                    >
+                      PNG / JPG / WEBP • Auto Cutout
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    data-poster-editor-only="true"
+                    className="w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/10 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 text-slate-900 px-4 text-center"
+                  >
+                    <div className="w-16 h-16 rounded-full bg-white/85 flex items-center justify-center shadow-lg">
+                      <ImagePlus className="w-8 h-8 text-rose-700" />
+                    </div>
+                    <span
+                      className="font-semibold leading-snug"
+                      style={{
+                        fontSize: `${Math.max(18, Math.min(28, Math.round(layer.width * 0.065)))}px`,
+                        color: '#ffffff',
+                        textShadow: '0 2px 10px rgba(0,0,0,0.85)',
+                      }}
+                    >
+                      {layer.placeholderLabel || 'Add Portrait Cutout'}
+                    </span>
+                    <span
+                      className="font-medium opacity-90"
+                      style={{
+                        fontSize: `${Math.max(13, Math.min(18, Math.round(layer.width * 0.042)))}px`,
+                        color: '#ffffff',
+                        textShadow: '0 2px 8px rgba(0,0,0,0.85)',
+                      }}
+                    >
+                      PNG / JPG / WEBP • Auto Cutout
+                    </span>
                   </div>
-                  <span
-                    className="font-semibold leading-snug"
-                    style={{
-                      fontSize: `${Math.max(18, Math.min(28, Math.round(layer.width * 0.065)))}px`,
-                      color: '#ffffff',
-                      textShadow: '0 2px 10px rgba(0,0,0,0.85)',
-                    }}
-                  >
-                    {layer.placeholderLabel || 'Add Portrait Cutout'}
-                  </span>
-                  <span
-                    className="font-medium opacity-90"
-                    style={{
-                      fontSize: `${Math.max(13, Math.min(18, Math.round(layer.width * 0.042)))}px`,
-                      color: '#ffffff',
-                      textShadow: '0 2px 8px rgba(0,0,0,0.85)',
-                    }}
-                  >
-                    PNG / JPG / WEBP • Auto Cutout
-                  </span>
-                </button>
+                )
               ) : (
                 <div
                   className="w-full h-full flex items-center justify-center"

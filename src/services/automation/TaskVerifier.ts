@@ -70,6 +70,7 @@ export const TaskVerifier = {
         const matchedName =
           nameTokens.length > 0 && nameTokens.some((tok) => allText.includes(tok));
         const matchedPhone = tailDigits.length >= 4 && allText.includes(tailDigits);
+        const hasIdentityConstraint = nameTokens.length > 0 || tailDigits.length >= 4;
 
         if (hasComposeBox && (matchedName || matchedPhone)) {
           return {
@@ -80,12 +81,22 @@ export const TaskVerifier = {
           };
         }
 
-        if (hasComposeBox) {
+        if (hasComposeBox && !hasIdentityConstraint) {
           return {
             verified: true,
             hasComposeBox: true,
-            matchedRecipient: matchedName || matchedPhone,
+            matchedRecipient: false,
             snapshot: snap,
+          };
+        }
+
+        if (hasComposeBox && hasIdentityConstraint) {
+          return {
+            verified: false,
+            hasComposeBox: true,
+            matchedRecipient: false,
+            snapshot: snap,
+            reason: `A WhatsApp chat opened, but it could not be verified as "${recipientName}". Refusing to send to prevent messaging the wrong recipient.`,
           };
         }
       }
@@ -129,13 +140,13 @@ export const TaskVerifier = {
           el.text.trim().toLowerCase() === targetLower
       );
 
-      if (messageInList && composePlaceholder) {
+      if (messageInList && composeBox && composePlaceholder) {
         return {
           verified: true,
           reason: 'Verified outgoing message visible in WhatsApp chat.',
         };
       }
-      if (composePlaceholder && !composeBox?.text) {
+      if (composeBox && composePlaceholder && !composeBox.text?.trim()) {
         return {
           verified: true,
           reason: 'Verified WhatsApp message composer cleared after tapping Send.',

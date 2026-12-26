@@ -24,7 +24,11 @@ import {
   type IncomingMessageEvent,
   type ReplyFailureCategory,
 } from '../../types/autoReply.ts';
-import type { AutoReplyAgentStatus, NativePermissionStatus } from '../automation/types.ts';
+import type {
+  AutoReplyAgentStatus,
+  MessagingDiagnosticsSnapshot,
+  NativePermissionStatus,
+} from '../automation/types.ts';
 
 export interface AutoReplySnapshot {
   rules: AutoReplyRules;
@@ -34,6 +38,7 @@ export interface AutoReplySnapshot {
   nativeStatus: AutoReplyAgentStatus | null;
   permissionStatus: NativePermissionStatus | null;
   detectedCapabilities: DetectedAppCapabilitiesResponse | null;
+  messagingDiagnostics: MessagingDiagnosticsSnapshot | null;
   quota: {
     hasHealthyProvider: boolean;
     activeProviders: AutoReplyQuotaEntry[];
@@ -52,6 +57,7 @@ class AutoReplyOrchestrator {
   private nativeStatus: AutoReplyAgentStatus | null = null;
   private permissionStatus: NativePermissionStatus | null = null;
   private detectedCapabilities: DetectedAppCapabilitiesResponse | null = null;
+  private messagingDiagnostics: MessagingDiagnosticsSnapshot | null = null;
   private activeFaizaPersonalityHint: string | null = null;
   private quota: AutoReplySnapshot['quota'] = {
     hasHealthyProvider: false,
@@ -97,8 +103,57 @@ class AutoReplyOrchestrator {
       nativeStatus: this.nativeStatus,
       permissionStatus: this.permissionStatus,
       detectedCapabilities: this.detectedCapabilities,
+      messagingDiagnostics: this.messagingDiagnostics,
       quota: this.quota,
       lastError: this.lastError,
+    };
+  }
+
+  private async syncRulesToNative(rules: AutoReplyRules = this.rules): Promise<void> {
+    if (!DeviceAutomationBridge.isNativeAndroid()) return;
+    await DeviceAutomationBridge.syncAutoReplyRules({
+      consentAccepted: rules.consentAccepted,
+      masterKillSwitch: rules.masterKillSwitch,
+      masterEnabled: rules.masterEnabled,
+      manualApprovalMode: rules.manualApprovalMode,
+      allowOtherCompatibleApps: rules.allowOtherCompatibleApps,
+      allowedPackages: getPackagesForEnabledAppIds(rules.enabledAppIds),
+      language: rules.language,
+      personality: rules.personality,
+      allowSavageMode: rules.allowSavageMode,
+      customInstruction: this.buildCustomInstruction() || '',
+      ignoreGroupChats: rules.ignoreGroupChats,
+      ignoreOtpAndSecurity: rules.ignoreOtpAndSecurity,
+      ignoreSpamAndSuspicious: rules.ignoreSpamAndSuspicious,
+      preventAutomatedLoops: rules.preventAutomatedLoops,
+      cooldownSeconds: rules.cooldownSeconds,
+      replyDelaySeconds: rules.replyDelaySeconds,
+      maxRepliesPerConversation: rules.maxRepliesPerConversation,
+      workingHoursEnabled: rules.workingHours.enabled,
+      workingStartHour: rules.workingHours.startHour,
+      workingStartMinute: rules.workingHours.startMinute,
+      workingEndHour: rules.workingHours.endHour,
+      workingEndMinute: rules.workingHours.endMinute,
+      workingDaysCsv: rules.workingHours.days.join(','),
+    }).catch(() => undefined);
+  }
+
+  async refreshDiagnostics(): Promise<MessagingDiagnosticsSnapshot | null> {
+    const diag = await DeviceAutomationBridge.getMessagingDiagnostics().catch(() => null);
+    this.messagingDiagnostics = diag;
+    this.emit();
+    return diag;
+  }
+
+  async rebindNotificationListener(): Promise<{ ok: boolean; message: string }> {
+    const res = await DeviceAutomationBridge.requestNotificationListenerRebind();
+    await this.refreshDiagnostics();
+    if (res.requested) {
+      return { ok: true, message: 'Requested Android Notification Listener rebind.' };
+    }
+    return {
+      ok: false,
+      message: res.error || 'Could not rebind listener. Ensure Notification Access is enabled.',
     };
   }
 
@@ -195,12 +250,14 @@ class AutoReplyOrchestrator {
 
   async refreshAll(): Promise<void> {
     try {
-      const [perm, nativeSt] = await Promise.all([
+      const [perm, nativeSt, diag] = await Promise.all([
         DeviceAutomationBridge.getPermissionStatus().catch(() => null),
         DeviceAutomationBridge.getAutoReplyStatus().catch(() => null),
+        DeviceAutomationBridge.getMessagingDiagnostics().catch(() => null),
       ]);
       this.permissionStatus = perm;
       this.nativeStatus = nativeSt;
+      this.messagingDiagnostics = diag;
     } catch {
       // ignore offline
     }
@@ -215,6 +272,7 @@ class AutoReplyOrchestrator {
     } catch {
       // Keep local sanitized state when offline or unauthenticated
     }
+    void this.syncRulesToNative(this.rules);
     this.emit();
   }
 
@@ -245,6 +303,7 @@ class AutoReplyOrchestrator {
     } catch {
       // Local rules remain active
     }
+    void this.syncRulesToNative(this.rules);
     this.emit();
     return this.rules;
   }
@@ -538,7 +597,7 @@ class AutoReplyOrchestrator {
             event.packageName,
             draftText
           );
-          if (accRes.sent) {
+          if (accRes.sent && accRes.verified === true) {
             await this.recordEntry({
               id: baseId,
               timestamp: new Date().toISOString(),
@@ -549,9 +608,7 @@ class AutoReplyOrchestrator {
               messagePreview: event.messagePreview,
               replyDraft: draftText,
               status: 'replied',
-              reason: accRes.verified
-                ? 'Sent via Accessibility fallback (input cleared and verified).'
-                : 'Sent via Accessibility fallback (Send button clicked; verify inside app).',
+              reason: 'Sent via Accessibility fallback (input cleared and verified).',
               retryEligible: false,
               notificationKey: event.notificationKey,
               mechanism: 'ACCESSIBILITY_FALLBACK',
@@ -610,7 +667,7 @@ class AutoReplyOrchestrator {
           event.packageName,
           draftText
         );
-        if (accRes.sent) {
+        if (accRes.sent && accRes.verified === true) {
           await this.recordEntry({
             id: baseId,
             timestamp: new Date().toISOString(),
@@ -621,9 +678,7 @@ class AutoReplyOrchestrator {
             messagePreview: event.messagePreview,
             replyDraft: draftText,
             status: 'replied',
-            reason: accRes.verified
-              ? 'Sent via Accessibility fallback (input cleared and verified).'
-              : 'Sent via Accessibility fallback (Send button clicked; verify inside app).',
+            reason: 'Sent via Accessibility fallback (input cleared and verified).',
             retryEligible: false,
             notificationKey: event.notificationKey,
             mechanism: 'ACCESSIBILITY_FALLBACK',
@@ -690,15 +745,13 @@ class AutoReplyOrchestrator {
         entry.packageName,
         replyText
       );
-      if (accRes.sent) {
+      if (accRes.sent && accRes.verified === true) {
         await this.recordEntry({
           ...entry,
           replyDraft: replyText,
           status: 'replied',
           failureCategory: undefined,
-          reason: accRes.verified
-            ? 'Approved and sent via Accessibility fallback (verified).'
-            : 'Approved and sent via Accessibility fallback (verify inside app).',
+          reason: 'Approved and sent via Accessibility fallback (verified).',
           mechanism: 'ACCESSIBILITY_FALLBACK',
           retryEligible: false,
           timestamp: new Date().toISOString(),

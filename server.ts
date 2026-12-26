@@ -34,6 +34,8 @@ import { createResearchRouter } from './src/routes/researchRoutes.ts';
 import { createSkydiveRouter } from './src/routes/skydiveRoutes.ts';
 import { createAutoReplyRouter } from './src/routes/autoReplyRoutes.ts';
 import { createPosterStudioRouter } from './src/routes/posterStudioRoutes.ts';
+import { createLogoStudioRouter } from './src/routes/logoStudioRoutes.ts';
+import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
 import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
 import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
 import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
@@ -586,6 +588,50 @@ async function startServer() {
       needIndex('arcade_mp_guest_idx', `CREATE INDEX IF NOT EXISTS arcade_mp_guest_idx ON arcade_multiplayer_matches (guest_user_id)`);
       needIndex('arcade_mp_created_at_idx', `CREATE INDEX IF NOT EXISTS arcade_mp_created_at_idx ON arcade_multiplayer_matches (created_at)`);
 
+      needTable(
+        'mascot_logo_projects',
+        `CREATE TABLE IF NOT EXISTS mascot_logo_projects (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          logo_category TEXT NOT NULL DEFAULT 'esports-gaming',
+          style_category TEXT NOT NULL DEFAULT 'neon-anime-esports',
+          source_type TEXT NOT NULL DEFAULT 'generated',
+          is_favorite BOOLEAN NOT NULL DEFAULT false,
+          thumbnail_data_url TEXT,
+          provider_used TEXT,
+          model_used TEXT,
+          document_json JSONB NOT NULL,
+          config_json JSONB,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('mascot_logo_projects_user_id_idx', `CREATE INDEX IF NOT EXISTS mascot_logo_projects_user_id_idx ON mascot_logo_projects (user_id)`);
+      needIndex('mascot_logo_projects_fav_idx', `CREATE INDEX IF NOT EXISTS mascot_logo_projects_fav_idx ON mascot_logo_projects (is_favorite)`);
+      needIndex('mascot_logo_projects_updated_at_idx', `CREATE INDEX IF NOT EXISTS mascot_logo_projects_updated_at_idx ON mascot_logo_projects (updated_at)`);
+
+      needTable(
+        'design_references',
+        `CREATE TABLE IF NOT EXISTS design_references (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          family_id TEXT NOT NULL DEFAULT 'ban-marketing',
+          image_data_url TEXT NOT NULL,
+          tags_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          summary TEXT NOT NULL DEFAULT '',
+          profile_json JSONB NOT NULL,
+          is_favorite BOOLEAN NOT NULL DEFAULT false,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('design_references_user_id_idx', `CREATE INDEX IF NOT EXISTS design_references_user_id_idx ON design_references (user_id)`);
+      needIndex('design_references_family_idx', `CREATE INDEX IF NOT EXISTS design_references_family_idx ON design_references (family_id)`);
+      needIndex('design_references_fav_idx', `CREATE INDEX IF NOT EXISTS design_references_fav_idx ON design_references (is_favorite)`);
+      needIndex('design_references_created_at_idx', `CREATE INDEX IF NOT EXISTS design_references_created_at_idx ON design_references (created_at)`);
+
       for (const stmt of missingDdl) {
         await pool.query(stmt).catch((err) => {
           console.warn('Schema migration notice (run Cloud SQL UpdateSchema if needed):', stmt.slice(0, 80), err?.message || err);
@@ -715,6 +761,8 @@ async function startServer() {
   app.use('/api', createSkydiveRouter(checkRateLimit));
   app.use('/api', createAutoReplyRouter(checkRateLimit));
   app.use('/api', createPosterStudioRouter(checkRateLimit));
+  app.use('/api', createLogoStudioRouter(checkRateLimit));
+  app.use('/api', createVisualDesignRouter(checkRateLimit));
   app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {

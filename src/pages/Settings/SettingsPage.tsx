@@ -123,6 +123,8 @@ export const SettingsPage: React.FC = () => {
     setUltronFullscreenOpen,
     requestedSettingsTab,
     setRequestedSettingsTab,
+    requestedSettingsAnchor,
+    setRequestedSettingsAnchor,
     gmailConnected,
     gmailModifyGranted,
     connectGmail,
@@ -447,6 +449,22 @@ export const SettingsPage: React.FC = () => {
   }, [requestedSettingsTab, setRequestedSettingsTab, isVerifiedFounder]);
 
   useEffect(() => {
+    if (!requestedSettingsAnchor) return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(requestedSettingsAnchor);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('ring-2', 'ring-[#77DDF7]', 'ring-offset-2', 'ring-offset-[#0C1220]', 'rounded-xl');
+        window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-[#77DDF7]', 'ring-offset-2', 'ring-offset-[#0C1220]', 'rounded-xl');
+        }, 2400);
+      }
+      setRequestedSettingsAnchor(null);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [requestedSettingsAnchor, tab, setRequestedSettingsAnchor]);
+
+  useEffect(() => {
     if (navigator.permissions?.query) {
       navigator.permissions
         .query({ name: 'microphone' as PermissionName })
@@ -531,7 +549,7 @@ export const SettingsPage: React.FC = () => {
         {/* Tab Panels */}
         <div className="p-5 sm:p-6 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-6">
           {tab === 'GENERAL' && (
-            <div className="space-y-5">
+            <div id="settings-general" className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-2">
                   <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
@@ -1345,17 +1363,19 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <VoiceDiagnosticsPanel
-                configuredVoiceId={preferences.voiceId}
-                speed={Number(preferences.voiceSpeed) || 0.96}
-                volume={Number(preferences.voiceVolume) || 1.0}
-              />
+              <div id="settings-voice-diagnostics">
+                <VoiceDiagnosticsPanel
+                  configuredVoiceId={preferences.voiceId}
+                  speed={Number(preferences.voiceSpeed) || 0.96}
+                  volume={Number(preferences.voiceVolume) || 1.0}
+                />
+              </div>
             </div>
           )}
 
           {tab === 'AI_MODEL' && (
             <div className="space-y-5">
-              <div className="space-y-2">
+              <div id="settings-ai-routing" className="space-y-2 transition-all">
                 <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
                   Intelligent Model Routing
                 </label>
@@ -1385,7 +1405,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div id="settings-ai-model" className="space-y-2 transition-all">
                 <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
                   Base Gemini Model
                 </label>
@@ -1474,7 +1494,7 @@ export const SettingsPage: React.FC = () => {
                 </button>
               </div>
 
-              <div className="pt-4 border-t border-slate-200 dark:border-white/10">
+              <div id="settings-ai-providers" className="pt-4 border-t border-slate-200 dark:border-white/10 transition-all">
                 <AiProviderControlCenter />
               </div>
             </div>
@@ -1482,7 +1502,7 @@ export const SettingsPage: React.FC = () => {
 
           {tab === 'VOICE' && (
             <div className="space-y-5">
-              <div className="space-y-2">
+              <div id="settings-voice-persona" className="space-y-2 transition-all">
                 <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
                   FAIZA Voice Persona
                 </label>
@@ -1500,7 +1520,7 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                <div className="space-y-2">
+                <div id="settings-voice-speed" className="space-y-2 p-2 -m-2 transition-all">
                   <div className="flex justify-between text-xs">
                     <span>Speaking Speed</span>
                     <span className="font-mono text-[#77DDF7]">{preferences.voiceSpeed}x</span>
@@ -1518,7 +1538,7 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="space-y-2">
+                <div id="settings-voice-volume" className="space-y-2 p-2 -m-2 transition-all">
                   <div className="flex justify-between text-xs">
                     <span>Voice Volume</span>
                     <span className="font-mono text-[#77DDF7]">
@@ -1708,7 +1728,7 @@ export const SettingsPage: React.FC = () => {
 
           {tab === 'APPEARANCE' && (
             <div className="space-y-5">
-              <div className="space-y-2">
+              <div id="settings-appearance-theme" className="space-y-2 transition-all">
                 <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
                   Interface Theme
                 </label>
@@ -1825,7 +1845,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div id="settings-appearance-animation" className="space-y-2 transition-all">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-medium text-slate-700 dark:text-[#EAF0FA]">
                     Animation Intensity &amp; Reduced Motion
@@ -1852,7 +1872,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-3">
+              <div id="settings-appearance-layout" className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-3 transition-all">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium text-slate-900 dark:text-[#EAF0FA]">

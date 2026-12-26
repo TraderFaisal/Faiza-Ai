@@ -1514,3 +1514,61 @@ export const posterFonts = pgTable(
   ]
 );
 
+// ---------------- FAIZA AI Mascot Logo Studio Table ----------------
+
+export const mascotLogoProjects = pgTable(
+  'mascot_logo_projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    logoCategory: text('logo_category').notNull().default('esports-gaming'),
+    styleCategory: text('style_category').notNull().default('neon-anime-esports'),
+    sourceType: text('source_type').notNull().default('generated'), // generated | template | user-created
+    isFavorite: boolean('is_favorite').notNull().default(false),
+    thumbnailDataUrl: text('thumbnail_data_url'),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    documentJson: jsonb('document_json').$type<Record<string, unknown>>().notNull(),
+    configJson: jsonb('config_json').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('mascot_logo_projects_user_id_idx').on(table.userId),
+    index('mascot_logo_projects_fav_idx').on(table.isFavorite),
+    index('mascot_logo_projects_updated_at_idx').on(table.updatedAt),
+  ]
+);
+
+// ---------------- FAIZA AI Visual Intelligence & Design Reference Library ----------------
+
+export const designReferences = pgTable(
+  'design_references',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    familyId: text('family_id').notNull().default('ban-marketing'),
+    imageDataUrl: text('image_data_url').notNull(),
+    tagsJson: jsonb('tags_json').$type<string[]>().notNull().default([]),
+    summary: text('summary').notNull().default(''),
+    profileJson: jsonb('profile_json').$type<Record<string, unknown>>().notNull(),
+    isFavorite: boolean('is_favorite').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('design_references_user_id_idx').on(table.userId),
+    index('design_references_family_idx').on(table.familyId),
+    index('design_references_fav_idx').on(table.isFavorite),
+    index('design_references_created_at_idx').on(table.createdAt),
+  ]
+);
+
+
+

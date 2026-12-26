@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALargeSmall,
+  BookOpen,
   Download,
   FilePlus2,
   FolderOpen,
@@ -9,6 +10,7 @@ import {
   ImagePlus,
   Layers,
   LayoutTemplate,
+  Newspaper,
   Palette,
   Redo2,
   Save,
@@ -17,6 +19,7 @@ import {
   Sparkles,
   Type,
   Undo2,
+  Wand2,
   X,
   ZoomIn,
   ZoomOut,
@@ -96,6 +99,12 @@ import { ProjectManagerModal } from '../../components/PosterStudio/ProjectManage
 import { PropertiesPanel } from '../../components/PosterStudio/PropertiesPanel.tsx';
 import { TemplateGallery } from '../../components/PosterStudio/TemplateGallery.tsx';
 import { TextAndHighlightPanel } from '../../components/PosterStudio/TextAndHighlightPanel.tsx';
+import { ReferenceLibraryPanel } from '../../components/VisualDesign/ReferenceLibraryPanel.tsx';
+import { DesignPlannerModal } from '../../components/VisualDesign/DesignPlannerModal.tsx';
+import { combineReferenceProfiles } from '../../services/visualDesign/referenceLibrary.ts';
+import { saveImageToGallery, shareImageExternal } from '../../services/visualDesign/nativeExport.ts';
+import type { DesignReferenceItem } from '../../types/visualDesign.ts';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
 
 const AUTOSAVE_DRAFT_KEY = 'faiza_poster_studio_autosave_draft_v1';
 
@@ -143,7 +152,11 @@ export const PosterStudioPage: React.FC = () => {
   const [activeProjectId, setActiveProjectId] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
 
+  const { setActivePage } = useFaiza();
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  const [selectedRefIds, setSelectedRefIds] = useState<string[]>([]);
+  const [plannerRefs, setPlannerRefs] = useState<DesignReferenceItem[]>([]);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [cutoutLayerId, setCutoutLayerId] = useState<string | null>(null);
   const [sampledTargetRgb, setSampledTargetRgb] = useState<[number, number, number] | null>(null);
@@ -554,8 +567,79 @@ export const PosterStudioPage: React.FC = () => {
     return { filename: result.filename, bytesEstimate: result.bytesEstimate };
   };
 
+  const handleSaveToGallery = async (options: PosterExportOptions) => {
+    const node = exportSurfaceRef.current || surfaceRef.current;
+    if (!node) throw new Error('Poster canvas is not ready.');
+    const result = await exportPosterNode(node, doc.width, doc.height, options);
+    const mime =
+      options.format === 'jpeg' ? 'image/jpeg' : options.format === 'webp' ? 'image/webp' : 'image/png';
+    return saveImageToGallery(result.dataUrl, result.filename, mime);
+  };
+
+  const handleShare = async (options: PosterExportOptions) => {
+    const node = exportSurfaceRef.current || surfaceRef.current;
+    if (!node) throw new Error('Poster canvas is not ready.');
+    const result = await exportPosterNode(node, doc.width, doc.height, options);
+    const mime =
+      options.format === 'jpeg' ? 'image/jpeg' : options.format === 'webp' ? 'image/webp' : 'image/png';
+    return shareImageExternal(result.dataUrl, result.filename, mime, doc.title || 'FAIZA Poster');
+  };
+
+  const handleToggleRef = (item: DesignReferenceItem) => {
+    setSelectedRefIds((prev) => {
+      if (prev.includes(item.id)) return prev.filter((id) => id !== item.id);
+      if (prev.length >= 3) return [...prev.slice(1), item.id];
+      return [...prev, item.id];
+    });
+  };
+
+  const handleApplyReferences = (refs: DesignReferenceItem[]) => {
+    if (refs.length === 0) return;
+    const mixed = combineReferenceProfiles(refs);
+    const nextLayers = doc.layers.map((layer) => {
+      if (layer.type === 'text') {
+        const t = layer as TextLayer;
+        return {
+          ...t,
+          fontFamily: t.role === 'heading' || t.role === 'quote' ? mixed.bengaliFontStyle : t.fontFamily,
+          color: t.role === 'heading' || t.role === 'quote' ? mixed.textColor : t.color,
+          segments: t.segments.map((seg) =>
+            seg.highlightColor
+              ? { ...seg, highlightColor: mixed.accentColor }
+              : seg
+          ),
+        };
+      }
+      if (layer.type === 'shape' && (layer.shapeKind === 'rect' || layer.shapeKind === 'ribbon-banner' || layer.shapeKind === 'divider-ornate')) {
+        return { ...layer, fillColor: mixed.accentColor };
+      }
+      return layer;
+    });
+    commitDocument(
+      {
+        ...doc,
+        background: {
+          ...doc.background,
+          mode: 'gradient',
+          color: mixed.bgPrimary,
+          gradient: `linear-gradient(145deg, ${mixed.bgPrimary} 0%, ${mixed.bgSecondary} 100%)`,
+          splitRightColor: null,
+        },
+        layers: nextLayers,
+      },
+      true
+    );
+    showNotice(
+      refs.length > 1
+        ? `Mixed ${refs.length} reference styles onto canvas.`
+        : `Applied "${refs[0].title}" style profile.`
+    );
+    if (window.innerWidth < 1024) setMobileSheet(null);
+  };
+
   const leftNavItems: Array<{ id: LeftDockTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'templates', label: 'Templates', icon: LayoutTemplate },
+    { id: 'references', label: 'Refs', icon: BookOpen },
     { id: 'text', label: 'Text', icon: Type },
     { id: 'fonts', label: 'Fonts', icon: ALargeSmall },
     { id: 'uploads', label: 'Portraits', icon: ImagePlus },
@@ -576,6 +660,19 @@ export const PosterStudioPage: React.FC = () => {
               await deleteCustomTemplate(id);
               setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
             }}
+          />
+        );
+      case 'references':
+        return (
+          <ReferenceLibraryPanel
+            selectedIds={selectedRefIds}
+            onToggleSelect={handleToggleRef}
+            onApplyReference={handleApplyReferences}
+            onOpenPlanner={(refs) => {
+              setPlannerRefs(refs);
+              setPlannerOpen(true);
+            }}
+            compact
           />
         );
       case 'text':
@@ -685,6 +782,9 @@ export const PosterStudioPage: React.FC = () => {
               if (!node) throw new Error('Poster canvas is not ready.');
               await copyPosterToClipboard(node, doc.width, doc.height, transparent);
             }}
+            onSaveToGallery={handleSaveToGallery}
+            onShare={handleShare}
+            onResizeCanvas={handleApplySize}
           />
         );
     }
@@ -862,11 +962,33 @@ export const PosterStudioPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setActivePage('news-card-studio')}
+            title="Open News Card Studio Pro"
+            className="hidden sm:flex h-8 px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 items-center gap-1.5 whitespace-nowrap"
+          >
+            <Newspaper className="w-3.5 h-3.5 text-[#22FF88]" />
+            <span className="hidden xl:inline">News Card</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPlannerRefs([]);
+              setPlannerOpen(true);
+            }}
+            className="h-8 px-2.5 rounded-lg border border-[#22FF88]/40 bg-[#22FF88]/10 hover:bg-[#22FF88]/20 text-xs font-semibold text-[#22FF88] flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">AI Plan</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setAiModalOpen(true)}
             className="h-8 px-2.5 rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-medium text-rose-200 flex items-center gap-1.5 whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">AI Generate</span>
+            <span className="hidden md:inline">AI Poster</span>
           </button>
 
           <button
@@ -1069,10 +1191,10 @@ export const PosterStudioPage: React.FC = () => {
       <div className="lg:hidden h-14 shrink-0 border-t border-white/10 bg-[#0B0F1A] grid grid-cols-6 gap-0.5 px-1 z-30">
         {[
           { id: 'templates' as LeftDockTab, label: 'Templates', icon: LayoutTemplate },
+          { id: 'references' as LeftDockTab, label: 'Refs', icon: BookOpen },
           { id: 'text' as LeftDockTab, label: 'Text', icon: Type },
           { id: 'uploads' as LeftDockTab, label: 'Photo', icon: ImagePlus },
           { id: 'backgrounds' as LeftDockTab, label: 'BG', icon: Palette },
-          { id: 'elements' as LeftDockTab, label: 'Shapes', icon: Shapes },
         ].map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -1175,6 +1297,23 @@ export const PosterStudioPage: React.FC = () => {
         onPickTargetColor={(rgb) => {
           setSampledTargetRgb(rgb);
           showNotice('Sampled background color — click Auto Cutout to apply.');
+        }}
+      />
+
+      <DesignPlannerModal
+        open={plannerOpen}
+        mode="poster"
+        selectedReferences={plannerRefs}
+        defaultWidth={doc.width}
+        defaultHeight={doc.height}
+        onClose={() => setPlannerOpen(false)}
+        onApplyDocument={(nextDoc) => {
+          commitDocument(nextDoc, true);
+          setSelectedIds([]);
+          setActiveProjectId(undefined);
+          setCustomW(String(nextDoc.width));
+          setCustomH(String(nextDoc.height));
+          showNotice('Built editable layers from 10-step AI Design Plan.');
         }}
       />
     </div>

@@ -10,6 +10,7 @@ import type {
   InstalledAppInfo,
   KeyboardEditMode,
   KeyboardEditResult,
+  MessagingDiagnosticsSnapshot,
   NativeCapabilities,
   NativePermissionKey,
   NativePermissionStatus,
@@ -82,6 +83,14 @@ interface FaizaAutomationPluginApi {
   }>;
   openNotificationListenerSettings?(): Promise<{ opened: boolean }>;
   openAppDetailsSettings?(): Promise<{ opened: boolean }>;
+  getMessagingDiagnostics?(): Promise<MessagingDiagnosticsSnapshot>;
+  syncAutoReplyRules?(rules: Record<string, unknown>): Promise<{ synced: boolean; error?: string }>;
+  requestNotificationListenerRebind?(): Promise<{
+    requested: boolean;
+    notificationAccessGranted: boolean;
+    listenerConnected: boolean;
+    error?: string;
+  }>;
   clearAutoReplyData?(): Promise<{ cleared: boolean }>;
   getInstalledApps(): Promise<{ apps: InstalledAppInfo[]; count: number }>;
   launchApp(opts: { appNameOrPackage: string }): Promise<{
@@ -1128,6 +1137,79 @@ export const DeviceAutomationBridge = {
       return nativePlugin.openAppDetailsSettings();
     }
     return { opened: false };
+  },
+
+  async getMessagingDiagnostics(): Promise<MessagingDiagnosticsSnapshot> {
+    if (hasPluginMethod('getMessagingDiagnostics') && nativePlugin.getMessagingDiagnostics) {
+      try {
+        return await nativePlugin.getMessagingDiagnostics();
+      } catch {
+        // fall through safely
+      }
+    }
+    return {
+      notificationAccessGranted: false,
+      notificationListenerStatus: 'Disconnected',
+      accessibilityServiceStatus: 'Disabled',
+      incomingDetectionStatus: 'Idle',
+      aiReplyStatus: 'Idle',
+      remoteInputStatus: 'Unknown',
+      messageSendStatus: 'Idle',
+      lastIncomingTimestamp: 0,
+      lastReplyTimestamp: 0,
+      lastTargetPackage: '',
+      lastTargetAppName: '',
+      lastFailureCategory: '',
+      lastFailureReason: 'Native Android APK required for live messaging listener diagnostics.',
+      lastError: '',
+      lastMechanism: 'NONE',
+      incomingCount: 0,
+      repliedCount: 0,
+      failedCount: 0,
+      duplicateSkippedCount: 0,
+      sensitiveBlockedCount: 0,
+      autoReplyServiceRunning: false,
+      batteryOptimizationIgnored: false,
+      companionAuthSynced: false,
+      checkedAt: Date.now(),
+    };
+  },
+
+  async syncAutoReplyRules(rules: Record<string, unknown>): Promise<{ synced: boolean; error?: string }> {
+    if (hasPluginMethod('syncAutoReplyRules') && nativePlugin.syncAutoReplyRules) {
+      try {
+        return await nativePlugin.syncAutoReplyRules(rules);
+      } catch (err) {
+        return { synced: false, error: err instanceof Error ? err.message : 'Rule sync failed.' };
+      }
+    }
+    return { synced: false };
+  },
+
+  async requestNotificationListenerRebind(): Promise<{
+    requested: boolean;
+    notificationAccessGranted: boolean;
+    listenerConnected: boolean;
+    error?: string;
+  }> {
+    if (hasPluginMethod('requestNotificationListenerRebind') && nativePlugin.requestNotificationListenerRebind) {
+      try {
+        return await nativePlugin.requestNotificationListenerRebind();
+      } catch (err) {
+        return {
+          requested: false,
+          notificationAccessGranted: false,
+          listenerConnected: false,
+          error: err instanceof Error ? err.message : 'Failed to request listener rebind.',
+        };
+      }
+    }
+    return {
+      requested: false,
+      notificationAccessGranted: false,
+      listenerConnected: false,
+      error: 'Notification listener rebind requires the FAIZA Android APK.',
+    };
   },
 
   async clearAutoReplyData() {

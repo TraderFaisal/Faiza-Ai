@@ -297,4 +297,123 @@ object FaizaCompanionStore {
             }
         }
     }
+
+    data class AutoReplyGenResult(
+        val ok: Boolean,
+        val replyText: String = "",
+        val provider: String = "",
+        val model: String = "",
+        val failureCategory: String = "",
+        val reason: String = ""
+    )
+
+    /**
+     * Synchronous HTTPS call to /api/auto-reply/generate for use strictly on a bounded
+     * background worker thread when the WebView is detached or suspended.
+     * Never logs auth tokens, API keys, or message contents.
+     */
+    fun postAutoReplyGenerateSync(
+        context: Context,
+        appId: String,
+        appName: String,
+        packageName: String,
+        sender: String,
+        messageText: String,
+        isGroup: Boolean,
+        language: String,
+        personality: String,
+        allowSavageMode: Boolean,
+        customInstruction: String
+    ): AutoReplyGenResult {
+        val appCtx = context.applicationContext
+        val origin = getServerOrigin(appCtx)
+        val token = getAuthToken(appCtx)
+        if (origin.isBlank() || token.isBlank()) {
+            return AutoReplyGenResult(
+                ok = false,
+                failureCategory = "permission_missing",
+                reason = "Open FAIZA app and sign in to enable background AI replies."
+            )
+        }
+
+        var conn: HttpURLConnection? = null
+        return try {
+            val payload = JSONObject().apply {
+                put("appId", appId.take(60))
+                put("appName", appName.take(60))
+                put("packageName", packageName.take(120))
+                put("sender", sender.take(80))
+                put("messageText", messageText.take(600))
+                put("isGroup", isGroup)
+                put("language", language)
+                put("personality", personality)
+                put("allowSavageMode", allowSavageMode)
+                if (customInstruction.isNotBlank()) {
+                    put("customInstruction", customInstruction.take(400))
+                }
+            }
+            val url = URL("$origin/api/auto-reply/generate")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 9000
+                readTimeout = 22000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $token")
+                val devId = prefs(appCtx).getString("deviceId", "").orEmpty()
+                val devProof = prefs(appCtx).getString("deviceProof", "").orEmpty()
+                if (devId.isNotBlank()) setRequestProperty("X-Device-Id", devId)
+                if (devProof.isNotBlank()) setRequestProperty("X-Device-Proof", devProof)
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code >= 400) conn.errorStream else conn.inputStream
+            val rawBody = if (stream != null) {
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            } else ""
+
+            val json = try {
+                if (rawBody.isNotBlank()) JSONObject(rawBody) else JSONObject()
+            } catch (_: Exception) {
+                JSONObject()
+            }
+
+            if (code !in 200..299 || !json.optBoolean("ok", false)) {
+                val (cat, reason) = FaizaNotificationParser.classifyHttpFailure(
+                    code,
+                    json.optString("reason", json.optString("error", ""))
+                )
+                return AutoReplyGenResult(
+                    ok = false,
+                    failureCategory = json.optString("failureCategory", cat).ifBlank { cat },
+                    reason = reason
+                )
+            }
+
+            val replyText = json.optString("replyText", "").trim()
+            if (replyText.isEmpty()) {
+                return AutoReplyGenResult(
+                    ok = false,
+                    failureCategory = "ai_generation_failed",
+                    reason = "AI returned an empty reply."
+                )
+            }
+
+            AutoReplyGenResult(
+                ok = true,
+                replyText = replyText,
+                provider = json.optString("provider", ""),
+                model = json.optString("model", "")
+            )
+        } catch (e: Exception) {
+            val (cat, reason) = FaizaNotificationParser.classifyHttpFailure(0, e.message)
+            AutoReplyGenResult(ok = false, failureCategory = cat, reason = reason)
+        } finally {
+            conn?.disconnect()
+        }
+    }
 }

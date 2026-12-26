@@ -59,6 +59,8 @@ object FaizaNativeBridge {
         webViewRef = null
     }
 
+    fun hasActiveWebView(): Boolean = webViewRef?.get() != null
+
     fun emitEmergencyStop(reason: String) {
         val payload = JSONObject().apply {
             put("reason", reason)

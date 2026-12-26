@@ -264,7 +264,7 @@ export const AdminSavageEngineTab: React.FC<AdminSavageEngineTabProps> = ({
               <label className="block text-[#8E9BB2]">
                 Default Roast Intelligence Level (Recommended: Level 4 — Elite Roast)
               </label>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                 {SAVAGE_INTENSITY_LEVELS.map((lvl) => {
                   const selected = config.defaultIntensity === lvl.level;
                   return (

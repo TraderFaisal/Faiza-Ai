@@ -44,9 +44,16 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
+import android.content.ContentValues;
+import android.media.MediaScannerConnection;
+import android.util.Base64;
+import androidx.core.content.FileProvider;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -175,6 +182,7 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(new NativeAuthBridge(), "FaizaNativeAuth");
             webView.addJavascriptInterface(new NativeScreenBridge(), "FaizaScreenBridge");
             webView.addJavascriptInterface(new NativeMobileControlBridge(), "FaizaMobileControlBridge");
+            webView.addJavascriptInterface(new NativeMediaBridge(), "FaizaMediaBridge");
             FaizaNativeBridge.INSTANCE.attachWebView(webView);
 
             webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
@@ -223,8 +231,12 @@ public class MainActivity extends BridgeActivity {
         if (pendingAuthUrl != null) {
             dispatchAuthUrlToWebView(pendingAuthUrl);
         }
-        // Automatically re-verify permissions when returning from Android Settings
+        // Automatically re-verify permissions and rebind listener when returning from Android Settings
         try {
+            if (FaizaNotificationListenerService.Companion.isNotificationAccessEnabled(getApplicationContext())
+                    && !FaizaNotificationListenerService.Companion.isConnected()) {
+                FaizaNotificationListenerService.Companion.requestListenerRebind(getApplicationContext());
+            }
             FaizaAutoReplyService.Companion.verifyRunningPermissions(getApplicationContext());
             JSONObject status = FaizaPermissionManager.INSTANCE.getStatusJson(getApplicationContext());
             FaizaNativeBridge.INSTANCE.dispatchEvent("faiza-permissions-changed", status);
@@ -349,8 +361,14 @@ public class MainActivity extends BridgeActivity {
             packageName = appQuery.trim();
         } else if (key.contains("youtube")) {
             packageName = "com.google.android.youtube";
+        } else if (key.contains("whatsapp business") || key.contains("wa business")) {
+            packageName = pm.getLaunchIntentForPackage("com.whatsapp.w4b") != null
+                    ? "com.whatsapp.w4b"
+                    : "com.whatsapp";
         } else if (key.contains("whatsapp")) {
-            packageName = "com.whatsapp";
+            packageName = pm.getLaunchIntentForPackage("com.whatsapp") != null
+                    ? "com.whatsapp"
+                    : "com.whatsapp.w4b";
         } else if (key.contains("chrome") || key.contains("browser")) {
             packageName = "com.android.chrome";
         } else if (key.contains("map")) {
@@ -358,13 +376,42 @@ public class MainActivity extends BridgeActivity {
         } else if (key.contains("gmail") || key.contains("mail")) {
             packageName = "com.google.android.gm";
         } else if (key.contains("telegram")) {
-            packageName = "org.telegram.messenger";
+            packageName = pm.getLaunchIntentForPackage("org.telegram.messenger") != null
+                    ? "org.telegram.messenger"
+                    : "org.telegram.plus";
+        } else if (key.contains("messenger")) {
+            packageName = pm.getLaunchIntentForPackage("com.facebook.orca") != null
+                    ? "com.facebook.orca"
+                    : "com.facebook.mlite";
+        } else if (key.equals("imo") || key.contains(" imo") || key.contains("imo ")) {
+            packageName = pm.getLaunchIntentForPackage("com.imo.android.imoim") != null
+                    ? "com.imo.android.imoim"
+                    : "com.imo.android.imoim.beta";
+        } else if (key.contains("signal")) {
+            packageName = "org.thoughtcrime.securesms";
+        } else if (key.contains("tiktok")) {
+            packageName = pm.getLaunchIntentForPackage("com.zhiliaoapp.musically") != null
+                    ? "com.zhiliaoapp.musically"
+                    : "com.ss.android.ugc.trill";
+        } else if (key.equals("sms") || key.contains("messages")) {
+            for (String smsPkg : new String[]{
+                    "com.google.android.apps.messaging",
+                    "com.samsung.android.messaging",
+                    "com.android.mms"
+            }) {
+                if (pm.getLaunchIntentForPackage(smsPkg) != null) {
+                    packageName = smsPkg;
+                    break;
+                }
+            }
         } else if (key.contains("spotify") || key.contains("music")) {
             packageName = "com.spotify.music";
         } else if (key.contains("instagram")) {
             packageName = "com.instagram.android";
         } else if (key.contains("facebook")) {
-            packageName = "com.facebook.katana";
+            packageName = pm.getLaunchIntentForPackage("com.facebook.katana") != null
+                    ? "com.facebook.katana"
+                    : "com.facebook.lite";
         } else if (key.contains("calculator") || key.equals("calc")) {
             for (String calcPkg : new String[]{
                     "com.google.android.calculator",
@@ -766,6 +813,164 @@ public class MainActivity extends BridgeActivity {
         public boolean typeFocusedText(String text) {
             FaizaAccessibilityService svc = FaizaAccessibilityService.getInstance();
             return svc != null && svc.setFocusedText(text);
+        }
+    }
+
+    private class NativeMediaBridge {
+        private byte[] decodeDataUrl(String dataUrl) {
+            if (dataUrl == null || dataUrl.isEmpty()) return null;
+            int commaIdx = dataUrl.indexOf(',');
+            String base64 = commaIdx >= 0 ? dataUrl.substring(commaIdx + 1) : dataUrl;
+            try {
+                return Base64.decode(base64.trim(), Base64.DEFAULT);
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+
+        private String sanitizeFilename(String filename, String mimeType) {
+            String ext = "png";
+            if (mimeType != null) {
+                String lower = mimeType.toLowerCase();
+                if (lower.contains("jpeg") || lower.contains("jpg")) ext = "jpg";
+                else if (lower.contains("webp")) ext = "webp";
+            }
+            String clean = (filename != null ? filename : "faiza-design")
+                    .replaceAll("[^a-zA-Z0-9._-]", "_");
+            if (clean.isEmpty()) clean = "faiza-design";
+            if (!clean.toLowerCase().endsWith("." + ext)) {
+                clean = clean + "." + ext;
+            }
+            return clean;
+        }
+
+        @JavascriptInterface
+        public String saveImageToGallery(String dataUrl, String filename, String mimeType) {
+            JSONObject resp = new JSONObject();
+            try {
+                byte[] bytes = decodeDataUrl(dataUrl);
+                if (bytes == null || bytes.length == 0) {
+                    resp.put("ok", false);
+                    resp.put("message", "Invalid image data.");
+                    return resp.toString();
+                }
+                String safeMime = (mimeType != null && mimeType.startsWith("image/")) ? mimeType : "image/png";
+                String safeName = sanitizeFilename(filename, safeMime);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.Images.Media.MIME_TYPE, safeMime);
+                    values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/FAIZA AI");
+                    values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+                    Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        resp.put("ok", false);
+                        resp.put("message", "Could not create MediaStore entry.");
+                        return resp.toString();
+                    }
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IllegalStateException("OutputStream unavailable");
+                        out.write(bytes);
+                        out.flush();
+                    } catch (Exception writeErr) {
+                        getContentResolver().delete(uri, null, null);
+                        throw writeErr;
+                    }
+                    values.clear();
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    getContentResolver().update(uri, values, null, null);
+
+                    resp.put("ok", true);
+                    resp.put("uri", uri.toString());
+                    resp.put("message", "Saved to Pictures/FAIZA AI");
+                    return resp.toString();
+                } else {
+                    File pictures = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+                    File dir = new File(pictures, "FAIZA AI");
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        resp.put("ok", false);
+                        resp.put("message", "Could not create FAIZA AI Pictures directory.");
+                        return resp.toString();
+                    }
+                    File outFile = new File(dir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    MediaScannerConnection.scanFile(
+                            MainActivity.this,
+                            new String[] { outFile.getAbsolutePath() },
+                            new String[] { safeMime },
+                            null
+                    );
+                    resp.put("ok", true);
+                    resp.put("uri", Uri.fromFile(outFile).toString());
+                    resp.put("message", "Saved to Pictures/FAIZA AI");
+                    return resp.toString();
+                }
+            } catch (Exception e) {
+                try {
+                    resp.put("ok", false);
+                    resp.put("message", e.getMessage() != null ? e.getMessage() : "Gallery save failed.");
+                } catch (Exception ignored) {
+                }
+                return resp.toString();
+            }
+        }
+
+        @JavascriptInterface
+        public String shareImage(String dataUrl, String filename, String mimeType, String title) {
+            JSONObject resp = new JSONObject();
+            try {
+                byte[] bytes = decodeDataUrl(dataUrl);
+                if (bytes == null || bytes.length == 0) {
+                    resp.put("ok", false);
+                    resp.put("message", "Invalid image data.");
+                    return resp.toString();
+                }
+                String safeMime = (mimeType != null && mimeType.startsWith("image/")) ? mimeType : "image/png";
+                String safeName = sanitizeFilename(filename, safeMime);
+                File shareDir = new File(getCacheDir(), "faiza_exports");
+                if (!shareDir.exists() && !shareDir.mkdirs()) {
+                    resp.put("ok", false);
+                    resp.put("message", "Could not prepare share cache.");
+                    return resp.toString();
+                }
+                File outFile = new File(shareDir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                Uri contentUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        outFile
+                );
+                String shareTitle = (title != null && !title.isEmpty()) ? title : "FAIZA AI Design";
+                runOnUiThread(() -> {
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.setType(safeMime);
+                    sendIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                    sendIntent.putExtra(Intent.EXTRA_SUBJECT, shareTitle);
+                    sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(sendIntent, shareTitle);
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(chooser);
+                });
+                resp.put("ok", true);
+                resp.put("uri", contentUri.toString());
+                resp.put("message", "Share sheet opened.");
+                return resp.toString();
+            } catch (Exception e) {
+                try {
+                    resp.put("ok", false);
+                    resp.put("message", e.getMessage() != null ? e.getMessage() : "Share failed.");
+                } catch (Exception ignored) {
+                }
+                return resp.toString();
+            }
         }
     }
 }

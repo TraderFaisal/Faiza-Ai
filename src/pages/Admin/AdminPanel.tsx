@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Award,
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { useSwipeDrawer } from '../../hooks/useSwipeDrawer.ts';
 import { AdminOverviewTab } from '../../components/Admin/AdminOverviewTab.tsx';
 import { AdminUsersTab } from '../../components/Admin/AdminUsersTab.tsx';
 import { AdminPlansTab } from '../../components/Admin/AdminPlansTab.tsx';
@@ -74,6 +75,16 @@ export const AdminPanel: React.FC = () => {
   const { userProfile, refreshEntitlement, refreshFeatureFlags } = useFaiza();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const closeDrawer = useCallback(() => setMobileMenuOpen(false), []);
+  const swipeDrawer = useSwipeDrawer({ onClose: closeDrawer, direction: 'left' });
+
+  useEffect(() => {
+    const btn = mobileTabRefs.current[activeTab];
+    if (btn) {
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [activeTab]);
 
   const [dashboard, setDashboard] = useState<Awaited<ReturnType<typeof apiClient.getAdminDashboard>> | null>(
     null
@@ -115,67 +126,90 @@ export const AdminPanel: React.FC = () => {
   const activeNav = NAV_ITEMS.find((i) => i.id === activeTab)!;
 
   return (
-    <div className="flex-1 flex min-h-0 overflow-hidden bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
+    <div className="flex-1 flex min-h-0 min-w-0 w-full max-w-full overflow-hidden bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA]">
       {/* Desktop Admin Sidebar */}
-      <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220] p-4 justify-between">
-        <div className="space-y-4">
-          <div className="px-2 pt-1 pb-3 border-b border-slate-200 dark:border-white/10">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#77DDF7]" />
-              <span className="font-display text-sm font-semibold tracking-wide">FAIZA Admin</span>
-            </div>
-            <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate">
-              {userProfile?.adminRole || 'ADMIN'} · {userProfile?.email}
-            </p>
+      <aside className="hidden lg:flex w-60 shrink-0 min-h-0 overflow-hidden flex-col border-r border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220]">
+        <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-200 dark:border-white/10">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#77DDF7]" />
+            <span className="font-display text-sm font-semibold tracking-wide">FAIZA Admin</span>
           </div>
-
-          <nav aria-label="Admin Navigation" className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'bg-[#17112A] border border-[#77DDF7]/45 text-[#EAF0FA]'
-                      : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-white/5 hover:text-white border border-transparent'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-[#77DDF7]' : ''}`} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-[#8E9BB2] truncate">
+            {userProfile?.adminRole || 'ADMIN'} · {userProfile?.email}
+          </p>
         </div>
 
-        <div className="px-2 pt-3 border-t border-slate-200 dark:border-white/10 text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
+        <nav
+          aria-label="Admin Navigation"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3 space-y-1"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                  isActive
+                    ? 'bg-[#17112A] border border-[#77DDF7]/45 text-[#EAF0FA]'
+                    : 'text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white border border-transparent'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#77DDF7]' : ''}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="shrink-0 px-4 py-3 border-t border-slate-200 dark:border-white/10 text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
           Lifetime Licensing Control
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Drawer (Swipe left to close + vertical scroll) */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-xs"
-            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 bg-black/65 backdrop-blur-xs transition-opacity"
+            style={{
+              opacity: swipeDrawer.isDragging
+                ? Math.max(0.25, 1 + swipeDrawer.dragOffsetX / 260)
+                : 1,
+            }}
+            onClick={closeDrawer}
           />
-          <aside className="relative z-10 w-64 h-full bg-[#0C1220] border-r border-white/10 p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <span className="font-display text-sm font-semibold text-white">FAIZA Admin</span>
+          <aside
+            className={`relative z-10 w-72 max-w-[85vw] h-[100dvh] flex flex-col overflow-hidden bg-[#0C1220] border-r border-white/10 ${
+              swipeDrawer.isDragging ? '' : 'transition-transform duration-200 ease-out'
+            }`}
+            style={{ transform: `translate3d(${swipeDrawer.dragOffsetX}px, 0, 0)` }}
+            {...swipeDrawer.handlers}
+          >
+            <div className="shrink-0 flex items-center justify-between border-b border-white/10 px-4 py-3.5">
+              <div className="min-w-0">
+                <span className="font-display text-sm font-semibold text-white">FAIZA Admin</span>
+                <p className="font-mono text-[10px] text-[#8E9BB2] truncate">
+                  {userProfile?.adminRole || 'ADMIN'} · {userProfile?.email}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg text-[#8E9BB2]"
+                onClick={closeDrawer}
+                aria-label="Close admin menu"
+                className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg text-[#8E9BB2] hover:bg-white/5"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-1">
+            <nav
+              aria-label="Admin Mobile Navigation"
+              className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-3 space-y-1 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
@@ -187,52 +221,81 @@ export const AdminPanel: React.FC = () => {
                       setActiveTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium ${
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[40px] rounded-lg text-xs font-medium border ${
                       isActive
-                        ? 'bg-[#17112A] border border-[#77DDF7]/45 text-white'
-                        : 'text-[#8E9BB2] hover:bg-white/5'
+                        ? 'bg-[#17112A] border-[#77DDF7]/45 text-white'
+                        : 'border-transparent text-[#8E9BB2] hover:bg-white/5'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#77DDF7]' : ''}`} />
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
-            </div>
+            </nav>
           </aside>
         </div>
       )}
 
-      {/* Main Content */}
-      <div className="flex-1 min-h-0 faiza-mobile-scroll p-3.5 sm:p-8 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-6xl mx-auto space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/10 pb-4">
-            <div className="flex items-center gap-3">
+      {/* Main Content Column */}
+      <div className="flex-1 flex flex-col min-h-0 min-w-0 w-full overflow-hidden">
+        {/* Scrollable & Swipeable Mobile/Tablet Admin Section Tabs */}
+        <nav
+          aria-label="Admin Sections"
+          className="lg:hidden shrink-0 flex items-center gap-1.5 px-3 py-2 border-b border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-[#0C1220]/90 overflow-x-auto overflow-y-hidden no-scrollbar scroll-smooth snap-x touch-pan-x overscroll-x-contain"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open admin sections drawer"
+            className="shrink-0 snap-start inline-flex items-center justify-center min-w-[36px] min-h-[34px] rounded-lg border border-slate-300 dark:border-white/15 text-slate-600 dark:text-[#8E9BB2]"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
               <button
+                key={item.id}
+                ref={(el) => {
+                  mobileTabRefs.current[item.id] = el;
+                }}
                 type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                aria-label="Open admin sections"
-                className="lg:hidden p-2 rounded-lg border border-white/15 text-[#8E9BB2]"
+                onClick={() => setActiveTab(item.id)}
+                className={`shrink-0 snap-start inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+                  isActive
+                    ? 'bg-slate-900 dark:bg-[#17112A] border-[#77DDF7]/55 text-white dark:text-[#EAF0FA]'
+                    : 'border-transparent text-slate-600 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5'
+                }`}
               >
-                <Menu className="w-4 h-4" />
+                <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#77DDF7]' : ''}`} />
+                <span>{item.label}</span>
               </button>
-              <div>
-                <h1 className="font-display text-xl sm:text-2xl font-semibold">{activeNav.label}</h1>
+            );
+          })}
+        </nav>
+
+        <div className="flex-1 min-h-0 min-w-0 w-full overflow-x-hidden faiza-mobile-scroll p-3 sm:p-6 lg:p-8 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
+          <div className="max-w-6xl mx-auto w-full min-w-0 space-y-5 sm:space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/10 pb-3 sm:pb-4">
+              <div className="min-w-0 flex-1">
+                <h1 className="font-display text-lg sm:text-2xl font-semibold truncate">{activeNav.label}</h1>
                 <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
                   FAIZA Lifetime Licensing, User Control, Redeem Keys &amp; Telemetry
                 </p>
               </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => void loadCore()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => void loadCore()}
+                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
 
           {error && (
             <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300">
@@ -323,47 +386,47 @@ export const AdminPanel: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="p-5 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+                <div className="p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3 min-w-0">
                   <h2 className="text-sm font-semibold">Service Configuration</h2>
                   <div className="divide-y divide-slate-200 dark:divide-white/10 text-xs font-mono">
-                    <div className="py-2 flex justify-between">
+                    <div className="py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                       <span className="text-slate-500 dark:text-[#8E9BB2]">Gemini Secret</span>
                       <span className={diagnostics.configStatus.geminiConfigured ? 'text-[#77DDF7]' : 'text-rose-400'}>
                         {diagnostics.configStatus.geminiConfigured ? 'CONFIGURED' : 'MISSING'}
                       </span>
                     </div>
-                    <div className="py-2 flex justify-between">
+                    <div className="py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                       <span className="text-slate-500 dark:text-[#8E9BB2]">Database Connection</span>
                       <span className={diagnostics.configStatus.databaseConnected ? 'text-[#77DDF7]' : 'text-rose-400'}>
                         {diagnostics.configStatus.databaseConnected ? 'CONNECTED' : 'ERROR'}
                       </span>
                     </div>
-                    <div className="py-2 flex justify-between">
+                    <div className="py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                       <span className="text-slate-500 dark:text-[#8E9BB2]">Chat Model</span>
-                      <span>{diagnostics.configStatus.activeDefaultModel}</span>
+                      <span className="break-all text-right">{diagnostics.configStatus.activeDefaultModel}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
+                    <div className="py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                       <span className="text-slate-500 dark:text-[#8E9BB2]">TTS Model</span>
-                      <span>{diagnostics.configStatus.ttsModel}</span>
+                      <span className="break-all text-right">{diagnostics.configStatus.ttsModel}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
+                    <div className="py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                       <span className="text-slate-500 dark:text-[#8E9BB2]">Transcribe Model</span>
-                      <span>{diagnostics.configStatus.transcribeModel}</span>
+                      <span className="break-all text-right">{diagnostics.configStatus.transcribeModel}</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="p-5 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3">
+                <div className="p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3 min-w-0">
                   <h2 className="text-sm font-semibold">Model Usage Distribution</h2>
                   {diagnostics.modelBreakdown.length === 0 ? (
                     <p className="text-xs text-slate-500">No requests recorded yet.</p>
                   ) : (
                     <div className="divide-y divide-slate-200 dark:divide-white/10 text-xs font-mono">
                       {diagnostics.modelBreakdown.map((m) => (
-                        <div key={m.model} className="py-2 flex justify-between">
-                          <span>{m.model}</span>
-                          <span className="text-[#B78CFF]">{m.count} calls</span>
+                        <div key={m.model} className="py-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                          <span className="break-all min-w-0">{m.model}</span>
+                          <span className="text-[#B78CFF] shrink-0">{m.count} calls</span>
                         </div>
                       ))}
                     </div>
@@ -371,7 +434,7 @@ export const AdminPanel: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-5 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3">
+              <div className="p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3 min-w-0">
                 <h2 className="text-sm font-semibold">Recent Error Logs</h2>
                 {diagnostics.recentErrors.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">No errors recorded.</p>
@@ -380,13 +443,13 @@ export const AdminPanel: React.FC = () => {
                     {diagnostics.recentErrors.map((err) => (
                       <div
                         key={err.id}
-                        className="p-3 rounded-lg bg-white dark:bg-[#070911] border border-rose-500/20 flex flex-col gap-1"
+                        className="p-3 rounded-lg bg-white dark:bg-[#070911] border border-rose-500/20 flex flex-col gap-1 min-w-0"
                       >
-                        <div className="flex items-center justify-between text-rose-400">
-                          <span>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-rose-400">
+                          <span className="break-all">
                             {err.endpoint} · {err.model}
                           </span>
-                          <span>{new Date(err.createdAt).toLocaleString()}</span>
+                          <span className="shrink-0 text-[11px]">{new Date(err.createdAt).toLocaleString()}</span>
                         </div>
                         <p className="text-slate-600 dark:text-[#8E9BB2] break-words">
                           {err.errorMessage || 'Unknown error'}
@@ -398,6 +461,7 @@ export const AdminPanel: React.FC = () => {
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

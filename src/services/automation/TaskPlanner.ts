@@ -49,7 +49,8 @@ export function looksLikeDeviceControlCommand(text: string): boolean {
     /\b(tap|click|press|long\s+press)\s+(on\s+)?(the\s+)?["']?[\w\u0980-\u09FF\s]{2,36}["']?$/i,
     /ক্লিক\s*করো|ট্যাপ\s*করো|প্রেস\s*করো/,
     /\b(what('?s| is)\s+on\s+(my\s+)?screen|read\s+(my\s+)?screen|explain\s+(this\s+)?screen)\b/i,
-    /\b(send|write)\s+.+\s+(to|on)\s+whatsapp\b/i,
+    /\b(send|write|message|text)\s+.+\s+(to|on|via|in)\s+(whatsapp(\s+business)?|telegram|messenger|imo|signal|sms)\b/i,
+    /\b(send|write)\s+(a\s+)?message\s+to\s+.+\s+(saying|with|:)\s+.+/i,
     /\bwhatsapp\s+(to|e|te)\s+.+\s+(bolo|likho|send|message)\b/i,
     /\b(type|write|replace|delete|clear|copy|paste|select all)\b.*\b(text|message|field|input|box)?\b/i,
     /\b(wifi|bluetooth|display|accessibility|sound|battery)\s+settings?\b/i,
@@ -363,33 +364,47 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
     };
   }
 
-  // English: "Send Hi to Ujjal on WhatsApp" / "Message Ujjal on WhatsApp saying Hi"
-  const waEnglish =
-    raw.match(
-      /^(?:send|message|text)\s+["“']?(.+?)["”']?\s+to\s+(.+?)\s+(?:on|via|in)\s+whatsapp$/i
-    ) ||
-    raw.match(
-      /^(?:send|write)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+(.+?)\s+(?:saying|with|:)\s*["“']?(.+?)["”']?(?:\s+on\s+whatsapp)?$/i
+  // English multi-app: "Send Hi to Ujjal on Telegram/WhatsApp/Messenger/IMO/Signal/SMS"
+  // or "Send a message to Ujjal saying Hi [on Telegram]"
+  const normalizeMessagingApp = (rawApp?: string): string => {
+    const a = (rawApp || '').trim().toLowerCase();
+    if (!a || a === 'whatsapp' || a === 'wa') return 'WhatsApp';
+    if (a.includes('business') || a === 'w4b') return 'WhatsApp Business';
+    if (a.includes('telegram') || a === 'tg') return 'Telegram';
+    if (a.includes('messenger') || a.includes('fb')) return 'Messenger';
+    if (a === 'imo') return 'IMO';
+    if (a.includes('signal')) return 'Signal';
+    if (a === 'sms' || a.includes('text')) return 'SMS';
+    return 'WhatsApp';
+  };
+
+  const msgOnApp = raw.match(
+    /^(?:send|message|text)\s+["“']?(.+?)["”']?\s+to\s+(.+?)\s+(?:on|via|in)\s+(whatsapp\s+business|whatsapp|wa\s+business|telegram|messenger|imo|signal|sms)$/i
+  );
+  const msgSaying = raw.match(
+    /^(?:send|write)\s+(?:a\s+)?(?:(whatsapp\s+business|whatsapp|telegram|messenger|imo|signal|sms)\s+)?message\s+to\s+(.+?)\s+(?:saying|with|:)\s*["“']?(.+?)["”']?(?:\s+(?:on|via|in)\s+(whatsapp\s+business|whatsapp|telegram|messenger|imo|signal|sms))?$/i
+  );
+  if (msgSaying || msgOnApp) {
+    const targetApp = normalizeMessagingApp(
+      msgSaying ? msgSaying[4] || msgSaying[1] : msgOnApp![3]
     );
-  if (waEnglish) {
-    const isSecondPattern = /message\s+to\s+/i.test(raw);
-    const contactQuery = (isSecondPattern ? waEnglish[1] : waEnglish[2]).trim();
-    const messageText = (isSecondPattern ? waEnglish[2] : waEnglish[1]).trim();
+    const contactQuery = (msgSaying ? msgSaying[2] : msgOnApp![2]).trim();
+    const messageText = (msgSaying ? msgSaying[3] : msgOnApp![1]).trim();
     return {
       isDeviceTask: true,
       intentType: 'send_whatsapp_message',
-      taskTitle: `WhatsApp message to ${contactQuery}`,
-      targetApp: 'WhatsApp',
-      spokenAck: `Preparing WhatsApp message "${messageText}" for ${contactQuery}.`,
+      taskTitle: `${targetApp} message to ${contactQuery}`,
+      targetApp,
+      spokenAck: `Preparing ${targetApp} message "${messageText}" for ${contactQuery}.`,
       requiresConfirmation: true,
       contactQuery,
       messageText,
       steps: [
-        { actionType: 'check_whatsapp', description: 'Verify WhatsApp installed', target: 'WhatsApp', requiresConfirmation: false },
+        { actionType: 'check_app', description: `Verify ${targetApp} installed / supported`, target: targetApp, requiresConfirmation: false },
         { actionType: 'resolve_contact', description: `Resolve contact "${contactQuery}" on device`, target: contactQuery, requiresConfirmation: false },
-        { actionType: 'open_chat_and_draft', description: `Open chat and prepare "${messageText}"`, target: messageText, requiresConfirmation: false },
-        { actionType: 'confirm_send', description: 'Ask confirmation before tapping Send', target: contactQuery, requiresConfirmation: true },
-        { actionType: 'verify_sent', description: 'Verify message sent in WhatsApp chat', target: 'WhatsApp', requiresConfirmation: false },
+        { actionType: 'open_chat_and_draft', description: `Prepare "${messageText}" in ${targetApp}`, target: messageText, requiresConfirmation: false },
+        { actionType: 'confirm_send', description: 'Ask confirmation before sending', target: contactQuery, requiresConfirmation: true },
+        { actionType: 'verify_sent', description: `Verify message sent in ${targetApp}`, target: targetApp, requiresConfirmation: false },
       ],
     };
   }
@@ -584,6 +599,10 @@ function tryFastDeterministicPlan(command: string): AutomationPlanResult | null 
   }
 
   return null;
+}
+
+export function planDeterministic(command: string): AutomationPlanResult | null {
+  return tryFastDeterministicPlan(command);
 }
 
 export const TaskPlanner = {

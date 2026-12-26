@@ -605,9 +605,16 @@ class AutonomousTaskExecutor {
       return;
     }
 
+    const targetApp = (plan.targetApp || 'WhatsApp').trim();
+    const isWhatsAppFamily = targetApp === 'WhatsApp' || targetApp === 'WhatsApp Business';
+    if (!isWhatsAppFamily) {
+      await this.executeOtherAppMessageWorkflow(plan, targetApp, signal, speakFeedback);
+      return;
+    }
+
     // Step 0: Verify WhatsApp installed
     this.updateStep(0, { status: 'RUNNING' });
-    this.setState('EXECUTING', 'Checking WhatsApp installation...');
+    this.setState('EXECUTING', `Checking ${targetApp} installation...`);
     const waApps = await AppLauncher.listInstalledApps();
     const hasWhatsApp =
       waApps.length === 0 ||
@@ -892,6 +899,140 @@ class AutonomousTaskExecutor {
       finishedAt: new Date().toISOString(),
     });
     if (speakFeedback) this.speak(successMsg);
+  }
+
+  private async executeOtherAppMessageWorkflow(
+    plan: AutomationPlanResult,
+    targetApp: string,
+    signal: AbortSignal,
+    speakFeedback?: boolean
+  ) {
+    const recipientQuery = (plan.contactQuery || '').trim();
+    const initialMsg = (plan.messageText || '').trim();
+
+    this.updateStep(0, { status: 'RUNNING' });
+    this.setState('EXECUTING', `Checking ${targetApp} availability...`);
+    const apps = await AppLauncher.listInstalledApps();
+    const lowerTarget = targetApp.toLowerCase();
+    const matchedApp = apps.find((a) => {
+      const n = a.appName.toLowerCase();
+      const p = a.packageName.toLowerCase();
+      if (lowerTarget === 'telegram') return p.includes('telegram') || n.includes('telegram');
+      if (lowerTarget === 'messenger') return p.includes('orca') || p.includes('mlite') || n.includes('messenger');
+      if (lowerTarget === 'imo') return p.includes('imo') || n.includes('imo');
+      if (lowerTarget === 'signal') return p.includes('securesms') || n.includes('signal');
+      if (lowerTarget === 'sms') return p.includes('messaging') || p.includes('mms') || n.includes('messages');
+      return n.includes(lowerTarget);
+    });
+    if (apps.length > 0 && !matchedApp) {
+      const missingMsg = `${targetApp} is not installed on this Android device.`;
+      this.updateStep(0, { status: 'FAILED', verificationNote: missingMsg });
+      this.updateSession({
+        state: 'FAILED',
+        statusText: missingMsg,
+        errorMessage: missingMsg,
+        finishedAt: new Date().toISOString(),
+      });
+      if (speakFeedback) this.speak(missingMsg);
+      return;
+    }
+    this.updateStep(0, { status: 'VERIFIED', verificationNote: `${targetApp} detected` });
+
+    // Resolve contact locally when Contacts permission is available
+    this.updateStep(1, { status: 'RUNNING' });
+    let resolvedName = recipientQuery;
+    let resolvedPhone = '';
+    const contactsOk = await this.ensureContactsOrPrompt(signal);
+    if (signal.aborted) return;
+    if (contactsOk && recipientQuery) {
+      const resolution = await ContactResolver.resolveOnDevice(recipientQuery);
+      if (signal.aborted) return;
+      if (resolution.status === 'EXACT') {
+        resolvedName = resolution.contact.displayName;
+        resolvedPhone = resolution.contact.phoneNumber;
+      } else if (resolution.status === 'AMBIGUOUS') {
+        this.updateSession({
+          state: 'WAITING_FOR_CONFIRMATION',
+          statusText: `Multiple contacts matched "${recipientQuery}". Select the recipient:`,
+          pendingConfirmation: {
+            kind: 'choose_contact',
+            app: targetApp,
+            query: recipientQuery,
+            candidates: resolution.candidates,
+            messageText: initialMsg,
+            voicePrompt: `Multiple contacts matched ${recipientQuery}. Please choose the right person.`,
+          },
+        });
+        const pick = await this.confirmationManager.waitForConfirmation(
+          this.currentSession!.pendingConfirmation!,
+          signal
+        );
+        if (pick.outcome !== 'contact_selected') {
+          this.updateStep(1, { status: 'CANCELLED', verificationNote: 'Recipient selection cancelled' });
+          this.updateSession({
+            state: 'CANCELLED',
+            statusText: `${targetApp} message cancelled before selecting recipient.`,
+            pendingConfirmation: null,
+            finishedAt: new Date().toISOString(),
+          });
+          return;
+        }
+        resolvedName = pick.contact.displayName;
+        resolvedPhone = pick.contact.phoneNumber;
+      }
+    }
+    this.updateStep(1, {
+      status: 'VERIFIED',
+      verificationNote: resolvedPhone
+        ? `Matched ${resolvedName} (${resolvedPhone})`
+        : `Using recipient label "${resolvedName}"`,
+    });
+
+    // Confirmation gate before opening external app
+    this.updateStep(2, { status: 'VERIFIED', verificationNote: `Prepared draft for ${targetApp}` });
+    this.updateStep(3, { status: 'RUNNING' });
+    const confirmVoice = `Ready to open ${targetApp} for ${resolvedName}. Automatic background sending without an active incoming notification is not supported for ${targetApp}. Would you like me to open ${targetApp}?`;
+    this.updateSession({
+      state: 'WAITING_FOR_CONFIRMATION',
+      statusText: `Confirm opening ${targetApp} for ${resolvedName}`,
+      pendingConfirmation: {
+        kind: 'send_message',
+        app: targetApp,
+        recipientName: resolvedName,
+        recipientPhone: resolvedPhone || undefined,
+        messageText: initialMsg,
+        voicePrompt: confirmVoice,
+      },
+    });
+    if (speakFeedback) this.speak(confirmVoice);
+    const confirmDecision = await this.confirmationManager.waitForConfirmation(
+      this.currentSession!.pendingConfirmation!,
+      signal
+    );
+    if (signal.aborted || confirmDecision.outcome !== 'confirmed') {
+      this.updateStep(3, { status: 'CANCELLED', verificationNote: 'Cancelled by user' });
+      this.updateSession({
+        state: 'CANCELLED',
+        statusText: `${targetApp} message cancelled. Nothing was sent.`,
+        pendingConfirmation: null,
+        finishedAt: new Date().toISOString(),
+      });
+      return;
+    }
+    this.updateStep(3, { status: 'VERIFIED', verificationNote: 'User confirmed opening app' });
+
+    // Launch app honestly and report clearly that message was NOT auto-sent
+    await AppLauncher.launch(matchedApp?.packageName || targetApp);
+    const honestNote = `Opened ${targetApp}. FAIZA did NOT auto-send "${initialMsg}" because ${targetApp} does not expose a verified outgoing send intent without an active RemoteInput notification. Please verify recipient "${resolvedName}" and send manually.`;
+    this.updateStep(4, { status: 'FAILED', verificationNote: 'Manual send required — never falsely reported sent.' });
+    this.updateSession({
+      state: 'FAILED',
+      statusText: honestNote,
+      errorMessage: `Automated outgoing delivery is not verified for ${targetApp}; opened app for manual sending.`,
+      pendingConfirmation: null,
+      finishedAt: new Date().toISOString(),
+    });
+    if (speakFeedback) this.speak(`Opened ${targetApp}. Please send the message manually to ${resolvedName}.`);
   }
 
   private async executeYouTubeWorkflow(

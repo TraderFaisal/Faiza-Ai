@@ -217,8 +217,11 @@ export const AdminRedeemCodesTab: React.FC<{
 
   return (
     <div className="space-y-5">
-      {/* Sub-navigation tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/10 pb-3">
+      {/* Sub-navigation tabs (scrollable & swipeable on mobile/tablet) */}
+      <div
+        className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden no-scrollbar scroll-smooth snap-x touch-pan-x overscroll-x-contain border-b border-slate-200 dark:border-white/10 pb-2.5"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         {(
           [
             ['overview', 'Overview'],
@@ -239,7 +242,7 @@ export const AdminRedeemCodesTab: React.FC<{
               setSubTab(id);
               setPage(1);
             }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+            className={`shrink-0 snap-start px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
               subTab === id
                 ? 'bg-slate-900 dark:bg-[#17112A] border border-[#77DDF7]/60 text-[#77DDF7]'
                 : 'text-slate-600 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-white border border-transparent'
@@ -545,7 +548,7 @@ export const AdminRedeemCodesTab: React.FC<{
         subTab === 'REVOKED') && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[220px]">
+            <div className="relative w-full sm:w-auto sm:flex-1 min-w-0 sm:min-w-[220px]">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"

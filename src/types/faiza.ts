@@ -798,6 +798,8 @@ export type AppPage =
   | 'nokia-games'
   | 'retro-sms'
   | 'poster-studio'
+  | 'news-card-studio'
+  | 'logo-studio'
   | 'tools'
   | 'browser'
   | 'vision'

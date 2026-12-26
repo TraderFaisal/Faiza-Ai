@@ -308,3 +308,30 @@ export interface AutomationErrorEntry {
   error: string;
   timestamp: string;
 }
+
+export interface MessagingDiagnosticsSnapshot {
+  notificationAccessGranted: boolean;
+  notificationListenerStatus: 'Connected' | 'Disconnected';
+  accessibilityServiceStatus: 'Enabled' | 'Disabled';
+  incomingDetectionStatus: 'Working' | 'Failed' | 'Idle';
+  aiReplyStatus: 'Working' | 'Failed' | 'Idle';
+  remoteInputStatus: 'Supported' | 'Unsupported' | 'Unknown';
+  messageSendStatus: 'Success' | 'Failure' | 'Idle';
+  lastIncomingTimestamp: number;
+  lastReplyTimestamp: number;
+  lastTargetPackage: string;
+  lastTargetAppName: string;
+  lastFailureCategory: string;
+  lastFailureReason: string;
+  lastError: string;
+  lastMechanism: string;
+  incomingCount: number;
+  repliedCount: number;
+  failedCount: number;
+  duplicateSkippedCount: number;
+  sensitiveBlockedCount: number;
+  autoReplyServiceRunning: boolean;
+  batteryOptimizationIgnored: boolean;
+  companionAuthSynced: boolean;
+  checkedAt: number;
+}

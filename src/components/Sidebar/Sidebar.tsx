@@ -5,6 +5,8 @@ import {
   Briefcase,
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Cpu,
   Download,
@@ -19,6 +21,7 @@ import {
   Monitor,
   MousePointerClick,
   Network,
+  Newspaper,
   Palette,
   Pencil,
   Pin,
@@ -29,6 +32,7 @@ import {
   ShieldCheck,
   Sliders,
   Smartphone,
+  Sparkles,
   Stethoscope,
   Terminal,
   Trash2,
@@ -38,6 +42,7 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { useSwipeDrawer } from '../../hooks/useSwipeDrawer.ts';
 import type { AppPage } from '../../types/faiza.ts';
 import { NokiaPhoneIcon } from '../Nokia/NokiaPhoneIcon.tsx';
 
@@ -79,6 +84,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [chatsExpanded, setChatsExpanded] = useState(true);
+  const swipeDrawer = useSwipeDrawer({ onClose: onCloseMobile, direction: 'left' });
 
   const handleSearch = (val: string) => {
     setSearchQuery(val);
@@ -228,15 +235,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
   };
 
   const sidebarContent = (
-    <aside className="w-72 h-full flex flex-col bg-slate-50 dark:bg-[#0C1220] border-r border-slate-200 dark:border-white/10 select-none">
-      <div className="p-3 border-b border-slate-200 dark:border-white/10 flex items-center gap-2">
+    <aside className="w-72 max-w-[85vw] h-[100dvh] lg:h-full flex flex-col overflow-hidden bg-slate-50 dark:bg-[#0C1220] border-r border-slate-200 dark:border-white/10 select-none">
+      <div className="shrink-0 p-3 border-b border-slate-200 dark:border-white/10 flex items-center gap-2">
         <button
           type="button"
           onClick={() => {
             void createNewConversation();
             onCloseMobile();
           }}
-          className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold faiza-theme-btn hover:opacity-95 transition-opacity"
+          className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[40px] rounded-lg text-sm font-semibold faiza-theme-btn hover:opacity-95 transition-opacity"
         >
           <Plus className="w-4 h-4" />
           <span>New Session</span>
@@ -245,50 +252,68 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           type="button"
           onClick={onCloseMobile}
           aria-label="Close menu"
-          className="lg:hidden p-2 rounded-lg text-slate-500 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5"
+          className="lg:hidden inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-lg text-slate-500 dark:text-[#8E9BB2] hover:bg-slate-200/60 dark:hover:bg-white/5"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="px-3 pt-3 pb-2">
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#8E9BB2]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => handleSearch(e.target.value)}
-            placeholder="Search sessions..."
-            className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA] placeholder:text-slate-400 dark:placeholder:text-[#8E9BB2] focus:outline-none focus:border-[var(--faiza-accent)]"
-          />
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-3 py-2 space-y-4">
-        {pinned.length > 0 && (
-          <div className="space-y-1">
-            <p className="px-2 text-[11px] font-medium text-slate-400 dark:text-[#8E9BB2]">
-              Pinned
-            </p>
-            {pinned.map(renderConversationRow)}
+      {/* Single unified scrollable & swipe-friendly area so chats AND all nav items are always reachable */}
+      <div
+        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
+        <div className="px-3 pt-3 pb-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#8E9BB2]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder="Search sessions..."
+              className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#EAF0FA] placeholder:text-slate-400 dark:placeholder:text-[#8E9BB2] focus:outline-none focus:border-[var(--faiza-accent)]"
+            />
           </div>
-        )}
+        </div>
 
-        <div className="space-y-1">
-          <p className="px-2 text-[11px] font-medium text-slate-400 dark:text-[#8E9BB2]">
-            Conversations
-          </p>
-          {regular.length === 0 && pinned.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-slate-400 dark:text-[#8E9BB2]">
-              No sessions yet. Say hello to FAIZA.
-            </p>
-          ) : (
-            regular.map(renderConversationRow)
+        <div className="px-3 py-1.5 space-y-3">
+          <button
+            type="button"
+            onClick={() => setChatsExpanded((v) => !v)}
+            className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-medium text-slate-500 dark:text-[#8E9BB2] hover:text-slate-900 dark:hover:text-white rounded-md"
+          >
+            <span>Sessions ({conversations.length})</span>
+            {chatsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          {chatsExpanded && (
+            <div className="space-y-3 max-h-[38vh] overflow-y-auto overscroll-y-contain pr-0.5">
+              {pinned.length > 0 && (
+                <div className="space-y-1">
+                  <p className="px-2 text-[11px] font-medium text-slate-400 dark:text-[#8E9BB2]">
+                    Pinned
+                  </p>
+                  {pinned.map(renderConversationRow)}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <p className="px-2 text-[11px] font-medium text-slate-400 dark:text-[#8E9BB2]">
+                  Conversations
+                </p>
+                {regular.length === 0 && pinned.length === 0 ? (
+                  <p className="px-2 py-2.5 text-xs text-slate-400 dark:text-[#8E9BB2]">
+                    No sessions yet. Say hello to FAIZA.
+                  </p>
+                ) : (
+                  regular.map(renderConversationRow)
+                )}
+              </div>
+            </div>
           )}
         </div>
-      </div>
 
-      <div className="p-3 border-t border-slate-200 dark:border-white/10 space-y-1">
+        <div className="mt-2 p-3 border-t border-slate-200 dark:border-white/10 space-y-1">
         {featureFlags.companionBehaviors && (
           <button
             type="button"
@@ -446,6 +471,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           { id: 'agents' as AppPage, label: 'Multi-Agent Mode', icon: Network, show: true },
           { id: 'retro-sms' as AppPage, label: 'Retro SMS Studio', icon: MessageSquareText, show: true },
           { id: 'poster-studio' as AppPage, label: 'Poster Studio', icon: Palette, show: true },
+          { id: 'news-card-studio' as AppPage, label: 'News Card Studio', icon: Newspaper, show: true },
+          { id: 'logo-studio' as AppPage, label: 'Mascot Logo Studio', icon: Sparkles, show: true },
           { id: 'tools' as AppPage, label: 'Smart Tools Center', icon: Wrench, show: true },
           { id: 'nokia-games' as AppPage, label: 'Nokia Retro Arcade', icon: NokiaPhoneIcon, show: true },
           { id: 'browser' as AppPage, label: 'Inbuilt AI Browser', icon: Compass, show: true },
@@ -534,6 +561,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
               </React.Fragment>
             );
           })}
+        </div>
       </div>
     </aside>
   );
@@ -541,7 +569,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
   return (
     <>
       <div
-        className={`hidden lg:block shrink-0 transition-all duration-200 overflow-hidden ${
+        className={`hidden lg:block shrink-0 h-full min-h-0 transition-all duration-200 overflow-hidden ${
           open ? 'w-72' : 'w-0'
         }`}
       >
@@ -551,10 +579,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
       {open && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
+            style={{
+              opacity: swipeDrawer.isDragging
+                ? Math.max(0.25, 1 + swipeDrawer.dragOffsetX / 260)
+                : 1,
+            }}
             onClick={onCloseMobile}
           />
-          <div className="relative z-10 h-full">{sidebarContent}</div>
+          <div
+            className={`relative z-10 h-[100dvh] max-w-[85vw] ${
+              swipeDrawer.isDragging ? '' : 'transition-transform duration-200 ease-out'
+            }`}
+            style={{ transform: `translate3d(${swipeDrawer.dragOffsetX}px, 0, 0)` }}
+            {...swipeDrawer.handlers}
+          >
+            {sidebarContent}
+          </div>
         </div>
       )}
     </>

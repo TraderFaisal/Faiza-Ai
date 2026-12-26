@@ -20,6 +20,8 @@ import org.json.JSONObject
  * Guarantees:
  * - Refuses to start unless all required permissions (Notification Access, Internet,
  *   Background service capability, Notification permission where applicable) are genuinely granted.
+ * - Persists synced auto-reply rules so FaizaNotificationListenerService can run safely
+ *   even when the WebView is detached or backgrounded.
  * - Stops immediately and notifies the user if a required permission is revoked while running.
  * - Uses official Android notification channels and foreground service type `specialUse`.
  */
@@ -40,6 +42,26 @@ class FaizaAutoReplyService : Service() {
         private const val KEY_ALLOWED_PACKAGES = "allowedPackagesJson"
         private const val KEY_ALLOW_OTHER_COMPATIBLE = "allowOtherCompatible"
         private const val KEY_REQUIRE_ACCESSIBILITY = "requireAccessibility"
+        private const val KEY_CONSENT_ACCEPTED = "consentAccepted"
+        private const val KEY_MASTER_KILL_SWITCH = "masterKillSwitch"
+        private const val KEY_MANUAL_APPROVAL_MODE = "manualApprovalMode"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_PERSONALITY = "personality"
+        private const val KEY_ALLOW_SAVAGE = "allowSavageMode"
+        private const val KEY_CUSTOM_INSTRUCTION = "customInstruction"
+        private const val KEY_IGNORE_GROUP_CHATS = "ignoreGroupChats"
+        private const val KEY_IGNORE_OTP = "ignoreOtpAndSecurity"
+        private const val KEY_IGNORE_SPAM = "ignoreSpamAndSuspicious"
+        private const val KEY_PREVENT_LOOPS = "preventAutomatedLoops"
+        private const val KEY_COOLDOWN_SEC = "cooldownSeconds"
+        private const val KEY_REPLY_DELAY_SEC = "replyDelaySeconds"
+        private const val KEY_MAX_REPLIES = "maxRepliesPerConversation"
+        private const val KEY_WH_ENABLED = "whEnabled"
+        private const val KEY_WH_START_HOUR = "whStartHour"
+        private const val KEY_WH_START_MIN = "whStartMinute"
+        private const val KEY_WH_END_HOUR = "whEndHour"
+        private const val KEY_WH_END_MIN = "whEndMinute"
+        private const val KEY_WH_DAYS = "whDaysCsv"
 
         private const val CHANNEL_STATUS = "faiza_auto_reply_status"
         private const val CHANNEL_ALERTS = "faiza_auto_reply_alerts"
@@ -48,6 +70,29 @@ class FaizaAutoReplyService : Service() {
 
         @Volatile
         private var activeInProcess = false
+
+        data class NativeRulesSnapshot(
+            val consentAccepted: Boolean,
+            val masterKillSwitch: Boolean,
+            val manualApprovalMode: Boolean,
+            val language: String,
+            val personality: String,
+            val allowSavageMode: Boolean,
+            val customInstruction: String,
+            val ignoreGroupChats: Boolean,
+            val ignoreOtpAndSecurity: Boolean,
+            val ignoreSpamAndSuspicious: Boolean,
+            val preventAutomatedLoops: Boolean,
+            val cooldownSeconds: Int,
+            val replyDelaySeconds: Int,
+            val maxRepliesPerConversation: Int,
+            val workingHoursEnabled: Boolean,
+            val workingStartHour: Int,
+            val workingStartMinute: Int,
+            val workingEndHour: Int,
+            val workingEndMinute: Int,
+            val workingDaysCsv: String
+        )
 
         private fun prefs(context: Context) =
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -75,6 +120,102 @@ class FaizaAutoReplyService : Service() {
 
         fun isOtherCompatibleAllowed(context: Context): Boolean {
             return prefs(context).getBoolean(KEY_ALLOW_OTHER_COMPATIBLE, false)
+        }
+
+        fun syncRules(context: Context, json: JSONObject) {
+            val sp = prefs(context).edit()
+            if (json.has("allowedPackages")) {
+                val arr = json.optJSONArray("allowedPackages")
+                sp.putString(KEY_ALLOWED_PACKAGES, arr?.toString() ?: "[]")
+            }
+            if (json.has("allowOtherCompatible")) {
+                sp.putBoolean(KEY_ALLOW_OTHER_COMPATIBLE, json.optBoolean("allowOtherCompatible", false))
+            }
+            if (json.has("requireAccessibility")) {
+                sp.putBoolean(KEY_REQUIRE_ACCESSIBILITY, json.optBoolean("requireAccessibility", false))
+            }
+            if (json.has("consentAccepted")) {
+                sp.putBoolean(KEY_CONSENT_ACCEPTED, json.optBoolean("consentAccepted", false))
+            }
+            if (json.has("masterKillSwitch")) {
+                sp.putBoolean(KEY_MASTER_KILL_SWITCH, json.optBoolean("masterKillSwitch", false))
+            }
+            if (json.has("manualApprovalMode")) {
+                sp.putBoolean(KEY_MANUAL_APPROVAL_MODE, json.optBoolean("manualApprovalMode", true))
+            }
+            if (json.has("language")) {
+                sp.putString(KEY_LANGUAGE, json.optString("language", "banglish").ifBlank { "banglish" })
+            }
+            if (json.has("personality")) {
+                sp.putString(KEY_PERSONALITY, json.optString("personality", "normal").ifBlank { "normal" })
+            }
+            if (json.has("allowSavageMode")) {
+                sp.putBoolean(KEY_ALLOW_SAVAGE, json.optBoolean("allowSavageMode", false))
+            }
+            if (json.has("customInstruction")) {
+                sp.putString(KEY_CUSTOM_INSTRUCTION, json.optString("customInstruction", "").take(400))
+            }
+            if (json.has("ignoreGroupChats")) {
+                sp.putBoolean(KEY_IGNORE_GROUP_CHATS, json.optBoolean("ignoreGroupChats", true))
+            }
+            if (json.has("ignoreOtpAndSecurity")) {
+                sp.putBoolean(KEY_IGNORE_OTP, json.optBoolean("ignoreOtpAndSecurity", true))
+            }
+            if (json.has("ignoreSpamAndSuspicious")) {
+                sp.putBoolean(KEY_IGNORE_SPAM, json.optBoolean("ignoreSpamAndSuspicious", true))
+            }
+            if (json.has("preventAutomatedLoops")) {
+                sp.putBoolean(KEY_PREVENT_LOOPS, json.optBoolean("preventAutomatedLoops", true))
+            }
+            if (json.has("cooldownSeconds")) {
+                sp.putInt(KEY_COOLDOWN_SEC, json.optInt("cooldownSeconds", 20).coerceIn(5, 3600))
+            }
+            if (json.has("replyDelaySeconds")) {
+                sp.putInt(KEY_REPLY_DELAY_SEC, json.optInt("replyDelaySeconds", 2).coerceIn(0, 120))
+            }
+            if (json.has("maxRepliesPerConversation")) {
+                sp.putInt(KEY_MAX_REPLIES, json.optInt("maxRepliesPerConversation", 5).coerceIn(1, 50))
+            }
+            val wh = json.optJSONObject("workingHours")
+            if (wh != null) {
+                sp.putBoolean(KEY_WH_ENABLED, wh.optBoolean("enabled", false))
+                sp.putInt(KEY_WH_START_HOUR, wh.optInt("startHour", 9).coerceIn(0, 23))
+                sp.putInt(KEY_WH_START_MIN, wh.optInt("startMinute", 0).coerceIn(0, 59))
+                sp.putInt(KEY_WH_END_HOUR, wh.optInt("endHour", 22).coerceIn(0, 23))
+                sp.putInt(KEY_WH_END_MIN, wh.optInt("endMinute", 0).coerceIn(0, 59))
+                val daysArr = wh.optJSONArray("days")
+                if (daysArr != null) {
+                    val csv = (0 until daysArr.length()).map { daysArr.optInt(it) }.joinToString(",")
+                    sp.putString(KEY_WH_DAYS, csv)
+                }
+            }
+            sp.apply()
+        }
+
+        fun getNativeRulesSnapshot(context: Context): NativeRulesSnapshot {
+            val sp = prefs(context)
+            return NativeRulesSnapshot(
+                consentAccepted = sp.getBoolean(KEY_CONSENT_ACCEPTED, false),
+                masterKillSwitch = sp.getBoolean(KEY_MASTER_KILL_SWITCH, false),
+                manualApprovalMode = sp.getBoolean(KEY_MANUAL_APPROVAL_MODE, true),
+                language = sp.getString(KEY_LANGUAGE, "banglish") ?: "banglish",
+                personality = sp.getString(KEY_PERSONALITY, "normal") ?: "normal",
+                allowSavageMode = sp.getBoolean(KEY_ALLOW_SAVAGE, false),
+                customInstruction = sp.getString(KEY_CUSTOM_INSTRUCTION, "") ?: "",
+                ignoreGroupChats = sp.getBoolean(KEY_IGNORE_GROUP_CHATS, true),
+                ignoreOtpAndSecurity = sp.getBoolean(KEY_IGNORE_OTP, true),
+                ignoreSpamAndSuspicious = sp.getBoolean(KEY_IGNORE_SPAM, true),
+                preventAutomatedLoops = sp.getBoolean(KEY_PREVENT_LOOPS, true),
+                cooldownSeconds = sp.getInt(KEY_COOLDOWN_SEC, 20),
+                replyDelaySeconds = sp.getInt(KEY_REPLY_DELAY_SEC, 2),
+                maxRepliesPerConversation = sp.getInt(KEY_MAX_REPLIES, 5),
+                workingHoursEnabled = sp.getBoolean(KEY_WH_ENABLED, false),
+                workingStartHour = sp.getInt(KEY_WH_START_HOUR, 9),
+                workingStartMinute = sp.getInt(KEY_WH_START_MIN, 0),
+                workingEndHour = sp.getInt(KEY_WH_END_HOUR, 22),
+                workingEndMinute = sp.getInt(KEY_WH_END_MIN, 0),
+                workingDaysCsv = sp.getString(KEY_WH_DAYS, "0,1,2,3,4,5,6") ?: "0,1,2,3,4,5,6"
+            )
         }
 
         fun getMissingRequiredPermissions(
@@ -112,10 +253,16 @@ class FaizaAutoReplyService : Service() {
             if (missing.isNotEmpty()) {
                 val errArr = JSONArray()
                 missing.forEach { errArr.put(it) }
+                FaizaMessagingDiagnostics.recordError(
+                    context,
+                    "",
+                    "permission_missing",
+                    "Missing required permissions: ${missing.joinToString(", ")}"
+                )
                 return JSONObject().apply {
                     put("started", false)
                     put("missingPermissions", errArr)
-                    put("error", "Cannot start Universal Auto Reply Agent: missing required permissions.")
+                    put("error", "Cannot start Universal Auto Reply Agent: missing ${missing.joinToString(", ")}.")
                 }
             }
 
@@ -125,10 +272,16 @@ class FaizaAutoReplyService : Service() {
                 .putString(KEY_ALLOWED_PACKAGES, pkgJson.toString())
                 .putBoolean(KEY_ALLOW_OTHER_COMPATIBLE, allowOtherCompatible)
                 .putBoolean(KEY_REQUIRE_ACCESSIBILITY, requireAccessibility)
+                .putBoolean(KEY_MASTER_KILL_SWITCH, false)
                 .remove(KEY_LAST_REVOKED_KEY)
                 .remove(KEY_LAST_REVOKED_REASON)
                 .remove(KEY_LAST_REVOKED_AT)
                 .apply()
+
+            // Proactively request listener rebind if OS has not connected it yet
+            if (!FaizaNotificationListenerService.isConnected()) {
+                FaizaNotificationListenerService.requestListenerRebind(context)
+            }
 
             val intent = Intent(context, FaizaAutoReplyService::class.java).apply {
                 action = ACTION_START
@@ -145,9 +298,11 @@ class FaizaAutoReplyService : Service() {
                     put("missingPermissions", JSONArray())
                 }
             } catch (e: Exception) {
+                val safeErr = FaizaNotificationParser.sanitizeDiagnosticError(e.message)
+                FaizaMessagingDiagnostics.recordError(context, "", "permission_missing", safeErr)
                 JSONObject().apply {
                     put("started", false)
-                    put("error", e.message ?: "Unable to start Auto Reply foreground service.")
+                    put("error", safeErr.ifBlank { "Unable to start Auto Reply foreground service." })
                 }
             }
         }
@@ -161,13 +316,13 @@ class FaizaAutoReplyService : Service() {
                 }
                 context.startService(intent)
             } catch (_: Exception) {
-                // Service may already be stopped
             }
         }
 
         fun clearStoredData(context: Context) {
             stop(context)
             prefs(context).edit().clear().apply()
+            FaizaMessagingDiagnostics.clear(context)
         }
 
         fun handlePermissionRevoked(
@@ -184,6 +339,8 @@ class FaizaAutoReplyService : Service() {
                 .putString(KEY_LAST_REVOKED_REASON, reason)
                 .putLong(KEY_LAST_REVOKED_AT, now)
                 .apply()
+
+            FaizaMessagingDiagnostics.recordError(context, "", permissionKey, reason)
 
             try {
                 val stopIntent = Intent(context, FaizaAutoReplyService::class.java).apply {
@@ -202,6 +359,33 @@ class FaizaAutoReplyService : Service() {
                 put("agentRunning", false)
             }
             FaizaNativeBridge.dispatchEvent("faiza-auto-reply-revoked", payload)
+        }
+
+        fun postManualApprovalNotice(context: Context, appName: String) {
+            if (!FaizaPermissionManager.hasNotificationPermission(context)) return
+            ensureChannels(context)
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(context, 4315, openAppIntent, flags)
+            val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("FAIZA Auto Reply Draft Ready")
+                .setContentText("New $appName message detected while manual approval mode is ON.")
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            try {
+                nm.notify(NOTIF_ID_ALERT, notif)
+            } catch (_: SecurityException) {
+            }
         }
 
         fun verifyRunningPermissions(context: Context) {
@@ -243,6 +427,7 @@ class FaizaAutoReplyService : Service() {
                 put("batteryOptimizationIgnored", FaizaPermissionManager.isBatteryOptimizationIgnored(context))
                 put("allowedPackages", JSONArray(sp.getString(KEY_ALLOWED_PACKAGES, "[]") ?: "[]"))
                 put("allowOtherCompatible", sp.getBoolean(KEY_ALLOW_OTHER_COMPATIBLE, false))
+                put("diagnostics", FaizaMessagingDiagnostics.getJson(context))
                 put(
                     "osRestrictionNote",
                     "Android battery optimization and OEM task killers may pause background listeners. Disable battery optimization for best reliability."
@@ -352,6 +537,9 @@ class FaizaAutoReplyService : Service() {
             .putBoolean(KEY_RUNNING, true)
             .putLong(KEY_STARTED_AT, System.currentTimeMillis())
             .apply()
+        if (!FaizaNotificationListenerService.isConnected()) {
+            FaizaNotificationListenerService.requestListenerRebind(this)
+        }
         return START_STICKY
     }
 

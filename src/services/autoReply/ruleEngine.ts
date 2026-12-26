@@ -24,7 +24,12 @@ const SENSITIVE_PATTERNS = [
   /\bbank\s+(alert|otp|login|transaction)\b/i,
   /\bauth(entication)?\s+code\b/i,
   /\bdo not share\b.{0,24}\bcode\b/i,
-  /\b(bkash|nagad|rocket)\b.{0,24}\b(pin|otp|code)\b/i,
+  /\b(bkash|nagad|rocket|upay|dbbl|upi)\b.{0,28}\b(pin|otp|code|password|transaction)\b/i,
+  /\bcard\s+(number|no|ending)\b/i,
+  /\b(?:\d[ -]?){13,19}\b/,
+  /bearer\s+[a-z0-9._\-]{16,}/i,
+  /\b(AIza[0-9A-Za-z_\-]{20,}|sk-[0-9A-Za-z_\-]{16,}|gsk_[0-9A-Za-z_\-]{16,}|xai-[0-9A-Za-z_\-]{16,})\b/,
+  /(ওটিপি|পাসওয়ার্ড|পাসওয়ার্ড|গোপন\s*কোড|ভেরিফিকেশন\s*কোড|পিন\s*কোড|পিন\s*নম্বর|বিকাশ|নগদ|রকেট)/,
 ];
 
 const SPAM_PATTERNS = [
@@ -422,7 +427,10 @@ export function sanitizeMessageForStorage(text: string, isSensitive = false): st
   const clean = String(text || '').trim();
   if (!clean) return '';
   if (containsSensitiveSecret(clean)) return '[Redacted security/OTP content]';
-  return clean.slice(0, 320);
+  return clean
+    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(AIza[0-9A-Za-z_\-]{10,}|sk-[0-9A-Za-z_\-]{10,}|gsk_[0-9A-Za-z_\-]{10,}|xai-[0-9A-Za-z_\-]{10,})\b/g, '[REDACTED_KEY]')
+    .slice(0, 320);
 }
 
 export function pruneLogsByRetention(

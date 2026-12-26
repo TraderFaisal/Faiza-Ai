@@ -35,6 +35,22 @@ import { looksLikeDeviceControlCommand } from '../services/automation/TaskPlanne
 import { detectBusinessVoiceCommand } from '../services/business/businessCalculator.ts';
 import { parseResearchCommand } from '../services/research/researchTrigger.ts';
 import { parseSkydiveCommand } from '../services/skydive/skydiveTrigger.ts';
+import { parseAppControlCommand } from '../services/appControl/commandParser.ts';
+import {
+  executeParsedAppControlCommand,
+  pushNavigationHistory,
+} from '../services/appControl/actionExecutor.ts';
+import { dispatchOpenHandyDictation } from '../services/voice/handyDictation.ts';
+import { resolveApiUrl } from '../utils/nativeRuntime.ts';
+import type {
+  AppControlContextState,
+  AppControlExecutionResult,
+  AppControlFeedbackEvent,
+  ModalTargetId,
+  PendingSensitiveConfirmation,
+  SensitiveActionId,
+  SettingsTabId,
+} from '../types/appControl.ts';
 import {
   detectNokiaGameCommand,
   type NokiaCompanionCommandType,
@@ -364,7 +380,16 @@ interface FaizaContextValue {
   ultronSuccessActive: boolean;
   requestedSettingsTab: string | null;
   setRequestedSettingsTab: (tab: string | null) => void;
+  requestedSettingsAnchor: string | null;
+  setRequestedSettingsAnchor: (anchor: string | null) => void;
   openSettingsTab: (tab: string) => void;
+  openSettingsTarget: (tab: SettingsTabId, anchor?: string | null) => void;
+  appControlFeedback: AppControlFeedbackEvent | null;
+  pendingControlConfirm: PendingSensitiveConfirmation | null;
+  executeAppControlCommand: (text: string, options?: { speakFeedback?: boolean }) => Promise<AppControlExecutionResult>;
+  confirmControlAction: () => Promise<void>;
+  cancelControlAction: () => void;
+  dismissControlFeedback: () => void;
   hudChatOpen: boolean;
   setHudChatOpen: (open: boolean) => void;
   hudToolModal: HudToolModal;
@@ -1463,10 +1488,66 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setIslamicModeGlobal,
   ]);
   const [requestedSettingsTab, setRequestedSettingsTab] = useState<string | null>(null);
+  const [requestedSettingsAnchor, setRequestedSettingsAnchor] = useState<string | null>(null);
   const openSettingsTab = useCallback((tab: string) => {
     setRequestedSettingsTab(tab);
+    setRequestedSettingsAnchor(null);
     setActivePage('settings');
   }, []);
+  const openSettingsTarget = useCallback((tab: SettingsTabId, anchor?: string | null) => {
+    setRequestedSettingsTab(tab);
+    setRequestedSettingsAnchor(anchor ?? null);
+    setActivePage('settings');
+  }, []);
+  const [appControlFeedback, setAppControlFeedback] = useState<AppControlFeedbackEvent | null>(null);
+  const [pendingControlConfirm, setPendingControlConfirm] =
+    useState<PendingSensitiveConfirmation | null>(null);
+  const appControlFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appControlContextRef = useRef<AppControlContextState>({
+    currentPage: 'hud',
+    currentSettingsTab: null,
+    lastActiveFeatureId: 'hud',
+    lastActiveSettingId: null,
+    history: [{ page: 'hud', label: 'Home HUD', timestamp: Date.now() }],
+    historyIndex: 0,
+  });
+  const showControlFeedback = useCallback(
+    (evt: Omit<AppControlFeedbackEvent, 'id' | 'timestamp'>) => {
+      if (appControlFeedbackTimerRef.current) clearTimeout(appControlFeedbackTimerRef.current);
+      setAppControlFeedback({
+        ...evt,
+        id: `ac-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+      });
+      if (evt.status === 'success' || evt.status === 'error') {
+        appControlFeedbackTimerRef.current = setTimeout(() => {
+          setAppControlFeedback(null);
+        }, 5200);
+      }
+    },
+    []
+  );
+  const dismissControlFeedback = useCallback(() => {
+    if (appControlFeedbackTimerRef.current) clearTimeout(appControlFeedbackTimerRef.current);
+    setAppControlFeedback(null);
+  }, []);
+  const executeAppControlCommandRef = useRef<
+    (text: string, options?: { speakFeedback?: boolean }) => Promise<AppControlExecutionResult>
+  >(async () => ({
+    handled: false,
+    status: 'ignored',
+    intent: 'unknown',
+    message: '',
+    nextContext: appControlContextRef.current,
+  }));
+  useEffect(() => {
+    if (activePage !== appControlContextRef.current.currentPage) {
+      appControlContextRef.current = pushNavigationHistory(appControlContextRef.current, {
+        page: activePage,
+        label: activePage.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+      });
+    }
+  }, [activePage]);
   const [hudChatOpen, setHudChatOpen] = useState(false);
   const [hudToolModal, setHudToolModal] = useState<HudToolModal>(null);
   const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
@@ -4297,6 +4378,22 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { text: reply };
       }
 
+      // Universal App Control & Intelligent Navigation (English / Bengali / Banglish)
+      if (!params.attachments?.length) {
+        const parsedControl = parseAppControlCommand(params.text, appControlContextRef.current);
+        if (parsedControl.matched) {
+          const speakBack =
+            !prefsRef.current.quietMode &&
+            Boolean(params.speakResponse ?? (params.isVoiceOrCallMode || prefsRef.current.autoSpeak));
+          const execRes = await executeAppControlCommandRef.current(params.text, {
+            speakFeedback: speakBack,
+          });
+          if (execRes.handled) {
+            return { text: execRes.message };
+          }
+        }
+      }
+
       // Unlock Web Audio synchronously before any async awaiting so voice replies work for both text and speech
       if (!prefsRef.current.quietMode) {
         faizaVoicePlayer.unlockAudio();
@@ -5267,8 +5364,316 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (nextCandleTimeoutRef.current) clearTimeout(nextCandleTimeoutRef.current);
       if (nextCandleIntervalRef.current) clearInterval(nextCandleIntervalRef.current);
       if (ultronSuccessTimerRef.current) clearTimeout(ultronSuccessTimerRef.current);
+      if (appControlFeedbackTimerRef.current) clearTimeout(appControlFeedbackTimerRef.current);
     };
   }, []);
+
+  const switchDefaultAiProviderViaApi = useCallback(async (providerId: string) => {
+    const token = await auth.currentUser?.getIdToken().catch(() => null);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(resolveApiUrl('/api/ai-orchestrator/config'), {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ primaryProvider: providerId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || `Failed to update AI provider (${res.status})`);
+    }
+  }, []);
+
+  const openModalTarget = useCallback(
+    (target: ModalTargetId) => {
+      switch (target) {
+        case 'gmail':
+          openGmailHub('compose');
+          break;
+        case 'public_apis':
+          openPublicApisHub();
+          break;
+        case 'command_palette':
+          setCommandPaletteOpen(true);
+          break;
+        case 'voice_call':
+          setCallModeOpen(true);
+          break;
+        case 'session_drawer':
+          setSessionDrawerOpen(true);
+          break;
+        case 'quick_tools':
+          setHudToolModal('tools');
+          break;
+        case 'calculator':
+          setHudToolModal('calculator');
+          break;
+        case 'youtube':
+          setHudToolModal('youtube');
+          break;
+        case 'reminder':
+          setHudToolModal('reminder');
+          break;
+        case 'dictation':
+          dispatchOpenHandyDictation({ openPanel: true });
+          break;
+        case 'ultron_fullscreen':
+          setUltronFullscreenOpen(true);
+          break;
+        case 'nokia_snake':
+          openNokiaGames('snake');
+          break;
+        case 'nokia_space_impact':
+          openNokiaGames('space-impact');
+          break;
+        case 'nokia_bounce':
+          openNokiaGames('bounce');
+          break;
+        case 'nokia_tetris':
+          openNokiaGames('tetris');
+          break;
+        case 'nokia_racing':
+          openNokiaGames('car-racing');
+          break;
+        case 'nokia_soccer':
+          openNokiaGames('pixel-soccer');
+          break;
+        case 'nokia_pong':
+          openNokiaGames('ping-pong');
+          break;
+        case 'nokia_bricks':
+          openNokiaGames('brick-breaker');
+          break;
+        case 'nokia_memory':
+          openNokiaGames('memory-match');
+          break;
+        case 'nokia_leaderboard':
+          openNokiaSection('leaderboard');
+          break;
+        case 'nokia_multiplayer':
+          openNokiaSection('multiplayer');
+          break;
+        case 'nokia_achievements':
+          openNokiaSection('achievements');
+          break;
+        case 'nokia_daily':
+          openNokiaSection('daily');
+          break;
+        case 'nokia_companion':
+          openNokiaSection('companion');
+          break;
+        case 'nokia_profile':
+          openNokiaSection('profile');
+          break;
+        default:
+          break;
+      }
+    },
+    [
+      openGmailHub,
+      openNokiaGames,
+      openNokiaSection,
+      openPublicApisHub,
+      setCallModeOpen,
+      setCommandPaletteOpen,
+      setHudToolModal,
+      setSessionDrawerOpen,
+      setUltronFullscreenOpen,
+    ]
+  );
+
+  const executeSensitiveAction = useCallback(
+    async (actionId: SensitiveActionId): Promise<{ ok: boolean; message: string }> => {
+      try {
+        switch (actionId) {
+          case 'logout':
+            await logout();
+            return { ok: true, message: 'Signed out cleanly.' };
+          case 'clear_chat_history':
+            await apiClient.clearChatHistory();
+            await selectConversation(null);
+            return { ok: true, message: 'All conversation history has been cleared.' };
+          case 'reset_ultron_settings':
+            resetUltronSettings();
+            return { ok: true, message: 'Ultron settings have been reset to defaults.' };
+          case 'emergency_stop':
+            await emergencyStopAll('Voice/Text Emergency Stop command');
+            return { ok: true, message: 'All automation tasks stopped.' };
+          case 'remove_api_key_notice':
+            setActivePage('userpanel');
+            return {
+              ok: true,
+              message: 'Opened User Panel. Please remove API keys manually for security.',
+            };
+          case 'delete_account_notice':
+            openSettingsTarget('PRIVACY');
+            return {
+              ok: true,
+              message: 'Opened Privacy Settings. Account deletion cannot run automatically via voice.',
+            };
+          default:
+            return { ok: false, message: 'Unsupported action.' };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Action failed to execute.',
+        };
+      }
+    },
+    [emergencyStopAll, logout, openSettingsTarget, resetUltronSettings, selectConversation]
+  );
+
+  const executeAppControlCommand = useCallback(
+    async (
+      text: string,
+      options?: { speakFeedback?: boolean }
+    ): Promise<AppControlExecutionResult> => {
+      const parsed = parseAppControlCommand(text, appControlContextRef.current);
+      if (!parsed.matched) {
+        return {
+          handled: false,
+          status: 'ignored',
+          intent: 'unknown',
+          message: '',
+          nextContext: appControlContextRef.current,
+        };
+      }
+
+      showControlFeedback({
+        rawText: text,
+        intent: parsed.intent,
+        targetLabel: parsed.targetFeatureId || parsed.settingId || parsed.providerId || 'Processing',
+        status: 'executing',
+        message: 'Executing command...',
+        language: parsed.language,
+      });
+
+      const isAdminUser = Boolean(
+        userProfile?.isAdmin ||
+          firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+      );
+      const isVerifiedFounder =
+        userProfile?.email?.toLowerCase() === 'faisal.sokal55@gmail.com' &&
+        Boolean(userProfile?.isAdmin);
+
+      const result = await executeParsedAppControlCommand(parsed, appControlContextRef.current, {
+        preferences: prefsRef.current,
+        featureFlags,
+        isAdminUser,
+        isVerifiedFounder,
+        setActivePage,
+        setAvatarMode,
+        openSettingsTarget,
+        updatePreferences,
+        switchDefaultAiProvider: switchDefaultAiProviderViaApi,
+        openModalTarget,
+        executeSensitiveAction,
+      });
+
+      appControlContextRef.current = result.nextContext;
+      if (result.pendingConfirmation) {
+        setPendingControlConfirm(result.pendingConfirmation);
+      }
+
+      showControlFeedback({
+        rawText: text,
+        intent: result.intent,
+        targetLabel: result.targetLabel || '',
+        status:
+          result.status === 'ignored' ? 'error' : result.status,
+        message: result.message,
+        language: parsed.language,
+        clarificationOptions: result.clarificationOptions,
+      });
+
+      if (options?.speakFeedback && !prefsRef.current.quietMode && result.message) {
+        void speakTextRef.current(result.message);
+      }
+
+      return result;
+    },
+    [
+      executeSensitiveAction,
+      featureFlags,
+      firebaseUser?.email,
+      openModalTarget,
+      openSettingsTarget,
+      setAvatarMode,
+      showControlFeedback,
+      switchDefaultAiProviderViaApi,
+      updatePreferences,
+      userProfile?.email,
+      userProfile?.isAdmin,
+    ]
+  );
+  executeAppControlCommandRef.current = executeAppControlCommand;
+
+  const confirmControlAction = useCallback(async () => {
+    const pending = pendingControlConfirm;
+    setPendingControlConfirm(null);
+    if (!pending) return;
+
+    const isAdminUser = Boolean(
+      userProfile?.isAdmin ||
+        firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
+    );
+    const isVerifiedFounder =
+      userProfile?.email?.toLowerCase() === 'faisal.sokal55@gmail.com' &&
+      Boolean(userProfile?.isAdmin);
+
+    const res = await executeParsedAppControlCommand(
+      pending.command,
+      appControlContextRef.current,
+      {
+        preferences: prefsRef.current,
+        featureFlags,
+        isAdminUser,
+        isVerifiedFounder,
+        setActivePage,
+        setAvatarMode,
+        openSettingsTarget,
+        updatePreferences,
+        switchDefaultAiProvider: switchDefaultAiProviderViaApi,
+        openModalTarget,
+        executeSensitiveAction,
+      },
+      { confirmedSensitiveAction: true }
+    );
+    appControlContextRef.current = res.nextContext;
+    showControlFeedback({
+      rawText: pending.title,
+      intent: res.intent,
+      targetLabel: res.targetLabel || pending.title,
+      status: res.status === 'ignored' ? 'error' : res.status,
+      message: res.message,
+      language: pending.language,
+    });
+  }, [
+    executeSensitiveAction,
+    featureFlags,
+    firebaseUser?.email,
+    openModalTarget,
+    openSettingsTarget,
+    pendingControlConfirm,
+    setAvatarMode,
+    showControlFeedback,
+    switchDefaultAiProviderViaApi,
+    updatePreferences,
+    userProfile?.email,
+    userProfile?.isAdmin,
+  ]);
+
+  const cancelControlAction = useCallback(() => {
+    setPendingControlConfirm(null);
+    showControlFeedback({
+      rawText: 'Action Cancelled',
+      intent: 'sensitive_action',
+      targetLabel: 'Cancelled',
+      status: 'error',
+      message: 'Sensitive action was cancelled.',
+      language: 'en',
+    });
+  }, [showControlFeedback]);
 
   return (
     <FaizaContext.Provider
@@ -5319,7 +5724,16 @@ export const FaizaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ultronSuccessActive,
         requestedSettingsTab,
         setRequestedSettingsTab,
+        requestedSettingsAnchor,
+        setRequestedSettingsAnchor,
         openSettingsTab,
+        openSettingsTarget,
+        appControlFeedback,
+        pendingControlConfirm,
+        executeAppControlCommand,
+        confirmControlAction,
+        cancelControlAction,
+        dismissControlFeedback,
         hudChatOpen,
         setHudChatOpen,
         hudToolModal,

@@ -1382,7 +1382,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         >
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-lg rounded-2xl bg-[#0C1220] border border-[#77DDF7]/35 p-5 space-y-4 text-xs text-[#EAF0FA]"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-y-contain rounded-2xl bg-[#0C1220] border border-[#77DDF7]/35 p-4 sm:p-5 space-y-4 text-xs text-[#EAF0FA]"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>

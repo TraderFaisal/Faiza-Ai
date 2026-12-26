@@ -18,6 +18,7 @@ import { FloatingAutoReplyControl } from './components/AutoReply/FloatingAutoRep
 import { HandyDictationOverlay } from './components/Voice/HandyDictationOverlay.tsx';
 import { UltronFullscreenModal } from './components/Ultron/UltronFullscreenModal.tsx';
 import { DevicePermissionsOnboardingModal } from './components/Permissions/DevicePermissionsOnboardingModal.tsx';
+import { AppControlHud } from './components/AppControl/AppControlHud.tsx';
 import { useMobileKeyboardViewport } from './hooks/useMobileKeyboardViewport.ts';
 import {
   Camera,
@@ -41,6 +42,16 @@ const DesignLabPage = React.lazy(() =>
 const PosterStudioPage = React.lazy(() =>
   import('./pages/PosterStudio/PosterStudioPage.tsx').then((m) => ({
     default: m.PosterStudioPage,
+  }))
+);
+const LogoStudioPage = React.lazy(() =>
+  import('./pages/LogoStudio/LogoStudioPage.tsx').then((m) => ({
+    default: m.LogoStudioPage,
+  }))
+);
+const NewsCardStudioPage = React.lazy(() =>
+  import('./pages/NewsCardStudio/NewsCardStudioPage.tsx').then((m) => ({
+    default: m.NewsCardStudioPage,
   }))
 );
 const TaskCenter = React.lazy(() =>
@@ -223,6 +234,12 @@ const FaizaShell: React.FC = () => {
     stopSpeaking,
     sendMessage,
     messages,
+    appControlFeedback,
+    pendingControlConfirm,
+    confirmControlAction,
+    cancelControlAction,
+    dismissControlFeedback,
+    executeAppControlCommand,
   } = useFaiza();
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
@@ -532,6 +549,8 @@ const FaizaShell: React.FC = () => {
             {activePage === 'agents' && <AgentModePage />}
             {activePage === 'retro-sms' && <RetroSmsStudioPage />}
             {activePage === 'poster-studio' && <PosterStudioPage />}
+            {activePage === 'news-card-studio' && <NewsCardStudioPage />}
+            {activePage === 'logo-studio' && <LogoStudioPage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
             {activePage === 'tools' && <ToolsCenterPage />}
             {activePage === 'browser' && <BrowserPage />}
@@ -627,6 +646,14 @@ const FaizaShell: React.FC = () => {
       <PublicApisModal />
       <SessionHistoryDrawer />
       <DevicePermissionsOnboardingModal />
+      <AppControlHud
+        feedback={appControlFeedback}
+        pendingConfirm={pendingControlConfirm}
+        onDismiss={dismissControlFeedback}
+        onConfirm={() => void confirmControlAction()}
+        onCancelConfirm={cancelControlAction}
+        onPickClarification={(cmdText) => void executeAppControlCommand(cmdText, { speakFeedback: false })}
+      />
       {callModeOpen && (
         <Suspense fallback={null}>
           <VoiceModeOverlay />
