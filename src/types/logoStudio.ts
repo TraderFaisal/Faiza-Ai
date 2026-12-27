@@ -88,6 +88,10 @@ export interface ColorPalettePreset {
   textSecondary: string;
 }
 
+export type ReferenceMode = 'strict-reference' | 'balanced' | 'creative';
+
+export type LogoConditioningMode = 'multimodal-image' | 'text-profile-only' | 'none';
+
 export interface ReferenceStyleAnalysis {
   characterStyle: string;
   faceAndExpression: string;
@@ -104,6 +108,56 @@ export interface ReferenceStyleAnalysis {
   suggestedStyleCategory: VisualStyleCategory;
   suggestedLogoCategory: LogoCategory;
   originalAdaptationNote: string;
+  // Extended Reference Design Profile attributes
+  logoStructure?: string;
+  symbolConstruction?: string;
+  fontWeightAndProportions?: string;
+  negativeSpace?: string;
+  geometricShapes?: string;
+  lineThickness?: string;
+  renderingMedium?: string; // 2D flat, 3D, metallic, embossed, illustrated, cel-shaded, vector-clean
+  decorativeElements?: string;
+  brandIdentityTraits?: string;
+  designLanguage?: string;
+  visualHierarchy?: string;
+  isMascotReference?: boolean;
+  confidence?: number;
+}
+
+export interface ReferenceImageItem {
+  id: string;
+  label: string;
+  dataUrl: string;
+  isPrimary: boolean;
+  analysis?: ReferenceStyleAnalysis | null;
+}
+
+export interface UnifiedReferenceProfile {
+  primaryRefId: string;
+  referenceCount: number;
+  referenceLabels: string[];
+  commonTraits: string[];
+  consistencyNotes: string;
+  merged: ReferenceStyleAnalysis;
+  individualAnalyses: Array<{
+    id: string;
+    label: string;
+    isPrimary: boolean;
+    analysis: ReferenceStyleAnalysis;
+  }>;
+}
+
+export interface LogoFidelityValidation {
+  styleSimilarity: number;
+  compositionSimilarity: number;
+  typographySimilarity: number;
+  colorSimilarity: number;
+  symbolStyleSimilarity: number;
+  overallConsistency: number;
+  passed: boolean;
+  issues: string[];
+  attempt: number;
+  validatedBy: string;
 }
 
 export interface CharacterCreatorOptions {
@@ -121,6 +175,9 @@ export interface CharacterCreatorOptions {
 export interface LogoGenerationConfig {
   brandName: string;
   tagline: string;
+  initials?: string;
+  symbolDescription?: string;
+  industry?: string;
   logoCategory: LogoCategory;
   styleCategory: VisualStyleCategory;
   paletteId: string;
@@ -136,6 +193,10 @@ export interface LogoGenerationConfig {
   preferTransparent: boolean;
   qualityTier: 'standard' | 'high';
   strictNoTextInArt: boolean;
+  useHybridTextPipeline?: boolean;
+  referenceFidelity?: number; // 0-100
+  referenceMode?: ReferenceMode;
+  variationCount?: 1 | 2 | 3 | 4;
   seedHint?: string;
 }
 
@@ -250,6 +311,21 @@ export interface LogoProviderStatus {
   note: string;
 }
 
+export interface LogoVariationItem {
+  id: string;
+  imageDataUrl: string;
+  mimeType: string;
+  conceptNote: string;
+  provider: string;
+  model: string;
+  promptUsed: string;
+  transparentBackground: boolean;
+  referenceConditioningUsed: boolean;
+  conditioningMode: LogoConditioningMode;
+  fidelityValidation?: LogoFidelityValidation | null;
+  attemptsCount: number;
+}
+
 export interface LogoGenerationResult {
   imageDataUrl: string;
   mimeType: string;
@@ -257,6 +333,14 @@ export interface LogoGenerationResult {
   model: string;
   promptUsed: string;
   transparentBackground: boolean;
+  referenceConditioningUsed: boolean;
+  conditioningMode: LogoConditioningMode;
+  referenceCountUsed: number;
+  attemptsCount: number;
+  conceptNote?: string;
+  fidelityValidation?: LogoFidelityValidation | null;
+  unifiedProfile?: UnifiedReferenceProfile | null;
+  variations?: LogoVariationItem[];
   attempts: Array<{ provider: string; model: string; status: 'success' | 'failed'; reason?: string }>;
 }
 

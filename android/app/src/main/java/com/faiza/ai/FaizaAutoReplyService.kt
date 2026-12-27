@@ -62,6 +62,19 @@ class FaizaAutoReplyService : Service() {
         private const val KEY_WH_END_HOUR = "whEndHour"
         private const val KEY_WH_END_MIN = "whEndMinute"
         private const val KEY_WH_DAYS = "whDaysCsv"
+        private const val KEY_PAUSED = "globalAutomationPaused"
+        private const val KEY_AUTO_MATCH_LANG = "autoMatchLanguage"
+        private const val KEY_REPLY_LENGTH = "replyLength"
+        private const val KEY_SIG_ENABLED = "signatureEnabled"
+        private const val KEY_SIG_TEXT = "signatureText"
+        private const val KEY_PREVENT_DUP = "preventDuplicateReplies"
+        private const val KEY_QH_ENABLED = "qhEnabled"
+        private const val KEY_QH_START_HOUR = "qhStartHour"
+        private const val KEY_QH_START_MIN = "qhStartMinute"
+        private const val KEY_QH_END_HOUR = "qhEndHour"
+        private const val KEY_QH_END_MIN = "qhEndMinute"
+        private const val KEY_QH_DAYS = "qhDaysCsv"
+        private const val DEFAULT_SIGNATURE = "Replied by Fᴀɪᴢᴀ ᴀɪ࿐"
 
         private const val CHANNEL_STATUS = "faiza_auto_reply_status"
         private const val CHANNEL_ALERTS = "faiza_auto_reply_alerts"
@@ -91,7 +104,19 @@ class FaizaAutoReplyService : Service() {
             val workingStartMinute: Int,
             val workingEndHour: Int,
             val workingEndMinute: Int,
-            val workingDaysCsv: String
+            val workingDaysCsv: String,
+            val paused: Boolean = false,
+            val autoMatchLanguage: Boolean = true,
+            val replyLength: String = "short",
+            val signatureEnabled: Boolean = false,
+            val signatureText: String = DEFAULT_SIGNATURE,
+            val preventDuplicateReplies: Boolean = true,
+            val quietHoursEnabled: Boolean = false,
+            val quietStartHour: Int = 23,
+            val quietStartMinute: Int = 0,
+            val quietEndHour: Int = 7,
+            val quietEndMinute: Int = 0,
+            val quietDaysCsv: String = "0,1,2,3,4,5,6"
         )
 
         private fun prefs(context: Context) =
@@ -128,8 +153,13 @@ class FaizaAutoReplyService : Service() {
                 val arr = json.optJSONArray("allowedPackages")
                 sp.putString(KEY_ALLOWED_PACKAGES, arr?.toString() ?: "[]")
             }
-            if (json.has("allowOtherCompatible")) {
-                sp.putBoolean(KEY_ALLOW_OTHER_COMPATIBLE, json.optBoolean("allowOtherCompatible", false))
+            if (json.has("allowOtherCompatible") || json.has("allowOtherCompatibleApps")) {
+                val allowOther = if (json.has("allowOtherCompatible")) {
+                    json.optBoolean("allowOtherCompatible", false)
+                } else {
+                    json.optBoolean("allowOtherCompatibleApps", false)
+                }
+                sp.putBoolean(KEY_ALLOW_OTHER_COMPATIBLE, allowOther)
             }
             if (json.has("requireAccessibility")) {
                 sp.putBoolean(KEY_REQUIRE_ACCESSIBILITY, json.optBoolean("requireAccessibility", false))
@@ -140,14 +170,38 @@ class FaizaAutoReplyService : Service() {
             if (json.has("masterKillSwitch")) {
                 sp.putBoolean(KEY_MASTER_KILL_SWITCH, json.optBoolean("masterKillSwitch", false))
             }
+            if (json.has("paused") || json.has("globalAutomationPaused")) {
+                val paused = if (json.has("paused")) {
+                    json.optBoolean("paused", false)
+                } else {
+                    json.optBoolean("globalAutomationPaused", false)
+                }
+                sp.putBoolean(KEY_PAUSED, paused)
+            }
             if (json.has("manualApprovalMode")) {
                 sp.putBoolean(KEY_MANUAL_APPROVAL_MODE, json.optBoolean("manualApprovalMode", true))
             }
             if (json.has("language")) {
                 sp.putString(KEY_LANGUAGE, json.optString("language", "banglish").ifBlank { "banglish" })
             }
+            if (json.has("autoMatchLanguage")) {
+                sp.putBoolean(KEY_AUTO_MATCH_LANG, json.optBoolean("autoMatchLanguage", true))
+            }
             if (json.has("personality")) {
                 sp.putString(KEY_PERSONALITY, json.optString("personality", "normal").ifBlank { "normal" })
+            }
+            if (json.has("replyLength")) {
+                val len = json.optString("replyLength", "short").lowercase()
+                sp.putString(KEY_REPLY_LENGTH, if (len == "medium" || len == "detailed") len else "short")
+            }
+            if (json.has("signatureEnabled")) {
+                sp.putBoolean(KEY_SIG_ENABLED, json.optBoolean("signatureEnabled", false))
+            }
+            if (json.has("signatureText")) {
+                sp.putString(
+                    KEY_SIG_TEXT,
+                    json.optString("signatureText", DEFAULT_SIGNATURE).trim().take(80).ifBlank { DEFAULT_SIGNATURE }
+                )
             }
             if (json.has("allowSavageMode")) {
                 sp.putBoolean(KEY_ALLOW_SAVAGE, json.optBoolean("allowSavageMode", false))
@@ -167,6 +221,9 @@ class FaizaAutoReplyService : Service() {
             if (json.has("preventAutomatedLoops")) {
                 sp.putBoolean(KEY_PREVENT_LOOPS, json.optBoolean("preventAutomatedLoops", true))
             }
+            if (json.has("preventDuplicateReplies")) {
+                sp.putBoolean(KEY_PREVENT_DUP, json.optBoolean("preventDuplicateReplies", true))
+            }
             if (json.has("cooldownSeconds")) {
                 sp.putInt(KEY_COOLDOWN_SEC, json.optInt("cooldownSeconds", 20).coerceIn(5, 3600))
             }
@@ -176,6 +233,7 @@ class FaizaAutoReplyService : Service() {
             if (json.has("maxRepliesPerConversation")) {
                 sp.putInt(KEY_MAX_REPLIES, json.optInt("maxRepliesPerConversation", 5).coerceIn(1, 50))
             }
+            // Accept BOTH nested workingHours JSON AND flat workingHoursEnabled fields
             val wh = json.optJSONObject("workingHours")
             if (wh != null) {
                 sp.putBoolean(KEY_WH_ENABLED, wh.optBoolean("enabled", false))
@@ -188,8 +246,44 @@ class FaizaAutoReplyService : Service() {
                     val csv = (0 until daysArr.length()).map { daysArr.optInt(it) }.joinToString(",")
                     sp.putString(KEY_WH_DAYS, csv)
                 }
+            } else if (json.has("workingHoursEnabled")) {
+                sp.putBoolean(KEY_WH_ENABLED, json.optBoolean("workingHoursEnabled", false))
+                if (json.has("workingStartHour")) sp.putInt(KEY_WH_START_HOUR, json.optInt("workingStartHour", 9).coerceIn(0, 23))
+                if (json.has("workingStartMinute")) sp.putInt(KEY_WH_START_MIN, json.optInt("workingStartMinute", 0).coerceIn(0, 59))
+                if (json.has("workingEndHour")) sp.putInt(KEY_WH_END_HOUR, json.optInt("workingEndHour", 22).coerceIn(0, 23))
+                if (json.has("workingEndMinute")) sp.putInt(KEY_WH_END_MIN, json.optInt("workingEndMinute", 0).coerceIn(0, 59))
+                if (json.has("workingDaysCsv")) sp.putString(KEY_WH_DAYS, json.optString("workingDaysCsv", "0,1,2,3,4,5,6"))
+            }
+            // Accept BOTH nested quietHours JSON AND flat quietHoursEnabled fields
+            val qh = json.optJSONObject("quietHours")
+            if (qh != null) {
+                sp.putBoolean(KEY_QH_ENABLED, qh.optBoolean("enabled", false))
+                sp.putInt(KEY_QH_START_HOUR, qh.optInt("startHour", 23).coerceIn(0, 23))
+                sp.putInt(KEY_QH_START_MIN, qh.optInt("startMinute", 0).coerceIn(0, 59))
+                sp.putInt(KEY_QH_END_HOUR, qh.optInt("endHour", 7).coerceIn(0, 23))
+                sp.putInt(KEY_QH_END_MIN, qh.optInt("endMinute", 0).coerceIn(0, 59))
+                val daysArr = qh.optJSONArray("days")
+                if (daysArr != null) {
+                    val csv = (0 until daysArr.length()).map { daysArr.optInt(it) }.joinToString(",")
+                    sp.putString(KEY_QH_DAYS, csv)
+                }
+            } else if (json.has("quietHoursEnabled")) {
+                sp.putBoolean(KEY_QH_ENABLED, json.optBoolean("quietHoursEnabled", false))
+                if (json.has("quietStartHour")) sp.putInt(KEY_QH_START_HOUR, json.optInt("quietStartHour", 23).coerceIn(0, 23))
+                if (json.has("quietStartMinute")) sp.putInt(KEY_QH_START_MIN, json.optInt("quietStartMinute", 0).coerceIn(0, 59))
+                if (json.has("quietEndHour")) sp.putInt(KEY_QH_END_HOUR, json.optInt("quietEndHour", 7).coerceIn(0, 23))
+                if (json.has("quietEndMinute")) sp.putInt(KEY_QH_END_MIN, json.optInt("quietEndMinute", 0).coerceIn(0, 59))
+                if (json.has("quietDaysCsv")) sp.putString(KEY_QH_DAYS, json.optString("quietDaysCsv", "0,1,2,3,4,5,6"))
             }
             sp.apply()
+        }
+
+        fun setKillSwitch(context: Context, engaged: Boolean) {
+            prefs(context).edit().putBoolean(KEY_MASTER_KILL_SWITCH, engaged).apply()
+        }
+
+        fun setPaused(context: Context, paused: Boolean) {
+            prefs(context).edit().putBoolean(KEY_PAUSED, paused).apply()
         }
 
         fun getNativeRulesSnapshot(context: Context): NativeRulesSnapshot {
@@ -214,7 +308,19 @@ class FaizaAutoReplyService : Service() {
                 workingStartMinute = sp.getInt(KEY_WH_START_MIN, 0),
                 workingEndHour = sp.getInt(KEY_WH_END_HOUR, 22),
                 workingEndMinute = sp.getInt(KEY_WH_END_MIN, 0),
-                workingDaysCsv = sp.getString(KEY_WH_DAYS, "0,1,2,3,4,5,6") ?: "0,1,2,3,4,5,6"
+                workingDaysCsv = sp.getString(KEY_WH_DAYS, "0,1,2,3,4,5,6") ?: "0,1,2,3,4,5,6",
+                paused = sp.getBoolean(KEY_PAUSED, false),
+                autoMatchLanguage = sp.getBoolean(KEY_AUTO_MATCH_LANG, true),
+                replyLength = sp.getString(KEY_REPLY_LENGTH, "short") ?: "short",
+                signatureEnabled = sp.getBoolean(KEY_SIG_ENABLED, false),
+                signatureText = sp.getString(KEY_SIG_TEXT, DEFAULT_SIGNATURE) ?: DEFAULT_SIGNATURE,
+                preventDuplicateReplies = sp.getBoolean(KEY_PREVENT_DUP, true),
+                quietHoursEnabled = sp.getBoolean(KEY_QH_ENABLED, false),
+                quietStartHour = sp.getInt(KEY_QH_START_HOUR, 23),
+                quietStartMinute = sp.getInt(KEY_QH_START_MIN, 0),
+                quietEndHour = sp.getInt(KEY_QH_END_HOUR, 7),
+                quietEndMinute = sp.getInt(KEY_QH_END_MIN, 0),
+                quietDaysCsv = sp.getString(KEY_QH_DAYS, "0,1,2,3,4,5,6") ?: "0,1,2,3,4,5,6"
             )
         }
 
@@ -427,6 +533,10 @@ class FaizaAutoReplyService : Service() {
                 put("batteryOptimizationIgnored", FaizaPermissionManager.isBatteryOptimizationIgnored(context))
                 put("allowedPackages", JSONArray(sp.getString(KEY_ALLOWED_PACKAGES, "[]") ?: "[]"))
                 put("allowOtherCompatible", sp.getBoolean(KEY_ALLOW_OTHER_COMPATIBLE, false))
+                put("paused", sp.getBoolean(KEY_PAUSED, false))
+                put("autoMatchLanguage", sp.getBoolean(KEY_AUTO_MATCH_LANG, true))
+                put("replyLength", sp.getString(KEY_REPLY_LENGTH, "short") ?: "short")
+                put("signatureEnabled", sp.getBoolean(KEY_SIG_ENABLED, false))
                 put("diagnostics", FaizaMessagingDiagnostics.getJson(context))
                 put(
                     "osRestrictionNote",

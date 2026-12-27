@@ -48,6 +48,20 @@ export const plans = pgTable(
         experimentalFeatures: boolean;
         priorityProcessing: boolean;
         customPersonality: boolean;
+        durationDays?: number | null;
+        priceBdt?: number;
+        billingGroup?: 'FREE' | 'PASS' | 'SUBSCRIPTION' | 'LIFETIME';
+        newsCardMaxTemplates?: number;
+        posterMaxTemplates?: number;
+        logoMaxTemplates?: number;
+        logoDailyGenerations?: number;
+        logoMultiReference?: boolean;
+        logoVariationsMax?: number;
+        aiDesignAccess?: boolean;
+        photoToolsAccess?: boolean;
+        hdExport?: boolean;
+        watermarkFree?: boolean;
+        svgExport?: boolean;
       }>()
       .notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -1570,5 +1584,123 @@ export const designReferences = pgTable(
   ]
 );
 
+// ---------------- FAIZA AI Autonomous Agentic Mode (25+ Step DeepSeek Agent) ----------------
 
+export const agenticTasks = pgTable(
+  'agentic_tasks',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    objective: text('objective').notNull(),
+    complexity: text('complexity').notNull().default('COMPLEX'), // SIMPLE | MODERATE | COMPLEX | DEEP_RESEARCH
+    domain: text('domain').notNull().default('GENERAL'),
+    status: text('status').notNull().default('IDLE'), // IDLE | PLANNING | RUNNING | WAITING_FOR_APPROVAL | PAUSED | RETRYING | COMPLETED | FAILED | CANCELLED
+    currentPhase: text('current_phase').notNull().default('IDLE'),
+    currentStepIndex: integer('current_step_index').notNull().default(0),
+    totalSteps: integer('total_steps').notNull().default(0),
+    completedSteps: integer('completed_steps').notNull().default(0),
+    failedSteps: integer('failed_steps').notNull().default(0),
+    blockedSteps: integer('blocked_steps').notNull().default(0),
+    unverifiedSteps: integer('unverified_steps').notNull().default(0),
+    retryCount: integer('retry_count').notNull().default(0),
+    tokenBudget: integer('token_budget').notNull().default(120000),
+    tokensUsed: integer('tokens_used').notNull().default(0),
+    promptTokens: integer('prompt_tokens').notNull().default(0),
+    completionTokens: integer('completion_tokens').notNull().default(0),
+    estimatedCostUsd: text('estimated_cost_usd').notNull().default('0'),
+    maxSteps: integer('max_steps').notNull().default(40),
+    maxRuntimeSec: integer('max_runtime_sec').notNull().default(300),
+    retryBudget: integer('retry_budget').notNull().default(12),
+    providerUsed: text('provider_used').notNull().default('deepseek'),
+    modelUsed: text('model_used').notNull().default('deepseek-chat'),
+    allowFallback: boolean('allow_fallback').notNull().default(true),
+    pendingApprovalStepId: uuid('pending_approval_step_id'),
+    planSummary: text('plan_summary'),
+    checkpointJson: jsonb('checkpoint_json').$type<Record<string, unknown>>(),
+    contextSummary: text('context_summary'),
+    finalReportMd: text('final_report_md'),
+    findingsJson: jsonb('findings_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    recommendationsJson: jsonb('recommendations_json').$type<string[]>().notNull().default([]),
+    limitationsJson: jsonb('limitations_json').$type<string[]>().notNull().default([]),
+    sourcesJson: jsonb('sources_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    errorMessage: text('error_message'),
+    startedAt: timestamp('started_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('agentic_tasks_user_id_idx').on(table.userId),
+    index('agentic_tasks_status_idx').on(table.status),
+    index('agentic_tasks_created_at_idx').on(table.createdAt),
+  ]
+);
 
+export const agenticSteps = pgTable(
+  'agentic_steps',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .references(() => agenticTasks.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    stepIndex: integer('step_index').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    objective: text('objective').notNull().default(''),
+    toolName: text('tool_name').notNull(),
+    inputParams: jsonb('input_params').$type<Record<string, unknown>>().notNull().default({}),
+    expectedResult: text('expected_result').notNull().default(''),
+    riskLevel: text('risk_level').notNull().default('LOW'),
+    requiresApproval: boolean('requires_approval').notNull().default(false),
+    verificationMethod: text('verification_method').notNull().default(''),
+    retryPolicy: jsonb('retry_policy').$type<{ maxAttempts: number; backoffMs: number; fallbackTool?: string }>().notNull(),
+    dependencies: jsonb('dependencies').$type<number[]>().notNull().default([]),
+    status: text('status').notNull().default('PENDING'),
+    attempts: integer('attempts').notNull().default(0),
+    durationMs: integer('duration_ms').notNull().default(0),
+    outputJson: jsonb('output_json').$type<Record<string, unknown>>(),
+    verificationStatus: text('verification_status').notNull().default('PENDING'),
+    verificationSummary: text('verification_summary'),
+    recoveryNote: text('recovery_note'),
+    errorMessage: text('error_message'),
+    approvedAt: timestamp('approved_at'),
+    rejectedAt: timestamp('rejected_at'),
+    startedAt: timestamp('started_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('agentic_steps_task_id_idx').on(table.taskId),
+    index('agentic_steps_user_id_idx').on(table.userId),
+    uniqueIndex('agentic_steps_task_idx_uidx').on(table.taskId, table.stepIndex),
+  ]
+);
+
+export const agenticLogs = pgTable(
+  'agentic_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .references(() => agenticTasks.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    stepIndex: integer('step_index'),
+    phase: text('phase').notNull().default('IDLE'),
+    level: text('level').notNull().default('INFO'),
+    message: text('message').notNull(),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('agentic_logs_task_id_idx').on(table.taskId),
+    index('agentic_logs_created_at_idx').on(table.createdAt),
+  ]
+);

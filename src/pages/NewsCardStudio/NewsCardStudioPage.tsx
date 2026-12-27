@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -50,7 +50,9 @@ import {
   shareImageExternal,
 } from '../../services/visualDesign/nativeExport.ts';
 import {
-  cloneValue,
+  cloneDocumentStructural,
+  cloneLayerStructural,
+  createImageLayer,
   generatePosterId,
   pushHistory,
   redoHistory,
@@ -58,6 +60,11 @@ import {
   undoHistory,
   type HistoryState,
 } from '../../services/posterStudio/documentUtils.ts';
+import {
+  processUploadImageFile,
+  removeImageBackgroundClient,
+} from '../../services/posterStudio/imageProcessing.ts';
+import { smartReflowDocument } from '../../services/posterStudio/smartReflow.ts';
 import {
   copyPosterToClipboard,
   exportPosterNode,
@@ -81,7 +88,12 @@ import { ExportPanel } from '../../components/PosterStudio/ExportPanel.tsx';
 import { ReferenceLibraryPanel } from '../../components/VisualDesign/ReferenceLibraryPanel.tsx';
 import { DesignPlannerModal } from '../../components/VisualDesign/DesignPlannerModal.tsx';
 import { TemplateLibraryPanel } from '../../components/NewsCardStudio/TemplateLibraryPanel.tsx';
+import { TemplateQuickPreviewModal } from '../../components/NewsCardStudio/TemplateQuickPreviewModal.tsx';
 import { FidelityComparePanel } from '../../components/NewsCardStudio/FidelityComparePanel.tsx';
+import { NewsPhotoPanel } from '../../components/NewsCardStudio/NewsPhotoPanel.tsx';
+import { CutoutRefineModal } from '../../components/PosterStudio/CutoutRefineModal.tsx';
+import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
+import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
 import type {
   CompareViewMode,
   FidelityMode,
@@ -89,7 +101,11 @@ import type {
   NewsCardTemplateRecord,
   RefCode,
 } from '../../types/newsCardStudio.ts';
-import { getReferenceProfileByCode } from '../../services/newsCardStudio/referenceProfiles.ts';
+import {
+  getReferenceProfileByCode,
+  REFERENCE_DESIGN_PROFILES,
+} from '../../services/newsCardStudio/referenceProfiles.ts';
+import { buildReconstructedDocument } from '../../services/newsCardStudio/templateFactory.ts';
 import { validateTemplateFidelity } from '../../services/newsCardStudio/fidelityValidator.ts';
 import {
   deleteTemplateRecord,
@@ -106,6 +122,18 @@ import {
 } from '../../services/newsCardStudio/templateStore.ts';
 
 const NEWS_DRAFT_STORAGE_KEY = 'faiza_news_card_draft_v1';
+const NEWS_RECENT_STORAGE_KEY = 'faiza_news_card_recent_v1';
+
+function loadRecentTemplateIds(): string[] {
+  try {
+    const raw = localStorage.getItem(NEWS_RECENT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string').slice(0, 16) : [];
+  } catch {
+    return [];
+  }
+}
 
 const BENGALI_FONTS: Array<NewsCardDraft['fontFamily']> = [
   'Hind Siliguri',
@@ -151,38 +179,65 @@ function createInitialDraft(): NewsCardDraft {
   return def;
 }
 
-type LeftNewsTab = 'templates' | 'content' | 'fidelity' | 'references';
+type LeftNewsTab = 'templates' | 'photo' | 'content' | 'fidelity' | 'references';
+
+const QUICK_RESIZE_FORMATS: Array<{ label: string; w: number; h: number }> = [
+  { label: '1:1', w: 1080, h: 1080 },
+  { label: '4:5', w: 1080, h: 1350 },
+  { label: '9:16', w: 1080, h: 1920 },
+  { label: '16:9', w: 1280, h: 720 },
+];
+
+const EMPTY_QUEUE_STATE: NewsCardQueueState = {
+  version: 3,
+  fidelityMode: 'ADAPTIVE',
+  lastRunAt: null,
+  items: [],
+};
+
+function buildInitialStarterDocument(
+  initialDraft: NewsCardDraft,
+  editorialRefs: DesignReferenceItem[]
+): PosterDocument {
+  const starterProfile = REFERENCE_DESIGN_PROFILES[0];
+  if (starterProfile) {
+    try {
+      return buildReconstructedDocument(starterProfile, 'T01');
+    } catch {
+      // fall through to draft builder
+    }
+  }
+  return buildNewsCardDocument(initialDraft, editorialRefs[0] || null);
+}
 
 export const NewsCardStudioPage: React.FC = () => {
-  const { setActivePage } = useFaiza();
+  const { setActivePage, entitlement, userProfile } = useFaiza();
+  const isAdmin = Boolean(userProfile?.isAdmin);
+  const studioAccess = useMemo(
+    () => getEffectiveStudioAccess(entitlement, isAdmin),
+    [entitlement, isAdmin]
+  );
   const editorialRefs = useMemo(() => getEditorialReferences(), []);
 
   const [fidelityMode, setFidelityMode] = useState<FidelityMode>('ADAPTIVE');
-  const [templates, setTemplates] = useState<NewsCardTemplateRecord[]>(() =>
-    loadMergedTemplates('ADAPTIVE')
-  );
-  const [queueState, setQueueState] = useState<NewsCardQueueState>(() => loadQueueState('ADAPTIVE'));
-  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(
-    () => templates.find((t) => t.id === 'NCST-REF01-T01')?.id || templates[0]?.id || null
-  );
+  // Instant first paint: hydrate all 100 templates asynchronously after initial frame
+  const [templates, setTemplates] = useState<NewsCardTemplateRecord[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(true);
+  const [queueState, setQueueState] = useState<NewsCardQueueState>(EMPTY_QUEUE_STATE);
+  const [activeTemplateId, setActiveTemplateId] = useState<string | null>('NCST-REF01-T01');
   const [compareMode, setCompareMode] = useState<CompareViewMode>('edit');
   const [overlayOpacity, setOverlayOpacity] = useState(0.45);
   const [splitPercent, setSplitPercent] = useState(50);
 
   const [draft, setDraft] = useState<NewsCardDraft>(() => createInitialDraft());
   const [selectedRef, setSelectedRef] = useState<DesignReferenceItem | null>(
-    () => editorialRefs.find((r) => r.id === createInitialDraft().referenceId) || editorialRefs[0] || null
+    () => editorialRefs.find((r) => r.id === draft.referenceId) || editorialRefs[0] || null
   );
-  const [history, setHistory] = useState<HistoryState>(() => {
-    const initialTpl = templates.find((t) => t.id === 'NCST-REF01-T01') || templates[0];
-    return {
-      past: [],
-      present: initialTpl
-        ? cloneValue(initialTpl.document)
-        : buildNewsCardDocument(createInitialDraft(), editorialRefs[0] || null),
-      future: [],
-    };
-  });
+  const [history, setHistory] = useState<HistoryState>(() => ({
+    past: [],
+    present: buildInitialStarterDocument(draft, editorialRefs),
+    future: [],
+  }));
   const doc = history.present;
 
   const [customFonts, setCustomFonts] = useState<PosterFontDef[]>([]);
@@ -196,6 +251,53 @@ export const NewsCardStudioPage: React.FC = () => {
   const [plannerRefs, setPlannerRefs] = useState<DesignReferenceItem[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [cuttingOut, setCuttingOut] = useState(false);
+  const [refineModalLayerId, setRefineModalLayerId] = useState<string | null>(null);
+  const [recentTemplateIds, setRecentTemplateIds] = useState<string[]>(() => loadRecentTemplateIds());
+  const [previewTpl, setPreviewTpl] = useState<NewsCardTemplateRecord | null>(null);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    title: string;
+    reason: string;
+    recommendedCode?: string;
+  }>({ open: false, title: '', reason: '' });
+
+  // Hydrate all 100 templates & queue off the initial render path so mobile never hangs on open
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      const merged = loadMergedTemplates('ADAPTIVE');
+      const queue = loadQueueState('ADAPTIVE');
+      startTransition(() => {
+        if (!active) return;
+        setTemplates(merged);
+        setQueueState(queue);
+        setTemplatesLoading(false);
+        const preferred = merged.find((t) => t.id === 'NCST-REF01-T01') || merged[0];
+        if (preferred) {
+          setActiveTemplateId((curr) => curr || preferred.id);
+        }
+      });
+    }, 24);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const isNewsTplUnlocked = useCallback(
+    (index: number) => isAdmin || index < studioAccess.newsCardMaxTemplates,
+    [isAdmin, studioAccess.newsCardMaxTemplates]
+  );
+
+  const openUpgrade = useCallback(
+    (title: string, reason: string, recommendedCode = 'PLAN_30D') => {
+      setUpgradeModal({ open: true, title, reason, recommendedCode });
+    },
+    []
+  );
 
   const activeTemplate = useMemo(
     () => templates.find((t) => t.id === activeTemplateId) || null,
@@ -204,23 +306,30 @@ export const NewsCardStudioPage: React.FC = () => {
 
   const activeRefProfile = useMemo(() => {
     if (activeTemplate) return getReferenceProfileByCode(activeTemplate.refCode);
+    if (activeTemplateId?.startsWith('NCST-REF')) {
+      const m = activeTemplateId.match(/^NCST-(REF\d{2})/i);
+      if (m) return getReferenceProfileByCode(m[1].toUpperCase() as RefCode);
+    }
     const refMatch = selectedRef?.id?.match(/^ref-(\d{2})$/i);
     if (refMatch) {
       return getReferenceProfileByCode(`REF${refMatch[1]}` as RefCode);
     }
-    return null;
-  }, [activeTemplate, selectedRef]);
+    return REFERENCE_DESIGN_PROFILES[0] || null;
+  }, [activeTemplate, activeTemplateId, selectedRef]);
 
+  // Only run fidelity scoring when the Fidelity tab is visible (avoids 60x/s validation while dragging!)
   const liveFidelityReport = useMemo(() => {
-    if (!activeRefProfile) return null;
+    if (leftTab !== 'fidelity' || !activeRefProfile) return null;
     return validateTemplateFidelity(doc, activeRefProfile, fidelityMode);
-  }, [doc, activeRefProfile, fidelityMode]);
+  }, [leftTab, doc, activeRefProfile, fidelityMode]);
 
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const exportSurfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const mainImgInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const extraImgInputRef = useRef<HTMLInputElement | null>(null);
+  const targetImageLayerIdRef = useRef<string | null>(null);
 
   const showNotice = useCallback((msg: string) => {
     setToast(msg);
@@ -309,30 +418,62 @@ export const NewsCardStudioPage: React.FC = () => {
 
   const pushHistorySnapshot = useCallback((snapshot: PosterDocument) => {
     setHistory((h) => ({
-      past: [...h.past, cloneValue(snapshot)].slice(-40),
+      past: [...h.past, cloneDocumentStructural(snapshot)].slice(-30),
       present: h.present,
       future: [],
     }));
   }, []);
 
-  const readImageFile = (file: File, onLoaded: (dataUrl: string) => void) => {
-    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
-      showNotice('Please select a PNG, JPG, or WebP image.');
-      return;
-    }
-    if (file.size > 6 * 1024 * 1024) {
-      showNotice('Image must be under 6 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => onLoaded(String(reader.result || ''));
-    reader.readAsDataURL(file);
-  };
+  const processSelectedImageFile = useCallback(
+    async (
+      file: File
+    ): Promise<{ dataUrl: string; width: number; height: number } | null> => {
+      const mimeOk = /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+      if (!mimeOk) {
+        showNotice('Please select a valid image (PNG, JPG, or WebP).');
+        return null;
+      }
+      if (file.size > 25 * 1024 * 1024) {
+        showNotice('Source photo must be under 25 MB.');
+        return null;
+      }
+      setPhotoUploading(true);
+      try {
+        const maxDim = typeof window !== 'undefined' && window.innerWidth < 768 ? 1080 : 1400;
+        const processed = await processUploadImageFile(file, maxDim);
+        return { dataUrl: processed.dataUrl, width: processed.width, height: processed.height };
+      } catch {
+        showNotice('Could not read that image. Try a JPG or PNG photo.');
+        return null;
+      } finally {
+        setPhotoUploading(false);
+      }
+    },
+    [showNotice]
+  );
 
   const handleSelectTemplate = useCallback(
     (tpl: NewsCardTemplateRecord, openCompare = false) => {
+      const idx = templates.findIndex((t) => t.id === tpl.id);
+      if (idx >= 0 && !isNewsTplUnlocked(idx)) {
+        openUpgrade(
+          'Unlock News Card Template',
+          `Your ${studioAccess.planName} plan includes the first ${studioAccess.newsCardMaxTemplates} starter News Card templates. Upgrade to a 1-Day Pass (৳29) or higher to unlock "${tpl.name}" and more V3 unique designs.`,
+          'PASS_1D'
+        );
+        return;
+      }
       setActiveTemplateId(tpl.id);
-      const nextDoc = cloneValue(tpl.document);
+      setRecentTemplateIds((prev) => {
+        const next = [tpl.id, ...prev.filter((id) => id !== tpl.id)].slice(0, 16);
+        try {
+          localStorage.setItem(NEWS_RECENT_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore quota
+        }
+        return next;
+      });
+      const nextDoc = cloneDocumentStructural(tpl.document);
       setHistory((h) => pushHistory(h, nextDoc));
       setSelectedIds([]);
       setCompareMode(openCompare ? 'split' : 'edit');
@@ -349,7 +490,7 @@ export const NewsCardStudioPage: React.FC = () => {
           : `Loaded editable template ${tpl.id}.`
       );
     },
-    [fitToViewport, showNotice]
+    [templates, isNewsTplUnlocked, openUpgrade, studioAccess.planName, studioAccess.newsCardMaxTemplates, fitToViewport, showNotice]
   );
 
   const handleToggleFavoriteTpl = useCallback(
@@ -400,7 +541,7 @@ export const NewsCardStudioPage: React.FC = () => {
       setTemplates(nextList);
       const restored = nextList.find((t) => t.id === tpl.id);
       if (restored && activeTemplateId === tpl.id) {
-        setHistory((h) => pushHistory(h, cloneValue(restored.document)));
+        setHistory((h) => pushHistory(h, cloneDocumentStructural(restored.document)));
       }
       showNotice(`Reset ${tpl.id} to original faithful reconstruction.`);
     },
@@ -441,49 +582,207 @@ export const NewsCardStudioPage: React.FC = () => {
     [selectedIds]
   );
 
-  const handleMainImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMainImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    readImageFile(file, (dataUrl) => {
-      if (activeTemplate) {
-        const imgLayer =
-          doc.layers.find((l): l is ImageLayer => l.type === 'image' && selectedIds.includes(l.id)) ||
-          doc.layers.find(
-            (l): l is ImageLayer =>
-              l.type === 'image' && !/logo/i.test(l.name) && !l.locked
-          ) ||
-          doc.layers.find((l): l is ImageLayer => l.type === 'image');
-        if (imgLayer) {
-          updateLayer(imgLayer.id, { src: dataUrl, placeholderLabel: undefined }, true);
-          showNotice(`Replaced photo in "${imgLayer.name}".`);
-          return;
-        }
+    const processed = await processSelectedImageFile(file);
+    if (!processed) return;
+
+    const explicitTargetId = targetImageLayerIdRef.current;
+    targetImageLayerIdRef.current = null;
+
+    setDraft((prev) => ({ ...prev, mainImageDataUrl: processed.dataUrl }));
+    setHistory((h) => {
+      const layers = h.present.layers;
+      const targetLayer =
+        (explicitTargetId
+          ? layers.find((l): l is ImageLayer => l.id === explicitTargetId && l.type === 'image')
+          : undefined) ||
+        layers.find((l): l is ImageLayer => l.type === 'image' && selectedIds.includes(l.id)) ||
+        layers.find((l): l is ImageLayer => l.type === 'image' && Boolean(l.isCharacterPlaceholder)) ||
+        layers.find(
+          (l): l is ImageLayer => l.type === 'image' && !/logo|brand/i.test(l.name) && !l.locked
+        );
+
+      if (targetLayer) {
+        const next: PosterDocument = {
+          ...h.present,
+          updatedAt: new Date().toISOString(),
+          layers: layers.map((l) =>
+            l.id === targetLayer.id
+              ? ({
+                  ...l,
+                  src: processed.dataUrl,
+                  isCharacterPlaceholder: false,
+                  placeholderLabel: undefined,
+                } as PosterLayer)
+              : l
+          ),
+        };
+        setSelectedIds([targetLayer.id]);
+        showNotice(`Photo updated in "${targetLayer.name}".`);
+        return pushHistory(h, next);
       }
-      rebuildFromDraft({ ...draft, mainImageDataUrl: dataUrl }, undefined, true);
-      showNotice('Updated news card photo.');
+
+      // No existing photo layer — insert a new framed ImageLayer without wiping the template!
+      const newLayer = createImageLayer(
+        h.present,
+        processed.dataUrl,
+        'Main Photo',
+        processed.width,
+        processed.height,
+        true
+      );
+      newLayer.outlineStyle = draft.imageOutlineEnabled ? 'white' : 'none';
+      newLayer.outlineWidth = draft.imageOutlineEnabled ? 8 : 0;
+      const next: PosterDocument = {
+        ...h.present,
+        updatedAt: new Date().toISOString(),
+        layers: [...layers, newLayer],
+      };
+      setSelectedIds([newLayer.id]);
+      showNotice('Added photo as an editable layer.');
+      return pushHistory(h, next);
     });
   };
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    readImageFile(file, (dataUrl) => {
-      if (activeTemplate) {
-        const logoLayer = doc.layers.find(
-          (l): l is ImageLayer => l.type === 'image' && /logo|brand/i.test(l.name)
-        );
-        if (logoLayer) {
-          updateLayer(logoLayer.id, { src: dataUrl, placeholderLabel: undefined }, true);
-          showNotice('Replaced brand logo layer.');
-          return;
-        }
+    const processed = await processSelectedImageFile(file);
+    if (!processed) return;
+
+    setDraft((prev) => ({ ...prev, logoDataUrl: processed.dataUrl }));
+    setHistory((h) => {
+      const layers = h.present.layers;
+      const logoLayer = layers.find(
+        (l): l is ImageLayer => l.type === 'image' && /logo|brand/i.test(l.name)
+      );
+      if (logoLayer) {
+        const next: PosterDocument = {
+          ...h.present,
+          updatedAt: new Date().toISOString(),
+          layers: layers.map((l) =>
+            l.id === logoLayer.id
+              ? ({
+                  ...l,
+                  src: processed.dataUrl,
+                  isCharacterPlaceholder: false,
+                  placeholderLabel: undefined,
+                } as PosterLayer)
+              : l
+          ),
+        };
+        setSelectedIds([logoLayer.id]);
+        showNotice('Replaced brand logo layer.');
+        return pushHistory(h, next);
       }
-      rebuildFromDraft({ ...draft, logoDataUrl: dataUrl }, undefined, true);
-      showNotice('Updated brand logo.');
+
+      // Insert a neat corner brand logo layer without destroying the template!
+      const newLogo = createImageLayer(
+        h.present,
+        processed.dataUrl,
+        'Brand Logo',
+        processed.width,
+        processed.height,
+        false
+      );
+      const maxLogoW = Math.round(h.present.width * 0.22);
+      const ratio = processed.width / Math.max(1, processed.height);
+      newLogo.width = Math.min(maxLogoW, newLogo.width);
+      newLogo.height = Math.max(48, Math.round(newLogo.width / ratio));
+      newLogo.x = 44;
+      newLogo.y = 40;
+      newLogo.outlineStyle = 'none';
+      newLogo.outlineWidth = 0;
+      const next: PosterDocument = {
+        ...h.present,
+        updatedAt: new Date().toISOString(),
+        layers: [...layers, newLogo],
+      };
+      setSelectedIds([newLogo.id]);
+      showNotice('Added brand logo to top corner.');
+      return pushHistory(h, next);
     });
   };
+
+  const handleAddExtraPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const processed = await processSelectedImageFile(file);
+    if (!processed) return;
+
+    setHistory((h) => {
+      const count = h.present.layers.filter((l) => l.type === 'image').length + 1;
+      const newLayer = createImageLayer(
+        h.present,
+        processed.dataUrl,
+        `Photo Layer ${count}`,
+        processed.width,
+        processed.height,
+        false
+      );
+      const next: PosterDocument = {
+        ...h.present,
+        updatedAt: new Date().toISOString(),
+        layers: [...h.present.layers, newLayer],
+      };
+      setSelectedIds([newLayer.id]);
+      showNotice(`Added "${newLayer.name}". Drag or resize on canvas.`);
+      return pushHistory(h, next);
+    });
+  };
+
+  const handleAutoCutout = useCallback(
+    async (layer: ImageLayer) => {
+      if (!layer.src) return;
+      setCuttingOut(true);
+      try {
+        const res = await removeImageBackgroundClient(layer.src, {
+          tolerance: 42,
+          feather: 14,
+          mode: 'flood',
+        });
+        updateLayer(
+          layer.id,
+          {
+            src: res.dataUrl,
+            hasCutoutApplied: true,
+            isCharacterPlaceholder: false,
+            outlineStyle: layer.outlineStyle === 'none' ? 'white' : layer.outlineStyle,
+            outlineWidth: layer.outlineWidth || 8,
+          },
+          true
+        );
+        showNotice(`Auto cutout complete (${Math.round(res.removedRatio * 100)}% removed).`);
+      } catch {
+        showNotice('Auto cutout could not process this photo. Try Refine brush.');
+      } finally {
+        setCuttingOut(false);
+      }
+    },
+    [showNotice, updateLayer]
+  );
+
+  const handleClearImageLayer = useCallback(
+    (layerId: string) => {
+      updateLayer(layerId, { src: '', isCharacterPlaceholder: true, placeholderLabel: 'Add Photo' }, true);
+      showNotice('Cleared photo from layer.');
+    },
+    [showNotice, updateLayer]
+  );
+
+  const handleDeleteImageLayer = useCallback(
+    (layerId: string) => {
+      commitDocument({ ...doc, layers: doc.layers.filter((l) => l.id !== layerId) }, true);
+      setSelectedIds((prev) => prev.filter((id) => id !== layerId));
+      showNotice('Deleted photo layer.');
+    },
+    [commitDocument, doc, showNotice]
+  );
 
   const handleSaveProject = async () => {
     setSaving(true);
@@ -520,14 +819,36 @@ export const NewsCardStudioPage: React.FC = () => {
   };
 
   const handleExport = async (options: PosterExportOptions) => {
+    if (options.scale > 1 && !studioAccess.hdExport) {
+      openUpgrade(
+        'HD Export Locked',
+        `Free Starter includes crisp 1x PNG exports. Upgrade to a 1-Day Pass (৳29) or higher for 2x / 3x HD watermark-free downloads.`,
+        'PASS_1D'
+      );
+      throw new Error('HD export requires a 1-Day Pass or higher. Switch to 1x or upgrade.');
+    }
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const safeOptions: PosterExportOptions =
+      isMobile && options.scale > 2 ? { ...options, scale: 2 } : options;
+    if (isMobile && options.scale > 2) {
+      showNotice('Using 2x safe export on mobile to prevent out-of-memory crash.');
+    }
     const node = exportSurfaceRef.current || surfaceRef.current;
     if (!node) throw new Error('Canvas is not ready yet.');
-    const result = await exportPosterNode(node, doc.width, doc.height, options);
+    const result = await exportPosterNode(node, doc.width, doc.height, safeOptions);
     triggerDownload(result.dataUrl, result.filename);
     return { filename: result.filename, bytesEstimate: result.bytesEstimate };
   };
 
   const handleSaveToGallery = async (options: PosterExportOptions) => {
+    if (options.scale > 1 && !studioAccess.hdExport) {
+      openUpgrade(
+        'HD Gallery Save Locked',
+        'Upgrade to a 1-Day Pass (৳29) or higher to save 2x/3x HD images to your gallery.',
+        'PASS_1D'
+      );
+      return { ok: false, method: 'failed' as const, message: 'Upgrade required for HD export.' };
+    }
     const node = exportSurfaceRef.current || surfaceRef.current;
     if (!node) throw new Error('Canvas is not ready.');
     const result = await exportPosterNode(node, doc.width, doc.height, options);
@@ -537,6 +858,14 @@ export const NewsCardStudioPage: React.FC = () => {
   };
 
   const handleShare = async (options: PosterExportOptions) => {
+    if (options.scale > 1 && !studioAccess.hdExport) {
+      openUpgrade(
+        'HD Share Locked',
+        'Upgrade to a 1-Day Pass (৳29) or higher to share HD exports.',
+        'PASS_1D'
+      );
+      return { ok: false, method: 'failed' as const, message: 'Upgrade required for HD share.' };
+    }
     const node = exportSurfaceRef.current || surfaceRef.current;
     if (!node) throw new Error('Canvas is not ready.');
     const result = await exportPosterNode(node, doc.width, doc.height, options);
@@ -553,13 +882,45 @@ export const NewsCardStudioPage: React.FC = () => {
   const handleResizeCanvas = (w: number, h: number) => {
     const nw = clampCanvasDimension(w);
     const nh = clampCanvasDimension(h);
-    rebuildFromDraft({ ...draft, width: nw, height: nh }, undefined, true);
-    fitToViewport(nw, nh);
+    setDraft((prev) => ({ ...prev, width: nw, height: nh }));
+    const reflowed = smartReflowDocument(doc, nw, nh);
+    commitDocument(reflowed, true);
+    window.setTimeout(() => fitToViewport(nw, nh), 35);
+    showNotice(`Smart resized canvas to ${nw}×${nh}.`);
   };
 
   const selectedLayers = useMemo(
     () => doc.layers.filter((l) => selectedIds.includes(l.id)),
     [doc.layers, selectedIds]
+  );
+
+  const imageLayers = useMemo(
+    () => doc.layers.filter((l): l is ImageLayer => l.type === 'image'),
+    [doc.layers]
+  );
+
+  const activeImageLayer = useMemo(() => {
+    const selectedImg = imageLayers.find((l) => selectedIds.includes(l.id));
+    if (selectedImg) return selectedImg;
+    return (
+      imageLayers.find((l) => l.isCharacterPlaceholder) ||
+      imageLayers.find((l) => !/logo|brand/i.test(l.name)) ||
+      imageLayers[0] ||
+      null
+    );
+  }, [imageLayers, selectedIds]);
+
+  const hasLogoLayer = useMemo(
+    () => imageLayers.some((l) => /logo|brand/i.test(l.name) && Boolean(l.src)),
+    [imageLayers]
+  );
+
+  const refineModalLayer = useMemo(
+    () =>
+      refineModalLayerId
+        ? imageLayers.find((l) => l.id === refineModalLayerId) || null
+        : null,
+    [imageLayers, refineModalLayerId]
   );
 
   const renderEditorialForm = () => (
@@ -688,10 +1049,8 @@ export const NewsCardStudioPage: React.FC = () => {
           className="h-11 px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5"
         >
           <Upload className="w-4 h-4 shrink-0" />
-          {draft.logoDataUrl ? 'Change Logo' : 'Brand Logo'}
+          {hasLogoLayer ? 'Change Logo' : 'Brand Logo'}
         </button>
-        <input ref={mainImgInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleMainImageUpload} />
-        <input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleLogoUpload} />
       </div>
 
       {(draft.mainImageDataUrl || draft.logoDataUrl) && (
@@ -848,7 +1207,7 @@ export const NewsCardStudioPage: React.FC = () => {
             </h1>
           </div>
 
-          <div className="hidden sm:flex items-center gap-1 border-l border-white/10 pl-2">
+          <div className="flex items-center gap-0.5 border-l border-white/10 pl-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setHistory((h) => undoHistory(h))}
@@ -949,7 +1308,8 @@ export const NewsCardStudioPage: React.FC = () => {
           <div className="flex items-center border-b border-white/10 shrink-0 overflow-x-auto no-scrollbar">
             {(
               [
-                ['templates', 'Templates'],
+                ['templates', templatesLoading ? 'Tpl...' : `Templates (${templates.length})`],
+                ['photo', 'Photo'],
                 ['fidelity', 'Fidelity'],
                 ['content', 'Form'],
                 ['references', 'Refs'],
@@ -959,24 +1319,61 @@ export const NewsCardStudioPage: React.FC = () => {
                 key={id}
                 type="button"
                 onClick={() => setLeftTab(id)}
-                className={`flex-1 min-w-[72px] h-10 px-2 text-[11px] font-semibold border-b-2 whitespace-nowrap transition-colors ${
+                className={`flex-1 min-w-[60px] h-10 px-2 text-[11px] font-semibold border-b-2 whitespace-nowrap transition-colors ${
                   leftTab === id
                     ? 'border-[#22FF88] text-[#22FF88] bg-[#22FF88]/5'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {label}
-                {id === 'templates' ? ` (${templates.length})` : ''}
               </button>
             ))}
           </div>
           <div className="flex-1 min-h-0 overflow-hidden">
+            {leftTab === 'photo' && (
+              <NewsPhotoPanel
+                imageLayers={imageLayers}
+                activeImageLayer={activeImageLayer}
+                hasLogoLayer={hasLogoLayer}
+                uploading={photoUploading}
+                cuttingOut={cuttingOut}
+                onSelectImageLayer={(layerId) => setSelectedIds([layerId])}
+                onTriggerMainUpload={() => {
+                  targetImageLayerIdRef.current = activeImageLayer?.id || null;
+                  mainImgInputRef.current?.click();
+                }}
+                onTriggerLogoUpload={() => logoInputRef.current?.click()}
+                onTriggerExtraUpload={() => extraImgInputRef.current?.click()}
+                onUpdateImageLayer={(id, patch, rec) => updateLayer(id, patch, rec)}
+                onClearImageLayer={handleClearImageLayer}
+                onDeleteImageLayer={handleDeleteImageLayer}
+                onAutoCutout={handleAutoCutout}
+                onOpenRefineCutout={(layer) => setRefineModalLayerId(layer.id)}
+              />
+            )}
             {leftTab === 'templates' && (
+              templatesLoading ? (
+                <div className="p-6 text-center space-y-2 text-slate-400 text-xs">
+                  <div className="w-6 h-6 rounded-full border-2 border-[#22FF88]/40 border-t-[#22FF88] animate-spin mx-auto" />
+                  <p>Loading 100 unique V3 templates...</p>
+                </div>
+              ) : (
               <TemplateLibraryPanel
                 templates={templates}
                 activeTemplateId={activeTemplateId}
                 customFonts={customFonts}
+                recentTemplateIds={recentTemplateIds}
+                freeTemplateCount={studioAccess.newsCardMaxTemplates}
+                isTemplateUnlocked={(idx) => isNewsTplUnlocked(idx)}
                 onSelectTemplate={handleSelectTemplate}
+                onQuickPreview={(tpl) => setPreviewTpl(tpl)}
+                onLockedClick={(tpl) =>
+                  openUpgrade(
+                    'Unlock Premium News Template',
+                    `Your ${studioAccess.planName} plan includes ${studioAccess.newsCardMaxTemplates} starter templates. Upgrade to unlock "${tpl.name}" and up to all 100 unique V3 designs.`,
+                    'PASS_1D'
+                  )
+                }
                 onToggleFavorite={handleToggleFavoriteTpl}
                 onDuplicate={handleDuplicateTpl}
                 onRename={handleRenameTpl}
@@ -989,7 +1386,7 @@ export const NewsCardStudioPage: React.FC = () => {
                   if (activeTemplateId) {
                     const updated = res.templates.find((t) => t.id === activeTemplateId);
                     if (updated && !updated.isUserModified) {
-                      setHistory((h) => pushHistory(h, cloneValue(updated.document)));
+                      setHistory((h) => pushHistory(h, cloneDocumentStructural(updated.document)));
                     }
                   }
                   showNotice(
@@ -998,6 +1395,7 @@ export const NewsCardStudioPage: React.FC = () => {
                   return res.summary;
                 }}
               />
+              )
             )}
             {leftTab === 'fidelity' && (
               <FidelityComparePanel
@@ -1058,6 +1456,14 @@ export const NewsCardStudioPage: React.FC = () => {
                   }
                 }}
                 onOpenPlanner={(refs) => {
+                  if (!studioAccess.aiDesignAccess) {
+                    openUpgrade(
+                      'AI News Card Planner Locked',
+                      'AI Design Plan generates structured Bengali headlines & layouts automatically. Unlock with a 1-Day Pass (৳29) or higher.',
+                      'PASS_1D'
+                    );
+                    return;
+                  }
                   setPlannerRefs(refs);
                   setPlannerOpen(true);
                 }}
@@ -1092,6 +1498,25 @@ export const NewsCardStudioPage: React.FC = () => {
                   <span className="text-[10px] text-slate-400 hidden sm:inline">
                     {doc.width}×{doc.height}
                   </span>
+                  <div className="flex items-center gap-0.5 ml-1 pl-1.5 border-l border-white/10 shrink-0">
+                    {QUICK_RESIZE_FORMATS.map((fmt) => {
+                      const active = doc.width === fmt.w && doc.height === fmt.h;
+                      return (
+                        <button
+                          key={fmt.label}
+                          type="button"
+                          onClick={() => handleResizeCanvas(fmt.w, fmt.h)}
+                          className={`h-6 px-1.5 rounded text-[10px] font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#22FF88]/20 text-[#22FF88] border border-[#22FF88]/40'
+                              : 'text-slate-400 hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          {fmt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </>
               )}
             </div>
@@ -1176,6 +1601,7 @@ export const NewsCardStudioPage: React.FC = () => {
                 onZoomChange={setZoom}
                 onPlaceholderClick={(layer: ImageLayer) => {
                   setSelectedIds([layer.id]);
+                  targetImageLayerIdRef.current = layer.id;
                   mainImgInputRef.current?.click();
                 }}
               />
@@ -1279,7 +1705,7 @@ export const NewsCardStudioPage: React.FC = () => {
                   const targets = doc.layers.filter((l) => selectedIds.includes(l.id));
                   if (targets.length === 0) return;
                   const clones = targets.map((l, i) => ({
-                    ...cloneValue(l),
+                    ...cloneLayerStructural(l),
                     id: generatePosterId(l.type),
                     x: l.x + 24,
                     y: l.y + 24,
@@ -1287,6 +1713,7 @@ export const NewsCardStudioPage: React.FC = () => {
                   }));
                   commitDocument({ ...doc, layers: [...doc.layers, ...clones] }, true);
                   setSelectedIds(clones.map((c) => c.id));
+                  showNotice(`Duplicated ${clones.length} layer(s).`);
                 }}
                 onDeleteSelected={() => {
                   commitDocument(
@@ -1311,7 +1738,7 @@ export const NewsCardStudioPage: React.FC = () => {
                   const orig = doc.layers.find((l) => l.id === id);
                   if (!orig) return;
                   const copy = {
-                    ...cloneValue(orig),
+                    ...cloneLayerStructural(orig),
                     id: generatePosterId(orig.type),
                     x: orig.x + 24,
                     y: orig.y + 24,
@@ -1319,6 +1746,7 @@ export const NewsCardStudioPage: React.FC = () => {
                   };
                   commitDocument({ ...doc, layers: [...doc.layers, copy] }, true);
                   setSelectedIds([copy.id]);
+                  showNotice(`Duplicated "${orig.name}".`);
                 }}
                 onDelete={(id) => {
                   commitDocument({ ...doc, layers: doc.layers.filter((l) => l.id !== id) }, true);
@@ -1357,6 +1785,7 @@ export const NewsCardStudioPage: React.FC = () => {
                     {(
                       [
                         ['templates', '100 Tpl'],
+                        ['photo', 'Photo'],
                         ['fidelity', 'Fidelity'],
                         ['content', 'Form'],
                         ['references', 'Refs'],
@@ -1406,12 +1835,49 @@ export const NewsCardStudioPage: React.FC = () => {
             </div>
             <div className="flex-1 min-h-0 overflow-hidden">
               {mobileSheet === 'left' ? (
-                leftTab === 'templates' ? (
+                leftTab === 'photo' ? (
+                  <NewsPhotoPanel
+                    imageLayers={imageLayers}
+                    activeImageLayer={activeImageLayer}
+                    hasLogoLayer={hasLogoLayer}
+                    uploading={photoUploading}
+                    cuttingOut={cuttingOut}
+                    onSelectImageLayer={(layerId) => setSelectedIds([layerId])}
+                    onTriggerMainUpload={() => {
+                      targetImageLayerIdRef.current = activeImageLayer?.id || null;
+                      mainImgInputRef.current?.click();
+                    }}
+                    onTriggerLogoUpload={() => logoInputRef.current?.click()}
+                    onTriggerExtraUpload={() => extraImgInputRef.current?.click()}
+                    onUpdateImageLayer={(id, patch, rec) => updateLayer(id, patch, rec)}
+                    onClearImageLayer={handleClearImageLayer}
+                    onDeleteImageLayer={handleDeleteImageLayer}
+                    onAutoCutout={handleAutoCutout}
+                    onOpenRefineCutout={(layer) => setRefineModalLayerId(layer.id)}
+                  />
+                ) : leftTab === 'templates' ? (
+                  templatesLoading ? (
+                    <div className="p-6 text-center space-y-2 text-slate-400 text-xs">
+                      <div className="w-6 h-6 rounded-full border-2 border-[#22FF88]/40 border-t-[#22FF88] animate-spin mx-auto" />
+                      <p>Loading 100 unique V3 templates...</p>
+                    </div>
+                  ) : (
                   <TemplateLibraryPanel
                     templates={templates}
                     activeTemplateId={activeTemplateId}
                     customFonts={customFonts}
+                    recentTemplateIds={recentTemplateIds}
+                    freeTemplateCount={studioAccess.newsCardMaxTemplates}
+                    isTemplateUnlocked={(idx) => isNewsTplUnlocked(idx)}
                     onSelectTemplate={handleSelectTemplate}
+                    onQuickPreview={(tpl) => setPreviewTpl(tpl)}
+                    onLockedClick={(tpl) =>
+                      openUpgrade(
+                        'Unlock Premium News Template',
+                        `Your ${studioAccess.planName} plan includes ${studioAccess.newsCardMaxTemplates} starter templates. Upgrade to unlock "${tpl.name}".`,
+                        'PASS_1D'
+                      )
+                    }
                     onToggleFavorite={handleToggleFavoriteTpl}
                     onDuplicate={handleDuplicateTpl}
                     onRename={handleRenameTpl}
@@ -1424,7 +1890,7 @@ export const NewsCardStudioPage: React.FC = () => {
                       if (activeTemplateId) {
                         const updated = res.templates.find((t) => t.id === activeTemplateId);
                         if (updated && !updated.isUserModified) {
-                          setHistory((h) => pushHistory(h, cloneValue(updated.document)));
+                          setHistory((h) => pushHistory(h, cloneDocumentStructural(updated.document)));
                         }
                       }
                       showNotice(
@@ -1433,6 +1899,7 @@ export const NewsCardStudioPage: React.FC = () => {
                       return res.summary;
                     }}
                   />
+                  )
                 ) : leftTab === 'fidelity' ? (
                   <FidelityComparePanel
                     profile={activeRefProfile}
@@ -1501,6 +1968,14 @@ export const NewsCardStudioPage: React.FC = () => {
                       }
                     }}
                     onOpenPlanner={(refs) => {
+                      if (!studioAccess.aiDesignAccess) {
+                        openUpgrade(
+                          'AI News Card Planner Locked',
+                          'AI Design Plan generates structured layouts automatically. Unlock with a 1-Day Pass (৳29) or higher.',
+                          'PASS_1D'
+                        );
+                        return;
+                      }
                       setPlannerRefs(refs);
                       setPlannerOpen(true);
                     }}
@@ -1533,13 +2008,15 @@ export const NewsCardStudioPage: React.FC = () => {
                     const orig = doc.layers.find((l) => l.id === id);
                     if (!orig) return;
                     const copy = {
-                      ...cloneValue(orig),
+                      ...cloneLayerStructural(orig),
                       id: generatePosterId(orig.type),
                       x: orig.x + 24,
                       y: orig.y + 24,
                       zIndex: doc.layers.length + 1,
                     };
                     commitDocument({ ...doc, layers: [...doc.layers, copy] }, true);
+                    setSelectedIds([copy.id]);
+                    showNotice(`Duplicated "${orig.name}".`);
                   }}
                   onDelete={(id) => {
                     commitDocument({ ...doc, layers: doc.layers.filter((l) => l.id !== id) }, true);
@@ -1552,7 +2029,20 @@ export const NewsCardStudioPage: React.FC = () => {
                   canvasWidth={doc.width}
                   canvasHeight={doc.height}
                   onUpdateLayer={updateLayer}
-                  onDuplicateSelected={() => undefined}
+                  onDuplicateSelected={() => {
+                    const targets = doc.layers.filter((l) => selectedIds.includes(l.id));
+                    if (targets.length === 0) return;
+                    const clones = targets.map((l, i) => ({
+                      ...cloneLayerStructural(l),
+                      id: generatePosterId(l.type),
+                      x: l.x + 24,
+                      y: l.y + 24,
+                      zIndex: doc.layers.length + i + 1,
+                    }));
+                    commitDocument({ ...doc, layers: [...doc.layers, ...clones] }, true);
+                    setSelectedIds(clones.map((c) => c.id));
+                    showNotice(`Duplicated ${clones.length} layer(s).`);
+                  }}
                   onDeleteSelected={() => {
                     commitDocument(
                       { ...doc, layers: doc.layers.filter((l) => !selectedIds.includes(l.id)) },
@@ -1594,10 +2084,13 @@ export const NewsCardStudioPage: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => mainImgInputRef.current?.click()}
-          className="flex flex-col items-center justify-center gap-0.5 text-slate-300 min-h-[44px]"
+          onClick={() => {
+            setLeftTab('photo');
+            setMobileSheet('left');
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 text-slate-200 min-h-[44px]"
         >
-          <ImagePlus className="w-4 h-4" />
+          <ImagePlus className="w-4 h-4 text-cyan-300" />
           <span className="text-[10px]">Photo</span>
         </button>
         <button
@@ -1624,28 +2117,100 @@ export const NewsCardStudioPage: React.FC = () => {
         </button>
       </nav>
 
-      {/* Hidden Clean Export Surface */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: 'fixed',
-          left: '-12000px',
-          top: '0',
-          pointerEvents: 'none',
-          opacity: 1,
+      {/* Lazily Mounted Clean Export Surface (saves mobile RAM when not exporting) */}
+      {rightTab === 'export' && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: '-12000px',
+            top: '0',
+            pointerEvents: 'none',
+            opacity: 1,
+          }}
+        >
+          <PosterRenderSurface
+            surfaceRef={exportSurfaceRef}
+            width={doc.width}
+            height={doc.height}
+            background={doc.background}
+            layers={doc.layers}
+            customFonts={customFonts}
+            transparentBackground={transparentExport}
+            exportMode
+          />
+        </div>
+      )}
+
+      <TemplateQuickPreviewModal
+        template={previewTpl}
+        allTemplates={templates}
+        customFonts={customFonts}
+        isLocked={previewTpl ? !isNewsTplUnlocked(templates.findIndex((t) => t.id === previewTpl.id)) : false}
+        onClose={() => setPreviewTpl(null)}
+        onNavigate={(next) => setPreviewTpl(next)}
+        onUseTemplate={(tpl, openCompare) => handleSelectTemplate(tpl, openCompare)}
+        onUnlockClick={(tpl) => {
+          setPreviewTpl(null);
+          openUpgrade(
+            'Unlock News Card Template',
+            `Your ${studioAccess.planName} plan includes ${studioAccess.newsCardMaxTemplates} starter templates. Upgrade to unlock "${tpl.name}" and more V3 unique designs.`,
+            'PASS_1D'
+          );
         }}
-      >
-        <PosterRenderSurface
-          surfaceRef={exportSurfaceRef}
-          width={doc.width}
-          height={doc.height}
-          background={doc.background}
-          layers={doc.layers}
-          customFonts={customFonts}
-          transparentBackground={transparentExport}
-          exportMode
-        />
-      </div>
+        onToggleFavorite={handleToggleFavoriteTpl}
+        onDuplicate={handleDuplicateTpl}
+      />
+
+      <PlanUpgradeModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((m) => ({ ...m, open: false }))}
+        onOpenBilling={() => setActivePage('billing')}
+        featureTitle={upgradeModal.title}
+        reason={upgradeModal.reason}
+        currentPlanCode={studioAccess.planCode}
+        recommendedCode={upgradeModal.recommendedCode}
+      />
+
+      {/* Always-mounted file inputs so mobile dock, canvas placeholders, and Photo/Form tabs always work */}
+      <input
+        ref={mainImgInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleMainImageUpload}
+      />
+      <input
+        ref={logoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleLogoUpload}
+      />
+      <input
+        ref={extraImgInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleAddExtraPhoto}
+      />
+
+      <CutoutRefineModal
+        open={Boolean(refineModalLayer && refineModalLayer.src)}
+        src={refineModalLayer?.src || ''}
+        onClose={() => setRefineModalLayerId(null)}
+        onApply={(refinedDataUrl) => {
+          if (refineModalLayer) {
+            updateLayer(
+              refineModalLayer.id,
+              { src: refinedDataUrl, hasCutoutApplied: true, isCharacterPlaceholder: false },
+              true
+            );
+            showNotice('Applied manual cutout refinement.');
+          }
+          setRefineModalLayerId(null);
+        }}
+      />
 
       <DesignPlannerModal
         open={plannerOpen}

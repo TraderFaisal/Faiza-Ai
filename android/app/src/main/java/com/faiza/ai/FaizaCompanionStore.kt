@@ -323,7 +323,12 @@ object FaizaCompanionStore {
         language: String,
         personality: String,
         allowSavageMode: Boolean,
-        customInstruction: String
+        customInstruction: String,
+        contextMessages: org.json.JSONArray? = null,
+        autoMatchLanguage: Boolean = true,
+        replyLength: String = "short",
+        signatureEnabled: Boolean = false,
+        signatureText: String = "Replied by Fᴀɪᴢᴀ ᴀɪ࿐"
     ): AutoReplyGenResult {
         val appCtx = context.applicationContext
         val origin = getServerOrigin(appCtx)
@@ -346,8 +351,15 @@ object FaizaCompanionStore {
                 put("messageText", messageText.take(600))
                 put("isGroup", isGroup)
                 put("language", language)
+                put("autoMatchLanguage", autoMatchLanguage)
                 put("personality", personality)
+                put("replyLength", replyLength)
+                put("signatureEnabled", signatureEnabled)
+                put("signatureText", signatureText.take(80))
                 put("allowSavageMode", allowSavageMode)
+                if (contextMessages != null && contextMessages.length() > 0) {
+                    put("contextMessages", contextMessages)
+                }
                 if (customInstruction.isNotBlank()) {
                     put("customInstruction", customInstruction.take(400))
                 }

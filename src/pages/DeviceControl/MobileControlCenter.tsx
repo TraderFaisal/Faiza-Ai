@@ -24,14 +24,16 @@ import { VoiceControlSettings } from '../../components/Automation/VoiceControlSe
 import { AutomationMonitor } from '../../components/Automation/AutomationMonitor.tsx';
 import { MobileSkillsPanel } from '../../components/Automation/MobileSkillsPanel.tsx';
 import { UniversalAutoReplyDashboard } from '../../components/AutoReply/UniversalAutoReplyDashboard.tsx';
+import { UniversalAutomationHub } from '../../components/Automation/UniversalHub/UniversalAutomationHub.tsx';
 import { DeviceAutomationBridge } from '../../services/automation/DeviceAutomationBridge.ts';
 import { apiClient } from '../../services/apiClient.ts';
 
-type ControlTab = 'auto-reply' | 'permissions' | 'skills' | 'voice' | 'keyboard' | 'monitor';
+type ControlTab = 'hub' | 'auto-reply' | 'permissions' | 'skills' | 'voice' | 'keyboard' | 'monitor';
 
 export const MobileControlCenter: React.FC = () => {
   const { runDeviceCommand, emergencyStopAll, setActivePage } = useFaiza();
-  const [tab, setTab] = useState<ControlTab>('permissions');
+  const [tab, setTab] = useState<ControlTab>('hub');
+  const [hubInitialScreen, setHubInitialScreen] = useState<'dashboard' | 'auto-reply' | 'permissions'>('dashboard');
   const [command, setCommand] = useState('');
 
   // Quick workflow states (require explicit confirmation, never auto-send)
@@ -65,8 +67,14 @@ export const MobileControlCenter: React.FC = () => {
   }, [tab, loadImeStatus]);
 
   useEffect(() => {
-    const onOpenPermissionCenter = () => setTab('permissions');
-    const onOpenAutoReply = () => setTab('auto-reply');
+    const onOpenPermissionCenter = () => {
+      setHubInitialScreen('permissions');
+      setTab('hub');
+    };
+    const onOpenAutoReply = () => {
+      setHubInitialScreen('auto-reply');
+      setTab('hub');
+    };
     window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
     window.addEventListener('faiza:open-auto-reply', onOpenAutoReply);
     return () => {
@@ -267,7 +275,8 @@ export const MobileControlCenter: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         {(
           [
-            { id: 'auto-reply', label: 'Universal Auto Reply', icon: Bot },
+            { id: 'hub', label: 'Universal Hub (12)', icon: Sparkles },
+            { id: 'auto-reply', label: 'Auto Reply', icon: Bot },
             { id: 'permissions', label: 'Permissions & Safety', icon: ShieldCheck },
             { id: 'skills', label: 'Skills & Repos', icon: Cpu },
             { id: 'voice', label: 'Voice & Floating Orb', icon: Radio },
@@ -295,7 +304,8 @@ export const MobileControlCenter: React.FC = () => {
         })}
       </div>
 
-      <section className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0C1220] space-y-5">
+      <section className="p-4 sm:p-5 rounded-2xl border border-cyan-400/20 bg-white dark:bg-[#070B16] space-y-5">
+        {tab === 'hub' && <UniversalAutomationHub initialScreen={hubInitialScreen} />}
         {tab === 'auto-reply' && <UniversalAutoReplyDashboard />}
         {tab === 'permissions' && (
           <div className="space-y-6">

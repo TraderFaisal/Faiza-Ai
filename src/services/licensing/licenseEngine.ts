@@ -24,6 +24,7 @@ import type {
   PlanLimits,
   UserEntitlement,
 } from '../../types/faiza.ts';
+import { STUDIO_PLAN_CATALOG, computeLicenseExpiry } from './planAccess.ts';
 
 const EPHEMERAL_FALLBACK = crypto.randomBytes(32).toString('hex');
 
@@ -121,99 +122,18 @@ const DEFAULT_PLANS: Array<{
   lifetimeAvailable: boolean;
   limits: PlanLimits;
   features: Array<{ key: string; label: string; enabled: boolean }>;
-}> = [
-  {
-    code: 'FREE',
-    name: 'FAIZA Free',
-    description: 'Essential personal assistant for everyday conversations, quick commands, and starter memory.',
-    priceCents: 0,
-    badge: 'Starter',
-    color: '#8E9BB2',
-    displayOrder: 1,
-    lifetimeAvailable: true,
-    limits: {
-      dailyMessages: 40,
-      dailyVoiceMinutes: 10,
-      maxMemories: 25,
-      allowedModelTier: 'FAST',
-      voiceLiveAccess: false,
-      youtubeCommands: false,
-      advancedTools: false,
-      experimentalFeatures: false,
-      priorityProcessing: false,
-      customPersonality: false,
-    },
-    features: [
-      { key: 'basic_chat', label: 'Basic AI chat (up to 40 messages/day)', enabled: true },
-      { key: 'basic_memory', label: 'Basic conversation memory (25 items)', enabled: true },
-      { key: 'standard_speed', label: 'Standard response speed', enabled: true },
-      { key: 'basic_personality', label: 'Basic AI personality', enabled: true },
-      { key: 'limited_voice', label: 'Limited voice features', enabled: true },
-      { key: 'basic_commands', label: 'Basic calculator & reminder commands', enabled: true },
-    ],
-  },
-  {
-    code: 'PLUS',
-    name: 'FAIZA Plus',
-    description: 'One-time payment lifetime upgrade with live voice conversation, YouTube media control, and extended memory.',
-    priceCents: 2900,
-    badge: 'Lifetime Plus',
-    color: '#77DDF7',
-    displayOrder: 2,
-    lifetimeAvailable: true,
-    limits: {
-      dailyMessages: 500,
-      dailyVoiceMinutes: 180,
-      maxMemories: 300,
-      allowedModelTier: 'SMART',
-      voiceLiveAccess: true,
-      youtubeCommands: true,
-      advancedTools: true,
-      experimentalFeatures: false,
-      priorityProcessing: false,
-      customPersonality: true,
-    },
-    features: [
-      { key: 'lifetime_access', label: 'One-time payment · Lifetime access', enabled: true },
-      { key: 'advanced_chat', label: 'Advanced AI conversation (500/day)', enabled: true },
-      { key: 'human_like', label: 'Human-like conversational intelligence', enabled: true },
-      { key: 'custom_personality', label: 'Personalized AI personality studio', enabled: true },
-      { key: 'extended_memory', label: 'Extended conversation memory (300 items)', enabled: true },
-      { key: 'voice_conversation', label: 'Full Live Voice conversation support', enabled: true },
-      { key: 'youtube_commands', label: 'YouTube playback & media commands', enabled: true },
-    ],
-  },
-  {
-    code: 'PRO',
-    name: 'FAIZA Pro',
-    description: 'Flagship lifetime JARVIS edition with highest reasoning tier, priority speed, unlimited memory, and early-access labs.',
-    priceCents: 7900,
-    badge: 'Lifetime Pro',
-    color: '#B78CFF',
-    displayOrder: 3,
-    lifetimeAvailable: true,
-    limits: {
-      dailyMessages: 999999,
-      dailyVoiceMinutes: 999999,
-      maxMemories: 999999,
-      allowedModelTier: 'DEEP',
-      voiceLiveAccess: true,
-      youtubeCommands: true,
-      advancedTools: true,
-      experimentalFeatures: true,
-      priorityProcessing: true,
-      customPersonality: true,
-    },
-    features: [
-      { key: 'all_plus', label: 'All PLUS lifetime features included', enabled: true },
-      { key: 'highest_tier', label: 'Highest available AI model & deep reasoning tier', enabled: true },
-      { key: 'advanced_voice', label: 'Unlimited real-time Gemini Live voice', enabled: true },
-      { key: 'advanced_memory', label: 'Unlimited persistent conversational memory', enabled: true },
-      { key: 'priority_processing', label: 'Priority processing & fast routing', enabled: true },
-      { key: 'experimental', label: 'Experimental HUD & early-access features', enabled: true },
-    ],
-  },
-];
+}> = STUDIO_PLAN_CATALOG.map((p) => ({
+  code: p.code,
+  name: p.name,
+  description: p.description,
+  priceCents: p.priceCents,
+  badge: p.badge,
+  color: p.color,
+  displayOrder: p.displayOrder,
+  lifetimeAvailable: p.lifetimeAvailable,
+  limits: p.limits,
+  features: p.features,
+}));
 
 const DEFAULT_PAYMENT_METHODS = [
   {
@@ -336,6 +256,33 @@ export async function ensurePlansAndAdminSeeded() {
             const retry = await db.select().from(plans).where(eq(plans.code, p.code)).limit(1);
             planId = retry[0]?.id;
           }
+        } else if (existing[0] && typeof existing[0].limits?.newsCardMaxTemplates !== 'number') {
+          // Backfill studio gating limits & display ordering on pre-existing seeded plans without overwriting custom admin pricing
+          await db
+            .update(plans)
+            .set({
+              limits: {
+                ...p.limits,
+                ...existing[0].limits,
+                durationDays: existing[0].limits?.durationDays ?? p.limits.durationDays,
+                priceBdt: existing[0].limits?.priceBdt ?? p.limits.priceBdt,
+                billingGroup: existing[0].limits?.billingGroup ?? p.limits.billingGroup,
+                newsCardMaxTemplates: p.limits.newsCardMaxTemplates,
+                posterMaxTemplates: p.limits.posterMaxTemplates,
+                logoMaxTemplates: p.limits.logoMaxTemplates,
+                logoDailyGenerations: p.limits.logoDailyGenerations,
+                logoMultiReference: p.limits.logoMultiReference,
+                logoVariationsMax: p.limits.logoVariationsMax,
+                aiDesignAccess: p.limits.aiDesignAccess,
+                photoToolsAccess: p.limits.photoToolsAccess,
+                hdExport: p.limits.hdExport,
+                watermarkFree: p.limits.watermarkFree,
+                svgExport: p.limits.svgExport,
+              },
+              displayOrder: p.displayOrder,
+              updatedAt: new Date(),
+            })
+            .where(eq(plans.id, planId));
         }
 
         if (planId) {
@@ -720,7 +667,19 @@ export async function resolveUserEntitlement(params: {
     }
   }
 
-  const effectivePlan = deviceAuthorized ? accountPlan : freePlan;
+  const planDurationDays =
+    typeof accountPlan.limits?.durationDays === 'number' && accountPlan.limits.durationDays > 0
+      ? accountPlan.limits.durationDays
+      : null;
+  const expiryInfo = activeLicRow
+    ? computeLicenseExpiry({
+        activationDate: activeLicRow.activationDate,
+        isLifetime: Boolean(activeLicRow.isLifetime) && !planDurationDays,
+        durationDays: planDurationDays,
+      })
+    : { expiresAt: null, daysRemaining: null, isExpired: false };
+
+  const effectivePlan = deviceAuthorized && !expiryInfo.isExpired ? accountPlan : freePlan;
 
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
@@ -748,7 +707,11 @@ export async function resolveUserEntitlement(params: {
     accountPlanName: accountPlan.name,
     badge: effectivePlan.badge,
     color: effectivePlan.color,
-    isLifetime: Boolean(activeLicRow?.isLifetime),
+    isLifetime: Boolean(activeLicRow?.isLifetime) && !planDurationDays && !expiryInfo.isExpired,
+    expiresAt: expiryInfo.expiresAt,
+    daysRemaining: expiryInfo.daysRemaining,
+    isExpired: expiryInfo.isExpired,
+    durationDays: planDurationDays,
     limits: effectivePlan.limits,
     dailyMessagesUsed: usageCountRow?.count ?? 0,
     memoryCount: memCountRow?.count ?? 0,
@@ -930,6 +893,12 @@ export async function redeemCodeTransaction(params: {
     const safeDeviceName = (params.deviceName || 'Web Browser').slice(0, 100);
     const safePlatform = (params.devicePlatform || 'Web').slice(0, 60);
 
+    const targetDurationDays =
+      typeof targetPlan.limits?.durationDays === 'number' && targetPlan.limits.durationDays > 0
+        ? targetPlan.limits.durationDays
+        : null;
+    const effectiveIsLifetime = targetDurationDays ? false : Boolean(codeRow.is_lifetime);
+
     const licInsert = await client.query(
       `INSERT INTO licenses (
         license_number, user_id, plan_id, license_type, is_lifetime, status,
@@ -941,7 +910,7 @@ export async function redeemCodeTransaction(params: {
         licenseNumber,
         params.userId,
         targetPlan.id,
-        Boolean(codeRow.is_lifetime),
+        effectiveIsLifetime,
         codeRow.id,
         params.deviceId,
         safeDeviceName,
@@ -959,6 +928,10 @@ export async function redeemCodeTransaction(params: {
       [params.userId, targetPlan.id]
     );
 
+    const durationDesc = targetDurationDays
+      ? `${targetDurationDays}-Day Plan`
+      : 'Lifetime License';
+
     await client.query(
       `INSERT INTO redeem_activations (
         redeem_code_id, license_id, user_id, plan_id, device_id, device_name, device_platform, ip_address, status, details
@@ -972,12 +945,12 @@ export async function redeemCodeTransaction(params: {
         safeDeviceName,
         safePlatform,
         params.ipAddress || null,
-        `Activated ${targetPlan.code} Lifetime License`,
+        `Activated ${targetPlan.code} ${durationDesc}`,
       ]
     );
 
     const successTitle = `${targetPlan.name} Activated`;
-    const successMsg = `Congratulations! Your FAIZA ${targetPlan.code} Lifetime License has been activated successfully.`;
+    const successMsg = `Congratulations! Your FAIZA ${targetPlan.name} (${durationDesc}) has been activated successfully.`;
 
     await client.query(
       `INSERT INTO notifications (user_id, title, message, category) VALUES ($1, $2, $3, 'LICENSE')`,
@@ -1488,10 +1461,13 @@ export async function updatePaymentStatusAdmin(params: {
       .where(and(eq(licenses.paymentId, payment.id), eq(licenses.status, 'ACTIVE')))
       .limit(1);
     if (!existingPaymentLic) {
+      const [paidPlan] = await db.select().from(plans).where(eq(plans.id, payment.planId)).limit(1);
+      const isDurationPlan =
+        typeof paidPlan?.limits?.durationDays === 'number' && paidPlan.limits.durationDays > 0;
       await grantLicenseAdmin({
         userId: payment.userId,
         planId: payment.planId,
-        isLifetime: true,
+        isLifetime: !isDurationPlan,
         licenseType: 'PAYMENT',
         paymentId: payment.id,
         adminUserId: params.adminUserId,

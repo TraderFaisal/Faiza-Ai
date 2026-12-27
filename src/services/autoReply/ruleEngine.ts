@@ -1,4 +1,10 @@
 import { resolveAppByPackage } from './appRegistry.ts';
+import {
+  buildMessageFingerprint,
+  classifyMessageSafety,
+  detectMessageLanguage,
+  isWithinQuietHours,
+} from './languageAndSafety.ts';
 import { getDhakaTimeParts } from '../../utils/timeFormat.ts';
 import type {
   AutoReplyLanguage,
@@ -8,6 +14,7 @@ import type {
   IncomingMessageEvent,
   MessagingAppCapability,
   ReplyFailureCategory,
+  SafetyClassificationResult,
 } from '../../types/autoReply.ts';
 
 const SENSITIVE_PATTERNS = [
@@ -92,6 +99,8 @@ export interface RuleEvaluationResult {
   language: AutoReplyLanguage;
   personality: AutoReplyPersonality;
   requiresManualApproval: boolean;
+  safety: SafetyClassificationResult;
+  messageFingerprint: string;
 }
 
 export interface RuleEvaluationContext {
@@ -120,29 +129,51 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       cr.contactName.trim().toLowerCase() === senderLower
   );
 
-  const effectiveLang: AutoReplyLanguage = contactRule?.preferredLanguage ?? rules.language;
-  const requestedPersonality: AutoReplyPersonality = contactRule?.preferredPersonality ?? rules.personality;
+  const appOverride = rules.perAppSettings?.[app.id];
+  const effectiveCooldownSec = appOverride?.cooldownSeconds ?? rules.cooldownSeconds;
+  const effectiveMaxReplies = appOverride?.maxRepliesPerConversation ?? rules.maxRepliesPerConversation;
+  const detectedLang = rules.autoMatchLanguage
+    ? detectMessageLanguage(textClean, rules.language)
+    : rules.language;
+  const effectiveLang: AutoReplyLanguage =
+    contactRule?.preferredLanguage ?? appOverride?.preferredLanguage ?? detectedLang;
+  const requestedPersonality: AutoReplyPersonality =
+    contactRule?.preferredPersonality ?? appOverride?.preferredPersonality ?? rules.personality;
   const effectivePersonality: AutoReplyPersonality =
     requestedPersonality === 'savage' && !rules.allowSavageMode ? 'normal' : requestedPersonality;
 
-  // 1. Master kill switch / global toggle
-  if (rules.masterKillSwitch || !rules.masterEnabled) {
+  const safety = classifyMessageSafety(event.sender, textClean);
+  const messageFingerprint = buildMessageFingerprint(event.packageName, event.sender, textClean);
+  const baseManualApproval = appOverride?.manualApprovalMode ?? rules.manualApprovalMode;
+  const forceApprovalForSafety = safety.requiresApproval;
+  const effectiveManualApproval = baseManualApproval || forceApprovalForSafety;
+
+  // 1. Master kill switch / global pause / global toggle
+  if (rules.masterKillSwitch || rules.globalAutomationPaused || !rules.masterEnabled) {
     return {
       action: 'ignore',
       status: 'ignored',
       failureCategory: 'auto_reply_disabled',
       reason: rules.masterKillSwitch
         ? 'Master kill switch is active.'
-        : 'Universal Auto Reply is disabled.',
+        : rules.globalAutomationPaused
+          ? 'Global automation is paused.'
+          : 'Universal Auto Reply is disabled.',
       app,
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
   // 2. Per-app enable toggle
-  if (!rules.enabledAppIds.includes(app.id)) {
+  const appEnabled =
+    typeof appOverride?.enabled === 'boolean'
+      ? appOverride.enabled
+      : rules.enabledAppIds.includes(app.id);
+  if (!appEnabled) {
     return {
       action: 'ignore',
       status: 'ignored',
@@ -152,20 +183,29 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
   // 3. Hard OTP / banking / security filter
-  if (event.isSensitive || (rules.ignoreOtpAndSecurity && containsSensitiveSecret(`${event.sender}\n${textClean}`))) {
+  if (
+    event.isSensitive ||
+    (rules.ignoreOtpAndSecurity && (safety.hardBlock || containsSensitiveSecret(`${event.sender}\n${textClean}`)))
+  ) {
     return {
       action: 'ignore',
       status: 'ignored',
       failureCategory: 'sensitive_message_blocked',
-      reason: 'Blocked automatically because this looks like an OTP, banking, password, or verification message.',
+      reason:
+        safety.reasons[0] ||
+        'Blocked automatically because this looks like an OTP, banking, password, or verification message.',
       app,
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -180,6 +220,8 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -194,6 +236,8 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -208,6 +252,8 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -222,6 +268,8 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -236,10 +284,12 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
-  // 9. Working hours schedule
+  // 9. Working hours & separate quiet hours schedule (UTC+6)
   if (!isWithinWorkingHours(rules, now)) {
     return {
       action: 'ignore',
@@ -250,6 +300,23 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
+    };
+  }
+
+  if (isWithinQuietHours(rules.quietHours, now)) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'outside_working_hours',
+      reason: 'Skipped during configured quiet hours.',
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -266,6 +333,36 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
         language: effectiveLang,
         personality: effectivePersonality,
         requiresManualApproval: false,
+        safety,
+        messageFingerprint,
+      };
+    }
+  }
+
+  // 10b. Duplicate inbound reply prevention (within recent 10 minutes)
+  if (rules.preventDuplicateReplies) {
+    const tenMinAgo = nowMs - 10 * 60_000;
+    const isDuplicate = history.some((entry) => {
+      if (entry.status !== 'replied' && entry.status !== 'pending') return false;
+      const t = Date.parse(entry.timestamp);
+      if (Number.isFinite(t) && t < tenMinAgo) return false;
+      const fp =
+        entry.messageFingerprint ||
+        buildMessageFingerprint(entry.packageName, entry.sender, entry.messagePreview);
+      return fp === messageFingerprint;
+    });
+    if (isDuplicate) {
+      return {
+        action: 'ignore',
+        status: 'ignored',
+        failureCategory: 'spam_or_loop_blocked',
+        reason: 'Duplicate message already handled recently — skipped to avoid double replying.',
+        app,
+        language: effectiveLang,
+        personality: effectivePersonality,
+        requiresManualApproval: false,
+        safety,
+        messageFingerprint,
       };
     }
   }
@@ -278,16 +375,18 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       entry.sender.trim().toLowerCase() === senderLower
   );
 
-  if (conversationReplies.length >= rules.maxRepliesPerConversation) {
+  if (conversationReplies.length >= effectiveMaxReplies) {
     return {
       action: 'ignore',
       status: 'ignored',
       failureCategory: 'max_replies_reached',
-      reason: `Reached maximum of ${rules.maxRepliesPerConversation} auto-replies for this conversation.`,
+      reason: `Reached maximum of ${effectiveMaxReplies} auto-replies for this conversation.`,
       app,
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -296,16 +395,18 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
     return Number.isFinite(t) ? Math.max(max, t) : max;
   }, 0);
 
-  if (event.cooldownActive || (latestReplyMs > 0 && nowMs - latestReplyMs < rules.cooldownSeconds * 1000)) {
+  if (event.cooldownActive || (latestReplyMs > 0 && nowMs - latestReplyMs < effectiveCooldownSec * 1000)) {
     return {
       action: 'ignore',
       status: 'ignored',
       failureCategory: 'cooldown_active',
-      reason: `Cooldown (${rules.cooldownSeconds}s) is active for ${event.sender || 'this contact'}.`,
+      reason: `Cooldown (${effectiveCooldownSec}s) is active for ${event.sender || 'this contact'}.`,
       app,
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: false,
+      safety,
+      messageFingerprint,
     };
   }
 
@@ -329,6 +430,8 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
         language: effectiveLang,
         personality: effectivePersonality,
         requiresManualApproval: false,
+        safety,
+        messageFingerprint,
       };
     }
 
@@ -350,20 +453,26 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
           language: effectiveLang,
           personality: effectivePersonality,
           requiresManualApproval: true,
+          safety,
+          messageFingerprint,
         };
       }
       return {
         action: 'custom_reply',
-        status: rules.manualApprovalMode ? 'pending' : 'replied',
-        failureCategory: rules.manualApprovalMode ? 'manual_approval_required' : undefined,
-        reason: rules.manualApprovalMode
-          ? `Keyword rule "${kw.keyword}" matched. Ready for manual approval.`
-          : `Keyword rule "${kw.keyword}" matched.`,
+        status: effectiveManualApproval ? 'pending' : 'replied',
+        failureCategory: effectiveManualApproval ? 'manual_approval_required' : undefined,
+        reason: forceApprovalForSafety
+          ? safety.reasons[0] || 'Flagged for manual safety approval.'
+          : effectiveManualApproval
+            ? `Keyword rule "${kw.keyword}" matched. Ready for manual approval.`
+            : `Keyword rule "${kw.keyword}" matched.`,
         app,
         customReplyText: kw.replyText.trim(),
         language: effectiveLang,
         personality: effectivePersonality,
-        requiresManualApproval: rules.manualApprovalMode,
+        requiresManualApproval: effectiveManualApproval,
+        safety,
+        messageFingerprint,
       };
     }
   }
@@ -389,36 +498,46 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: true,
+      safety,
+      messageFingerprint,
     };
   }
 
   if (baseCustom) {
     return {
       action: 'custom_reply',
-      status: rules.manualApprovalMode ? 'pending' : 'replied',
-      failureCategory: rules.manualApprovalMode ? 'manual_approval_required' : undefined,
-      reason: rules.manualApprovalMode
-        ? 'Custom reply prepared for manual approval.'
-        : 'Custom reply ready to send.',
+      status: effectiveManualApproval ? 'pending' : 'replied',
+      failureCategory: effectiveManualApproval ? 'manual_approval_required' : undefined,
+      reason: forceApprovalForSafety
+        ? safety.reasons[0] || 'Flagged for manual safety approval.'
+        : effectiveManualApproval
+          ? 'Custom reply prepared for manual approval.'
+          : 'Custom reply ready to send.',
       app,
       customReplyText: baseCustom,
       language: effectiveLang,
       personality: effectivePersonality,
-      requiresManualApproval: rules.manualApprovalMode,
+      requiresManualApproval: effectiveManualApproval,
+      safety,
+      messageFingerprint,
     };
   }
 
   return {
     action: 'ai_reply',
-    status: rules.manualApprovalMode ? 'pending' : 'replied',
-    failureCategory: rules.manualApprovalMode ? 'manual_approval_required' : undefined,
-    reason: rules.manualApprovalMode
-      ? 'AI reply draft ready for manual approval.'
-      : 'Eligible for AI Smart Reply via inline RemoteInput.',
+    status: effectiveManualApproval ? 'pending' : 'replied',
+    failureCategory: effectiveManualApproval ? 'manual_approval_required' : undefined,
+    reason: forceApprovalForSafety
+      ? safety.reasons[0] || 'High-risk message requires manual approval before sending.'
+      : effectiveManualApproval
+        ? 'AI reply draft ready for manual approval.'
+        : 'Eligible for AI Smart Reply via inline RemoteInput.',
     app,
     language: effectiveLang,
     personality: effectivePersonality,
-    requiresManualApproval: rules.manualApprovalMode,
+    requiresManualApproval: effectiveManualApproval,
+    safety,
+    messageFingerprint,
   };
 }
 

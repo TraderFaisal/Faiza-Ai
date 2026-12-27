@@ -142,8 +142,23 @@ object FaizaAutomationEngine {
         }
     }
 
+    fun computeBackoffMs(attempt: Int, baseMs: Long = 750L, maxMs: Long = 15_000L): Long {
+        val safeAttempt = attempt.coerceIn(0, 8)
+        val factor = 1L shl safeAttempt
+        return (baseMs * factor).coerceAtMost(maxMs)
+    }
+
+    fun setAutomationPaused(context: Context, paused: Boolean) {
+        FaizaAutoReplyService.setPaused(context, paused)
+        if (paused) {
+            FaizaFloatingOverlayService.updateOrbState("IDLE", "Paused")
+        }
+    }
+
     fun emergencyStopAll(context: Context) {
         FaizaAccessibilityService.getInstance()?.emergencyCancel()
+        FaizaAutoReplyService.setKillSwitch(context, true)
+        FaizaAutoReplyService.stop(context)
         FaizaSpeechEngine.stopSpeaking()
         FaizaSpeechEngine.stopListening()
         if (FaizaForegroundVoiceService.isRunning()) {

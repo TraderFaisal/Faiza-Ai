@@ -468,6 +468,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
         )}
 
         {[
+          { id: 'agentic' as AppPage, label: 'Agentic Mode', icon: Cpu, show: true },
           { id: 'agents' as AppPage, label: 'Multi-Agent Mode', icon: Network, show: true },
           { id: 'retro-sms' as AppPage, label: 'Retro SMS Studio', icon: MessageSquareText, show: true },
           { id: 'poster-studio' as AppPage, label: 'Poster Studio', icon: Palette, show: true },

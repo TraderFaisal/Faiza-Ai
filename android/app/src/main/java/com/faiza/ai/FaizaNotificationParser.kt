@@ -98,6 +98,15 @@ object FaizaNotificationParser {
         Regex("\\[faiza auto[- ]?reply\\]", RegexOption.IGNORE_CASE)
     )
 
+    private val HIGH_RISK_MANUAL_APPROVAL_PATTERNS: List<Regex> = listOf(
+        Regex("\\b(send\\s+(me\\s+)?money|transfer\\s+(\\d+|money|funds|cash|amount)|pay\\s+(me|now|today|asap)|wire\\s+transfer|invoice\\s+due|payment\\s+(request|required|urgent|link)|cash\\s*out)\\b", RegexOption.IGNORE_CASE),
+        Regex("(টাকা\\s*পাঠাও|টাকা\\s*পাঠান|টাকা\\s*লাগবে|পেমেন্ট\\s*করো|পেমেন্ট\\s*করুন|সেন্ড\\s*মানি|taka\\s*pathao|taka\\s*pathan|taka\\s*lagbe)", RegexOption.IGNORE_CASE),
+        Regex("\\b(contract|agreement|legal\\s+(notice|action|document)|court|lawsuit|sign\\s+the\\s+document|agree\\s+to\\s+pay|affidavit|deed)\\b", RegexOption.IGNORE_CASE),
+        Regex("(আইনি|চুক্তি|চুক্তিপত্র|মামলা|আদালত|সাক্ষর\\s*করুন|স্বাক্ষর\\s*করুন)"),
+        Regex("\\b(nid|national\\s+id|passport(\\s+number|\\s+no)?|ssn|social\\s+security|driving\\s+licen[cs]e|birth\\s+certificate|bank\\s+account\\s+(number|no))\\b", RegexOption.IGNORE_CASE),
+        Regex("(জাতীয়\\s*পরিচয়পত্র|জাতীয়\\s*পরিচয়পত্র|পাসপোর্ট|জন্ম\\s*নিবন্ধন|ব্যাংক\\s*একাউন্ট)")
+    )
+
     private val SECRET_REDACTION_PATTERNS: List<Regex> = listOf(
         Regex("(?i)bearer\\s+[a-z0-9._\\-]{10,}"),
         Regex("(?i)(api[_-]?key|token|secret|password|passwd|otp)\\s*[:=]\\s*\\S+"),
@@ -156,6 +165,11 @@ object FaizaNotificationParser {
 
     fun looksLikeAutomatedReply(text: String): Boolean {
         return AUTOMATED_LOOP_PATTERNS.any { it.containsMatchIn(text) }
+    }
+
+    fun isHighRiskManualApprovalMessage(text: String): Boolean {
+        if (text.isBlank()) return false
+        return HIGH_RISK_MANUAL_APPROVAL_PATTERNS.any { it.containsMatchIn(text) }
     }
 
     fun shouldSkipSelfMessage(
@@ -230,6 +244,32 @@ object FaizaNotificationParser {
         dhakaWeekday: Int
     ): Boolean {
         if (!enabled) return true
+        val days = allowedDaysCsv.split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .toSet()
+        if (days.isNotEmpty() && !days.contains(dhakaWeekday)) return false
+        val nowMin = dhakaHour * 60 + dhakaMinute
+        val startMin = startHour * 60 + startMinute
+        val endMin = endHour * 60 + endMinute
+        return if (startMin <= endMin) {
+            nowMin in startMin..endMin
+        } else {
+            nowMin >= startMin || nowMin <= endMin
+        }
+    }
+
+    fun isWithinQuietHours(
+        enabled: Boolean,
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int,
+        allowedDaysCsv: String,
+        dhakaHour: Int,
+        dhakaMinute: Int,
+        dhakaWeekday: Int
+    ): Boolean {
+        if (!enabled) return false
         val days = allowedDaysCsv.split(',')
             .mapNotNull { it.trim().toIntOrNull() }
             .toSet()

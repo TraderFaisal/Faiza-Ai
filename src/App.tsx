@@ -117,6 +117,9 @@ const NokiaGamesPage = React.lazy(() =>
 const AgentModePage = React.lazy(() =>
   import('./pages/Agents/AgentModePage.tsx').then((m) => ({ default: m.AgentModePage }))
 );
+const AgenticModePage = React.lazy(() =>
+  import('./pages/Agentic/AgenticModePage.tsx').then((m) => ({ default: m.AgenticModePage }))
+);
 const RetroSmsStudioPage = React.lazy(() =>
   import('./pages/RetroSms/RetroSmsStudioPage.tsx').then((m) => ({
     default: m.RetroSmsStudioPage,
@@ -547,6 +550,7 @@ const FaizaShell: React.FC = () => {
             {activePage === 'research' && <ItachiResearchPage />}
             {activePage === 'skydive' && <SkydiveModePage />}
             {activePage === 'agents' && <AgentModePage />}
+            {activePage === 'agentic' && <AgenticModePage />}
             {activePage === 'retro-sms' && <RetroSmsStudioPage />}
             {activePage === 'poster-studio' && <PosterStudioPage />}
             {activePage === 'news-card-studio' && <NewsCardStudioPage />}

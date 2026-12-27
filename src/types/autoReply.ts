@@ -77,17 +77,62 @@ export interface WorkingHoursConfig {
   days: number[]; // 0=Sun .. 6=Sat
 }
 
+export type AutoReplyReplyLength = 'short' | 'medium' | 'detailed';
+
+export type SafetyRiskLevel = 'safe' | 'caution' | 'high_risk' | 'blocked';
+
+export type AutoReplyPipelineStage =
+  | 'notification_received'
+  | 'app_identified'
+  | 'sender_resolved'
+  | 'conversation_resolved'
+  | 'duplicate_checked'
+  | 'rules_evaluated'
+  | 'context_analyzed'
+  | 'ai_generated'
+  | 'safety_classified'
+  | 'approval_checked'
+  | 'reply_dispatched'
+  | 'dispatch_verified'
+  | 'logged';
+
+export interface SafetyClassificationResult {
+  level: SafetyRiskLevel;
+  categories: string[];
+  reasons: string[];
+  requiresApproval: boolean;
+  hardBlock: boolean;
+}
+
+export interface PerAppAutoReplyOverride {
+  enabled?: boolean;
+  cooldownSeconds?: number;
+  maxRepliesPerConversation?: number;
+  manualApprovalMode?: boolean;
+  replyDelaySeconds?: number;
+  preferredLanguage?: AutoReplyLanguage;
+  preferredPersonality?: AutoReplyPersonality;
+}
+
+export const DEFAULT_SIGNATURE_TEXT = 'Replied by Fᴀɪᴢᴀ ᴀɪ࿐';
+
 export interface AutoReplyRules {
   masterEnabled: boolean;
   masterKillSwitch: boolean;
+  globalAutomationPaused: boolean; // Pauses automation & auto-reply without disengaging consent
   manualApprovalMode: boolean;
   enabledAppIds: string[];
   language: AutoReplyLanguage;
+  autoMatchLanguage: boolean; // Auto-detect Bangla / Banglish / English per incoming message
   personality: AutoReplyPersonality;
   allowSavageMode: boolean; // Disabled by default
   replyMode: 'ai' | 'custom_only';
+  replyLength: AutoReplyReplyLength; // short | medium | detailed
+  signatureEnabled: boolean; // Disabled by default
+  signatureText: string; // Default: "Replied by Fᴀɪᴢᴀ ᴀɪ࿐"
   defaultCustomReply: string;
   workingHours: WorkingHoursConfig;
+  quietHours: WorkingHoursConfig; // Separate quiet hours window (UTC+6)
   cooldownSeconds: number;
   maxRepliesPerConversation: number;
   ignoreUnknownContacts: boolean;
@@ -95,10 +140,13 @@ export interface AutoReplyRules {
   ignoreOtpAndSecurity: boolean; // Strictly recommended true
   ignoreSpamAndSuspicious: boolean; // Default true
   preventAutomatedLoops: boolean; // Default true
+  preventDuplicateReplies: boolean; // Guard against duplicate inbound/outbound replies
   retentionDays: number;
+  maxTaskSteps: number; // Configurable autonomous step limit (default 25)
   contactRules: AutoReplyContactRule[];
   keywordRules: AutoReplyKeywordRule[];
   knownContacts: string[]; // Optional allowlist for unknown-contact filtering
+  perAppSettings: Record<string, PerAppAutoReplyOverride>;
   consentAccepted: boolean; // Explicit user consent required before unattended auto-replies
   consentAcceptedAt?: number;
   replyDelaySeconds: number; // Delay before dispatching inline reply (0-120s)
@@ -169,6 +217,11 @@ export interface AutoReplyLogEntry {
   modelUsed?: string;
   dismissed?: boolean;
   isGroup?: boolean;
+  detectedLanguage?: AutoReplyLanguage;
+  safetyLevel?: SafetyRiskLevel;
+  safetyCategories?: string[];
+  pipelineStage?: AutoReplyPipelineStage;
+  messageFingerprint?: string;
 }
 
 export interface AutoReplyQuotaEntry {
@@ -207,6 +260,10 @@ export interface GenerateSmartReplyRequest {
   language: AutoReplyLanguage;
   personality: AutoReplyPersonality;
   allowSavageMode?: boolean;
+  autoMatchLanguage?: boolean;
+  replyLength?: AutoReplyReplyLength;
+  signatureEnabled?: boolean;
+  signatureText?: string;
   customInstruction?: string;
   preferredProvider?: 'gemini' | 'arena' | 'groq' | 'xai' | 'openrouter' | 'openai_compatible';
 }
@@ -217,6 +274,8 @@ export interface GenerateSmartReplyResponse {
   provider?: string;
   model?: string;
   latencyMs?: number;
+  detectedLanguage?: AutoReplyLanguage;
+  safetyClassification?: SafetyClassificationResult;
   failureCategory?: ReplyFailureCategory;
   reason?: string;
   technicalDetails?: string;
@@ -337,18 +396,31 @@ export const FAILURE_CATEGORY_META: Record<
 export const DEFAULT_AUTO_REPLY_RULES: AutoReplyRules = {
   masterEnabled: false,
   masterKillSwitch: false,
+  globalAutomationPaused: false,
   manualApprovalMode: true,
   enabledAppIds: ['whatsapp', 'whatsapp_business', 'telegram', 'messenger', 'instagram', 'signal', 'sms'],
   language: 'banglish',
+  autoMatchLanguage: true,
   personality: 'normal',
   allowSavageMode: false,
   replyMode: 'ai',
+  replyLength: 'short',
+  signatureEnabled: false,
+  signatureText: DEFAULT_SIGNATURE_TEXT,
   defaultCustomReply: 'Thanks for your message! I am currently away and will reply soon.',
   workingHours: {
     enabled: false,
     startHour: 9,
     startMinute: 0,
     endHour: 22,
+    endMinute: 0,
+    days: [0, 1, 2, 3, 4, 5, 6],
+  },
+  quietHours: {
+    enabled: false,
+    startHour: 23,
+    startMinute: 0,
+    endHour: 7,
     endMinute: 0,
     days: [0, 1, 2, 3, 4, 5, 6],
   },
@@ -359,10 +431,13 @@ export const DEFAULT_AUTO_REPLY_RULES: AutoReplyRules = {
   ignoreOtpAndSecurity: true,
   ignoreSpamAndSuspicious: true,
   preventAutomatedLoops: true,
+  preventDuplicateReplies: true,
   retentionDays: 7,
+  maxTaskSteps: 25,
   contactRules: [],
   keywordRules: [],
   knownContacts: [],
+  perAppSettings: {},
   consentAccepted: false,
   replyDelaySeconds: 2,
   customPersonalityPrompt: '',
@@ -390,15 +465,40 @@ export function normalizeAutoReplyRules(input: Partial<AutoReplyRules> | null | 
     rawPersonality === 'savage' && !allowSavageMode ? 'normal' : rawPersonality;
 
   const wh = src.workingHours && typeof src.workingHours === 'object' ? src.workingHours : DEFAULT_AUTO_REPLY_RULES.workingHours;
+  const qh = src.quietHours && typeof src.quietHours === 'object' ? src.quietHours : DEFAULT_AUTO_REPLY_RULES.quietHours;
+  const validReplyLengths: AutoReplyReplyLength[] = ['short', 'medium', 'detailed'];
   const clamp = (n: unknown, min: number, max: number, fallback: number) => {
     const num = Number(n);
     if (!Number.isFinite(num)) return fallback;
     return Math.max(min, Math.min(max, Math.round(num)));
   };
 
+  const normalizedPerApp: Record<string, PerAppAutoReplyOverride> = {};
+  if (src.perAppSettings && typeof src.perAppSettings === 'object') {
+    for (const [appIdRaw, ov] of Object.entries(src.perAppSettings)) {
+      const appId = String(appIdRaw || '').trim().slice(0, 48);
+      if (!appId || !ov || typeof ov !== 'object') continue;
+      normalizedPerApp[appId] = {
+        enabled: typeof ov.enabled === 'boolean' ? ov.enabled : undefined,
+        cooldownSeconds: ov.cooldownSeconds !== undefined ? clamp(ov.cooldownSeconds, 5, 3600, 20) : undefined,
+        maxRepliesPerConversation:
+          ov.maxRepliesPerConversation !== undefined ? clamp(ov.maxRepliesPerConversation, 1, 50, 5) : undefined,
+        manualApprovalMode: typeof ov.manualApprovalMode === 'boolean' ? ov.manualApprovalMode : undefined,
+        replyDelaySeconds: ov.replyDelaySeconds !== undefined ? clamp(ov.replyDelaySeconds, 0, 120, 2) : undefined,
+        preferredLanguage: validLangs.includes(ov.preferredLanguage as AutoReplyLanguage)
+          ? (ov.preferredLanguage as AutoReplyLanguage)
+          : undefined,
+        preferredPersonality: validPersonalities.includes(ov.preferredPersonality as AutoReplyPersonality)
+          ? (ov.preferredPersonality === 'savage' && !allowSavageMode ? 'normal' : ov.preferredPersonality)
+          : undefined,
+      };
+    }
+  }
+
   return {
     masterEnabled: Boolean(src.masterEnabled),
     masterKillSwitch: Boolean(src.masterKillSwitch),
+    globalAutomationPaused: Boolean(src.globalAutomationPaused),
     manualApprovalMode: src.manualApprovalMode !== false,
     enabledAppIds: Array.isArray(src.enabledAppIds)
       ? Array.from(new Set(src.enabledAppIds.map((id) => String(id || '').trim()).filter(Boolean)))
@@ -406,9 +506,15 @@ export function normalizeAutoReplyRules(input: Partial<AutoReplyRules> | null | 
     language: validLangs.includes(src.language as AutoReplyLanguage)
       ? (src.language as AutoReplyLanguage)
       : 'banglish',
+    autoMatchLanguage: src.autoMatchLanguage !== false,
     personality,
     allowSavageMode,
     replyMode: src.replyMode === 'custom_only' ? 'custom_only' : 'ai',
+    replyLength: validReplyLengths.includes(src.replyLength as AutoReplyReplyLength)
+      ? (src.replyLength as AutoReplyReplyLength)
+      : 'short',
+    signatureEnabled: Boolean(src.signatureEnabled),
+    signatureText: String(src.signatureText ?? DEFAULT_SIGNATURE_TEXT).trim().slice(0, 80) || DEFAULT_SIGNATURE_TEXT,
     defaultCustomReply: String(src.defaultCustomReply ?? DEFAULT_AUTO_REPLY_RULES.defaultCustomReply)
       .trim()
       .slice(0, 400),
@@ -422,6 +528,16 @@ export function normalizeAutoReplyRules(input: Partial<AutoReplyRules> | null | 
         ? Array.from(new Set(wh.days.map((d) => clamp(d, 0, 6, 0))))
         : [0, 1, 2, 3, 4, 5, 6],
     },
+    quietHours: {
+      enabled: Boolean(qh.enabled),
+      startHour: clamp(qh.startHour, 0, 23, 23),
+      startMinute: clamp(qh.startMinute, 0, 59, 0),
+      endHour: clamp(qh.endHour, 0, 23, 7),
+      endMinute: clamp(qh.endMinute, 0, 59, 0),
+      days: Array.isArray(qh.days)
+        ? Array.from(new Set(qh.days.map((d) => clamp(d, 0, 6, 0))))
+        : [0, 1, 2, 3, 4, 5, 6],
+    },
     cooldownSeconds: clamp(src.cooldownSeconds, 5, 3600, 20),
     maxRepliesPerConversation: clamp(src.maxRepliesPerConversation, 1, 50, 5),
     ignoreUnknownContacts: Boolean(src.ignoreUnknownContacts),
@@ -429,12 +545,15 @@ export function normalizeAutoReplyRules(input: Partial<AutoReplyRules> | null | 
     ignoreOtpAndSecurity: src.ignoreOtpAndSecurity !== false,
     ignoreSpamAndSuspicious: src.ignoreSpamAndSuspicious !== false,
     preventAutomatedLoops: src.preventAutomatedLoops !== false,
+    preventDuplicateReplies: src.preventDuplicateReplies !== false,
     retentionDays: clamp(src.retentionDays, 1, 90, 7),
+    maxTaskSteps: clamp(src.maxTaskSteps, 1, 50, 25),
     contactRules: Array.isArray(src.contactRules) ? src.contactRules.slice(0, 200) : [],
     keywordRules: Array.isArray(src.keywordRules) ? src.keywordRules.slice(0, 100) : [],
     knownContacts: Array.isArray(src.knownContacts)
       ? Array.from(new Set(src.knownContacts.map((c) => String(c || '').trim()).filter(Boolean))).slice(0, 500)
       : [],
+    perAppSettings: normalizedPerApp,
     consentAccepted: Boolean(src.consentAccepted),
     consentAcceptedAt:
       typeof src.consentAcceptedAt === 'number' && Number.isFinite(src.consentAcceptedAt)

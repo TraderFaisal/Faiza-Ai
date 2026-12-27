@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Download, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, Loader2, Lock } from 'lucide-react';
 import {
   canExportTrueVectorSvg,
   getExportFormatLabel,
@@ -14,9 +14,17 @@ import type {
 
 interface LogoExportPanelProps {
   doc: LogoCanvasDocument;
+  hdExportAllowed?: boolean;
+  svgExportAllowed?: boolean;
+  onRequireUpgrade?: (title: string, reason: string, recommendedCode?: string) => void;
 }
 
-export const LogoExportPanel: React.FC<LogoExportPanelProps> = ({ doc }) => {
+export const LogoExportPanel: React.FC<LogoExportPanelProps> = ({
+  doc,
+  hdExportAllowed = true,
+  svgExportAllowed = true,
+  onRequireUpgrade,
+}) => {
   const [format, setFormat] = useState<LogoExportFormat>('png');
   const [preset, setPreset] = useState<LogoExportOptions['preset']>(
     doc.aspectRatio === '4:5' ? '4:5' : doc.aspectRatio === '16:9' ? '16:9' : '1:1'
@@ -31,11 +39,27 @@ export const LogoExportPanel: React.FC<LogoExportPanelProps> = ({ doc }) => {
   const dims = resolveExportDimensions(preset, customWidth, customHeight, scale);
 
   const handleExport = async () => {
+    if (format === 'svg' && !svgExportAllowed) {
+      onRequireUpgrade?.(
+        'Unlock True Vector SVG Export',
+        'SVG vector logo downloads are available on the 15-Day Plan (৳179) and above.',
+        'PASS_15D'
+      );
+      return;
+    }
     if (format === 'svg' && !svgAllowed) {
       setStatus({
         ok: false,
         text: 'SVG export is disabled when a raster mascot image is present so we never wrap fake vectors.',
       });
+      return;
+    }
+    if (scale > 1 && !hdExportAllowed) {
+      onRequireUpgrade?.(
+        'Unlock HD 2× Ultra Export',
+        'High-resolution 2× logo exports require a 1-Day Pass (৳29) or higher.',
+        'PASS_1D'
+      );
       return;
     }
     setExporting(true);
@@ -79,23 +103,37 @@ export const LogoExportPanel: React.FC<LogoExportPanelProps> = ({ doc }) => {
       {/* Formats */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         {(['png', 'transparent-png', 'webp', 'jpg', 'svg'] as LogoExportFormat[]).map((fmt) => {
-          const disabled = fmt === 'svg' && !svgAllowed;
+          const planLocked = fmt === 'svg' && !svgExportAllowed;
+          const disabled = fmt === 'svg' && !svgAllowed && svgExportAllowed;
           const active = format === fmt;
           return (
             <button
               key={fmt}
               type="button"
               disabled={disabled}
-              onClick={() => setFormat(fmt)}
-              className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-all text-left truncate ${
+              onClick={() => {
+                if (planLocked) {
+                  onRequireUpgrade?.(
+                    'Unlock True Vector SVG Export',
+                    'SVG vector logo downloads are available on the 15-Day Plan (৳179) and above.',
+                    'PASS_15D'
+                  );
+                  return;
+                }
+                setFormat(fmt);
+              }}
+              className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-all text-left truncate flex items-center justify-between gap-1.5 ${
                 disabled
                   ? 'bg-[#06070B]/40 border-white/5 text-[#64748B] cursor-not-allowed'
-                  : active
-                    ? 'bg-[#A855F7]/25 border-[#A855F7] text-white'
-                    : 'bg-[#06070B] border-white/10 text-[#CBD5E1] hover:border-white/25'
+                  : planLocked
+                    ? 'bg-amber-500/10 border-amber-400/30 text-amber-200 hover:bg-amber-500/20'
+                    : active
+                      ? 'bg-[#A855F7]/25 border-[#A855F7] text-white'
+                      : 'bg-[#06070B] border-white/10 text-[#CBD5E1] hover:border-white/25'
               }`}
             >
-              {getExportFormatLabel(fmt)}
+              <span className="truncate">{getExportFormatLabel(fmt)}</span>
+              {planLocked && <Lock className="w-3 h-3 shrink-0 text-amber-300" />}
             </button>
           );
         })}
@@ -161,20 +199,36 @@ export const LogoExportPanel: React.FC<LogoExportPanelProps> = ({ doc }) => {
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-[#CBD5E1]">Resolution Multiplier</span>
         <div className="flex gap-1.5">
-          {([1, 2] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setScale(s)}
-              className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border ${
-                scale === s
-                  ? 'bg-[#A855F7]/25 border-[#A855F7] text-white'
-                  : 'bg-[#06070B] border-white/10 text-[#94A3B8]'
-              }`}
-            >
-              {s}× {s === 2 ? 'Ultra' : 'Standard'}
-            </button>
-          ))}
+          {([1, 2] as const).map((s) => {
+            const locked = s === 2 && !hdExportAllowed;
+            return (
+              <button
+                key={s}
+                type="button"
+                onClick={() => {
+                  if (locked) {
+                    onRequireUpgrade?.(
+                      'Unlock HD 2× Ultra Export',
+                      'High-resolution 2× logo exports require a 1-Day Pass (৳29) or higher.',
+                      'PASS_1D'
+                    );
+                    return;
+                  }
+                  setScale(s);
+                }}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 ${
+                  locked
+                    ? 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                    : scale === s
+                      ? 'bg-[#A855F7]/25 border-[#A855F7] text-white'
+                      : 'bg-[#06070B] border-white/10 text-[#94A3B8]'
+                }`}
+              >
+                {locked && <Lock className="w-3 h-3 text-amber-300" />}
+                <span>{s}× {s === 2 ? 'Ultra' : 'Standard'}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALargeSmall,
   BookOpen,
@@ -43,7 +43,8 @@ import type {
 import { DEFAULT_BACKGROUND } from '../../services/posterStudio/backgroundPresets.ts';
 import { CANVAS_SIZE_PRESETS, clampCanvasDimension } from '../../services/posterStudio/canvasPresets.ts';
 import {
-  cloneValue,
+  cloneDocumentStructural,
+  cloneLayerStructural,
   createDocumentFromTemplate,
   createImageLayer,
   createShapeLayer,
@@ -105,6 +106,8 @@ import { combineReferenceProfiles } from '../../services/visualDesign/referenceL
 import { saveImageToGallery, shareImageExternal } from '../../services/visualDesign/nativeExport.ts';
 import type { DesignReferenceItem } from '../../types/visualDesign.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
+import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
 
 const AUTOSAVE_DRAFT_KEY = 'faiza_poster_studio_autosave_draft_v1';
 
@@ -152,7 +155,28 @@ export const PosterStudioPage: React.FC = () => {
   const [activeProjectId, setActiveProjectId] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
 
-  const { setActivePage } = useFaiza();
+  const { setActivePage, entitlement, userProfile } = useFaiza();
+  const isAdmin = Boolean(userProfile?.isAdmin);
+  const studioAccess = useMemo(
+    () => getEffectiveStudioAccess(entitlement, isAdmin),
+    [entitlement, isAdmin]
+  );
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    title: string;
+    reason: string;
+    recommendedCode?: string;
+  }>({ open: false, title: '', reason: '' });
+  const openUpgrade = useCallback(
+    (title: string, reason: string, recommendedCode = 'PLAN_30D') => {
+      setUpgradeModal({ open: true, title, reason, recommendedCode });
+    },
+    []
+  );
+  const isPosterTplUnlocked = useCallback(
+    (index: number) => isAdmin || index < studioAccess.posterMaxTemplates,
+    [isAdmin, studioAccess.posterMaxTemplates]
+  );
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [selectedRefIds, setSelectedRefIds] = useState<string[]>([]);
@@ -176,30 +200,36 @@ export const PosterStudioPage: React.FC = () => {
     }, 3200);
   }, []);
 
-  // Load saved cloud/local studio libraries
+  // Load saved cloud/local studio libraries after first paint so mobile opens instantly
   useEffect(() => {
     let active = true;
-    (async () => {
-      const [tpls, savedAssets, savedFonts, savedProjects] = await Promise.all([
-        listCustomTemplates(),
-        listPosterAssets(),
-        listCustomFonts(),
-        listPosterProjects(),
-      ]);
+    const timer = window.setTimeout(() => {
       if (!active) return;
-      setCustomTemplates(tpls);
-      setAssets(savedAssets);
-      setProjects(savedProjects.items);
-      setProjectsSource(savedProjects.source);
+      void (async () => {
+        const [tpls, savedAssets, savedFonts, savedProjects] = await Promise.all([
+          listCustomTemplates(),
+          listPosterAssets(),
+          listCustomFonts(),
+          listPosterProjects(),
+        ]);
+        if (!active) return;
+        startTransition(() => {
+          setCustomTemplates(tpls);
+          setAssets(savedAssets);
+          setProjects(savedProjects.items);
+          setProjectsSource(savedProjects.source);
+        });
 
-      const defs = savedFonts.map(mapSavedFontToDef);
-      await Promise.all(
-        savedFonts.map((f) => registerCustomFontFace(f))
-      );
-      if (active) setCustomFonts(defs);
-    })();
+        const defs = savedFonts.map(mapSavedFontToDef);
+        await Promise.all(
+          savedFonts.map((f) => registerCustomFontFace(f))
+        );
+        if (active) setCustomFonts(defs);
+      })();
+    }, 32);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -219,15 +249,39 @@ export const PosterStudioPage: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [doc.width, doc.height, fitToViewport]);
 
-  // Debounced autosave draft in localStorage
+  // Safe debounced autosave draft in localStorage (strips heavy inline data URLs BEFORE stringify)
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
-        localStorage.setItem(AUTOSAVE_DRAFT_KEY, JSON.stringify(doc));
+        const hasHeavyBg =
+          doc.background.mode === 'image' &&
+          Boolean(doc.background.imageUrl?.startsWith('data:')) &&
+          (doc.background.imageUrl?.length || 0) > 40_000;
+        const hasHeavyLayer = doc.layers.some(
+          (l) => l.type === 'image' && l.src?.startsWith('data:') && l.src.length > 40_000
+        );
+        const docToSave: PosterDocument =
+          hasHeavyBg || hasHeavyLayer
+            ? {
+                ...doc,
+                background: hasHeavyBg
+                  ? { ...doc.background, mode: 'solid', imageUrl: null }
+                  : doc.background,
+                layers: doc.layers.map((l) =>
+                  l.type === 'image' && l.src?.startsWith('data:') && l.src.length > 40_000
+                    ? { ...l, src: '' }
+                    : l
+                ),
+              }
+            : doc;
+        const serialized = JSON.stringify(docToSave);
+        if (serialized.length <= 1_200_000) {
+          localStorage.setItem(AUTOSAVE_DRAFT_KEY, serialized);
+        }
       } catch {
         // ignore storage quota
       }
-    }, 600);
+    }, 1500);
     return () => window.clearTimeout(t);
   }, [doc]);
 
@@ -240,7 +294,7 @@ export const PosterStudioPage: React.FC = () => {
 
   const pushHistorySnapshot = useCallback((snapshot: PosterDocument) => {
     setHistory((h) => ({
-      past: [...h.past, cloneValue(snapshot)].slice(-40),
+      past: [...h.past, cloneDocumentStructural(snapshot)].slice(-30),
       present: h.present,
       future: [],
     }));
@@ -291,7 +345,7 @@ export const PosterStudioPage: React.FC = () => {
         const orig = h.present.layers.find((l) => l.id === id);
         if (!orig) continue;
         clones.push({
-          ...cloneValue(orig),
+          ...cloneLayerStructural(orig),
           id: generatePosterId(orig.type),
           name: `${orig.name} Copy`,
           x: orig.x + 28,
@@ -344,13 +398,13 @@ export const PosterStudioPage: React.FC = () => {
         e.preventDefault();
         handleDuplicateIds(selectedIds);
       } else if (mod && e.key.toLowerCase() === 'c' && selectedIds.length > 0) {
-        setClipboard(cloneValue(doc.layers.filter((l) => selectedIds.includes(l.id))));
+        setClipboard(doc.layers.filter((l) => selectedIds.includes(l.id)).map((l) => cloneLayerStructural(l)));
       } else if (mod && e.key.toLowerCase() === 'v' && clipboard.length > 0) {
         e.preventDefault();
         setHistory((h) => {
           let z = getNextZIndex(h.present.layers);
           const pasted = clipboard.map((c) => ({
-            ...cloneValue(c),
+            ...cloneLayerStructural(c),
             id: generatePosterId(c.type),
             x: c.x + 24,
             y: c.y + 24,
@@ -392,6 +446,17 @@ export const PosterStudioPage: React.FC = () => {
   }, [clipboard, commitDocument, doc, handleDeleteIds, handleDuplicateIds, selectedIds]);
 
   const handleSelectTemplate = (template: PosterTemplate) => {
+    if (!template.isCustom) {
+      const idx = POSTER_TEMPLATES.findIndex((t) => t.id === template.id);
+      if (idx >= 0 && !isPosterTplUnlocked(idx)) {
+        openUpgrade(
+          'Unlock Poster Template',
+          `Your ${studioAccess.planName} plan includes the first ${studioAccess.posterMaxTemplates} starter Poster templates. Upgrade to a 1-Day Pass (৳29) or higher to unlock "${template.name}".`,
+          'PASS_1D'
+        );
+        return;
+      }
+    }
     const next = createDocumentFromTemplate(template);
     commitDocument(next, true);
     setSelectedIds([]);
@@ -550,8 +615,8 @@ export const PosterStudioPage: React.FC = () => {
       width: doc.width,
       height: doc.height,
       layoutArchetype: 'custom',
-      background: cloneValue(doc.background),
-      layers: cloneValue(doc.layers),
+      background: { ...doc.background },
+      layers: doc.layers.map((l) => cloneLayerStructural(l)),
       isCustom: true,
     };
     const saved = await saveCustomTemplate(tpl);
@@ -560,14 +625,36 @@ export const PosterStudioPage: React.FC = () => {
   };
 
   const handleExport = async (options: PosterExportOptions) => {
+    if (options.scale > 1 && !studioAccess.hdExport) {
+      openUpgrade(
+        'HD Poster Export Locked',
+        'Free Starter includes 1x PNG export. Upgrade to a 1-Day Pass (৳29) or higher for HD watermark-free downloads.',
+        'PASS_1D'
+      );
+      throw new Error('HD export requires a 1-Day Pass or higher. Switch to 1x or upgrade.');
+    }
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const safeOptions: PosterExportOptions =
+      isMobile && options.scale > 2 ? { ...options, scale: 2 } : options;
+    if (isMobile && options.scale > 2) {
+      showNotice('Using 2x safe export on mobile to prevent memory crash.');
+    }
     const node = exportSurfaceRef.current || surfaceRef.current;
     if (!node) throw new Error('Poster canvas is not ready for export.');
-    const result = await exportPosterNode(node, doc.width, doc.height, options);
+    const result = await exportPosterNode(node, doc.width, doc.height, safeOptions);
     triggerDownload(result.dataUrl, result.filename);
     return { filename: result.filename, bytesEstimate: result.bytesEstimate };
   };
 
   const handleSaveToGallery = async (options: PosterExportOptions) => {
+    if (options.scale > 1 && !studioAccess.hdExport) {
+      openUpgrade(
+        'HD Gallery Save Locked',
+        'Upgrade to a 1-Day Pass (৳29) or higher for HD gallery saves.',
+        'PASS_1D'
+      );
+      return { ok: false, method: 'failed' as const, message: 'Upgrade required for HD export.' };
+    }
     const node = exportSurfaceRef.current || surfaceRef.current;
     if (!node) throw new Error('Poster canvas is not ready.');
     const result = await exportPosterNode(node, doc.width, doc.height, options);
@@ -577,6 +664,14 @@ export const PosterStudioPage: React.FC = () => {
   };
 
   const handleShare = async (options: PosterExportOptions) => {
+    if (options.scale > 1 && !studioAccess.hdExport) {
+      openUpgrade(
+        'HD Share Locked',
+        'Upgrade to a 1-Day Pass (৳29) or higher for HD sharing.',
+        'PASS_1D'
+      );
+      return { ok: false, method: 'failed' as const, message: 'Upgrade required for HD share.' };
+    }
     const node = exportSurfaceRef.current || surfaceRef.current;
     if (!node) throw new Error('Poster canvas is not ready.');
     const result = await exportPosterNode(node, doc.width, doc.height, options);
@@ -655,7 +750,16 @@ export const PosterStudioPage: React.FC = () => {
             customTemplates={customTemplates}
             customFonts={customFonts}
             activeTemplateId={doc.sourceTemplateId}
+            freeTemplateCount={studioAccess.posterMaxTemplates}
+            isTemplateUnlocked={(idx) => isPosterTplUnlocked(idx)}
             onSelectTemplate={handleSelectTemplate}
+            onLockedClick={(tpl) =>
+              openUpgrade(
+                'Unlock Poster Template',
+                `Your ${studioAccess.planName} plan includes ${studioAccess.posterMaxTemplates} starter Poster templates. Upgrade to unlock "${tpl.name}".`,
+                'PASS_1D'
+              )
+            }
             onDeleteCustomTemplate={async (id) => {
               await deleteCustomTemplate(id);
               setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
@@ -669,6 +773,14 @@ export const PosterStudioPage: React.FC = () => {
             onToggleSelect={handleToggleRef}
             onApplyReference={handleApplyReferences}
             onOpenPlanner={(refs) => {
+              if (!studioAccess.aiDesignAccess) {
+                openUpgrade(
+                  'AI Design Plan Locked',
+                  'Upgrade to a 1-Day Pass (৳29) or higher to generate complete editable poster layouts with AI.',
+                  'PASS_1D'
+                );
+                return;
+              }
               setPlannerRefs(refs);
               setPlannerOpen(true);
             }}
@@ -803,12 +915,12 @@ export const PosterStudioPage: React.FC = () => {
             className="h-8 w-36 sm:w-52 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs font-semibold text-white truncate focus:outline-none focus:border-rose-500"
           />
 
-          <div className="hidden sm:flex items-center gap-1 border-l border-white/10 pl-2">
+          <div className="flex items-center gap-0.5 border-l border-white/10 pl-1.5 shrink-0">
             <button
               type="button"
               onClick={handleNewBlankCanvas}
               title="Start Blank Canvas"
-              className="h-8 px-2 rounded-lg hover:bg-white/10 text-slate-300 flex items-center gap-1 text-[11px] font-medium whitespace-nowrap"
+              className="hidden sm:flex h-8 px-2 rounded-lg hover:bg-white/10 text-slate-300 items-center gap-1 text-[11px] font-medium whitespace-nowrap"
             >
               <FilePlus2 className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">Blank</span>
@@ -817,6 +929,7 @@ export const PosterStudioPage: React.FC = () => {
               type="button"
               onClick={() => setHistory((h) => undoHistory(h))}
               disabled={history.past.length === 0}
+              aria-label="Undo"
               title={`Undo (Ctrl+Z) · ${history.past.length} steps`}
               className="h-8 w-8 rounded-lg hover:bg-white/10 disabled:opacity-35 flex items-center justify-center"
             >
@@ -826,6 +939,7 @@ export const PosterStudioPage: React.FC = () => {
               type="button"
               onClick={() => setHistory((h) => redoHistory(h))}
               disabled={history.future.length === 0}
+              aria-label="Redo"
               title={`Redo (Ctrl+Shift+Z) · ${history.future.length} steps`}
               className="h-8 w-8 rounded-lg hover:bg-white/10 disabled:opacity-35 flex items-center justify-center"
             >
@@ -973,6 +1087,14 @@ export const PosterStudioPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              if (!studioAccess.aiDesignAccess) {
+                openUpgrade(
+                  'AI Design Plan Locked',
+                  'AI Plan builds structured multi-layer posters automatically. Upgrade to a 1-Day Pass (৳29) or higher.',
+                  'PASS_1D'
+                );
+                return;
+              }
               setPlannerRefs([]);
               setPlannerOpen(true);
             }}
@@ -984,7 +1106,17 @@ export const PosterStudioPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setAiModalOpen(true)}
+            onClick={() => {
+              if (!studioAccess.aiDesignAccess) {
+                openUpgrade(
+                  'AI Poster Generator Locked',
+                  'Unlock instant AI Poster generation with a 1-Day Pass (৳29) or higher.',
+                  'PASS_1D'
+                );
+                return;
+              }
+              setAiModalOpen(true);
+            }}
             className="h-8 px-2.5 rounded-lg border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-medium text-rose-200 flex items-center gap-1.5 whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -1056,6 +1188,68 @@ export const PosterStudioPage: React.FC = () => {
 
         {/* Center Interactive Canvas */}
         <div ref={canvasHostRef} className="flex-1 min-w-0 min-h-0 relative flex flex-col">
+          {/* Compact Quick Format Resize & Canvas Aids Strip (mobile + desktop) */}
+          <div className="shrink-0 h-9 px-2.5 border-b border-white/10 bg-[#0A0E18]/90 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar z-10">
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[10px] font-mono text-slate-400 mr-1">
+                {doc.width}×{doc.height}
+              </span>
+              {(
+                [
+                  ['1:1', 1080, 1080],
+                  ['4:5', 1080, 1350],
+                  ['9:16', 1080, 1920],
+                  ['16:9', 1280, 720],
+                ] as const
+              ).map(([label, w, h]) => {
+                const active = doc.width === w && doc.height === h;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => handleApplySize(w, h)}
+                    className={`h-6 px-2 rounded text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                        : 'text-slate-400 hover:text-white hover:bg-white/10 border border-transparent'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1 shrink-0 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setShowGrid((g) => !g)}
+                aria-label="Toggle grid"
+                className={`h-6 w-6 rounded flex items-center justify-center ${
+                  showGrid ? 'bg-rose-500/20 text-rose-300' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Grid3X3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSafeZone((s) => !s)}
+                aria-label="Toggle safe zone"
+                className={`h-6 w-6 rounded flex items-center justify-center ${
+                  showSafeZone ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Frame className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => fitToViewport()}
+                className="h-6 px-2 rounded bg-white/5 hover:bg-white/10 text-[10px] font-medium text-slate-200 tabular-nums"
+              >
+                Fit {Math.round(zoom * 100)}%
+              </button>
+            </div>
+          </div>
+
           <PosterCanvas
             document={doc}
             customFonts={customFonts}
@@ -1222,28 +1416,40 @@ export const PosterStudioPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Hidden Clean Export Surface (zero selection handles, zero placeholders) */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: 'fixed',
-          left: '-12000px',
-          top: '0',
-          pointerEvents: 'none',
-          opacity: 1,
-        }}
-      >
-        <PosterRenderSurface
-          surfaceRef={exportSurfaceRef}
-          width={doc.width}
-          height={doc.height}
-          background={doc.background}
-          layers={doc.layers}
-          customFonts={customFonts}
-          transparentBackground={transparentExport}
-          exportMode
-        />
-      </div>
+      {/* Lazily Mounted Clean Export Surface (saves mobile RAM when not exporting) */}
+      {rightTab === 'export' && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: '-12000px',
+            top: '0',
+            pointerEvents: 'none',
+            opacity: 1,
+          }}
+        >
+          <PosterRenderSurface
+            surfaceRef={exportSurfaceRef}
+            width={doc.width}
+            height={doc.height}
+            background={doc.background}
+            layers={doc.layers}
+            customFonts={customFonts}
+            transparentBackground={transparentExport}
+            exportMode
+          />
+        </div>
+      )}
+
+      <PlanUpgradeModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((m) => ({ ...m, open: false }))}
+        onOpenBilling={() => setActivePage('billing')}
+        featureTitle={upgradeModal.title}
+        reason={upgradeModal.reason}
+        currentPlanCode={studioAccess.planCode}
+        recommendedCode={upgradeModal.recommendedCode}
+      />
 
       <AiPosterModal
         open={aiModalOpen}

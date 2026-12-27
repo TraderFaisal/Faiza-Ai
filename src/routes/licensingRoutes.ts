@@ -292,6 +292,11 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
       const method = allowedMethods.has(requestedMethod) ? requestedMethod : 'CARD';
 
       const paymentRef = generatePaymentReference();
+      const durationDays =
+        typeof plan.limits?.durationDays === 'number' && plan.limits.durationDays > 0
+          ? plan.limits.durationDays
+          : null;
+      const planDurationText = durationDays ? `${durationDays}-Day Plan` : 'Lifetime License';
 
       // If STRIPE_SECRET_KEY is configured and method is STRIPE, create real Stripe Checkout Session
       if (method === 'STRIPE' && process.env.STRIPE_SECRET_KEY) {
@@ -302,7 +307,7 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
           'cancel_url': `${appUrl}/`,
           'line_items[0][price_data][currency]': plan.currency.toLowerCase(),
           'line_items[0][price_data][unit_amount]': String(plan.priceCents),
-          'line_items[0][price_data][product_data][name]': `${plan.name} (Lifetime License)`,
+          'line_items[0][price_data][product_data][name]': `${plan.name} (${planDurationText})`,
           'line_items[0][quantity]': '1',
           'client_reference_id': paymentRef,
           'customer_email': req.dbUser!.email,
@@ -342,7 +347,7 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         return res.status(201).json({
           payment: created,
           checkoutUrl: stripeData.url,
-          message: 'Stripe checkout initialized. Lifetime license activates automatically after payment verification.',
+          message: `Stripe checkout initialized. ${planDurationText} activates automatically after payment verification.`,
         });
       }
 
@@ -365,18 +370,21 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         })
         .returning();
 
+      const priceDisplay =
+        typeof plan.limits?.priceBdt === 'number' && plan.limits.priceBdt > 0
+          ? `৳${plan.limits.priceBdt.toLocaleString('en-US')} ($${(plan.priceCents / 100).toFixed(2)})`
+          : `${plan.currency} ${(plan.priceCents / 100).toFixed(2)}`;
+
       await createNotification({
         userId,
         title: 'Payment Reference Created',
-        message: `One-time payment order ${paymentRef} for ${plan.name} (${plan.currency} ${(
-          plan.priceCents / 100
-        ).toFixed(2)}) is pending verification. Your lifetime license will activate once verified.`,
+        message: `Order ${paymentRef} for ${plan.name} (${planDurationText} · ${priceDisplay}) is pending verification. Access activates once verified.`,
         category: 'PLAN',
       });
 
       res.status(201).json({
         payment: created,
-        message: `Payment order ${paymentRef} submitted for server verification. Lifetime access unlocks immediately once verified.`,
+        message: `Payment order ${paymentRef} submitted for server verification. ${planDurationText} unlocks immediately once verified.`,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Checkout failed' });

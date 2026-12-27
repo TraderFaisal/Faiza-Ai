@@ -2,17 +2,24 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bell,
+  Bot,
+  Brain,
   Check,
   CheckCircle2,
   Clock,
+  Cpu,
   Download,
   Eye,
   EyeOff,
+  Flame,
   Globe,
+  Image,
   KeyRound,
   Laptop,
   Mail,
+  Minus,
   Moon,
+  Newspaper,
   Pause,
   Pencil,
   Pin,
@@ -21,6 +28,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -40,6 +48,80 @@ import type {
 } from '../../types/faiza.ts';
 
 const PRESET_FOCUS_MINUTES = [25, 15, 5];
+const SHORTCUT_CATEGORIES = ['All', 'Productivity', 'Planning', 'Conversation', 'Study', 'Wellness'] as const;
+const FOCUS_TRACKER_KEY = 'faiza_user_focus_tracker_v1';
+
+interface DailyFocusTracker {
+  date: string;
+  completedSessions: number;
+  totalMinutes: number;
+  dailyGoal: number;
+}
+
+const STARTER_PRESETS: Array<{
+  title: string;
+  category: string;
+  prompt: string;
+  useVoice: boolean;
+}> = [
+  {
+    title: 'Morning Briefing',
+    category: 'Planning',
+    prompt: 'Give me a concise morning briefing with my top 3 priorities, a calm mindset tip, and one quick win for today.',
+    useVoice: true,
+  },
+  {
+    title: 'News Headline Helper',
+    category: 'Productivity',
+    prompt: 'Write 5 punchy, high-CTR Bengali news card headlines and a short sub-headline about this topic: [paste topic].',
+    useVoice: false,
+  },
+  {
+    title: 'Poster Idea Draft',
+    category: 'Productivity',
+    prompt: 'Suggest 3 distinct poster layout concepts with color palette, headline, CTA, and visual mood for: [describe campaign].',
+    useVoice: false,
+  },
+  {
+    title: 'Study Flashcards',
+    category: 'Study',
+    prompt: 'Turn this topic into 6 concise Q&A flashcards plus a 2-sentence memory hook: [paste topic].',
+    useVoice: false,
+  },
+];
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function readDailyFocusTracker(): DailyFocusTracker {
+  const today = getTodayIsoDate();
+  try {
+    const raw = localStorage.getItem(FOCUS_TRACKER_KEY);
+    if (!raw) return { date: today, completedSessions: 0, totalMinutes: 0, dailyGoal: 4 };
+    const parsed = JSON.parse(raw) as Partial<DailyFocusTracker>;
+    const goal = Math.min(16, Math.max(1, Number(parsed.dailyGoal) || 4));
+    if (parsed.date !== today) {
+      return { date: today, completedSessions: 0, totalMinutes: 0, dailyGoal: goal };
+    }
+    return {
+      date: today,
+      completedSessions: Math.max(0, Number(parsed.completedSessions) || 0),
+      totalMinutes: Math.max(0, Number(parsed.totalMinutes) || 0),
+      dailyGoal: goal,
+    };
+  } catch {
+    return { date: today, completedSessions: 0, totalMinutes: 0, dailyGoal: 4 };
+  }
+}
+
+function writeDailyFocusTracker(tracker: DailyFocusTracker): void {
+  try {
+    localStorage.setItem(FOCUS_TRACKER_KEY, JSON.stringify(tracker));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export const UserPanelPage: React.FC = () => {
   const {
@@ -71,7 +153,7 @@ export const UserPanelPage: React.FC = () => {
   const [nameInput, setNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
 
-  // Shortcut Creator
+  // Shortcut Creator & Filters
   const [showShortcutForm, setShowShortcutForm] = useState(false);
   const [shortcutTitle, setShortcutTitle] = useState('');
   const [shortcutPrompt, setShortcutPrompt] = useState('');
@@ -79,6 +161,9 @@ export const UserPanelPage: React.FC = () => {
   const [shortcutVoice, setShortcutVoice] = useState(true);
   const [shortcutPinned, setShortcutPinned] = useState(false);
   const [savingShortcut, setSavingShortcut] = useState(false);
+  const [shortcutSearch, setShortcutSearch] = useState('');
+  const [shortcutFilterCat, setShortcutFilterCat] = useState<string>('All');
+  const [addingPresetTitle, setAddingPresetTitle] = useState<string | null>(null);
 
   // Personal BYOK Gemini Key
   const [byokLabel, setByokLabel] = useState('Personal Gemini Key');
@@ -86,12 +171,13 @@ export const UserPanelPage: React.FC = () => {
   const [showByokInput, setShowByokInput] = useState(false);
   const [savingByok, setSavingByok] = useState(false);
 
-  // Focus / Pomodoro Timer
+  // Focus / Pomodoro Timer + Daily Goal Tracker
   const [focusMinutes, setFocusMinutes] = useState(25);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState('');
   const [announceFocusDone, setAnnounceFocusDone] = useState(true);
+  const [focusTracker, setFocusTracker] = useState<DailyFocusTracker>(() => readDailyFocusTracker());
 
   const loadPanel = useCallback(async () => {
     setLoading(true);
@@ -120,31 +206,48 @@ export const UserPanelPage: React.FC = () => {
   useEffect(() => {
     if (!timerRunning) return;
     const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          const linkedTask = assistantItems.find((t) => t.id === selectedTaskId);
-          setNotice({
-            ok: true,
-            text: linkedTask
-              ? `Focus session completed for "${linkedTask.title}".`
-              : 'Focus session completed. Great work!',
-          });
-          if (announceFocusDone && !preferences.quietMode) {
-            void speakText(
-              linkedTask
-                ? `Your focus session for ${linkedTask.title} is complete. Take a short breather when ready.`
-                : 'Your focus session is complete. Great job staying on track.'
-            );
-          }
-          return focusMinutes * 60;
-        }
-        return prev - 1;
-      });
+      setSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(interval);
+  }, [timerRunning]);
+
+  // StrictMode-safe completion side-effect when timer hits zero
+  useEffect(() => {
+    if (!timerRunning || secondsLeft > 0) return;
+    setTimerRunning(false);
+    setSecondsLeft(focusMinutes * 60);
+    setFocusTracker((prev) => {
+      const today = getTodayIsoDate();
+      const base =
+        prev.date === today
+          ? prev
+          : { date: today, completedSessions: 0, totalMinutes: 0, dailyGoal: prev.dailyGoal };
+      const next: DailyFocusTracker = {
+        ...base,
+        completedSessions: base.completedSessions + 1,
+        totalMinutes: base.totalMinutes + focusMinutes,
+      };
+      writeDailyFocusTracker(next);
+      return next;
+    });
+
+    const linkedTask = assistantItems.find((t) => t.id === selectedTaskId);
+    setNotice({
+      ok: true,
+      text: linkedTask
+        ? `Focus session (${focusMinutes}m) completed for "${linkedTask.title}".`
+        : `Focus session (${focusMinutes}m) completed. Great work!`,
+    });
+    if (announceFocusDone && !preferences.quietMode) {
+      void speakText(
+        linkedTask
+          ? `Your focus session for ${linkedTask.title} is complete. Take a short breather when ready.`
+          : 'Your focus session is complete. Great job staying on track.'
+      );
+    }
   }, [
     timerRunning,
+    secondsLeft,
     focusMinutes,
     selectedTaskId,
     assistantItems,
@@ -152,6 +255,15 @@ export const UserPanelPage: React.FC = () => {
     preferences.quietMode,
     speakText,
   ]);
+
+  const adjustDailyFocusGoal = (delta: number) => {
+    setFocusTracker((prev) => {
+      const nextGoal = Math.min(16, Math.max(1, prev.dailyGoal + delta));
+      const next: DailyFocusTracker = { ...prev, date: getTodayIsoDate(), dailyGoal: nextGoal };
+      writeDailyFocusTracker(next);
+      return next;
+    });
+  };
 
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,21 +348,64 @@ export const UserPanelPage: React.FC = () => {
     });
   };
 
-  const handleToggleShortcutPin = async (shortcut: UserShortcutItem) => {
+  const handleAddPresetShortcut = async (preset: (typeof STARTER_PRESETS)[number]) => {
+    setAddingPresetTitle(preset.title);
+    setNotice(null);
     try {
-      await apiClient.updateUserShortcut(shortcut.id, { isPinned: !shortcut.isPinned });
+      await apiClient.createUserShortcut({
+        title: preset.title,
+        prompt: preset.prompt,
+        category: preset.category,
+        useVoice: preset.useVoice,
+        isPinned: false,
+      });
+      setNotice({ ok: true, text: `Added starter routine "${preset.title}".` });
       await loadPanel();
-    } catch {
-      // ignore
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : `Failed to add "${preset.title}".`,
+      });
+    } finally {
+      setAddingPresetTitle(null);
+    }
+  };
+
+  const handleToggleShortcutPin = async (shortcut: UserShortcutItem) => {
+    const nextPinned = !shortcut.isPinned;
+    const previousShortcuts = panelData?.shortcuts || [];
+    setPanelData((prev) => {
+      if (!prev) return prev;
+      const updated = prev.shortcuts
+        .map((item) => (item.id === shortcut.id ? { ...item, isPinned: nextPinned } : item))
+        .sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
+      return { ...prev, shortcuts: updated };
+    });
+    try {
+      await apiClient.updateUserShortcut(shortcut.id, { isPinned: nextPinned });
+    } catch (err) {
+      setPanelData((prev) => (prev ? { ...prev, shortcuts: previousShortcuts } : prev));
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to update shortcut pin status.',
+      });
     }
   };
 
   const handleDeleteShortcut = async (id: string) => {
+    const previousShortcuts = panelData?.shortcuts || [];
+    setPanelData((prev) =>
+      prev ? { ...prev, shortcuts: prev.shortcuts.filter((item) => item.id !== id) } : prev
+    );
     try {
       await apiClient.deleteUserShortcut(id);
-      await loadPanel();
-    } catch {
-      // ignore
+      setNotice({ ok: true, text: 'Shortcut deleted.' });
+    } catch (err) {
+      setPanelData((prev) => (prev ? { ...prev, shortcuts: previousShortcuts } : prev));
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to delete shortcut.',
+      });
     }
   };
 
@@ -327,6 +482,20 @@ export const UserPanelPage: React.FC = () => {
     [assistantItems]
   );
 
+  const filteredShortcuts = useMemo(() => {
+    const list = panelData?.shortcuts || [];
+    const q = shortcutSearch.trim().toLowerCase();
+    return list.filter((s) => {
+      if (shortcutFilterCat !== 'All' && s.category !== shortcutFilterCat) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.prompt.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q)
+      );
+    });
+  }, [panelData?.shortcuts, shortcutSearch, shortcutFilterCat]);
+
   const maxWeeklyMessages = useMemo(() => {
     if (!panelData?.weeklyActivity.length) return 1;
     return Math.max(1, ...panelData.weeklyActivity.map((d) => d.messages));
@@ -349,6 +518,65 @@ export const UserPanelPage: React.FC = () => {
 
   const timerMM = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const timerSS = String(secondsLeft % 60).padStart(2, '0');
+  const focusGoalPct = Math.min(
+    100,
+    Math.round((focusTracker.completedSessions / Math.max(1, focusTracker.dailyGoal)) * 100)
+  );
+  const formatLimitBadge = (val: number | undefined, suffix: string) => {
+    if (val === undefined) return 'Included';
+    if (val >= 9999) return `Unlimited ${suffix}`;
+    return `${val} ${suffix}`;
+  };
+  const studioCards = [
+    {
+      page: 'news-card-studio' as const,
+      title: 'News Card Studio',
+      subtitle: formatLimitBadge(entitlement?.limits.newsCardMaxTemplates, 'templates'),
+      icon: Newspaper,
+      accent: 'text-[#77DDF7]',
+      border: 'hover:border-[#77DDF7]/50',
+    },
+    {
+      page: 'poster-studio' as const,
+      title: 'Poster Studio',
+      subtitle: formatLimitBadge(entitlement?.limits.posterMaxTemplates, 'templates'),
+      icon: Image,
+      accent: 'text-[#B78CFF]',
+      border: 'hover:border-[#B78CFF]/50',
+    },
+    {
+      page: 'logo-studio' as const,
+      title: 'Logo Studio',
+      subtitle: formatLimitBadge(entitlement?.limits.logoMaxTemplates, 'templates'),
+      icon: Sparkles,
+      accent: 'text-amber-300',
+      border: 'hover:border-amber-300/50',
+    },
+    {
+      page: 'agentic' as const,
+      title: 'Agentic Mode',
+      subtitle: entitlement?.limits.advancedTools ? 'Multi-step unlocked' : 'Standard access',
+      icon: Cpu,
+      accent: 'text-emerald-300',
+      border: 'hover:border-emerald-300/50',
+    },
+    {
+      page: 'agents' as const,
+      title: 'Agents Hub',
+      subtitle: 'Specialized AI agents',
+      icon: Bot,
+      accent: 'text-sky-300',
+      border: 'hover:border-sky-300/50',
+    },
+    {
+      page: 'memory' as const,
+      title: 'Memory Vault',
+      subtitle: `${memUsed} / ${memLimit} slots used`,
+      icon: Brain,
+      accent: 'text-fuchsia-300',
+      border: 'hover:border-fuchsia-300/50',
+    },
+  ];
 
   return (
     <div className="flex-1 min-h-0 faiza-mobile-scroll bg-white dark:bg-[#070911] text-slate-900 dark:text-[#EAF0FA] p-3.5 sm:p-8 pb-[max(5.5rem,env(safe-area-inset-bottom))]">
@@ -462,18 +690,65 @@ export const UserPanelPage: React.FC = () => {
 
         {notice && (
           <div
-            className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3 ${
               notice.ok
                 ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
                 : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
             }`}
           >
             <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} className="underline shrink-0">
-              Dismiss
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {!notice.ok && (
+                <button
+                  type="button"
+                  onClick={() => void Promise.all([loadPanel(), refreshEntitlement()])}
+                  className="inline-flex items-center gap-1 font-semibold underline"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+              )}
+              <button type="button" onClick={() => setNotice(null)} className="underline">
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
+
+        {/* Quick Studio & Workspace Launcher */}
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-[#8E9BB2]">
+              Quick Studios &amp; Workspaces
+            </h2>
+            {typeof entitlement?.daysRemaining === 'number' && !entitlement.isLifetime && (
+              <span className="font-mono text-[11px] text-amber-300">
+                {entitlement.daysRemaining > 0
+                  ? `${entitlement.daysRemaining}d remaining on ${entitlement.effectivePlanName}`
+                  : 'Plan expired · Renew for full access'}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            {studioCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <button
+                  key={card.page}
+                  type="button"
+                  onClick={() => setActivePage(card.page)}
+                  className={`text-left p-3 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 ${card.border} transition-colors flex flex-col gap-1.5 min-w-0`}
+                >
+                  <Icon className={`w-4 h-4 ${card.accent} shrink-0`} />
+                  <span className="text-xs font-semibold truncate">{card.title}</span>
+                  <span className="font-mono text-[10px] text-slate-500 dark:text-[#8E9BB2] truncate">
+                    {card.subtitle}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Usage & Productivity KPI Strip */}
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -638,23 +913,69 @@ export const UserPanelPage: React.FC = () => {
                 </form>
               )}
 
+              {/* Search & Category Filter */}
+              <div className="space-y-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={shortcutSearch}
+                    onChange={(e) => setShortcutSearch(e.target.value)}
+                    placeholder="Search routines by title or prompt..."
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/15 text-xs focus:outline-none focus:border-[#77DDF7]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {SHORTCUT_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setShortcutFilterCat(cat)}
+                      className={`shrink-0 px-2.5 py-1 rounded-md font-mono text-[11px] border transition-colors ${
+                        shortcutFilterCat === cat
+                          ? 'bg-[#17112A] border-[#77DDF7]/60 text-[#77DDF7]'
+                          : 'bg-white dark:bg-[#070911] border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#8E9BB2]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-2.5">
                 {loading && !panelData ? (
                   <p className="text-xs font-mono text-[#8E9BB2] py-4 text-center">
                     Loading your shortcuts...
                   </p>
                 ) : !panelData || panelData.shortcuts.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2] py-4 text-center">
-                    No routines yet. Create a shortcut to trigger any workflow instantly.
+                  <p className="text-xs text-slate-500 dark:text-[#8E9BB2] py-3 text-center">
+                    No routines yet. Create a shortcut or tap a starter preset below.
                   </p>
+                ) : filteredShortcuts.length === 0 ? (
+                  <div className="py-4 text-center space-y-2">
+                    <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                      No routines match your search/filter.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShortcutSearch('');
+                        setShortcutFilterCat('All');
+                      }}
+                      className="text-xs text-[#77DDF7] hover:underline"
+                    >
+                      Clear filters
+                    </button>
+                  </div>
                 ) : (
-                  panelData.shortcuts.map((s) => (
+                  filteredShortcuts.map((s) => (
                     <div
                       key={s.id}
                       className="p-3.5 rounded-xl bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-semibold truncate">{s.title}</span>
                           <span className="font-mono text-[10px] text-[#B78CFF]">{s.category}</span>
                           {s.useVoice && (
@@ -700,6 +1021,40 @@ export const UserPanelPage: React.FC = () => {
                     </div>
                   ))
                 )}
+              </div>
+
+              {/* One-Tap Starter Presets */}
+              <div className="pt-3 border-t border-slate-200 dark:border-white/10 space-y-2">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#8E9BB2]">
+                  One-Tap Starter Routines
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {STARTER_PRESETS.map((preset) => {
+                    const alreadyAdded = Boolean(
+                      panelData?.shortcuts.some(
+                        (s) => s.title.toLowerCase() === preset.title.toLowerCase()
+                      )
+                    );
+                    const busy = addingPresetTitle === preset.title;
+                    return (
+                      <button
+                        key={preset.title}
+                        type="button"
+                        disabled={alreadyAdded || busy}
+                        onClick={() => void handleAddPresetShortcut(preset)}
+                        className="text-left p-2.5 rounded-lg bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 hover:border-[#77DDF7]/50 disabled:opacity-55 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{preset.title}</p>
+                          <p className="font-mono text-[10px] text-[#B78CFF]">{preset.category}</p>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-[#77DDF7]">
+                          {alreadyAdded ? 'Added' : busy ? 'Adding...' : '+ Add'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </section>
 
@@ -787,6 +1142,45 @@ export const UserPanelPage: React.FC = () => {
                       <RotateCcw className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                </div>
+              </div>
+              {/* Daily Focus Progress Tracker */}
+              <div className="p-3.5 rounded-xl bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="font-medium">Today&apos;s Focus Goal</span>
+                    <span className="font-mono text-[11px] text-[#77DDF7] tabular-nums">
+                      {focusTracker.completedSessions} / {focusTracker.dailyGoal} sessions ({focusTracker.totalMinutes}m)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => adjustDailyFocusGoal(-1)}
+                      aria-label="Decrease daily focus goal"
+                      className="p-1 rounded border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="font-mono text-[11px] w-5 text-center tabular-nums">
+                      {focusTracker.dailyGoal}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => adjustDailyFocusGoal(1)}
+                      aria-label="Increase daily focus goal"
+                      className="p-1 rounded border border-slate-200 dark:border-white/15 hover:border-[#77DDF7]/60"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#77DDF7] to-emerald-400 transition-all duration-300"
+                    style={{ width: `${focusGoalPct}%` }}
+                  />
                 </div>
               </div>
             </section>

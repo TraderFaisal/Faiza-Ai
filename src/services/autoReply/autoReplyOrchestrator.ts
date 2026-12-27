@@ -1,4 +1,5 @@
 import { DeviceAutomationBridge } from '../automation/DeviceAutomationBridge.ts';
+import { automationQueue } from '../automation/AutomationQueue.ts';
 import {
   evaluateAgentActivation,
   loadAutoReplyPreferences,
@@ -13,8 +14,14 @@ import {
   saveLocalLogs,
   saveLocalRules,
 } from './autoReplyStore.ts';
+import {
+  applyReplySignature,
+  classifyMessageSafety,
+  detectMessageLanguage,
+} from './languageAndSafety.ts';
 import { evaluateIncomingMessage, sanitizeMessageForStorage } from './ruleEngine.ts';
 import {
+  type AutoReplyLanguage,
   type AutoReplyLogEntry,
   type AutoReplyQuotaEntry,
   type AutoReplyRules,
@@ -22,7 +29,9 @@ import {
   type GenerateSmartReplyRequest,
   type GenerateSmartReplyResponse,
   type IncomingMessageEvent,
+  type PerAppAutoReplyOverride,
   type ReplyFailureCategory,
+  type SafetyClassificationResult,
 } from '../../types/autoReply.ts';
 import type {
   AutoReplyAgentStatus,
@@ -111,31 +120,8 @@ class AutoReplyOrchestrator {
 
   private async syncRulesToNative(rules: AutoReplyRules = this.rules): Promise<void> {
     if (!DeviceAutomationBridge.isNativeAndroid()) return;
-    await DeviceAutomationBridge.syncAutoReplyRules({
-      consentAccepted: rules.consentAccepted,
-      masterKillSwitch: rules.masterKillSwitch,
-      masterEnabled: rules.masterEnabled,
-      manualApprovalMode: rules.manualApprovalMode,
-      allowOtherCompatibleApps: rules.allowOtherCompatibleApps,
-      allowedPackages: getPackagesForEnabledAppIds(rules.enabledAppIds),
-      language: rules.language,
-      personality: rules.personality,
-      allowSavageMode: rules.allowSavageMode,
-      customInstruction: this.buildCustomInstruction() || '',
-      ignoreGroupChats: rules.ignoreGroupChats,
-      ignoreOtpAndSecurity: rules.ignoreOtpAndSecurity,
-      ignoreSpamAndSuspicious: rules.ignoreSpamAndSuspicious,
-      preventAutomatedLoops: rules.preventAutomatedLoops,
-      cooldownSeconds: rules.cooldownSeconds,
-      replyDelaySeconds: rules.replyDelaySeconds,
-      maxRepliesPerConversation: rules.maxRepliesPerConversation,
-      workingHoursEnabled: rules.workingHours.enabled,
-      workingStartHour: rules.workingHours.startHour,
-      workingStartMinute: rules.workingHours.startMinute,
-      workingEndHour: rules.workingHours.endHour,
-      workingEndMinute: rules.workingHours.endMinute,
-      workingDaysCsv: rules.workingHours.days.join(','),
-    }).catch(() => undefined);
+    const payload = buildNativeSyncPayload(rules, this.buildCustomInstruction() || '');
+    await DeviceAutomationBridge.syncAutoReplyRules(payload).catch(() => undefined);
   }
 
   async refreshDiagnostics(): Promise<MessagingDiagnosticsSnapshot | null> {
@@ -230,11 +216,52 @@ class AutoReplyOrchestrator {
       messageText: input.messageText.trim(),
       isGroup: false,
       language: this.rules.language,
+      autoMatchLanguage: this.rules.autoMatchLanguage,
       personality: this.rules.personality,
+      replyLength: this.rules.replyLength,
+      signatureEnabled: this.rules.signatureEnabled,
+      signatureText: this.rules.signatureText,
       allowSavageMode: this.rules.allowSavageMode,
       customInstruction: this.buildCustomInstruction(),
     };
     return autoReplyClient.generateReply(reqPayload);
+  }
+
+  async classifySafetyPreview(input: {
+    sender?: string;
+    messageText: string;
+  }): Promise<{ safety: SafetyClassificationResult; detectedLanguage: AutoReplyLanguage }> {
+    try {
+      return await autoReplyClient.classifySafety(input);
+    } catch {
+      return {
+        safety: classifyMessageSafety(input.sender || '', input.messageText),
+        detectedLanguage: detectMessageLanguage(input.messageText, this.rules.language),
+      };
+    }
+  }
+
+  async pauseAutomation(): Promise<void> {
+    await this.updateRules({ globalAutomationPaused: true });
+    this.lastError = 'Global automation paused. Auto-replies and task queue are held safely.';
+    this.emit();
+  }
+
+  async resumeAutomation(): Promise<void> {
+    await this.updateRules({ globalAutomationPaused: false });
+    this.lastError = null;
+    this.emit();
+  }
+
+  async setAppOverride(appId: string, override: PerAppAutoReplyOverride): Promise<AutoReplyRules> {
+    const nextOverrides = {
+      ...this.rules.perAppSettings,
+      [appId]: {
+        ...(this.rules.perAppSettings?.[appId] || {}),
+        ...override,
+      },
+    };
+    return this.updateRules({ perAppSettings: nextOverrides });
   }
 
   private emit(): void {
@@ -283,6 +310,12 @@ class AutoReplyOrchestrator {
       workingHours: patch.workingHours
         ? { ...this.rules.workingHours, ...patch.workingHours }
         : this.rules.workingHours,
+      quietHours: patch.quietHours
+        ? { ...this.rules.quietHours, ...patch.quietHours }
+        : this.rules.quietHours,
+      perAppSettings: patch.perAppSettings
+        ? { ...this.rules.perAppSettings, ...patch.perAppSettings }
+        : this.rules.perAppSettings,
     });
     this.rules = next;
     if (typeof patch.enableAccessibilityFallback === 'boolean') {
@@ -372,8 +405,9 @@ class AutoReplyOrchestrator {
   }
 
   async triggerKillSwitch(): Promise<void> {
+    automationQueue.cancelAllActive('Master Kill Switch engaged.');
     await this.disableAgent(true);
-    this.lastError = 'Master Kill Switch engaged. Auto Reply is completely paused.';
+    this.lastError = 'Master Kill Switch engaged. Auto Reply and queued tasks are completely stopped.';
     this.emit();
   }
 
@@ -420,8 +454,8 @@ class AutoReplyOrchestrator {
         appId: app.id,
         appName: app.name,
         packageName: event.packageName,
-        sender: event.isSensitive ? 'Protected Sender' : event.sender || 'Unknown',
-        messagePreview: event.isSensitive ? '' : event.messagePreview,
+        sender: event.isSensitive || evaluation.safety.hardBlock ? 'Protected Sender' : event.sender || 'Unknown',
+        messagePreview: event.isSensitive || evaluation.safety.hardBlock ? '' : event.messagePreview,
         replyDraft: '',
         status: evaluation.status,
         failureCategory: evaluation.failureCategory,
@@ -430,6 +464,11 @@ class AutoReplyOrchestrator {
         notificationKey: event.notificationKey,
         mechanism: 'DRAFT_ONLY',
         isGroup: event.isGroup,
+        detectedLanguage: evaluation.language,
+        safetyLevel: evaluation.safety.level,
+        safetyCategories: evaluation.safety.categories,
+        pipelineStage: evaluation.safety.hardBlock ? 'safety_classified' : 'rules_evaluated',
+        messageFingerprint: evaluation.messageFingerprint,
       });
       return;
     }
@@ -438,7 +477,13 @@ class AutoReplyOrchestrator {
     this.activeSender = event.sender || app.name;
     this.emit();
 
-    let draftText = evaluation.customReplyText || '';
+    let draftText = evaluation.customReplyText
+      ? applyReplySignature(
+          evaluation.customReplyText,
+          this.rules.signatureEnabled,
+          this.rules.signatureText
+        )
+      : '';
     let providerUsed: string | undefined;
     let modelUsed: string | undefined;
 
@@ -453,7 +498,11 @@ class AutoReplyOrchestrator {
           contextMessages: event.contextMessages,
           isGroup: event.isGroup,
           language: evaluation.language,
+          autoMatchLanguage: this.rules.autoMatchLanguage,
           personality: evaluation.personality,
+          replyLength: this.rules.replyLength,
+          signatureEnabled: this.rules.signatureEnabled,
+          signatureText: this.rules.signatureText,
           allowSavageMode: this.rules.allowSavageMode,
           customInstruction: this.buildCustomInstruction(),
         });
@@ -476,10 +525,19 @@ class AutoReplyOrchestrator {
             notificationKey: event.notificationKey,
             mechanism: 'DRAFT_ONLY',
             isGroup: event.isGroup,
+            detectedLanguage: aiRes.detectedLanguage ?? evaluation.language,
+            safetyLevel: aiRes.safetyClassification?.level ?? evaluation.safety.level,
+            safetyCategories: aiRes.safetyClassification?.categories ?? evaluation.safety.categories,
+            pipelineStage: 'ai_generated',
+            messageFingerprint: evaluation.messageFingerprint,
           });
           return;
         }
-        draftText = aiRes.replyText;
+        draftText = applyReplySignature(
+          aiRes.replyText,
+          this.rules.signatureEnabled,
+          this.rules.signatureText
+        );
         providerUsed = aiRes.provider;
         modelUsed = aiRes.model;
       }
@@ -869,6 +927,71 @@ class AutoReplyOrchestrator {
 
   private handlePermissionsChangedEvent = () => {
     void this.refreshAll();
+  };
+}
+
+export function buildNativeSyncPayload(
+  rules: AutoReplyRules,
+  customInstruction = ''
+): Record<string, unknown> {
+  const allowOther = Boolean(rules.allowOtherCompatibleApps || rules.enabledAppIds.includes('other'));
+  return {
+    consentAccepted: rules.consentAccepted,
+    masterKillSwitch: rules.masterKillSwitch,
+    masterEnabled: rules.masterEnabled && !rules.globalAutomationPaused,
+    paused: rules.globalAutomationPaused,
+    globalAutomationPaused: rules.globalAutomationPaused,
+    manualApprovalMode: rules.manualApprovalMode,
+    // Send BOTH keys so older and newer Android APK builds stay 100% compatible
+    allowOtherCompatible: allowOther,
+    allowOtherCompatibleApps: allowOther,
+    allowedPackages: getPackagesForEnabledAppIds(rules.enabledAppIds),
+    language: rules.language,
+    autoMatchLanguage: rules.autoMatchLanguage,
+    personality: rules.personality,
+    allowSavageMode: rules.allowSavageMode,
+    replyLength: rules.replyLength,
+    signatureEnabled: rules.signatureEnabled,
+    signatureText: rules.signatureText,
+    customInstruction,
+    ignoreGroupChats: rules.ignoreGroupChats,
+    ignoreOtpAndSecurity: rules.ignoreOtpAndSecurity,
+    ignoreSpamAndSuspicious: rules.ignoreSpamAndSuspicious,
+    preventAutomatedLoops: rules.preventAutomatedLoops,
+    preventDuplicateReplies: rules.preventDuplicateReplies,
+    cooldownSeconds: rules.cooldownSeconds,
+    replyDelaySeconds: rules.replyDelaySeconds,
+    maxRepliesPerConversation: rules.maxRepliesPerConversation,
+    // Nested format expected by FaizaAutoReplyService.kt
+    workingHours: {
+      enabled: rules.workingHours.enabled,
+      startHour: rules.workingHours.startHour,
+      startMinute: rules.workingHours.startMinute,
+      endHour: rules.workingHours.endHour,
+      endMinute: rules.workingHours.endMinute,
+      days: [...rules.workingHours.days],
+    },
+    quietHours: {
+      enabled: rules.quietHours.enabled,
+      startHour: rules.quietHours.startHour,
+      startMinute: rules.quietHours.startMinute,
+      endHour: rules.quietHours.endHour,
+      endMinute: rules.quietHours.endMinute,
+      days: [...rules.quietHours.days],
+    },
+    // Flat format kept for backward compatibility
+    workingHoursEnabled: rules.workingHours.enabled,
+    workingStartHour: rules.workingHours.startHour,
+    workingStartMinute: rules.workingHours.startMinute,
+    workingEndHour: rules.workingHours.endHour,
+    workingEndMinute: rules.workingHours.endMinute,
+    workingDaysCsv: rules.workingHours.days.join(','),
+    quietHoursEnabled: rules.quietHours.enabled,
+    quietStartHour: rules.quietHours.startHour,
+    quietStartMinute: rules.quietHours.startMinute,
+    quietEndHour: rules.quietHours.endHour,
+    quietEndMinute: rules.quietHours.endMinute,
+    quietDaysCsv: rules.quietHours.days.join(','),
   };
 }
 

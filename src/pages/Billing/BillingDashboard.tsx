@@ -18,6 +18,11 @@ import {
 } from 'lucide-react';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import {
+  formatPlanPriceBdt,
+  getPlanPresetByCode,
+  getRemainingDaysLabel,
+} from '../../services/licensing/planAccess.ts';
 import type {
   LicenseRecord,
   NotificationItem,
@@ -143,6 +148,7 @@ export const BillingDashboard: React.FC = () => {
     url?: string;
   } | null>(null);
   const [verifyingPaymentId, setVerifyingPaymentId] = useState<string | null>(null);
+  const [planTab, setPlanTab] = useState<'ALL' | 'PASS' | 'SUBSCRIPTION' | 'LIFETIME'>('ALL');
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -318,10 +324,10 @@ export const BillingDashboard: React.FC = () => {
         <div className="rounded-2xl p-6 sm:p-7 border border-[#77DDF7]/35 bg-gradient-to-r from-[#0C1225]/95 via-[#160D2B]/90 to-[#0B1726]/95 shadow-[0_0_40px_rgba(119,221,247,0.16)] flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight bg-gradient-to-r from-[#00F5D4] via-[#77DDF7] to-[#FF4FA3] bg-clip-text text-transparent">
-              Payments, Plans &amp; Lifetime License
+              Plans, Passes &amp; License Studio
             </h1>
             <p className="text-sm text-[#B7C4DE] max-w-2xl">
-              Pay once via bKash, Nagad, Binance Pay, or USDT (TRC-20), or redeem a lifetime key for permanent FAIZA access.
+              Choose flexible 1-day, 7-day, 15-day, 30-day, 2-month, 6-month, 1-year, or lifetime plans. Pay via bKash, Nagad, Binance Pay, USDT (TRC-20), or redeem a license key.
             </p>
           </div>
           <button
@@ -467,8 +473,10 @@ export const BillingDashboard: React.FC = () => {
                 <h2 className="font-display text-2xl font-bold text-white">
                   {ent?.effectivePlanName || 'FAIZA Free'}
                 </h2>
-                <span className="font-mono text-xs font-semibold text-[#00F5D4]">
-                  {ent?.isLifetime ? 'LIFETIME LICENSE' : ent?.effectivePlanCode || 'FREE'}
+                <span className={`font-mono text-xs font-semibold ${ent?.isExpired ? 'text-amber-300' : 'text-[#00F5D4]'}`}>
+                  {ent?.isLifetime
+                    ? 'LIFETIME LICENSE'
+                    : getRemainingDaysLabel(ent).toUpperCase()}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-3 pt-1 text-xs">
@@ -491,9 +499,13 @@ export const BillingDashboard: React.FC = () => {
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#8E9BB2]">Activated</p>
+                  <p className="text-[#8E9BB2]">{ent?.expiresAt ? 'Expires' : 'Activated'}</p>
                   <p className="mt-0.5 font-mono text-[11px] truncate text-[#EAF0FA]">
-                    {activeLic ? formatDate(activeLic.activationDate) : 'Account Default'}
+                    {ent?.expiresAt
+                      ? formatDate(ent.expiresAt)
+                      : activeLic
+                        ? formatDate(activeLic.activationDate)
+                        : 'Account Default'}
                   </p>
                 </div>
               </div>
@@ -648,104 +660,254 @@ export const BillingDashboard: React.FC = () => {
           </div>
         </section>
 
-        {/* Section 4: Dynamic Neon Lifetime Plans */}
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-2">
+        {/* Section 4: Flexible Duration & Lifetime Plans */}
+        <section className="space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="font-display text-xl font-semibold text-white">Lifetime Plans</h2>
+              <h2 className="font-display text-xl font-semibold text-white">
+                Creator Plans &amp; Duration Passes
+              </h2>
               <p className="text-xs text-[#9AA8C7]">
-                Pay once, keep forever. Zero monthly or annual recurring billing.
+                Try starter features for free, or unlock News Card, Poster, Logo &amp; Photo Studios for 1 day to 1 year (or Lifetime).
               </p>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
+              {(
+                [
+                  { id: 'ALL', label: 'All Plans' },
+                  { id: 'PASS', label: '1–15 Day Pass' },
+                  { id: 'SUBSCRIPTION', label: '1–12 Months' },
+                  { id: 'LIFETIME', label: 'Lifetime' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPlanTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition-all ${
+                    planTab === tab.id
+                      ? 'border-[#00F5D4]/60 bg-[#00F5D4]/15 text-[#00F5D4]'
+                      : 'border-white/10 bg-white/[0.03] text-[#9AA8C7] hover:text-white hover:border-white/25'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {plans.map((plan) => {
-              const isCurrent = ent?.accountPlanCode === plan.code;
-              const isPro = plan.code === 'PRO';
-              const isPlus = plan.code === 'PLUS';
-              const cardTheme = isPro
-                ? 'border-[#FF2E93]/65 bg-gradient-to-b from-[#1A0D2E] via-[#0F1124] to-[#080B18] shadow-[0_0_34px_rgba(255,46,147,0.22)]'
-                : isPlus
-                  ? 'border-[#00F5D4]/60 bg-gradient-to-b from-[#081D26] via-[#0C1324] to-[#080B18] shadow-[0_0_32px_rgba(0,245,212,0.18)]'
-                  : 'border-white/15 bg-[#0C1220]';
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+            {plans
+              .filter((plan) => {
+                if (planTab === 'ALL') return true;
+                const preset = getPlanPresetByCode(plan.code);
+                const group =
+                  plan.limits?.billingGroup ||
+                  preset?.billingGroup ||
+                  (plan.priceCents <= 0
+                    ? 'FREE'
+                    : plan.limits?.durationDays
+                      ? plan.limits.durationDays <= 15
+                        ? 'PASS'
+                        : 'SUBSCRIPTION'
+                      : 'LIFETIME');
+                return group === planTab || (planTab === 'PASS' && group === 'FREE');
+              })
+              .map((plan) => {
+                const isCurrent = ent?.accountPlanCode === plan.code && !ent?.isExpired;
+                const preset = getPlanPresetByCode(plan.code);
+                const durationDays =
+                  typeof plan.limits?.durationDays === 'number' && plan.limits.durationDays > 0
+                    ? plan.limits.durationDays
+                    : preset?.durationDays ?? null;
+                const priceBdt = plan.limits?.priceBdt ?? preset?.priceBdt;
+                const isPopular = plan.code === 'PLAN_30D';
+                const isBestValue = plan.code === 'PLAN_365D';
+                const isPro = plan.code === 'PRO';
+                const isPlus = plan.code === 'PLUS';
+                const durationTag =
+                  plan.priceCents <= 0
+                    ? 'free starter'
+                    : durationDays
+                      ? `${durationDays} day${durationDays > 1 ? 's' : ''} access`
+                      : 'one-time · lifetime';
+                const cardTheme =
+                  isPro || isBestValue
+                    ? 'border-[#FF2E93]/60 bg-gradient-to-b from-[#1A0D2E] via-[#0F1124] to-[#080B18] shadow-[0_0_28px_rgba(255,46,147,0.18)]'
+                    : isPopular || isPlus
+                      ? 'border-[#00F5D4]/60 bg-gradient-to-b from-[#081D26] via-[#0C1324] to-[#080B18] shadow-[0_0_26px_rgba(0,245,212,0.16)]'
+                      : 'border-white/15 bg-[#0C1220]';
 
-              return (
-                <div
-                  key={plan.id}
-                  className={`rounded-2xl p-6 flex flex-col justify-between gap-5 border transition-all ${cardTheme}`}
-                >
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="font-mono text-xs font-bold tracking-wider uppercase"
-                        style={{ color: isPro ? '#FF6EC7' : isPlus ? '#00F5D4' : plan.color || '#77DDF7' }}
-                      >
-                        {plan.badge || plan.code}
-                      </span>
-                      {isCurrent && (
-                        <span className="font-mono text-[11px] text-[#00F5D4] font-semibold">
-                          CURRENT PLAN
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-2xl p-5 flex flex-col justify-between gap-4 border transition-all ${cardTheme}`}
+                  >
+                    <div className="space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="font-mono text-[11px] font-bold tracking-wider uppercase"
+                          style={{
+                            color:
+                              isPro || isBestValue
+                                ? '#FF6EC7'
+                                : isPopular || isPlus
+                                  ? '#00F5D4'
+                                  : plan.color || '#77DDF7',
+                          }}
+                        >
+                          {plan.badge || plan.code}
                         </span>
-                      )}
-                    </div>
-
-                    <div>
-                      <h3 className="font-display text-lg font-semibold text-white">{plan.name}</h3>
-                      <div className="mt-2 flex items-baseline gap-2">
-                        <span className="font-display text-3xl font-bold tabular-nums text-white">
-                          {formatMoney(plan.priceCents, plan.currency)}
-                        </span>
-                        {plan.priceCents > 0 && (
-                          <span className="text-xs text-[#9AA8C7]">one-time · lifetime</span>
-                        )}
-                      </div>
-                      <p className="mt-2 text-xs text-[#9AA8C7] leading-relaxed">{plan.description}</p>
-                    </div>
-
-                    <ul className="space-y-2 pt-2 border-t border-white/10">
-                      {plan.features.map((feat) => (
-                        <li key={feat.id} className="flex items-start gap-2 text-xs">
-                          <Check
-                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                              feat.enabled
-                                ? isPro
-                                  ? 'text-[#FF6EC7]'
-                                  : 'text-[#00F5D4]'
-                                : 'text-slate-500 opacity-40'
-                            }`}
-                          />
-                          <span className={feat.enabled ? 'text-[#DCE6FA]' : 'text-slate-500 line-through'}>
-                            {feat.label}
+                        {isCurrent ? (
+                          <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-[#00F5D4]/15 text-[#00F5D4] font-semibold">
+                            CURRENT
                           </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                        ) : preset?.durationLabelBn ? (
+                          <span className="text-[11px] text-[#9AA8C7]">{preset.durationLabelBn}</span>
+                        ) : null}
+                      </div>
 
-                  {plan.priceCents > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => openCheckoutWithMethod(paymentMethods[0]?.code, plan)}
-                      disabled={isCurrent}
-                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold transition-all ${
-                        isCurrent
-                          ? 'border border-white/15 text-slate-400 cursor-default'
-                          : isPro
-                            ? 'bg-gradient-to-r from-[#FF2E93] via-[#B78CFF] to-[#00F5D4] text-[#050711] shadow-[0_0_24px_rgba(255,46,147,0.35)] hover:opacity-95'
-                            : 'bg-gradient-to-r from-[#00F5D4] to-[#77DDF7] text-[#050711] shadow-[0_0_22px_rgba(0,245,212,0.3)] hover:opacity-95'
-                      }`}
-                    >
-                      {isCurrent ? 'Active Lifetime Plan' : `Buy ${plan.name} Lifetime`}
-                    </button>
-                  ) : (
-                    <div className="py-2.5 px-4 rounded-xl text-center text-xs font-mono text-[#8E9BB2] border border-white/10">
-                      Default Starter Tier
+                      <div>
+                        <h3 className="font-display text-lg font-semibold text-white">{plan.name}</h3>
+                        <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
+                          <span className="font-display text-3xl font-bold tabular-nums text-white">
+                            {formatPlanPriceBdt(priceBdt, plan.priceCents)}
+                          </span>
+                          {plan.priceCents > 0 && (
+                            <span className="font-mono text-xs text-[#77DDF7]">
+                              (~{formatMoney(plan.priceCents, plan.currency)})
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] font-mono text-[#9AA8C7]">{durationTag}</p>
+                        <p className="mt-2 text-xs text-[#9AA8C7] leading-relaxed">{plan.description}</p>
+                      </div>
+
+                      {/* Compact per-studio access chips */}
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-mono">
+                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1 text-center">
+                          <span className="block text-[#8E9BB2]">News</span>
+                          <span className="font-bold text-white">
+                            {(plan.limits?.newsCardMaxTemplates ?? preset?.limits.newsCardMaxTemplates ?? 6) >= 999
+                              ? 'All'
+                              : `${plan.limits?.newsCardMaxTemplates ?? preset?.limits.newsCardMaxTemplates ?? 6}`}
+                          </span>
+                        </div>
+                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1 text-center">
+                          <span className="block text-[#8E9BB2]">Poster</span>
+                          <span className="font-bold text-white">
+                            {(plan.limits?.posterMaxTemplates ?? preset?.limits.posterMaxTemplates ?? 8) >= 999
+                              ? 'All'
+                              : `${plan.limits?.posterMaxTemplates ?? preset?.limits.posterMaxTemplates ?? 8}`}
+                          </span>
+                        </div>
+                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1 text-center">
+                          <span className="block text-[#8E9BB2]">Logo/d</span>
+                          <span className="font-bold text-white">
+                            {plan.limits?.logoDailyGenerations ?? preset?.limits.logoDailyGenerations ?? 1}
+                          </span>
+                        </div>
+                      </div>
+
+                      <ul className="space-y-1.5 pt-2 border-t border-white/10">
+                        {plan.features.map((feat) => (
+                          <li key={feat.id} className="flex items-start gap-2 text-xs">
+                            <Check
+                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                feat.enabled
+                                  ? isPro || isBestValue
+                                    ? 'text-[#FF6EC7]'
+                                    : 'text-[#00F5D4]'
+                                  : 'text-slate-500 opacity-40'
+                              }`}
+                            />
+                            <span className={feat.enabled ? 'text-[#DCE6FA]' : 'text-slate-500 line-through'}>
+                              {feat.label}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+
+                    {plan.priceCents > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openCheckoutWithMethod(paymentMethods[0]?.code, plan)}
+                        disabled={isCurrent}
+                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold transition-all ${
+                          isCurrent
+                            ? 'border border-white/15 text-slate-400 cursor-default'
+                            : isPro || isBestValue
+                              ? 'bg-gradient-to-r from-[#FF2E93] via-[#B78CFF] to-[#00F5D4] text-[#050711] shadow-[0_0_20px_rgba(255,46,147,0.3)] hover:opacity-95'
+                              : 'bg-gradient-to-r from-[#00F5D4] to-[#77DDF7] text-[#050711] shadow-[0_0_18px_rgba(0,245,212,0.28)] hover:opacity-95'
+                        }`}
+                      >
+                        {isCurrent
+                          ? 'Current Active Plan'
+                          : durationDays
+                            ? `Get ${preset?.durationLabel || `${durationDays} Days`} · ${formatPlanPriceBdt(priceBdt, plan.priceCents)}`
+                            : `Buy Lifetime · ${formatPlanPriceBdt(priceBdt, plan.priceCents)}`}
+                      </button>
+                    ) : (
+                      <div className="py-2.5 px-4 rounded-xl text-center text-xs font-mono text-[#8E9BB2] border border-white/10">
+                        Starter Free Tier
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+
+          {/* Studio Access Comparison Matrix */}
+          <div className="rounded-2xl border border-white/10 bg-[#0A1020]/90 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/10 text-[#9AA8C7] font-mono text-[11px]">
+                  <th className="py-3 px-4">Studio / Feature</th>
+                  <th className="py-3 px-3">Free</th>
+                  <th className="py-3 px-3">1–15 Day Pass</th>
+                  <th className="py-3 px-3">30d–2m Plan</th>
+                  <th className="py-3 px-3 text-[#00F5D4]">6m–1y / Life</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10 text-[#DCE6FA]">
+                <tr>
+                  <td className="py-2.5 px-4 font-medium">News Card Studio Templates</td>
+                  <td className="py-2.5 px-3 text-[#8E9BB2]">6 starter</td>
+                  <td className="py-2.5 px-3">40 – 80</td>
+                  <td className="py-2.5 px-3">All 100</td>
+                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">All 100</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-medium">Poster Studio Templates</td>
+                  <td className="py-2.5 px-3 text-[#8E9BB2]">8 starter</td>
+                  <td className="py-2.5 px-3">40 – 80</td>
+                  <td className="py-2.5 px-3">All</td>
+                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">All</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-medium">Logo Studio AI / Day</td>
+                  <td className="py-2.5 px-3 text-[#8E9BB2]">1 / day (1x var)</td>
+                  <td className="py-2.5 px-3">5 – 15 / day</td>
+                  <td className="py-2.5 px-3">25 – 35 / day</td>
+                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">50 – 100 / day</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-medium">AI Design Plan &amp; Photo Tools</td>
+                  <td className="py-2.5 px-3 text-[#8E9BB2]">Locked</td>
+                  <td className="py-2.5 px-3">Unlocked</td>
+                  <td className="py-2.5 px-3">Unlocked</td>
+                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">Priority</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-medium">HD / SVG &amp; Watermark-Free</td>
+                  <td className="py-2.5 px-3 text-[#8E9BB2]">1x PNG only</td>
+                  <td className="py-2.5 px-3">HD (SVG 15d+)</td>
+                  <td className="py-2.5 px-3">HD / 2K / SVG</td>
+                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">Full HD/2K/SVG</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </section>
 
@@ -1008,10 +1170,13 @@ export const BillingDashboard: React.FC = () => {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-display text-lg font-bold text-white">
-                  {checkoutPlan.name} · One-Time Checkout
+                  {checkoutPlan.name} · Checkout
                 </h3>
                 <p className="text-xs text-[#77DDF7]">
-                  {formatMoney(checkoutPlan.priceCents, checkoutPlan.currency)} single payment for Lifetime Access
+                  {formatPlanPriceBdt(checkoutPlan.limits?.priceBdt, checkoutPlan.priceCents)} (~{formatMoney(checkoutPlan.priceCents, checkoutPlan.currency)}) ·{' '}
+                  {checkoutPlan.limits?.durationDays
+                    ? `${checkoutPlan.limits.durationDays}-Day Plan`
+                    : 'One-Time Lifetime Access'}
                 </p>
               </div>
               <button
@@ -1026,22 +1191,22 @@ export const BillingDashboard: React.FC = () => {
             <form onSubmit={handleCheckoutSubmit} className="space-y-4">
               {paidPlans.length > 1 && (
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#CBD5EA]">Selected Lifetime Plan</label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs font-medium text-[#CBD5EA]">Selected Plan</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
                     {paidPlans.map((pl) => (
                       <button
                         key={pl.id}
                         type="button"
                         onClick={() => setCheckoutPlan(pl)}
-                        className={`py-2 px-3 rounded-xl border text-left text-xs transition-all ${
+                        className={`py-2 px-2.5 rounded-xl border text-left text-xs transition-all ${
                           checkoutPlan.id === pl.id
                             ? 'border-[#FF2E93] bg-[#FF2E93]/15 text-white shadow-[0_0_16px_rgba(255,46,147,0.25)]'
                             : 'border-white/10 bg-[#050711] text-[#8E9BB2]'
                         }`}
                       >
-                        <span className="font-semibold block">{pl.name}</span>
+                        <span className="font-semibold block truncate">{pl.name}</span>
                         <span className="font-mono text-[11px] text-[#00F5D4] tabular-nums">
-                          {formatMoney(pl.priceCents, pl.currency)}
+                          {formatPlanPriceBdt(pl.limits?.priceBdt, pl.priceCents)}
                         </span>
                       </button>
                     ))}

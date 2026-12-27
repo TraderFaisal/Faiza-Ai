@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ImagePlus } from 'lucide-react';
 import type {
   ImageLayer,
@@ -19,6 +19,8 @@ interface PosterRenderSurfaceProps {
   layers: PosterLayer[];
   customFonts?: PosterFontDef[];
   exportMode?: boolean;
+  /** Lightweight mode for gallery thumbnails: disables expensive GPU blur/shadow/noise filters */
+  thumbnailMode?: boolean;
   transparentBackground?: boolean;
   /** Optional interactive handlers when used inside the editor */
   selectedIds?: string[];
@@ -30,19 +32,22 @@ interface PosterRenderSurfaceProps {
   surfaceRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-const TextLayerView: React.FC<{ layer: TextLayer; customFonts: PosterFontDef[] }> = ({
-  layer,
-  customFonts,
-}) => {
+const TextLayerViewBase: React.FC<{
+  layer: TextLayer;
+  customFonts: PosterFontDef[];
+  thumbnailMode?: boolean;
+}> = ({ layer, customFonts, thumbnailMode = false }) => {
   const fontStack = getFontCssStack(layer.fontFamily, customFonts);
   const textShadowParts: string[] = [];
-  if (layer.shadow?.enabled) {
-    textShadowParts.push(
-      `${layer.shadow.offsetX}px ${layer.shadow.offsetY}px ${layer.shadow.blur}px ${layer.shadow.color}`
-    );
-  }
-  if (layer.glow?.enabled) {
-    textShadowParts.push(`0 0 ${layer.glow.blur}px ${layer.glow.color}`);
+  if (!thumbnailMode) {
+    if (layer.shadow?.enabled) {
+      textShadowParts.push(
+        `${layer.shadow.offsetX}px ${layer.shadow.offsetY}px ${layer.shadow.blur}px ${layer.shadow.color}`
+      );
+    }
+    if (layer.glow?.enabled) {
+      textShadowParts.push(`0 0 ${layer.glow.blur}px ${layer.glow.color}`);
+    }
   }
 
   return (
@@ -71,8 +76,10 @@ const TextLayerView: React.FC<{ layer: TextLayer; customFonts: PosterFontDef[] }
         textShadow: textShadowParts.join(', ') || undefined,
         textTransform: layer.uppercase ? 'uppercase' : undefined,
         WebkitTextStroke:
-          layer.strokeWidth > 0 ? `${layer.strokeWidth}px ${layer.strokeColor}` : undefined,
-        paintOrder: layer.strokeWidth > 0 ? 'stroke fill' : undefined,
+          !thumbnailMode && layer.strokeWidth > 0
+            ? `${layer.strokeWidth}px ${layer.strokeColor}`
+            : undefined,
+        paintOrder: !thumbnailMode && layer.strokeWidth > 0 ? 'stroke fill' : undefined,
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
       }}
@@ -144,14 +151,18 @@ const TextLayerView: React.FC<{ layer: TextLayer; customFonts: PosterFontDef[] }
   );
 };
 
-export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
+const TextLayerView = React.memo(TextLayerViewBase);
+
+const PosterRenderSurfaceBase: React.FC<PosterRenderSurfaceProps> = ({
   width,
   height,
   background,
   layers,
   customFonts = [],
   exportMode = false,
+  thumbnailMode = false,
   transparentBackground = false,
+  selectedIds = [],
   editingTextId = null,
   onLayerPointerDown,
   onLayerDoubleClick,
@@ -159,11 +170,15 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
   renderSelectionOverlay,
   surfaceRef,
 }) => {
-  const sortedLayers = [...layers]
-    .filter((l) => !l.hidden)
-    .sort((a, b) => a.zIndex - b.zIndex);
+  const sortedLayers = useMemo(
+    () => [...layers].filter((l) => !l.hidden).sort((a, b) => a.zIndex - b.zIndex),
+    [layers]
+  );
 
-  const patternUri = buildPatternDataUri(background.pattern, background.patternColor);
+  const patternUri = useMemo(
+    () => (thumbnailMode ? null : buildPatternDataUri(background.pattern, background.patternColor)),
+    [thumbnailMode, background.pattern, background.patternColor]
+  );
   const bgBaseStyle: React.CSSProperties = transparentBackground
     ? { background: 'transparent' }
     : background.mode === 'gradient'
@@ -187,6 +202,7 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
         <img
           src={background.imageUrl}
           alt=""
+          decoding="async"
           draggable={false}
           style={{
             position: 'absolute',
@@ -195,8 +211,8 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
             height: '100%',
             objectFit: background.imageFit || 'cover',
             opacity: background.opacity ?? 1,
-            filter: background.blur > 0 ? `blur(${background.blur}px)` : undefined,
-            transform: background.blur > 0 ? 'scale(1.06)' : undefined,
+            filter: !thumbnailMode && background.blur > 0 ? `blur(${background.blur}px)` : undefined,
+            transform: !thumbnailMode && background.blur > 0 ? 'scale(1.06)' : undefined,
           }}
         />
       )}
@@ -241,8 +257,8 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
         />
       )}
 
-      {/* Noise / Grain Texture */}
-      {!transparentBackground && (background.noise ?? 0) > 0 && (
+      {/* Noise / Grain Texture (skipped in lightweight gallery thumbnails) */}
+      {!transparentBackground && !thumbnailMode && (background.noise ?? 0) > 0 && (
         <div
           style={{
             position: 'absolute',
@@ -299,22 +315,30 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
               opacity: layer.opacity ?? 1,
               zIndex: layer.zIndex,
               cursor: layer.locked ? 'not-allowed' : onLayerPointerDown ? 'move' : 'default',
+              touchAction:
+                onLayerPointerDown && !isEditingThisText && !layer.locked && selectedIds.includes(layer.id)
+                  ? 'none'
+                  : undefined,
             }}
           >
             {layer.type === 'text' && (
-              <TextLayerView layer={layer} customFonts={customFonts} />
+              <TextLayerView layer={layer} customFonts={customFonts} thumbnailMode={thumbnailMode} />
             )}
 
             {layer.type === 'shape' && (
               <div
                 className="w-full h-full"
-                style={{
-                  filter: layer.glow?.enabled
-                    ? `drop-shadow(0 0 ${layer.glow.blur}px ${layer.glow.color})`
-                    : layer.shadow?.enabled
-                      ? `drop-shadow(${layer.shadow.offsetX}px ${layer.shadow.offsetY}px ${layer.shadow.blur}px ${layer.shadow.color})`
-                      : undefined,
-                }}
+                style={
+                  thumbnailMode
+                    ? undefined
+                    : {
+                        filter: layer.glow?.enabled
+                          ? `drop-shadow(0 0 ${layer.glow.blur}px ${layer.glow.color})`
+                          : layer.shadow?.enabled
+                            ? `drop-shadow(${layer.shadow.offsetX}px ${layer.shadow.offsetY}px ${layer.shadow.blur}px ${layer.shadow.color})`
+                            : undefined,
+                      }
+                }
               >
                 <ShapeRenderer layer={layer} />
               </div>
@@ -357,23 +381,26 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
                     </span>
                   </button>
                 ) : (
-                  <div
-                    data-poster-editor-only="true"
-                    className="w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/10 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 text-slate-900 px-4 text-center"
+                <div
+                  data-poster-editor-only="true"
+                  className={`w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/15 flex flex-col items-center justify-center gap-3 text-slate-900 px-4 text-center ${
+                    thumbnailMode ? '' : 'backdrop-blur-[2px]'
+                  }`}
+                >
+                  <div className="w-16 h-16 rounded-full bg-white/85 flex items-center justify-center shadow-lg">
+                    <ImagePlus className="w-8 h-8 text-rose-700" />
+                  </div>
+                  <span
+                    className="font-semibold leading-snug"
+                    style={{
+                      fontSize: `${Math.max(18, Math.min(28, Math.round(layer.width * 0.065)))}px`,
+                      color: '#ffffff',
+                      textShadow: '0 2px 10px rgba(0,0,0,0.85)',
+                    }}
                   >
-                    <div className="w-16 h-16 rounded-full bg-white/85 flex items-center justify-center shadow-lg">
-                      <ImagePlus className="w-8 h-8 text-rose-700" />
-                    </div>
-                    <span
-                      className="font-semibold leading-snug"
-                      style={{
-                        fontSize: `${Math.max(18, Math.min(28, Math.round(layer.width * 0.065)))}px`,
-                        color: '#ffffff',
-                        textShadow: '0 2px 10px rgba(0,0,0,0.85)',
-                      }}
-                    >
-                      {layer.placeholderLabel || 'Add Portrait Cutout'}
-                    </span>
+                    {layer.placeholderLabel || 'Add Portrait Cutout'}
+                  </span>
+                  {!thumbnailMode && (
                     <span
                       className="font-medium opacity-90"
                       style={{
@@ -384,18 +411,25 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
                     >
                       PNG / JPG / WEBP • Auto Cutout
                     </span>
-                  </div>
+                  )}
+                </div>
                 )
               ) : (
                 <div
                   className="w-full h-full flex items-center justify-center"
-                  style={{
-                    filter: buildImageOutlineFilter(layer),
-                  }}
+                  style={
+                    thumbnailMode
+                      ? undefined
+                      : {
+                          filter: buildImageOutlineFilter(layer),
+                        }
+                  }
                 >
                   <img
                     src={layer.src}
                     alt={layer.name}
+                    loading={thumbnailMode ? 'lazy' : undefined}
+                    decoding="async"
                     draggable={false}
                     style={{
                       width: '100%',
@@ -416,3 +450,5 @@ export const PosterRenderSurface: React.FC<PosterRenderSurfaceProps> = ({
     </div>
   );
 };
+
+export const PosterRenderSurface = React.memo(PosterRenderSurfaceBase);

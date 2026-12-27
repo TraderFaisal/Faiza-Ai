@@ -6,8 +6,10 @@ import type {
   LogoGenerationConfig,
   LogoGenerationResult,
   LogoProviderStatus,
+  ReferenceImageItem,
   ReferenceStyleAnalysis,
   SavedLogoProject,
+  UnifiedReferenceProfile,
   VisualStyleCategory,
 } from '../../types/logoStudio.ts';
 
@@ -61,8 +63,29 @@ export async function fetchLogoProviders(): Promise<{
   return authFetch('/api/logo-studio/providers');
 }
 
+export async function analyzeReferenceImages(references: ReferenceImageItem[]): Promise<{
+  analysis: ReferenceStyleAnalysis;
+  unifiedProfile: UnifiedReferenceProfile;
+  individualAnalyses: UnifiedReferenceProfile['individualAnalyses'];
+  provider: string;
+  model: string;
+}> {
+  return authFetch('/api/logo-studio/analyze-reference', {
+    method: 'POST',
+    body: JSON.stringify({
+      references: references.map((r) => ({
+        id: r.id,
+        label: r.label,
+        dataUrl: r.dataUrl,
+        isPrimary: r.isPrimary,
+      })),
+    }),
+  });
+}
+
 export async function analyzeReferenceImage(imageDataUrl: string): Promise<{
   analysis: ReferenceStyleAnalysis;
+  unifiedProfile?: UnifiedReferenceProfile;
   provider: string;
   model: string;
 }> {
@@ -72,18 +95,46 @@ export async function analyzeReferenceImage(imageDataUrl: string): Promise<{
   });
 }
 
+export interface GenerateLogoExtraOptions {
+  referenceImages?: ReferenceImageItem[];
+  unifiedProfile?: UnifiedReferenceProfile | null;
+  maxRetries?: number;
+  overrideColorWithUser?: boolean;
+  customSize?: { width: number; height: number };
+}
+
 export async function generateMascotLogo(
   config: LogoGenerationConfig,
   referenceAnalysis?: ReferenceStyleAnalysis | null,
-  customSize?: { width: number; height: number }
+  customSizeOrOptions?: { width: number; height: number } | GenerateLogoExtraOptions
 ): Promise<LogoGenerationResult> {
+  const isOptionsObj =
+    customSizeOrOptions &&
+    ('referenceImages' in customSizeOrOptions ||
+      'unifiedProfile' in customSizeOrOptions ||
+      'maxRetries' in customSizeOrOptions ||
+      'overrideColorWithUser' in customSizeOrOptions ||
+      'customSize' in customSizeOrOptions);
+  const opts: GenerateLogoExtraOptions = isOptionsObj
+    ? (customSizeOrOptions as GenerateLogoExtraOptions)
+    : { customSize: customSizeOrOptions as { width: number; height: number } | undefined };
+
   return authFetch<LogoGenerationResult>('/api/logo-studio/generate', {
     method: 'POST',
     body: JSON.stringify({
       ...config,
       referenceAnalysis: referenceAnalysis || null,
-      customWidth: customSize?.width,
-      customHeight: customSize?.height,
+      unifiedProfile: opts.unifiedProfile || null,
+      referenceImages: (opts.referenceImages || []).map((r) => ({
+        id: r.id,
+        label: r.label,
+        dataUrl: r.dataUrl,
+        isPrimary: r.isPrimary,
+      })),
+      maxRetries: opts.maxRetries,
+      overrideColorWithUser: opts.overrideColorWithUser,
+      customWidth: opts.customSize?.width,
+      customHeight: opts.customSize?.height,
     }),
   });
 }

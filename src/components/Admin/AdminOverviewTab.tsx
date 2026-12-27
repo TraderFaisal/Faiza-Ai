@@ -1,4 +1,5 @@
 import React from 'react';
+import { Bell, Flame, Key, Layers, Server, Sliders } from 'lucide-react';
 import type { apiClient } from '../../services/apiClient.ts';
 
 type AdminDashboardData = Awaited<ReturnType<typeof apiClient.getAdminDashboard>>;
@@ -11,9 +12,38 @@ function formatMoney(cents: number, currency = 'USD'): string {
   }).format(cents / 100);
 }
 
+export type AdminOverviewNavTab =
+  | 'users'
+  | 'plans'
+  | 'codes'
+  | 'licenses'
+  | 'payments'
+  | 'apiKeys'
+  | 'savageEngine'
+  | 'features'
+  | 'monitoring'
+  | 'notifications'
+  | 'logs'
+  | 'diagnostics';
+
+const QUICK_CONSOLE_ITEMS: Array<{
+  tab: AdminOverviewNavTab;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+  accent: string;
+}> = [
+  { tab: 'plans', title: 'Plans & Limits', subtitle: 'Tiers, durations & quotas', icon: Layers, accent: 'text-[#77DDF7]' },
+  { tab: 'apiKeys', title: 'API Keys & AI', subtitle: 'Model pool & providers', icon: Key, accent: 'text-amber-300' },
+  { tab: 'features', title: 'Feature Flags', subtitle: 'Enable or lock modules', icon: Sliders, accent: 'text-[#B78CFF]' },
+  { tab: 'monitoring', title: 'System Health', subtitle: 'CPU, memory & DB ping', icon: Server, accent: 'text-emerald-300' },
+  { tab: 'savageEngine', title: 'Savage Engine', subtitle: 'Persona & safety tuning', icon: Flame, accent: 'text-rose-300' },
+  { tab: 'notifications', title: 'Announcements', subtitle: 'Broadcast to user plans', icon: Bell, accent: 'text-sky-300' },
+];
+
 export const AdminOverviewTab: React.FC<{
   data: AdminDashboardData;
-  onNavigateTab: (tab: 'users' | 'codes' | 'licenses' | 'payments' | 'logs') => void;
+  onNavigateTab: (tab: AdminOverviewNavTab) => void;
 }> = ({ data, onNavigateTab }) => {
   const totalPlanUsers = Math.max(
     1,
@@ -88,6 +118,32 @@ export const AdminOverviewTab: React.FC<{
           <p className="mt-1 text-[11px] font-mono text-slate-500 dark:text-[#8E9BB2]">
             {data.devicesByPlatform.length} platforms tracked
           </p>
+        </div>
+      </div>
+
+      {/* Quick Admin Console Launcher */}
+      <div className="space-y-2.5">
+        <h2 className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-[#8E9BB2]">
+          Quick Admin Console
+        </h2>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {QUICK_CONSOLE_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.tab}
+                type="button"
+                onClick={() => onNavigateTab(item.tab)}
+                className="text-left p-3 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 hover:border-[#77DDF7]/50 transition-colors flex flex-col gap-1.5 min-w-0"
+              >
+                <Icon className={`w-4 h-4 ${item.accent} shrink-0`} />
+                <span className="text-xs font-semibold truncate">{item.title}</span>
+                <span className="font-mono text-[10px] text-slate-500 dark:text-[#8E9BB2] truncate">
+                  {item.subtitle}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

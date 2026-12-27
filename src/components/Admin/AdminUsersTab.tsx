@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Download,
   Laptop,
   LogOut,
+  RotateCcw,
   Search,
   Send,
   Shield,
@@ -16,6 +18,12 @@ import type { AccountStatus, AdminRoleType, SubscriptionPlan } from '../../types
 type AdminUserRow = Awaited<ReturnType<typeof apiClient.listAdminUsers>>['users'][number];
 type AdminUserDetail = Awaited<ReturnType<typeof apiClient.getAdminUserDetail>>;
 
+function safeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
 export const AdminUsersTab: React.FC<{
   plans: SubscriptionPlan[];
   onChanged?: () => void;
@@ -25,6 +33,7 @@ export const AdminUsersTab: React.FC<{
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [planFilter, setPlanFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
@@ -48,12 +57,19 @@ export const AdminUsersTab: React.FC<{
     onConfirm: () => Promise<void>;
   } | null>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   const loadUsers = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await apiClient.listAdminUsers({
-        q: query,
+        q: debouncedQuery,
         plan: planFilter,
         status: statusFilter,
         page,
@@ -66,11 +82,63 @@ export const AdminUsersTab: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [page, planFilter, query, statusFilter]);
+  }, [page, planFilter, debouncedQuery, statusFilter]);
 
   useEffect(() => {
     void loadUsers();
   }, [loadUsers]);
+
+  const hasActiveFilters = query.trim().length > 0 || planFilter !== 'ALL' || statusFilter !== 'ALL';
+
+  const handleClearFilters = () => {
+    setQuery('');
+    setDebouncedQuery('');
+    setPlanFilter('ALL');
+    setStatusFilter('ALL');
+    setPage(1);
+  };
+
+  const handleExportCsv = () => {
+    if (rows.length === 0) return;
+    const header = [
+      'ID',
+      'Email',
+      'Display Name',
+      'Plan',
+      'Lifetime',
+      'Status',
+      'Admin Role',
+      'Active License',
+      'Bound Device',
+      'Device Count',
+    ];
+    const csvRows = [
+      header.map(safeCsvCell).join(','),
+      ...rows.map((u) =>
+        [
+          u.id,
+          u.email,
+          u.display_name || '',
+          u.plan_code,
+          u.is_lifetime ? 'YES' : 'NO',
+          u.account_status,
+          u.admin_role || '',
+          u.active_license_number || '',
+          u.bound_device_id || '',
+          u.device_count,
+        ]
+          .map(safeCsvCell)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `faiza-users-page-${page}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const openUserDetail = async (id: number) => {
     setSelectedUserId(id);
@@ -163,6 +231,27 @@ export const AdminUsersTab: React.FC<{
           <option value="SUSPENDED">SUSPENDED</option>
           <option value="BANNED">BANNED</option>
         </select>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={handleClearFilters}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 text-xs text-slate-600 dark:text-[#CBD5EA] hover:border-[#77DDF7]/60 whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Clear Filters</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={rows.length === 0 || loading}
+          onClick={handleExportCsv}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#77DDF7]/40 bg-[#0E162E] text-xs font-medium text-[#77DDF7] hover:border-[#77DDF7] disabled:opacity-45 whitespace-nowrap"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Export CSV</span>
+        </button>
       </div>
 
       {error && (

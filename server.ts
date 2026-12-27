@@ -36,6 +36,7 @@ import { createAutoReplyRouter } from './src/routes/autoReplyRoutes.ts';
 import { createPosterStudioRouter } from './src/routes/posterStudioRoutes.ts';
 import { createLogoStudioRouter } from './src/routes/logoStudioRoutes.ts';
 import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
+import { createAgenticRouter } from './src/routes/agenticRoutes.ts';
 import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
 import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
 import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
@@ -632,6 +633,109 @@ async function startServer() {
       needIndex('design_references_fav_idx', `CREATE INDEX IF NOT EXISTS design_references_fav_idx ON design_references (is_favorite)`);
       needIndex('design_references_created_at_idx', `CREATE INDEX IF NOT EXISTS design_references_created_at_idx ON design_references (created_at)`);
 
+      needTable(
+        'agentic_tasks',
+        `CREATE TABLE IF NOT EXISTS agentic_tasks (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          objective TEXT NOT NULL,
+          complexity TEXT NOT NULL DEFAULT 'COMPLEX',
+          domain TEXT NOT NULL DEFAULT 'GENERAL',
+          status TEXT NOT NULL DEFAULT 'IDLE',
+          current_phase TEXT NOT NULL DEFAULT 'IDLE',
+          current_step_index INTEGER NOT NULL DEFAULT 0,
+          total_steps INTEGER NOT NULL DEFAULT 0,
+          completed_steps INTEGER NOT NULL DEFAULT 0,
+          failed_steps INTEGER NOT NULL DEFAULT 0,
+          blocked_steps INTEGER NOT NULL DEFAULT 0,
+          unverified_steps INTEGER NOT NULL DEFAULT 0,
+          retry_count INTEGER NOT NULL DEFAULT 0,
+          token_budget INTEGER NOT NULL DEFAULT 120000,
+          tokens_used INTEGER NOT NULL DEFAULT 0,
+          prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          completion_tokens INTEGER NOT NULL DEFAULT 0,
+          estimated_cost_usd TEXT NOT NULL DEFAULT '0',
+          max_steps INTEGER NOT NULL DEFAULT 40,
+          max_runtime_sec INTEGER NOT NULL DEFAULT 300,
+          retry_budget INTEGER NOT NULL DEFAULT 12,
+          provider_used TEXT NOT NULL DEFAULT 'deepseek',
+          model_used TEXT NOT NULL DEFAULT 'deepseek-chat',
+          allow_fallback BOOLEAN NOT NULL DEFAULT true,
+          pending_approval_step_id UUID,
+          plan_summary TEXT,
+          checkpoint_json JSONB,
+          context_summary TEXT,
+          final_report_md TEXT,
+          findings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          recommendations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          limitations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          sources_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          error_message TEXT,
+          started_at TIMESTAMP,
+          completed_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('agentic_tasks_user_id_idx', `CREATE INDEX IF NOT EXISTS agentic_tasks_user_id_idx ON agentic_tasks (user_id)`);
+      needIndex('agentic_tasks_status_idx', `CREATE INDEX IF NOT EXISTS agentic_tasks_status_idx ON agentic_tasks (status)`);
+      needIndex('agentic_tasks_created_at_idx', `CREATE INDEX IF NOT EXISTS agentic_tasks_created_at_idx ON agentic_tasks (created_at)`);
+
+      needTable(
+        'agentic_steps',
+        `CREATE TABLE IF NOT EXISTS agentic_steps (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          task_id UUID NOT NULL REFERENCES agentic_tasks(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          step_index INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          objective TEXT NOT NULL DEFAULT '',
+          tool_name TEXT NOT NULL,
+          input_params JSONB NOT NULL DEFAULT '{}'::jsonb,
+          expected_result TEXT NOT NULL DEFAULT '',
+          risk_level TEXT NOT NULL DEFAULT 'LOW',
+          requires_approval BOOLEAN NOT NULL DEFAULT false,
+          verification_method TEXT NOT NULL DEFAULT '',
+          retry_policy JSONB NOT NULL,
+          dependencies JSONB NOT NULL DEFAULT '[]'::jsonb,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          duration_ms INTEGER NOT NULL DEFAULT 0,
+          output_json JSONB,
+          verification_status TEXT NOT NULL DEFAULT 'PENDING',
+          verification_summary TEXT,
+          recovery_note TEXT,
+          error_message TEXT,
+          approved_at TIMESTAMP,
+          rejected_at TIMESTAMP,
+          started_at TIMESTAMP,
+          completed_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('agentic_steps_task_id_idx', `CREATE INDEX IF NOT EXISTS agentic_steps_task_id_idx ON agentic_steps (task_id)`);
+      needIndex('agentic_steps_user_id_idx', `CREATE INDEX IF NOT EXISTS agentic_steps_user_id_idx ON agentic_steps (user_id)`);
+      needIndex('agentic_steps_task_idx_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS agentic_steps_task_idx_uidx ON agentic_steps (task_id, step_index)`);
+
+      needTable(
+        'agentic_logs',
+        `CREATE TABLE IF NOT EXISTS agentic_logs (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          task_id UUID NOT NULL REFERENCES agentic_tasks(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          step_index INTEGER,
+          phase TEXT NOT NULL DEFAULT 'IDLE',
+          level TEXT NOT NULL DEFAULT 'INFO',
+          message TEXT NOT NULL,
+          metadata_json JSONB,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('agentic_logs_task_id_idx', `CREATE INDEX IF NOT EXISTS agentic_logs_task_id_idx ON agentic_logs (task_id)`);
+      needIndex('agentic_logs_created_at_idx', `CREATE INDEX IF NOT EXISTS agentic_logs_created_at_idx ON agentic_logs (created_at)`);
+
       for (const stmt of missingDdl) {
         await pool.query(stmt).catch((err) => {
           console.warn('Schema migration notice (run Cloud SQL UpdateSchema if needed):', stmt.slice(0, 80), err?.message || err);
@@ -763,6 +867,7 @@ async function startServer() {
   app.use('/api', createPosterStudioRouter(checkRateLimit));
   app.use('/api', createLogoStudioRouter(checkRateLimit));
   app.use('/api', createVisualDesignRouter(checkRateLimit));
+  app.use('/api', createAgenticRouter(checkRateLimit));
   app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -928,6 +1033,7 @@ async function startServer() {
         'savage',
         'research',
         'skydive',
+        'agentic',
         'nokia-games',
         'tools',
         'browser',

@@ -791,6 +791,7 @@ export type AppPage =
   | 'research'
   | 'skydive'
   | 'agents'
+  | 'agentic'
   | 'companion'
   | 'islamic'
   | 'business'
@@ -833,6 +834,34 @@ export interface PlanLimits {
   experimentalFeatures: boolean;
   priorityProcessing: boolean;
   customPersonality: boolean;
+  /** Duration in days for time-limited passes/plans; null/0/undefined means lifetime or free */
+  durationDays?: number | null;
+  /** Display price in Bangladeshi Taka (৳) */
+  priceBdt?: number;
+  /** Duration category for billing UI grouping */
+  billingGroup?: 'FREE' | 'PASS' | 'SUBSCRIPTION' | 'LIFETIME';
+  /** Number of News Card Studio templates unlocked (9999 = all) */
+  newsCardMaxTemplates?: number;
+  /** Number of Poster Studio templates unlocked (9999 = all) */
+  posterMaxTemplates?: number;
+  /** Number of Logo Studio vector templates unlocked (9999 = all) */
+  logoMaxTemplates?: number;
+  /** Daily AI Logo Studio generations allowed */
+  logoDailyGenerations?: number;
+  /** Allow multi-reference conditioning in Logo Studio */
+  logoMultiReference?: boolean;
+  /** Max variations per Logo Studio generation batch */
+  logoVariationsMax?: number;
+  /** Allow AI Design Plan / AI Poster / AI Headline features in studios */
+  aiDesignAccess?: boolean;
+  /** Allow Photo / Vision / Advanced Creator Tools */
+  photoToolsAccess?: boolean;
+  /** Allow HD (2x / 3x / 2K) export */
+  hdExport?: boolean;
+  /** Remove subtle studio watermark on exported assets */
+  watermarkFree?: boolean;
+  /** Allow clean SVG vector export */
+  svgExport?: boolean;
 }
 
 export interface PlanFeatureItem {
@@ -948,6 +977,10 @@ export interface UserEntitlement {
   badge: string;
   color: string;
   isLifetime: boolean;
+  expiresAt?: string | null;
+  daysRemaining?: number | null;
+  isExpired?: boolean;
+  durationDays?: number | null;
   limits: PlanLimits;
   dailyMessagesUsed: number;
   memoryCount: number;

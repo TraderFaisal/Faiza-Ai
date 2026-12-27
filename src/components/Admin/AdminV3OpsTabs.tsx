@@ -223,9 +223,20 @@ export const AdminMonitoringTab: React.FC = () => {
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => {
-      void load();
+      if (!document.hidden) {
+        void load();
+      }
     }, 15000);
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void load();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [autoRefresh, load]);
 
   const formatUptime = (sec: number) => {

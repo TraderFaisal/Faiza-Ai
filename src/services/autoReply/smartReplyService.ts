@@ -1,14 +1,21 @@
 import { getProviderPoolSummary } from '../gemini/apiKeyManager.ts';
 import { executeProviderCompletion } from '../multiAgent/providerHub.ts';
 import { classifyResearchError } from '../research/researchQuotaManager.ts';
+import {
+  applyReplySignature,
+  classifyMessageSafety,
+  detectMessageLanguage,
+} from './languageAndSafety.ts';
 import { containsSensitiveSecret } from './ruleEngine.ts';
-import type {
-  AutoReplyLanguage,
-  AutoReplyPersonality,
-  AutoReplyQuotaEntry,
-  GenerateSmartReplyRequest,
-  GenerateSmartReplyResponse,
-  ReplyFailureCategory,
+import {
+  DEFAULT_SIGNATURE_TEXT,
+  type AutoReplyLanguage,
+  type AutoReplyPersonality,
+  type AutoReplyQuotaEntry,
+  type AutoReplyReplyLength,
+  type GenerateSmartReplyRequest,
+  type GenerateSmartReplyResponse,
+  type ReplyFailureCategory,
 } from '../../types/autoReply.ts';
 
 const LANGUAGE_GUIDES: Record<AutoReplyLanguage, string> = {
@@ -28,9 +35,16 @@ const PERSONALITY_GUIDES: Record<AutoReplyPersonality, string> = {
     'Crisp executive business assistant tone: acknowledge the message, offer to follow up, never commit to prices, contracts, or deadlines.',
 };
 
+const LENGTH_GUIDES: Record<AutoReplyReplyLength, string> = {
+  short: 'Keep it very concise (1 short sentence, ideally under 140 characters).',
+  medium: 'Keep it natural and balanced (1 to 2 sentences, ideally under 260 characters).',
+  detailed: 'Write a thorough, helpful reply (2 to 4 clear sentences, under 480 characters).',
+};
+
 export function buildSmartReplySystemPrompt(params: {
   language: AutoReplyLanguage;
   personality: AutoReplyPersonality;
+  replyLength?: AutoReplyReplyLength;
   allowSavageMode?: boolean;
   appName: string;
   isGroup?: boolean;
@@ -38,19 +52,20 @@ export function buildSmartReplySystemPrompt(params: {
 }): string {
   const safePersonality: AutoReplyPersonality =
     params.personality === 'savage' && !params.allowSavageMode ? 'normal' : params.personality;
+  const lengthGuide = LENGTH_GUIDES[params.replyLength || 'short'];
 
   const lines = [
-    'You are FAIZA AI generating ONE short draft reply to an incoming messaging notification on behalf of the user.',
+    'You are FAIZA AI generating ONE draft reply to an incoming messaging notification on behalf of the user.',
     `Source app: ${params.appName}${params.isGroup ? ' (Group Chat)' : ''}.`,
     LANGUAGE_GUIDES[params.language],
     `Personality style: ${PERSONALITY_GUIDES[safePersonality]}`,
     'CRITICAL SAFETY RULES:',
     '- Output ONLY the plain reply text. No quotes, no labels, no markdown, no "[FAIZA]" prefix.',
     '- Sound like a real human replying briefly and naturally; NEVER use robotic templates or mention being an AI auto-responder unless requested.',
-    '- Keep it concise (1 to 2 short sentences, ideally under 220 characters).',
+    `- ${lengthGuide}`,
     '- NEVER invent facts, locations, schedules, prices, or personal details you were not given.',
-    '- NEVER make binding promises, financial commitments, or confirm meetings on behalf of the user.',
-    '- NEVER share or echo passwords, OTPs, PINs, CVVs, banking codes, or authentication secrets.',
+    '- NEVER make binding promises, financial commitments, legal agreements, or confirm meetings on behalf of the user.',
+    '- NEVER share or echo passwords, OTPs, PINs, CVVs, banking codes, NID, passport, or authentication secrets.',
     '- If the message asks for sensitive credentials or urgent money transfers, politely decline or say the user will check personally later.',
   ];
   if (params.customInstruction?.trim()) {
@@ -167,19 +182,27 @@ export async function generateSmartAutoReply(
     };
   }
 
+  const safety = classifyMessageSafety(req.sender, messageText);
   // Hard server-side security filter: never ask LLMs to process OTP/banking codes
-  if (containsSensitiveSecret(`${req.sender}\n${messageText}`)) {
+  if (safety.hardBlock || containsSensitiveSecret(`${req.sender}\n${messageText}`)) {
     return {
       ok: false,
+      safetyClassification: safety,
       failureCategory: 'sensitive_message_blocked',
-      reason: 'Blocked automatically because this message appears to contain OTP, password, or banking data.',
+      reason: safety.reasons[0] || 'Blocked automatically because this message appears to contain OTP, password, or banking data.',
       retryEligible: false,
     };
   }
 
+  const effectiveLanguage: AutoReplyLanguage = req.autoMatchLanguage
+    ? detectMessageLanguage(messageText, req.language)
+    : req.language;
+  const maxChars = req.replyLength === 'detailed' ? 520 : req.replyLength === 'medium' ? 320 : 220;
+
   const systemInstruction = buildSmartReplySystemPrompt({
-    language: req.language,
+    language: effectiveLanguage,
     personality: req.personality,
+    replyLength: req.replyLength,
     allowSavageMode: req.allowSavageMode,
     appName: req.appName,
     isGroup: req.isGroup,
@@ -215,14 +238,16 @@ export async function generateSmartAutoReply(
       thinkingLevel: 'minimal',
     });
 
-    const cleanReply = String(completion.text || '')
+    const rawClean = String(completion.text || '')
       .trim()
       .replace(/^["'`]+|["'`]+$/g, '')
-      .slice(0, 380);
+      .slice(0, maxChars);
 
-    if (!cleanReply) {
+    if (!rawClean) {
       return {
         ok: false,
+        detectedLanguage: effectiveLanguage,
+        safetyClassification: safety,
         failureCategory: 'ai_generation_failed',
         reason: 'AI returned an empty reply.',
         retryEligible: true,
@@ -230,26 +255,38 @@ export async function generateSmartAutoReply(
     }
 
     // Refuse output if the model somehow echoed sensitive secret patterns
-    if (containsSensitiveSecret(cleanReply)) {
+    if (containsSensitiveSecret(rawClean)) {
       return {
         ok: false,
+        detectedLanguage: effectiveLanguage,
+        safetyClassification: safety,
         failureCategory: 'sensitive_message_blocked',
         reason: 'Generated reply was blocked by the safety filter because it referenced sensitive security credentials.',
         retryEligible: false,
       };
     }
 
+    const withSignature = applyReplySignature(
+      rawClean,
+      Boolean(req.signatureEnabled),
+      req.signatureText || DEFAULT_SIGNATURE_TEXT
+    );
+
     return {
       ok: true,
-      replyText: cleanReply,
+      replyText: withSignature,
       provider: completion.provider,
       model: completion.model,
       latencyMs: completion.latencyMs,
+      detectedLanguage: effectiveLanguage,
+      safetyClassification: safety,
     };
   } catch (err) {
     const mapped = mapErrorToFailureCategory(err);
     return {
       ok: false,
+      detectedLanguage: effectiveLanguage,
+      safetyClassification: safety,
       failureCategory: mapped.category,
       reason: mapped.reason,
       technicalDetails: mapped.technicalDetails,

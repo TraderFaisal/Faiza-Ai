@@ -670,10 +670,10 @@ class FaizaNotificationListenerService : NotificationListenerService() {
         }
 
         // Detached / Backgrounded WebView path: execute complete native pipeline!
-        if (!rules.consentAccepted || rules.masterKillSwitch) {
+        if (!rules.consentAccepted || rules.masterKillSwitch || rules.paused) {
             FaizaMessagingDiagnostics.recordError(
                 ctx, sbn.packageName, "auto_reply_disabled",
-                "Background auto-reply skipped: consent not accepted or kill switch engaged."
+                "Background auto-reply skipped: consent not accepted, paused, or kill switch engaged."
             )
             return
         }
@@ -684,8 +684,11 @@ class FaizaNotificationListenerService : NotificationListenerService() {
         val sentCount = replyCounts[senderKey] ?: 0
         if (sentCount >= rules.maxRepliesPerConversation) return
 
-        // Evaluate working hours strictly in UTC+6 (Asia/Dhaka)
+        // Evaluate working hours & quiet hours strictly in UTC+6 (Asia/Dhaka)
         val dhakaCal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Dhaka"))
+        val dhakaHour = dhakaCal.get(Calendar.HOUR_OF_DAY)
+        val dhakaMinute = dhakaCal.get(Calendar.MINUTE)
+        val dhakaWeekday = dhakaCal.get(Calendar.DAY_OF_WEEK) - 1
         val inHours = FaizaNotificationParser.isWithinWorkingHours(
             enabled = rules.workingHoursEnabled,
             startHour = rules.workingStartHour,
@@ -693,16 +696,33 @@ class FaizaNotificationListenerService : NotificationListenerService() {
             endHour = rules.workingEndHour,
             endMinute = rules.workingEndMinute,
             allowedDaysCsv = rules.workingDaysCsv,
-            dhakaHour = dhakaCal.get(Calendar.HOUR_OF_DAY),
-            dhakaMinute = dhakaCal.get(Calendar.MINUTE),
-            dhakaWeekday = dhakaCal.get(Calendar.DAY_OF_WEEK) - 1
+            dhakaHour = dhakaHour,
+            dhakaMinute = dhakaMinute,
+            dhakaWeekday = dhakaWeekday
         )
         if (!inHours) return
+        val inQuietHours = FaizaNotificationParser.isWithinQuietHours(
+            enabled = rules.quietHoursEnabled,
+            startHour = rules.quietStartHour,
+            startMinute = rules.quietStartMinute,
+            endHour = rules.quietEndHour,
+            endMinute = rules.quietEndMinute,
+            allowedDaysCsv = rules.quietDaysCsv,
+            dhakaHour = dhakaHour,
+            dhakaMinute = dhakaMinute,
+            dhakaWeekday = dhakaWeekday
+        )
+        if (inQuietHours) return
 
-        if (rules.manualApprovalMode) {
+        val highRiskApproval = FaizaNotificationParser.isHighRiskManualApprovalMessage(text)
+        if (rules.manualApprovalMode || highRiskApproval) {
             FaizaMessagingDiagnostics.recordError(
                 ctx, sbn.packageName, "manual_approval_required",
-                "Manual approval mode is ON. Open FAIZA to review and send."
+                if (highRiskApproval) {
+                    "Payment, legal, or sensitive ID message held for manual approval."
+                } else {
+                    "Manual approval mode is ON. Open FAIZA to review and send."
+                }
             )
             FaizaAutoReplyService.postManualApprovalNotice(ctx, FaizaNotificationParser.resolveAppName(sbn.packageName))
             return
@@ -720,6 +740,7 @@ class FaizaNotificationListenerService : NotificationListenerService() {
         val pkgSnapshot = sbn.packageName
         val senderSnapshot = title.ifBlank { "Contact" }
         val textSnapshot = text.take(400)
+        val contextSnapshot = contextArray
         val appNameSnapshot = FaizaNotificationParser.resolveAppName(pkgSnapshot)
         val appIdSnapshot = when (pkgSnapshot.lowercase(Locale.ROOT)) {
             "com.whatsapp" -> "whatsapp"
@@ -739,7 +760,7 @@ class FaizaNotificationListenerService : NotificationListenerService() {
                 if (delayMs > 0L) Thread.sleep(delayMs)
                 if (!FaizaAutoReplyService.isRunning(ctx)) return@execute
                 val latestRules = FaizaAutoReplyService.getNativeRulesSnapshot(ctx)
-                if (!latestRules.consentAccepted || latestRules.masterKillSwitch) return@execute
+                if (!latestRules.consentAccepted || latestRules.masterKillSwitch || latestRules.paused) return@execute
 
                 val aiRes = FaizaCompanionStore.postAutoReplyGenerateSync(
                     context = ctx,
@@ -752,7 +773,12 @@ class FaizaNotificationListenerService : NotificationListenerService() {
                     language = latestRules.language,
                     personality = latestRules.personality,
                     allowSavageMode = latestRules.allowSavageMode,
-                    customInstruction = latestRules.customInstruction
+                    customInstruction = latestRules.customInstruction,
+                    contextMessages = contextSnapshot,
+                    autoMatchLanguage = latestRules.autoMatchLanguage,
+                    replyLength = latestRules.replyLength,
+                    signatureEnabled = latestRules.signatureEnabled,
+                    signatureText = latestRules.signatureText
                 )
 
                 if (!aiRes.ok || aiRes.replyText.isBlank()) {

@@ -4,6 +4,7 @@ import {
   Award,
   Bell,
   CreditCard,
+  Download,
   FileSpreadsheet,
   Flame,
   Key,
@@ -123,6 +124,18 @@ export const AdminPanel: React.FC = () => {
     await Promise.all([loadCore(), refreshEntitlement(), refreshFeatureFlags()]);
   };
 
+  const handleExportDiagnostics = () => {
+    if (!diagnostics) return;
+    const blob = new Blob([JSON.stringify(diagnostics, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `faiza-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const errorBadgeCount = diagnostics?.metrics.errorCount ?? 0;
   const activeNav = NAV_ITEMS.find((i) => i.id === activeTab)!;
 
   return (
@@ -159,7 +172,12 @@ export const AdminPanel: React.FC = () => {
                 }`}
               >
                 <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#77DDF7]' : ''}`} />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.id === 'diagnostics' && errorBadgeCount > 0 && (
+                  <span className="shrink-0 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 tabular-nums">
+                    {errorBadgeCount > 99 ? '99+' : errorBadgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -228,7 +246,12 @@ export const AdminPanel: React.FC = () => {
                     }`}
                   >
                     <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#77DDF7]' : ''}`} />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {item.id === 'diagnostics' && errorBadgeCount > 0 && (
+                      <span className="shrink-0 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 tabular-nums">
+                        {errorBadgeCount > 99 ? '99+' : errorBadgeCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -272,6 +295,11 @@ export const AdminPanel: React.FC = () => {
               >
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#77DDF7]' : ''}`} />
                 <span>{item.label}</span>
+                {item.id === 'diagnostics' && errorBadgeCount > 0 && (
+                  <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 tabular-nums">
+                    {errorBadgeCount > 99 ? '99+' : errorBadgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -298,8 +326,16 @@ export const AdminPanel: React.FC = () => {
             </div>
 
           {error && (
-            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300">
-              {error}
+            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300 flex flex-wrap items-center justify-between gap-3">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => void loadCore()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-400/40 text-xs font-semibold hover:bg-rose-500/20 shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
             </div>
           )}
 
@@ -359,6 +395,19 @@ export const AdminPanel: React.FC = () => {
 
           {activeTab === 'diagnostics' && diagnostics && (
             <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">
+                  Snapshot of AI request latency, service configuration, and recent error logs.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleExportDiagnostics}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#77DDF7]/45 bg-[#0E162E] text-xs font-medium text-[#77DDF7] hover:border-[#77DDF7]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Diagnostics JSON</span>
+                </button>
+              </div>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10">
                   <p className="text-xs text-slate-500 dark:text-[#8E9BB2]">Total AI Requests</p>

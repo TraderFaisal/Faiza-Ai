@@ -8,7 +8,7 @@ import type {
   TextLayer,
 } from '../../types/posterStudio.ts';
 import {
-  cloneValue,
+  cloneDocumentStructural,
   isHexDark,
   segmentsToPlainText,
   updateSegmentsTextPreserveStyles,
@@ -62,7 +62,7 @@ type DragMode =
       initRot: number;
     };
 
-export const PosterCanvas: React.FC<PosterCanvasProps> = ({
+const PosterCanvasBase: React.FC<PosterCanvasProps> = ({
   document: doc,
   customFonts,
   selectedIds,
@@ -85,6 +85,10 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
   const dragMovedRef = useRef(false);
   const liveDocRef = useRef<PosterDocument>(doc);
   liveDocRef.current = doc;
+  const rafRef = useRef<number | null>(null);
+  const pendingPointerRef = useRef<{ clientX: number; clientY: number; shiftKey: boolean } | null>(null);
+  const guidesRef = useRef<{ v?: number; h?: number }>({});
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
 
   const [guides, setGuides] = useState<{ v?: number; h?: number }>({});
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -137,7 +141,12 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
       if (found) initial[id] = { x: found.x, y: found.y };
     }
 
-    beforeDragDocRef.current = cloneValue(liveDocRef.current);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
+    beforeDragDocRef.current = cloneDocumentStructural(liveDocRef.current);
     dragMovedRef.current = false;
     dragRef.current = {
       kind: 'move',
@@ -155,7 +164,12 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
   ) => {
     e.stopPropagation();
     if (layer.locked) return;
-    beforeDragDocRef.current = cloneValue(liveDocRef.current);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    beforeDragDocRef.current = cloneDocumentStructural(liveDocRef.current);
     dragMovedRef.current = false;
     dragRef.current = {
       kind: 'resize',
@@ -173,11 +187,16 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
   const handleRotatePointerDown = (e: React.PointerEvent, layer: PosterLayer) => {
     e.stopPropagation();
     if (layer.locked || !surfaceRef.current) return;
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
     const rect = surfaceRef.current.getBoundingClientRect();
     const cx = rect.left + (layer.x + layer.width / 2) * scale;
     const cy = rect.top + (layer.y + layer.height / 2) * scale;
     const startAngle = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
-    beforeDragDocRef.current = cloneValue(liveDocRef.current);
+    beforeDragDocRef.current = cloneDocumentStructural(liveDocRef.current);
     dragMovedRef.current = false;
     dragRef.current = {
       kind: 'rotate',
@@ -190,17 +209,20 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
   };
 
   useEffect(() => {
-    const onMove = (e: PointerEvent) => {
+    const flushMove = () => {
+      rafRef.current = null;
       const drag = dragRef.current;
-      if (!drag) return;
+      const pt = pendingPointerRef.current;
+      if (!drag || !pt) return;
+      pendingPointerRef.current = null;
       dragMovedRef.current = true;
 
       const currentDoc = liveDocRef.current;
       const snap = (v: number) => (snapToGrid ? Math.round(v / 12) * 12 : Math.round(v));
 
       if (drag.kind === 'move') {
-        const dx = (e.clientX - drag.startX) / scale;
-        const dy = (e.clientY - drag.startY) / scale;
+        const dx = (pt.clientX - drag.startX) / scale;
+        const dy = (pt.clientY - drag.startY) / scale;
         const nextGuides: { v?: number; h?: number } = {};
 
         const updatedLayers = currentDoc.layers.map((layer) => {
@@ -235,11 +257,14 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
           return { ...layer, x: nx, y: ny };
         });
 
-        setGuides(nextGuides);
+        if (guidesRef.current.v !== nextGuides.v || guidesRef.current.h !== nextGuides.h) {
+          guidesRef.current = nextGuides;
+          setGuides(nextGuides);
+        }
         onCommitDocument({ ...currentDoc, layers: updatedLayers }, false);
       } else if (drag.kind === 'resize') {
-        const dx = (e.clientX - drag.startX) / scale;
-        const dy = (e.clientY - drag.startY) / scale;
+        const dx = (pt.clientX - drag.startX) / scale;
+        const dy = (pt.clientY - drag.startY) / scale;
         const minSize = 32;
         let x = drag.initX;
         let y = drag.initY;
@@ -248,7 +273,7 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
 
         const targetLayer = currentDoc.layers.find((l) => l.id === drag.id);
         const keepAspect =
-          e.shiftKey || (targetLayer?.type === 'image' && !targetLayer.isCharacterPlaceholder && drag.initH > 0);
+          pt.shiftKey || (targetLayer?.type === 'image' && !targetLayer.isCharacterPlaceholder && drag.initH > 0);
         const ratio = drag.initW / Math.max(1, drag.initH);
 
         if (drag.corner === 'se') {
@@ -272,7 +297,7 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
         onUpdateLayer(drag.id, { x, y, width: w, height: h }, false);
       } else if (drag.kind === 'rotate') {
         const angle =
-          (Math.atan2(e.clientY - drag.centerY, e.clientX - drag.centerX) * 180) / Math.PI;
+          (Math.atan2(pt.clientY - drag.centerY, pt.clientX - drag.centerX) * 180) / Math.PI;
         let nextRot = Math.round(drag.initRot + (angle - drag.startAngle));
         if (Math.abs(nextRot) < 4) nextRot = 0;
         if (Math.abs(Math.abs(nextRot) - 90) < 4) nextRot = nextRot > 0 ? 90 : -90;
@@ -281,7 +306,22 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
       }
     };
 
+    const onMove = (e: PointerEvent) => {
+      if (!dragRef.current) return;
+      pendingPointerRef.current = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+      if (rafRef.current === null) {
+        rafRef.current = window.requestAnimationFrame(flushMove);
+      }
+    };
+
     const onUp = () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (pendingPointerRef.current && dragRef.current) {
+        flushMove();
+      }
       if (dragRef.current) {
         if (dragMovedRef.current && beforeDragDocRef.current && onPushHistorySnapshot) {
           onPushHistorySnapshot(beforeDragDocRef.current);
@@ -289,19 +329,55 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
         dragRef.current = null;
         beforeDragDocRef.current = null;
         dragMovedRef.current = false;
-        setGuides({});
+        pendingPointerRef.current = null;
+        if (guidesRef.current.v !== undefined || guidesRef.current.h !== undefined) {
+          guidesRef.current = {};
+          setGuides({});
+        }
       }
     };
 
-    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
   }, [onCommitDocument, onPushHistorySnapshot, onUpdateLayer, scale, snapToGrid]);
+
+  // Two-finger pinch-to-zoom on mobile touchscreens
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (!onZoomChange || e.touches.length !== 2) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    pinchRef.current = { startDist: Math.hypot(dx, dy), startZoom: scale };
+    dragRef.current = null;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!onZoomChange || !pinchRef.current || e.touches.length !== 2) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.hypot(dx, dy);
+    if (pinchRef.current.startDist < 12) return;
+    const next = Math.max(
+      0.18,
+      Math.min(2.2, Number(((dist / pinchRef.current.startDist) * pinchRef.current.startZoom).toFixed(2)))
+    );
+    if (Math.abs(next - scale) >= 0.01) {
+      onZoomChange(next);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (pinchRef.current) pinchRef.current = null;
+  };
 
   const handleLayerDoubleClick = (layer: PosterLayer) => {
     if (layer.type === 'text' && !layer.locked) {
@@ -357,6 +433,7 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
                 style={{
                   ...handleBase,
                   pointerEvents: 'auto',
+                  touchAction: 'none',
                   cursor: `${corner}-resize`,
                   top: corner.includes('n') ? `-${handleSize / 2}px` : undefined,
                   bottom: corner.includes('s') ? `-${handleSize / 2}px` : undefined,
@@ -385,6 +462,7 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
                 justifyContent: 'center',
                 cursor: 'grab',
                 pointerEvents: 'auto',
+                touchAction: 'none',
                 boxShadow: '0 3px 10px rgba(0,0,0,0.45)',
               }}
             >
@@ -409,7 +487,11 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
         if (editingTextId) commitInlineTextEdit();
         onSelect([]);
       }}
-      className="relative flex-1 w-full h-full overflow-auto flex flex-col items-center justify-center p-6 sm:p-10 bg-[#070911]"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      className="relative flex-1 w-full h-full overflow-auto flex flex-col items-center justify-center p-4 sm:p-10 bg-[#070911]"
       style={{
         backgroundImage: 'radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px)',
         backgroundSize: '20px 20px',
@@ -566,3 +648,5 @@ export const PosterCanvas: React.FC<PosterCanvasProps> = ({
     </div>
   );
 };
+
+export const PosterCanvas = React.memo(PosterCanvasBase);

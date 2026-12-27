@@ -84,6 +84,12 @@ export async function saveUserAutoReplyRules(
     workingHours: patch.workingHours
       ? { ...current.workingHours, ...patch.workingHours }
       : current.workingHours,
+    quietHours: patch.quietHours
+      ? { ...current.quietHours, ...patch.quietHours }
+      : current.quietHours,
+    perAppSettings: patch.perAppSettings
+      ? { ...current.perAppSettings, ...patch.perAppSettings }
+      : current.perAppSettings,
   });
   memoryRules.set(userId, merged);
   await writeJsonSetting(rulesKey(userId), merged);
@@ -196,4 +202,32 @@ export function computeAutoReplyStats(entries: AutoReplyLogEntry[]): {
     else if (e.status === 'ignored') ignored += 1;
   }
   return { replied, pending, failed, ignored };
+}
+
+const MAX_AUTOMATION_TASKS_PER_USER = 100;
+const memoryAutomationTasks = new Map<number, unknown[]>();
+
+function automationQueueKey(userId: number): string {
+  return `automation_queue:${userId}`;
+}
+
+export async function getUserAutomationTasks(userId: number): Promise<unknown[]> {
+  const mem = memoryAutomationTasks.get(userId) ?? [];
+  const { value, fromDb } = await readJsonSetting<unknown[]>(automationQueueKey(userId), mem);
+  const rows = fromDb && Array.isArray(value) ? value : mem;
+  const clamped = rows.slice(0, MAX_AUTOMATION_TASKS_PER_USER);
+  memoryAutomationTasks.set(userId, clamped);
+  return clamped;
+}
+
+export async function saveUserAutomationTasks(userId: number, tasks: unknown[]): Promise<unknown[]> {
+  const safe = Array.isArray(tasks) ? tasks.slice(0, MAX_AUTOMATION_TASKS_PER_USER) : [];
+  memoryAutomationTasks.set(userId, safe);
+  await writeJsonSetting(automationQueueKey(userId), safe);
+  return safe;
+}
+
+export async function clearUserAutomationTasks(userId: number): Promise<void> {
+  memoryAutomationTasks.set(userId, []);
+  await writeJsonSetting(automationQueueKey(userId), []);
 }

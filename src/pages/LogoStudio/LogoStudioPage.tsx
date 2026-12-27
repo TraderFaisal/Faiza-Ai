@@ -1,12 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Crown,
   FolderHeart,
   Layers,
   Loader2,
   Save,
   Sparkles,
 } from 'lucide-react';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
+import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
 import { LogoCanvas } from '../../components/LogoStudio/LogoCanvas.tsx';
 import { LogoExportPanel } from '../../components/LogoStudio/LogoExportPanel.tsx';
 import { LogoGallery } from '../../components/LogoStudio/LogoGallery.tsx';
@@ -18,6 +22,7 @@ import {
   createDefaultLogoConfig,
   createDefaultLogoDocument,
   getStyleMeta,
+  synthesizeUnifiedReferenceProfile,
   VECTOR_LOGO_TEMPLATES,
 } from '../../services/logoStudio/logoPromptEngine.ts';
 import { generateCompactThumbnail } from '../../services/logoStudio/logoExportEngine.ts';
@@ -34,8 +39,10 @@ import type {
   LogoGenerationConfig,
   LogoGenerationResult,
   LogoProviderStatus,
-  ReferenceStyleAnalysis,
+  LogoVariationItem,
+  ReferenceImageItem,
   SavedLogoProject,
+  UnifiedReferenceProfile,
 } from '../../types/logoStudio.ts';
 
 type StudioTab = 'generate' | 'canvas' | 'gallery';
@@ -50,15 +57,43 @@ export const LogoStudioPage: React.FC = () => {
   const [history, setHistory] = useState<LogoCanvasDocument[]>([]);
   const [future, setFuture] = useState<LogoCanvasDocument[]>([]);
 
-  const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
-  const [referenceAnalysis, setReferenceAnalysis] = useState<ReferenceStyleAnalysis | null>(null);
+  const [references, setReferences] = useState<ReferenceImageItem[]>([]);
+  const [unifiedProfile, setUnifiedProfile] = useState<UnifiedReferenceProfile | null>(null);
+  const [userCustomizedColor, setUserCustomizedColor] = useState(false);
 
   const [providers, setProviders] = useState<LogoProviderStatus[]>([]);
   const [hasVisionAnalyzer, setHasVisionAnalyzer] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [generationAttempts, setGenerationAttempts] = useState<LogoGenerationResult['attempts']>([]);
-  const [lastGeneratedMeta, setLastGeneratedMeta] = useState<{ provider: string; model: string } | null>(null);
+  const [lastResult, setLastResult] = useState<LogoGenerationResult | null>(null);
+  const [selectedVariationId, setSelectedVariationId] = useState<string | null>(null);
+
+  const { setActivePage, entitlement, userProfile } = useFaiza();
+  const isAdmin = Boolean(userProfile?.isAdmin);
+  const studioAccess = useMemo(
+    () => getEffectiveStudioAccess(entitlement, isAdmin),
+    [entitlement, isAdmin]
+  );
+
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    title: string;
+    reason: string;
+    recommendedCode: string;
+  }>({
+    open: false,
+    title: 'Upgrade Your Studio Plan',
+    reason: '',
+    recommendedCode: 'PLAN_30D',
+  });
+
+  const openUpgrade = useCallback(
+    (title: string, reason: string, recommendedCode = 'PLAN_30D') => {
+      setUpgradeModal({ open: true, title, reason, recommendedCode });
+    },
+    []
+  );
 
   const [projects, setProjects] = useState<SavedLogoProject[]>([]);
   const [storageSource, setStorageSource] = useState<'cloud' | 'local'>('local');
@@ -124,11 +159,33 @@ export const LogoStudioPage: React.FC = () => {
     });
   }, [doc]);
 
-  const handleConfigChange = useCallback((patch: Partial<LogoGenerationConfig>) => {
-    setConfig((prev) => {
-      const next = { ...prev, ...patch };
-      return next;
-    });
+  const handleConfigChange = useCallback(
+    (rawPatch: Partial<LogoGenerationConfig>) => {
+      const patch = { ...rawPatch };
+      if (
+        !studioAccess.isAdmin &&
+        patch.variationCount !== undefined &&
+        patch.variationCount > studioAccess.logoVariationsMax
+      ) {
+        openUpgrade(
+          'Unlock Multiple Logo Variations',
+          `Your current plan (${studioAccess.planCode}) supports up to ${studioAccess.logoVariationsMax} variation per generation. Upgrade to a 7-Day Pass (৳99) or higher to generate up to 4 concepts at once.`,
+          'PASS_7D'
+        );
+        patch.variationCount = Math.max(1, studioAccess.logoVariationsMax) as 1 | 2 | 3 | 4;
+      }
+      if (!studioAccess.isAdmin && !studioAccess.hdExport && patch.qualityTier === 'high') {
+        openUpgrade(
+          'Unlock High-Quality 2K Logo AI',
+          `High-quality 2K logo rendering requires a 1-Day Pass (৳29) or higher. Your current plan (${studioAccess.planCode}) uses Standard 1K quality.`,
+          'PASS_1D'
+        );
+        patch.qualityTier = 'standard';
+      }
+      if (patch.paletteId !== undefined || patch.primaryColor !== undefined || patch.secondaryColor !== undefined) {
+        setUserCustomizedColor(patch.paletteId === 'custom');
+      }
+      setConfig((prev) => ({ ...prev, ...patch }));
 
     // Keep live preview typography & colors synchronized with generator controls
     setDoc((prev) => {
@@ -136,7 +193,7 @@ export const LogoStudioPage: React.FC = () => {
       if (patch.brandName !== undefined) {
         updates.brandText = { ...prev.brandText, text: patch.brandName };
         updates.backdropWord = patch.brandName;
-        updates.title = `${patch.brandName || 'Brand'} Mascot Logo`;
+        updates.title = `${patch.brandName || 'Brand'} Logo`;
       }
       if (patch.tagline !== undefined) {
         updates.taglineText = {
@@ -179,11 +236,105 @@ export const LogoStudioPage: React.FC = () => {
       if (patch.styleCategory !== undefined) {
         updates.styleCategory = patch.styleCategory;
       }
-      return { ...prev, ...updates };
+    return { ...prev, ...updates };
     });
-  }, []);
+  }, [openUpgrade, studioAccess.hdExport, studioAccess.isAdmin, studioAccess.logoVariationsMax, studioAccess.planCode]);
 
-  const handleSaveProject = async (overrideDoc?: LogoCanvasDocument, sourceType: SavedLogoProject['sourceType'] = 'user-created') => {
+  const handleChangeReferences = useCallback(
+    (nextRefs: ReferenceImageItem[]) => {
+      if (!studioAccess.isAdmin && !studioAccess.logoMultiReference && nextRefs.length > 1) {
+        openUpgrade(
+          'Unlock Multi-Reference Style Blending',
+          `Your current plan (${studioAccess.planCode}) allows 1 reference image. Upgrade to the 7-Day Plan (৳99) or higher to analyze & blend multiple reference images together.`,
+          'PASS_7D'
+        );
+        nextRefs = nextRefs.slice(0, 1);
+      }
+      setReferences(nextRefs);
+      if (nextRefs.length === 0) {
+        setUnifiedProfile(null);
+        return;
+      }
+      const analyzed = nextRefs
+        .filter((r) => Boolean(r.analysis))
+        .map((r) => ({ id: r.id, label: r.label, isPrimary: r.isPrimary, analysis: r.analysis! }));
+      if (analyzed.length === nextRefs.length && analyzed.length > 0) {
+        setUnifiedProfile(synthesizeUnifiedReferenceProfile(analyzed));
+      } else if (analyzed.length === 0) {
+        setUnifiedProfile(null);
+      }
+    },
+    [openUpgrade, studioAccess.isAdmin, studioAccess.logoMultiReference, studioAccess.planCode]
+  );
+
+  const handleSetPrimary = useCallback(
+    (id: string) => {
+      const nextRefs = references.map((r) => ({ ...r, isPrimary: r.id === id }));
+      setReferences(nextRefs);
+      const analyzed = nextRefs
+        .filter((r) => Boolean(r.analysis))
+        .map((r) => ({ id: r.id, label: r.label, isPrimary: r.isPrimary, analysis: r.analysis! }));
+      if (analyzed.length > 0) {
+        const rebuilt = synthesizeUnifiedReferenceProfile(analyzed, id);
+        if (rebuilt) setUnifiedProfile(rebuilt);
+      }
+    },
+    [references]
+  );
+
+  const handleProfileComplete = useCallback(
+    (profile: UnifiedReferenceProfile) => {
+      setUnifiedProfile(profile);
+      const m = profile.merged;
+      setUserCustomizedColor(false);
+      handleConfigChange({
+        styleCategory: m.suggestedStyleCategory,
+        logoCategory: m.suggestedLogoCategory,
+        ...(m.colorPalette[0] ? { primaryColor: m.colorPalette[0] } : {}),
+        ...(m.colorPalette[1] ? { secondaryColor: m.colorPalette[1] } : {}),
+        ...(m.colorPalette[0] ? { glowColor: m.colorPalette[0] } : {}),
+      });
+    },
+    [handleConfigChange]
+  );
+
+  const applyVariationToDoc = useCallback(
+    (variation: LogoVariationItem, recordHistory = true) => {
+      const nextDoc = createDefaultLogoDocument(
+        {
+          title: `${config.brandName || 'Original'} ${variation.conceptNote || 'Logo'}`,
+          mascotImageDataUrl: variation.imageDataUrl,
+          mascotOriginalDataUrl: variation.imageDataUrl,
+          hasVectorOnlyContent: false,
+          backgroundStyle: variation.transparentBackground ? 'transparent' : config.backgroundStyle,
+          backgroundColor: config.backgroundColor,
+          backgroundAccentColor: config.primaryColor,
+          backgroundSecondaryColor: config.secondaryColor,
+          logoCategory: config.logoCategory,
+          styleCategory: config.styleCategory,
+          aspectRatio: config.aspectRatio,
+          providerUsed: variation.provider,
+          modelUsed: variation.model,
+          promptUsed: variation.promptUsed,
+          shapes: [],
+          updatedAt: new Date().toISOString(),
+        },
+        config
+      );
+      if (recordHistory) {
+        setHistory((h) => [...h.slice(-24), doc]);
+        setFuture([]);
+      }
+      setDoc(nextDoc);
+      return nextDoc;
+    },
+    [config, doc]
+  );
+
+  const handleSaveProject = async (
+    overrideDoc?: LogoCanvasDocument,
+    sourceType: SavedLogoProject['sourceType'] = 'user-created'
+  ) => {
     const targetDoc = overrideDoc || doc;
     setSaving(true);
     setSaveToast(null);
@@ -192,13 +343,13 @@ export const LogoStudioPage: React.FC = () => {
       const isUuid = /^[0-9a-f-]{36}$/i.test(targetDoc.id);
       const res = await saveLogoProject({
         id: isUuid ? targetDoc.id : undefined,
-        title: targetDoc.title || `${config.brandName || 'Mascot'} Logo`,
+        title: targetDoc.title || `${config.brandName || 'Brand'} Logo`,
         logoCategory: targetDoc.logoCategory,
         styleCategory: targetDoc.styleCategory,
         sourceType,
         thumbnailDataUrl: thumb,
-        providerUsed: targetDoc.providerUsed || lastGeneratedMeta?.provider || null,
-        modelUsed: targetDoc.modelUsed || lastGeneratedMeta?.model || null,
+        providerUsed: targetDoc.providerUsed || lastResult?.provider || null,
+        modelUsed: targetDoc.modelUsed || lastResult?.model || null,
         documentJson: targetDoc,
         configJson: config,
       });
@@ -215,40 +366,65 @@ export const LogoStudioPage: React.FC = () => {
   };
 
   const handleGenerate = async () => {
+    if (!studioAccess.isAdmin && !studioAccess.logoMultiReference && references.length > 1) {
+      openUpgrade(
+        'Multi-Reference Logo Blending Locked',
+        `Your current plan (${studioAccess.planCode}) supports 1 reference image. Remove extra references or upgrade to the 7-Day Plan (৳99) or higher.`,
+        'PASS_7D'
+      );
+      return;
+    }
+    if (!studioAccess.isAdmin && (config.variationCount || 1) > studioAccess.logoVariationsMax) {
+      openUpgrade(
+        'Multiple Variations Locked',
+        `Your current plan (${studioAccess.planCode}) allows up to ${studioAccess.logoVariationsMax} variation per run. Upgrade to unlock up to 4 concept variations.`,
+        'PASS_7D'
+      );
+      return;
+    }
+
+    const effectiveConfig: LogoGenerationConfig =
+      !studioAccess.isAdmin && !studioAccess.hdExport && config.qualityTier === 'high'
+        ? { ...config, qualityTier: 'standard' }
+        : config;
+
     setIsGenerating(true);
     setGenerationError(null);
     setGenerationAttempts([]);
     try {
-      const result = await generateMascotLogo(config, referenceAnalysis);
-      setLastGeneratedMeta({ provider: result.provider, model: result.model });
+      const result = await generateMascotLogo(effectiveConfig, unifiedProfile?.merged || null, {
+        referenceImages: references,
+        unifiedProfile,
+        maxRetries: references.length > 0 ? 1 : 0,
+        overrideColorWithUser: userCustomizedColor,
+      });
+      setLastResult(result);
       setGenerationAttempts(result.attempts || []);
+      if (result.unifiedProfile) {
+        setUnifiedProfile(result.unifiedProfile);
+      }
 
-      const nextDoc = createDefaultLogoDocument(
-        {
-          title: `${config.brandName || 'Original'} Mascot Logo`,
-          mascotImageDataUrl: result.imageDataUrl,
-          mascotOriginalDataUrl: result.imageDataUrl,
-          hasVectorOnlyContent: false,
-          backgroundStyle: result.transparentBackground ? 'transparent' : config.backgroundStyle,
-          backgroundColor: config.backgroundColor,
-          backgroundAccentColor: config.primaryColor,
-          backgroundSecondaryColor: config.secondaryColor,
-          logoCategory: config.logoCategory,
-          styleCategory: config.styleCategory,
-          aspectRatio: config.aspectRatio,
-          providerUsed: result.provider,
-          modelUsed: result.model,
-          promptUsed: result.promptUsed,
-          shapes: [],
-          updatedAt: new Date().toISOString(),
-        },
-        config
-      );
+      const bestVariation: LogoVariationItem = result.variations?.[0] || {
+        id: `var-1-${Date.now().toString(36)}`,
+        imageDataUrl: result.imageDataUrl,
+        mimeType: result.mimeType,
+        conceptNote: result.conceptNote || 'Signature Emblem',
+        provider: result.provider,
+        model: result.model,
+        promptUsed: result.promptUsed,
+        transparentBackground: result.transparentBackground,
+        referenceConditioningUsed: result.referenceConditioningUsed,
+        conditioningMode: result.conditioningMode,
+        fidelityValidation: result.fidelityValidation,
+        attemptsCount: result.attemptsCount,
+      };
+      setSelectedVariationId(bestVariation.id);
 
-      setHistory((h) => [...h.slice(-24), doc]);
-      setFuture([]);
-      setDoc(nextDoc);
-      setActiveTab('canvas');
+      const nextDoc = applyVariationToDoc(bestVariation, true);
+      // Stay on generate tab if user requested multiple variations so they can pick one immediately!
+      if (!result.variations || result.variations.length <= 1) {
+        setActiveTab('canvas');
+      }
       void handleSaveProject(nextDoc, 'generated');
     } catch (err) {
       const typed = err as Error & { attempts?: LogoGenerationResult['attempts'] };
@@ -261,12 +437,17 @@ export const LogoStudioPage: React.FC = () => {
     }
   };
 
+  const handleSelectVariation = (variation: LogoVariationItem) => {
+    setSelectedVariationId(variation.id);
+    applyVariationToDoc(variation, true);
+  };
+
   const handleResetCanvas = () => {
     const style = getStyleMeta(config.styleCategory);
     updateDoc(() =>
       createDefaultLogoDocument(
         {
-          title: `${config.brandName || 'Brand'} Mascot Logo`,
+          title: `${config.brandName || 'Brand'} Logo`,
           backgroundAccentColor: style.accentHex,
           backgroundSecondaryColor: style.secondaryHex,
           hasVectorOnlyContent: false,
@@ -277,6 +458,17 @@ export const LogoStudioPage: React.FC = () => {
   };
 
   const handleEditProject = (project: SavedLogoProject) => {
+    if (project.sourceType === 'template' && !studioAccess.isAdmin) {
+      const tplIndex = VECTOR_LOGO_TEMPLATES.findIndex((t) => t.id === project.id || t.title === project.title);
+      if (tplIndex >= studioAccess.logoMaxTemplates) {
+        openUpgrade(
+          'Unlock Premium Vector Logo Template',
+          `Your current plan (${studioAccess.planCode}) includes the first ${studioAccess.logoMaxTemplates} vector logo templates. Upgrade to a 1-Day Pass (৳29) or higher to unlock more.`,
+          'PASS_1D'
+        );
+        return;
+      }
+    }
     setHistory((h) => [...h.slice(-24), doc]);
     setDoc({
       ...project.documentJson,
@@ -330,7 +522,6 @@ export const LogoStudioPage: React.FC = () => {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-[#06070B] text-white">
-      {/* Ambient Neon Radial Glow */}
       <div className="relative min-h-full bg-[radial-gradient(ellipse_at_top_left,rgba(168,85,247,0.14),transparent_48%),radial-gradient(ellipse_at_bottom_right,rgba(34,255,136,0.09),transparent_46%)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 pb-24 md:pb-12">
           {/* Header Bar */}
@@ -344,10 +535,10 @@ export const LogoStudioPage: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white truncate">
-                    FAIZA Mascot Logo Studio
+                    FAIZA Logo Studio
                   </h1>
                   <p className="text-[11px] text-[#94A3B8] truncate">
-                    Original esports, anime &amp; creator mascot designer · Developed by Faisal Ahmed
+                    Reference-accurate brand, emblem &amp; mascot logo designer · Developed by Faisal Ahmed
                   </p>
                 </div>
               </div>
@@ -371,6 +562,54 @@ export const LogoStudioPage: React.FC = () => {
               </button>
             </div>
           </header>
+
+          {/* Plan Quota Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#0C0F1A]/75 px-3.5 py-2.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#CBD5E1]">
+              <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                <Crown className="w-3.5 h-3.5 text-amber-300" />
+                {studioAccess.planName}
+              </span>
+              <span className="text-white/25">|</span>
+              <span>
+                AI Logos/day:{' '}
+                <strong className="text-[#22FF88]">
+                  {studioAccess.logoDailyGenerations >= 999 ? 'Unlimited' : studioAccess.logoDailyGenerations}
+                </strong>
+              </span>
+              <span>
+                Multi-Ref:{' '}
+                <strong className={studioAccess.logoMultiReference ? 'text-[#22FF88]' : 'text-amber-300'}>
+                  {studioAccess.logoMultiReference ? 'Unlocked' : '1 Ref Only'}
+                </strong>
+              </span>
+              <span>
+                Max Variations:{' '}
+                <strong className="text-white">{studioAccess.logoVariationsMax}×</strong>
+              </span>
+              <span>
+                Export:{' '}
+                <strong className="text-white">
+                  {studioAccess.svgExport ? 'HD + SVG' : studioAccess.hdExport ? 'HD 2× PNG' : 'Standard 1×'}
+                </strong>
+              </span>
+            </div>
+            {!studioAccess.isAdmin && studioAccess.planCode === 'FREE' && (
+              <button
+                type="button"
+                onClick={() =>
+                  openUpgrade(
+                    'Upgrade FAIZA Logo Studio',
+                    'Unlock multi-reference blending, up to 4 variations per run, HD 2× exports, SVG downloads, and higher daily AI logo quotas starting at ৳29/day.',
+                    'PASS_7D'
+                  )
+                }
+                className="min-h-[32px] px-3 rounded-lg bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-bold hover:brightness-110 transition-all whitespace-nowrap"
+              >
+                Upgrade from ৳29
+              </button>
+            )}
+          </div>
 
           {/* Studio Sub-Navigation */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -403,23 +642,12 @@ export const LogoStudioPage: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               <div className="lg:col-span-7 space-y-5">
                 <ReferenceAnalyzer
-                  referenceImageUrl={referenceImageUrl}
-                  analysis={referenceAnalysis}
+                  references={references}
+                  unifiedProfile={unifiedProfile}
                   hasVisionAnalyzer={hasVisionAnalyzer}
-                  onChangeReference={(url) => {
-                    setReferenceImageUrl(url);
-                    if (!url) setReferenceAnalysis(null);
-                  }}
-                  onAnalysisComplete={(analysis) => {
-                    setReferenceAnalysis(analysis);
-                    handleConfigChange({
-                      styleCategory: analysis.suggestedStyleCategory,
-                      logoCategory: analysis.suggestedLogoCategory,
-                      ...(analysis.colorPalette[0] ? { primaryColor: analysis.colorPalette[0] } : {}),
-                      ...(analysis.colorPalette[1] ? { secondaryColor: analysis.colorPalette[1] } : {}),
-                      ...(analysis.colorPalette[0] ? { glowColor: analysis.colorPalette[0] } : {}),
-                    });
-                  }}
+                  onChangeReferences={handleChangeReferences}
+                  onSetPrimary={handleSetPrimary}
+                  onProfileComplete={handleProfileComplete}
                   onGenerateInspired={() => void handleGenerate()}
                   isGenerating={isGenerating}
                 />
@@ -445,10 +673,14 @@ export const LogoStudioPage: React.FC = () => {
                 <LogoGenerationPanel
                   config={config}
                   providers={providers}
+                  referenceCount={references.length}
+                  unifiedProfile={unifiedProfile}
                   isGenerating={isGenerating}
                   generationError={generationError}
                   generationAttempts={generationAttempts}
-                  lastGeneratedMeta={lastGeneratedMeta}
+                  lastResult={lastResult}
+                  selectedVariationId={selectedVariationId}
+                  onSelectVariation={handleSelectVariation}
                   onChangeConfig={handleConfigChange}
                   onGenerate={() => void handleGenerate()}
                 />
@@ -481,7 +713,12 @@ export const LogoStudioPage: React.FC = () => {
                     Browse Templates
                   </button>
                 </div>
-                <LogoExportPanel doc={doc} />
+                <LogoExportPanel
+                  doc={doc}
+                  hdExportAllowed={studioAccess.hdExport}
+                  svgExportAllowed={studioAccess.svgExport}
+                  onRequireUpgrade={openUpgrade}
+                />
               </div>
             </div>
           )}
@@ -489,7 +726,7 @@ export const LogoStudioPage: React.FC = () => {
           {/* Tab 2: Full Layered Canvas Editor */}
           {activeTab === 'canvas' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-7">
+              <div className="lg:col-span-7 space-y-4">
                 <LogoCanvas
                   doc={doc}
                   canUndo={history.length > 0}
@@ -499,6 +736,30 @@ export const LogoStudioPage: React.FC = () => {
                   onRedo={handleRedo}
                   onResetCanvas={handleResetCanvas}
                 />
+                {lastResult?.variations && lastResult.variations.length > 1 && (
+                  <div className="rounded-2xl bg-[#0C0F1A]/85 border border-white/10 p-3 space-y-2">
+                    <span className="text-[11px] font-semibold text-[#CBD5E1]">Switch Concept Variation</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {lastResult.variations.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => handleSelectVariation(v)}
+                          className={`rounded-xl overflow-hidden border text-left transition-all ${
+                            v.id === selectedVariationId
+                              ? 'border-[#22FF88] ring-1 ring-[#22FF88]/40'
+                              : 'border-white/10 hover:border-white/30'
+                          }`}
+                        >
+                          <div className="aspect-square bg-black">
+                            <img src={v.imageDataUrl} alt={v.conceptNote} className="w-full h-full object-contain" />
+                          </div>
+                          <div className="px-2 py-1 text-[10px] text-[#E2E8F0] truncate">{v.conceptNote}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="lg:col-span-5 space-y-4">
                 <LogoTextEditor
@@ -510,7 +771,7 @@ export const LogoStudioPage: React.FC = () => {
                     updateDoc((prev) => ({
                       ...prev,
                       brandText: { ...prev.brandText, ...patch },
-                      ...(patch.text !== undefined ? { title: `${patch.text || 'Brand'} Mascot Logo` } : {}),
+                      ...(patch.text !== undefined ? { title: `${patch.text || 'Brand'} Logo` } : {}),
                     }))
                   }
                   onChangeTaglineText={(patch) =>
@@ -521,7 +782,12 @@ export const LogoStudioPage: React.FC = () => {
                   }
                   onChangeBackdrop={(patch) => updateDoc((prev) => ({ ...prev, ...patch }))}
                 />
-                <LogoExportPanel doc={doc} />
+                <LogoExportPanel
+                  doc={doc}
+                  hdExportAllowed={studioAccess.hdExport}
+                  svgExportAllowed={studioAccess.svgExport}
+                  onRequireUpgrade={openUpgrade}
+                />
               </div>
             </div>
           )}
@@ -540,11 +806,21 @@ export const LogoStudioPage: React.FC = () => {
 
           {/* Subtle Attribution Footer */}
           <footer className="pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#64748B]">
-            <span>FAIZA AI — Premium Mascot Logo Studio</span>
+            <span>FAIZA AI — Reference-Accurate Logo Studio</span>
             <span className="text-[#94A3B8]">Developed by Faisal Ahmed</span>
           </footer>
         </div>
       </div>
+
+      <PlanUpgradeModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        onOpenBilling={() => setActivePage('billing')}
+        featureTitle={upgradeModal.title}
+        reason={upgradeModal.reason}
+        currentPlanCode={studioAccess.planCode}
+        recommendedCode={upgradeModal.recommendedCode}
+      />
     </div>
   );
 };

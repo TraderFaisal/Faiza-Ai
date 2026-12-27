@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Loader2,
   Palette,
   RefreshCw,
+  ShieldCheck,
   Sliders,
   Sparkles,
   UserRound,
@@ -18,8 +20,10 @@ import {
   CHARACTER_OUTFIT_PRESETS,
   CHARACTER_POSE_PRESETS,
   COLOR_PALETTES,
+  DEFAULT_REFERENCE_FIDELITY,
   LOGO_BACKGROUND_OPTIONS,
   LOGO_EFFECT_OPTIONS,
+  LOGO_INDUSTRY_OPTIONS,
 } from '../../services/logoStudio/logoPromptEngine.ts';
 import type {
   LogoAspectRatio,
@@ -27,15 +31,22 @@ import type {
   LogoGenerationConfig,
   LogoGenerationResult,
   LogoProviderStatus,
+  LogoVariationItem,
+  ReferenceMode,
+  UnifiedReferenceProfile,
 } from '../../types/logoStudio.ts';
 
 interface LogoGenerationPanelProps {
   config: LogoGenerationConfig;
   providers: LogoProviderStatus[];
+  referenceCount: number;
+  unifiedProfile: UnifiedReferenceProfile | null;
   isGenerating: boolean;
   generationError: string | null;
   generationAttempts: LogoGenerationResult['attempts'];
-  lastGeneratedMeta: { provider: string; model: string } | null;
+  lastResult: LogoGenerationResult | null;
+  selectedVariationId: string | null;
+  onSelectVariation: (variation: LogoVariationItem) => void;
   onChangeConfig: (patch: Partial<LogoGenerationConfig>) => void;
   onGenerate: () => void;
 }
@@ -43,15 +54,24 @@ interface LogoGenerationPanelProps {
 export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
   config,
   providers,
+  referenceCount,
+  unifiedProfile,
   isGenerating,
   generationError,
   generationAttempts,
-  lastGeneratedMeta,
+  lastResult,
+  selectedVariationId,
+  onSelectVariation,
   onChangeConfig,
   onGenerate,
 }) => {
-  const [showCharacter, setShowCharacter] = useState(true);
+  const isNonMascotRef = Boolean(unifiedProfile?.merged && unifiedProfile.merged.isMascotReference === false);
+  const [showCharacter, setShowCharacter] = useState(!isNonMascotRef);
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  useEffect(() => {
+    if (isNonMascotRef) setShowCharacter(false);
+  }, [isNonMascotRef]);
 
   const toggleEffect = (id: LogoEffectId) => {
     const exists = config.effects.includes(id);
@@ -74,22 +94,29 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
   };
 
   const configuredProviders = providers.filter((p) => p.configured);
+  const fidelity = config.referenceFidelity ?? DEFAULT_REFERENCE_FIDELITY;
+  const refMode: ReferenceMode = config.referenceMode || 'strict-reference';
+  const variationCount = config.variationCount || 1;
+  const activeValidation =
+    lastResult?.variations?.find((v) => v.id === selectedVariationId)?.fidelityValidation ||
+    lastResult?.fidelityValidation ||
+    null;
 
   return (
     <div className="space-y-4">
-      {/* Brand Identity Inputs */}
+      {/* Brand Brief & Identity Inputs */}
       <div className="rounded-2xl bg-[#0C0F1A]/85 backdrop-blur-md border border-white/10 p-4 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1.5 block">
             <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#CBD5E1]">
-              Brand Name (Exact Text Overlay)
+              Brand Name
             </span>
             <input
               type="text"
               maxLength={40}
               value={config.brandName}
               onChange={(e) => onChangeConfig({ brandName: e.target.value })}
-              placeholder="e.g. VORTEX, FAISAL GG"
+              placeholder="e.g. VORTEX, FAIZA"
               className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#06070B] border border-white/15 text-sm font-semibold text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A855F7]"
             />
           </label>
@@ -107,9 +134,151 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
             />
           </label>
         </div>
-        <p className="text-[11px] text-[#94A3B8]">
-          Brand spelling is rendered by our crisp editable SVG/Canvas text engine so AI art never misspells your name.
-        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="space-y-1 block">
+            <span className="text-[11px] text-[#94A3B8]">Initials / Monogram</span>
+            <input
+              type="text"
+              maxLength={6}
+              value={config.initials || ''}
+              onChange={(e) => onChangeConfig({ initials: e.target.value })}
+              placeholder="e.g. FA, VX"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A855F7]"
+            />
+          </label>
+          <label className="space-y-1 block sm:col-span-2">
+            <span className="text-[11px] text-[#94A3B8]">Industry</span>
+            <select
+              value={config.industry || 'Esports & Gaming'}
+              onChange={(e) => onChangeConfig({ industry: e.target.value })}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+            >
+              {LOGO_INDUSTRY_OPTIONS.map((ind) => (
+                <option key={ind} value={ind}>{ind}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <label className="space-y-1 block">
+          <span className="text-[11px] text-[#94A3B8]">Symbol Description (Optional — guides exact emblem or icon)</span>
+          <input
+            type="text"
+            maxLength={180}
+            value={config.symbolDescription || ''}
+            onChange={(e) => onChangeConfig({ symbolDescription: e.target.value })}
+            placeholder="e.g. interlocking sharp F letter mark, minimalist eagle crest, armored cyber fox..."
+            className="w-full min-h-[42px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A855F7]"
+          />
+        </label>
+      </div>
+
+      {/* Reference Fidelity & Multi-Variation Controls */}
+      <div className="rounded-2xl bg-[#0C0F1A]/85 backdrop-blur-md border border-[#A855F7]/30 p-4 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#22FF88] flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Reference Accuracy &amp; Variations</span>
+          </h3>
+          <span className="text-[11px] font-mono text-[#E2E8F0]">{fidelity}%</span>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
+            <span>Creative Freedom</span>
+            <span>Strict Reference Match</span>
+          </div>
+          <input
+            type="range"
+            min={20}
+            max={100}
+            step={5}
+            value={fidelity}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              onChangeConfig({
+                referenceFidelity: val,
+                referenceMode: val >= 70 ? 'strict-reference' : val >= 40 ? 'balanced' : 'creative',
+              });
+            }}
+            className="w-full accent-[#22FF88] cursor-pointer"
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'strict-reference', label: 'Strict Match' },
+              { id: 'balanced', label: 'Balanced' },
+              { id: 'creative', label: 'Creative' },
+            ] as Array<{ id: ReferenceMode; label: string }>
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() =>
+                onChangeConfig({
+                  referenceMode: mode.id,
+                  referenceFidelity: mode.id === 'strict-reference' ? 88 : mode.id === 'balanced' ? 60 : 35,
+                })
+              }
+              className={`min-h-[40px] rounded-xl text-[11px] font-semibold border transition-colors ${
+                refMode === mode.id
+                  ? 'bg-[#22FF88]/15 border-[#22FF88] text-[#22FF88]'
+                  : 'bg-[#06070B] border-white/10 text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div className="space-y-1">
+            <span className="text-[11px] text-[#94A3B8]">Number of Concepts</span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([1, 2, 3, 4] as const).map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => onChangeConfig({ variationCount: cnt })}
+                  className={`min-h-[40px] rounded-xl text-xs font-semibold border transition-colors ${
+                    variationCount === cnt
+                      ? 'bg-[#A855F7]/25 border-[#A855F7] text-white'
+                      : 'bg-[#06070B] border-white/10 text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {cnt}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between gap-2 px-3 min-h-[44px] self-end rounded-xl bg-[#06070B] border border-white/10 cursor-pointer">
+            <span className="text-[11px] text-[#E2E8F0] leading-tight">
+              Hybrid Editable Text
+              <span className="block text-[10px] text-[#94A3B8]">Keeps text exact in canvas</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={config.useHybridTextPipeline !== false}
+              onChange={(e) =>
+                onChangeConfig({
+                  useHybridTextPipeline: e.target.checked,
+                  strictNoTextInArt: e.target.checked,
+                })
+              }
+              className="accent-[#22FF88] w-4 h-4 shrink-0"
+            />
+          </label>
+        </div>
+
+        {referenceCount > 0 && (
+          <p className="text-[11px] text-[#C084FC]">
+            {referenceCount} reference image{referenceCount > 1 ? 's' : ''} queued for direct multimodal conditioning. Reference fidelity overrides generic templates.
+          </p>
+        )}
       </div>
 
       {/* Color Palette */}
@@ -174,7 +343,7 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
         </div>
       </div>
 
-      {/* Character Creator */}
+      {/* Character Creator (auto-collapses for non-mascot logo references) */}
       <div className="rounded-2xl bg-[#0C0F1A]/85 backdrop-blur-md border border-white/10 overflow-hidden">
         <button
           type="button"
@@ -183,7 +352,7 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
         >
           <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[#22FF88] flex items-center gap-2">
             <UserRound className="w-4 h-4" />
-            <span>Character Creator</span>
+            <span>Character Options {isNonMascotRef ? '(Paused — Non-Mascot Ref)' : ''}</span>
           </span>
           {showCharacter ? (
             <ChevronUp className="w-4 h-4 text-[#94A3B8]" />
@@ -193,131 +362,138 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
         </button>
 
         {showCharacter && (
-          <div className="px-4 pb-4 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-white/5">
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Character Archetype</span>
-              <select
-                value={config.character.archetype}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, archetype: e.target.value } })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                {CHARACTER_ARCHETYPE_PRESETS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </label>
+          <div className="px-4 pb-4 pt-1 space-y-3 border-t border-white/5">
+            {isNonMascotRef && (
+              <p className="text-[11px] text-amber-300">
+                Your uploaded reference was detected as a non-mascot logo mark, so these mascot fields will NOT override it unless you ask for a character in Symbol Description.
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Character Archetype</span>
+                <select
+                  value={config.character.archetype}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, archetype: e.target.value } })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  {CHARACTER_ARCHETYPE_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Presentation</span>
-              <select
-                value={config.character.genderPresentation}
-                onChange={(e) =>
-                  onChangeConfig({
-                    character: {
-                      ...config.character,
-                      genderPresentation: e.target.value as LogoGenerationConfig['character']['genderPresentation'],
-                    },
-                  })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                <option value="masculine">Masculine</option>
-                <option value="feminine">Feminine</option>
-                <option value="masked-anonymous">Masked / Anonymous</option>
-                <option value="neutral">Neutral / Emblem</option>
-              </select>
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Presentation</span>
+                <select
+                  value={config.character.genderPresentation}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      character: {
+                        ...config.character,
+                        genderPresentation: e.target.value as LogoGenerationConfig['character']['genderPresentation'],
+                      },
+                    })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  <option value="masculine">Masculine</option>
+                  <option value="feminine">Feminine</option>
+                  <option value="masked-anonymous">Masked / Anonymous</option>
+                  <option value="neutral">Neutral / Emblem</option>
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Expression</span>
-              <select
-                value={config.character.expression}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, expression: e.target.value } })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                {CHARACTER_EXPRESSION_PRESETS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Expression</span>
+                <select
+                  value={config.character.expression}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, expression: e.target.value } })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  {CHARACTER_EXPRESSION_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Hair Style</span>
-              <select
-                value={config.character.hairStyle}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, hairStyle: e.target.value } })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                {CHARACTER_HAIR_PRESETS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Hair Style</span>
+                <select
+                  value={config.character.hairStyle}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, hairStyle: e.target.value } })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  {CHARACTER_HAIR_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Outfit</span>
-              <select
-                value={config.character.outfit}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, outfit: e.target.value } })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                {CHARACTER_OUTFIT_PRESETS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Outfit</span>
+                <select
+                  value={config.character.outfit}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, outfit: e.target.value } })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  {CHARACTER_OUTFIT_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Accessories</span>
-              <select
-                value={config.character.accessories}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, accessories: e.target.value } })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                {CHARACTER_ACCESSORY_PRESETS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Accessories</span>
+                <select
+                  value={config.character.accessories}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, accessories: e.target.value } })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  {CHARACTER_ACCESSORY_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Pose / Angle</span>
-              <select
-                value={config.character.pose}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, pose: e.target.value } })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
-              >
-                {CHARACTER_POSE_PRESETS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Pose / Angle</span>
+                <select
+                  value={config.character.pose}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, pose: e.target.value } })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  {CHARACTER_POSE_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </label>
 
-            <label className="space-y-1 block">
-              <span className="text-[11px] text-[#94A3B8]">Mask / Visor Detail</span>
-              <input
-                type="text"
-                maxLength={80}
-                value={config.character.maskOrVisor}
-                onChange={(e) =>
-                  onChangeConfig({ character: { ...config.character, maskOrVisor: e.target.value } })
-                }
-                placeholder="e.g. Glowing slit visor"
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A855F7]"
-              />
-            </label>
+              <label className="space-y-1 block">
+                <span className="text-[11px] text-[#94A3B8]">Mask / Visor Detail</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={config.character.maskOrVisor}
+                  onChange={(e) =>
+                    onChangeConfig({ character: { ...config.character, maskOrVisor: e.target.value } })
+                  }
+                  placeholder="e.g. Glowing slit visor"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A855F7]"
+                />
+              </label>
+            </div>
           </div>
         )}
       </div>
@@ -420,7 +596,7 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
                 maxLength={380}
                 value={config.customPromptNotes}
                 onChange={(e) => onChangeConfig({ customPromptNotes: e.target.value })}
-                placeholder="e.g. subtle rain reflections, sharp geometric collar trim, dramatic low-angle silhouette..."
+                placeholder="e.g. subtle metallic bevel, ultra-clean symmetrical negative space, bold geometric cuts..."
                 className="w-full px-3 py-2.5 rounded-xl bg-[#06070B] border border-white/15 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A855F7] resize-none"
               />
             </label>
@@ -458,34 +634,149 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
       </div>
 
       {/* Generate CTA */}
-      <div className="flex flex-col sm:flex-row gap-2.5">
-        <button
-          type="button"
-          disabled={isGenerating}
-          onClick={onGenerate}
-          className="flex-1 min-h-[52px] px-5 rounded-2xl bg-gradient-to-r from-[#9333EA] via-[#A855F7] to-[#16A34A] hover:brightness-110 disabled:opacity-60 text-white text-sm font-bold tracking-wide flex items-center justify-center gap-2 shadow-[0_8px_28px_rgba(168,85,247,0.35)] transition-all active:scale-[0.99]"
-        >
-          {isGenerating ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
-          ) : lastGeneratedMeta ? (
-            <RefreshCw className="w-4 h-4" />
-          ) : (
-            <Sparkles className="w-5 h-5" />
-          )}
-          <span>
-            {isGenerating
-              ? 'Generating Original Mascot...'
-              : lastGeneratedMeta
-                ? 'Regenerate Mascot Logo'
-                : 'AI Generate Mascot Logo'}
-          </span>
-        </button>
-      </div>
+      <button
+        type="button"
+        disabled={isGenerating}
+        onClick={onGenerate}
+        className="w-full min-h-[52px] px-5 rounded-2xl bg-gradient-to-r from-[#9333EA] via-[#A855F7] to-[#16A34A] hover:brightness-110 disabled:opacity-60 text-white text-sm font-bold tracking-wide flex items-center justify-center gap-2 shadow-[0_8px_28px_rgba(168,85,247,0.35)] transition-all active:scale-[0.99]"
+      >
+        {isGenerating ? (
+          <Loader2 className="w-5 h-5 animate-spin" />
+        ) : lastResult ? (
+          <RefreshCw className="w-4 h-4" />
+        ) : (
+          <Sparkles className="w-5 h-5" />
+        )}
+        <span>
+          {isGenerating
+            ? variationCount > 1
+              ? `Generating ${variationCount} Matched Concepts...`
+              : referenceCount > 0
+                ? 'Generating Reference-Matched Logo...'
+                : 'Generating Original Logo...'
+            : lastResult
+              ? variationCount > 1
+                ? `Regenerate ${variationCount} Concepts`
+                : 'Regenerate Logo'
+              : variationCount > 1
+                ? `Generate ${variationCount} Logo Concepts`
+                : 'AI Generate Logo'}
+        </span>
+      </button>
 
-      {lastGeneratedMeta && !generationError && (
-        <p className="text-[11px] text-[#22FF88]">
-          Generated via {lastGeneratedMeta.provider} ({lastGeneratedMeta.model})
-        </p>
+      {/* Honest Conditioning & Validation Report */}
+      {lastResult && !generationError && (
+        <div className="rounded-2xl bg-[#0C0F1A]/90 border border-white/10 p-3.5 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[#22FF88] flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {lastResult.provider} ({lastResult.model})
+                {lastResult.attemptsCount > 1 ? ` · Attempt ${lastResult.attemptsCount}` : ''}
+              </span>
+            </span>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-md border font-medium ${
+                lastResult.conditioningMode === 'multimodal-image'
+                  ? 'border-[#22FF88]/40 bg-[#22FF88]/10 text-[#22FF88]'
+                  : lastResult.conditioningMode === 'text-profile-only'
+                    ? 'border-amber-400/40 bg-amber-500/10 text-amber-300'
+                    : 'border-white/15 bg-white/5 text-[#94A3B8]'
+              }`}
+            >
+              {lastResult.conditioningMode === 'multimodal-image'
+                ? `Image-Conditioned (${lastResult.referenceCountUsed} ref)`
+                : lastResult.conditioningMode === 'text-profile-only'
+                  ? 'Text-Profile Fallback'
+                  : 'Prompt Only'}
+            </span>
+          </div>
+
+          {activeValidation && (
+            <div className="space-y-2 border-t border-white/10 pt-2.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#E2E8F0]">Reference Fidelity Check</span>
+                <span className={activeValidation.passed ? 'text-[#22FF88] font-mono' : 'text-amber-300 font-mono'}>
+                  {activeValidation.overallConsistency}% {activeValidation.passed ? 'PASS' : 'NEEDS TUNE'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {[
+                  { label: 'Style', val: activeValidation.styleSimilarity },
+                  { label: 'Composition', val: activeValidation.compositionSimilarity },
+                  { label: 'Color', val: activeValidation.colorSimilarity },
+                  { label: 'Symbol', val: activeValidation.symbolStyleSimilarity },
+                  { label: 'Typography', val: activeValidation.typographySimilarity },
+                  { label: 'Overall', val: activeValidation.overallConsistency },
+                ].map((metric) => (
+                  <div key={metric.label} className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-[#94A3B8]">
+                      <span>{metric.label}</span>
+                      <span className="font-mono text-[#E2E8F0]">{metric.val}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${metric.val}%`,
+                          backgroundColor: metric.val >= 70 ? '#22FF88' : metric.val >= 50 ? '#F59E0B' : '#EF4444',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {activeValidation.issues.length > 0 && (
+                <ul className="text-[10px] text-amber-200/90 list-disc pl-4 space-y-0.5">
+                  {activeValidation.issues.map((iss, idx) => (
+                    <li key={idx}>{iss}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {lastResult.variations && lastResult.variations.length > 1 && (
+            <div className="space-y-2 border-t border-white/10 pt-2.5">
+              <span className="text-[11px] font-semibold text-[#CBD5E1]">
+                Generated Concepts — click to load into editor
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {lastResult.variations.map((v) => {
+                  const active = v.id === selectedVariationId;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => onSelectVariation(v)}
+                      className={`rounded-xl overflow-hidden border text-left transition-all ${
+                        active
+                          ? 'border-[#22FF88] ring-1 ring-[#22FF88]/40 bg-[#111A16]'
+                          : 'border-white/10 hover:border-white/30 bg-[#06070B]'
+                      }`}
+                    >
+                      <div className="aspect-square bg-black">
+                        <img
+                          src={v.imageDataUrl}
+                          alt={v.conceptNote}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="p-1.5 flex items-center justify-between gap-1 text-[10px]">
+                        <span className="truncate text-[#E2E8F0]">{v.conceptNote}</span>
+                        {v.fidelityValidation && (
+                          <span className="font-mono text-[#22FF88] shrink-0">
+                            {v.fidelityValidation.overallConsistency}%
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {generationError && (
@@ -504,7 +795,7 @@ export const LogoGenerationPanel: React.FC<LogoGenerationPanelProps> = ({
             </ul>
           )}
           <p className="text-[11px] text-[#CBD5E1] pt-1">
-            Tip: You can also start right away with any editable Vector Emblem template in the Gallery, or upload your own mascot image in the Canvas editor.
+            Tip: Ensure a valid Gemini image key is configured for direct reference image conditioning, or start with any Vector Emblem in the Gallery.
           </p>
         </div>
       )}

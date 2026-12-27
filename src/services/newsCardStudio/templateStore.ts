@@ -8,7 +8,7 @@ import type {
   ReferenceQueueItem,
   TemplateVariantCode,
 } from '../../types/newsCardStudio.ts';
-import { cloneValue } from '../posterStudio/documentUtils.ts';
+import { cloneDocumentStructural } from '../posterStudio/documentUtils.ts';
 import { REFERENCE_DESIGN_PROFILES, getReferenceProfileByCode } from './referenceProfiles.ts';
 import {
   buildAll100Templates,
@@ -137,17 +137,18 @@ export function renameTemplateRecord(template: NewsCardTemplateRecord, newName: 
 
 export function duplicateTemplateRecord(source: NewsCardTemplateRecord): NewsCardTemplateRecord {
   const id = `${source.refCode}-COPY-${Date.now().toString(36).toUpperCase()}`;
-  const copyDoc = cloneValue(source.document);
+  const copyDoc = cloneDocumentStructural(source.document);
   copyDoc.id = `${id}-doc`;
   copyDoc.sourceTemplateId = id;
   copyDoc.title = `${source.name} (Copy)`;
   copyDoc.updatedAt = new Date().toISOString();
 
   const record: NewsCardTemplateRecord = {
-    ...cloneValue(source),
+    ...source,
     id,
     name: `${source.name} (Copy)`,
     document: copyDoc,
+    fidelity: { ...source.fidelity },
     isBuiltIn: false,
     isUserModified: true,
     isFavorite: false,

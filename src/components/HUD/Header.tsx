@@ -28,6 +28,41 @@ interface HeaderProps {
   showInsightToggle?: boolean;
 }
 
+const HeaderClock: React.FC = React.memo(() => {
+  const [visible, setVisible] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1536px)').matches
+      : false
+  );
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1536px)');
+    const onChange = (e: MediaQueryListEvent) => setVisible(e.matches);
+    setVisible(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    setNow(new Date());
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [visible]);
+
+  if (!visible) return null;
+  return (
+    <span className="hidden 2xl:inline font-mono text-xs text-slate-500 dark:text-[#8E9BB2] whitespace-nowrap tabular-nums">
+      {formatTime12h(now, { includeZone: true })}
+    </span>
+  );
+});
+HeaderClock.displayName = 'HeaderClock';
+
 export const Header: React.FC<HeaderProps> = ({
   onToggleSidebar,
   onToggleInsightPanel,
@@ -51,7 +86,6 @@ export const Header: React.FC<HeaderProps> = ({
   } = useFaiza();
 
   const activeTheme = getThemeColorMeta(preferences.accentColor);
-  const [now, setNow] = useState(() => new Date());
   const [uiMenuOpen, setUiMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -68,11 +102,6 @@ export const Header: React.FC<HeaderProps> = ({
     userProfile?.isAdmin ||
       firebaseUser?.email?.toLowerCase() === 'faisal.sokal55@gmail.com'
   );
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const updateDesktopScrollHints = useCallback(() => {
     const el = desktopNavRef.current;
@@ -154,6 +183,7 @@ export const Header: React.FC<HeaderProps> = ({
   }
 
   const secondaryNavItems: Array<{ id: AppPage; label: string; hint: string }> = [
+    { id: 'agentic', label: 'Agentic Mode', hint: 'DeepSeek 25+ step autonomous agent' },
     { id: 'agents', label: 'Multi-Agent Mode', hint: '8-agent autonomous AI team' },
     { id: 'retro-sms', label: 'Retro SMS Studio', hint: 'Vintage Nokia Bengali SMS maker' },
     { id: 'poster-studio', label: 'Poster Studio', hint: 'Pro Bengali & Islamic poster editor' },
@@ -182,6 +212,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'browser', label: 'Browser' },
     { id: 'vision', label: 'Vision' },
     { id: 'tools', label: 'Tools' },
+    { id: 'agentic', label: 'Agentic' },
     { id: 'agents', label: 'Agents' },
     { id: 'tasks', label: 'Tasks' },
     { id: 'memory', label: 'Memory' },
@@ -387,9 +418,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Zone 3: Actions (compact on phones so 320px viewports never overflow) */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <span className="hidden 2xl:inline font-mono text-xs text-slate-500 dark:text-[#8E9BB2] whitespace-nowrap tabular-nums">
-            {formatTime12h(now, { includeZone: true })}
-          </span>
+          <HeaderClock />
 
           {entitlement && (
             <button

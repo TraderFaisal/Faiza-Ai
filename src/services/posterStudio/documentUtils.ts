@@ -28,6 +28,40 @@ export function cloneValue<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/**
+ * Lightweight structural clone for a single PosterLayer.
+ * Shares immutable base64 `src` strings by reference to avoid mobile RAM spikes.
+ */
+export function cloneLayerStructural<T extends PosterLayer>(layer: T): T {
+  if (layer.type === 'text') {
+    return {
+      ...layer,
+      shadow: { ...layer.shadow },
+      glow: { ...layer.glow },
+      segments: layer.segments.map((seg) => ({ ...seg })),
+    };
+  }
+  return {
+    ...layer,
+    shadow: { ...layer.shadow },
+    glow: { ...layer.glow },
+  };
+}
+
+/**
+ * Lightweight structural clone for PosterDocument.
+ * Clones document shell, background, layers, shadow/glow objects, and text segments
+ * while sharing immutable base64 image strings (`src`, `imageUrl`) by reference so
+ * undo/redo history and drag snapshots never duplicate megabytes on mobile devices.
+ */
+export function cloneDocumentStructural(doc: PosterDocument): PosterDocument {
+  return {
+    ...doc,
+    background: { ...doc.background },
+    layers: doc.layers.map((layer) => cloneLayerStructural(layer)),
+  };
+}
+
 export function segmentsToPlainText(segments: TextSegment[]): string {
   return segments.map((s) => s.text).join('');
 }
@@ -404,13 +438,13 @@ export interface HistoryState {
   future: PosterDocument[];
 }
 
-const MAX_HISTORY = 40;
+const MAX_HISTORY = 30;
 
 export function pushHistory(state: HistoryState, next: PosterDocument): HistoryState {
-  const past = [...state.past, cloneValue(state.present)].slice(-MAX_HISTORY);
+  const past = [...state.past, cloneDocumentStructural(state.present)].slice(-MAX_HISTORY);
   return {
     past,
-    present: cloneValue(next),
+    present: cloneDocumentStructural(next),
     future: [],
   };
 }
@@ -421,7 +455,7 @@ export function undoHistory(state: HistoryState): HistoryState {
   return {
     past: state.past.slice(0, -1),
     present: previous,
-    future: [cloneValue(state.present), ...state.future].slice(0, MAX_HISTORY),
+    future: [cloneDocumentStructural(state.present), ...state.future].slice(0, MAX_HISTORY),
   };
 }
 
@@ -429,7 +463,7 @@ export function redoHistory(state: HistoryState): HistoryState {
   if (state.future.length === 0) return state;
   const next = state.future[0];
   return {
-    past: [...state.past, cloneValue(state.present)].slice(-MAX_HISTORY),
+    past: [...state.past, cloneDocumentStructural(state.present)].slice(-MAX_HISTORY),
     present: next,
     future: state.future.slice(1),
   };
