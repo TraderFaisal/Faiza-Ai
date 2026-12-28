@@ -87,6 +87,11 @@ const PhotoLinkStudioPage = lazyWithRetry(() =>
     default: m.PhotoLinkStudioPage,
   }))
 );
+const NotificationIntelligencePage = lazyWithRetry(() =>
+  import('./pages/NotificationIntelligence/NotificationIntelligencePage.tsx').then((m) => ({
+    default: m.NotificationIntelligencePage,
+  }))
+);
 const NewsCardStudioPage = lazyWithRetry(() =>
   import('./pages/NewsCardStudio/NewsCardStudioPage.tsx').then((m) => ({
     default: m.NewsCardStudioPage,
@@ -299,17 +304,20 @@ const FaizaShell: React.FC = () => {
     const onOpenPermissionCenter = () => setActivePage('mobile-control');
     const onOpenAutoReply = () => setActivePage('mobile-control');
     const onOpenPhotoLinkStudio = () => setActivePage('photolink-studio');
+    const onOpenNotificationIntelligence = () => setActivePage('notification-intelligence');
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
     window.addEventListener('faiza:open-auto-reply', onOpenAutoReply);
     window.addEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
+    window.addEventListener('faiza:open-notification-intelligence', onOpenNotificationIntelligence);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('faiza:open-permission-center', onOpenPermissionCenter);
       window.removeEventListener('faiza:open-auto-reply', onOpenAutoReply);
       window.removeEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
+      window.removeEventListener('faiza:open-notification-intelligence', onOpenNotificationIntelligence);
     };
   }, [setActivePage]);
 
@@ -598,6 +606,7 @@ const FaizaShell: React.FC = () => {
             {activePage === 'logo-studio' && <LogoStudioPage />}
             {activePage === 'voice-studio' && <VoiceStudioPage />}
             {activePage === 'photolink-studio' && <PhotoLinkStudioPage />}
+            {activePage === 'notification-intelligence' && <NotificationIntelligencePage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
             {activePage === 'tools' && <ToolsCenterPage />}
             {activePage === 'browser' && <BrowserPage />}

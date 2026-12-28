@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BellRing,
   BookOpen,
   Brain,
   Briefcase,
@@ -478,6 +479,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           { id: 'logo-studio' as AppPage, label: 'Mascot Logo Studio', icon: Sparkles, show: true },
           { id: 'voice-studio' as AppPage, label: 'Voice Studio', icon: Mic, show: true },
           { id: 'photolink-studio' as AppPage, label: 'Invisible PhotoLink Studio', icon: Link2, show: true },
+          { id: 'notification-intelligence' as AppPage, label: 'Notification Intelligence', icon: BellRing, show: true },
           { id: 'tools' as AppPage, label: 'Smart Tools Center', icon: Wrench, show: true },
           { id: 'nokia-games' as AppPage, label: 'Nokia Retro Arcade', icon: NokiaPhoneIcon, show: true },
           { id: 'browser' as AppPage, label: 'Inbuilt AI Browser', icon: Compass, show: true },

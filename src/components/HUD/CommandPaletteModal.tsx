@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellOff,
+  BellRing,
   BookOpen,
   Brain,
   Briefcase,
@@ -312,6 +313,16 @@ export const CommandPaletteModal: React.FC = () => {
         isActive: activePage === 'photolink-studio',
         icon: Link2,
         run: closeAndRun(() => setActivePage('photolink-studio')),
+      },
+      {
+        id: 'nav-notification-intelligence',
+        section: 'Navigation',
+        label: 'Notification Intelligence',
+        subtitle: 'AI notification triage, smart replies, summaries & rule automation',
+        keywords: 'notifications intelligence alerts smart reply summary whatsapp rules triage privacy otp',
+        isActive: activePage === 'notification-intelligence',
+        icon: BellRing,
+        run: closeAndRun(() => setActivePage('notification-intelligence')),
       },
       {
         id: 'nav-nokia-games',

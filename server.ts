@@ -33,6 +33,7 @@ import { createDoctorRouter } from './src/routes/doctorRoutes.ts';
 import { createResearchRouter } from './src/routes/researchRoutes.ts';
 import { createSkydiveRouter } from './src/routes/skydiveRoutes.ts';
 import { createAutoReplyRouter } from './src/routes/autoReplyRoutes.ts';
+import { createNotificationIntelligenceRouter } from './src/routes/notificationIntelligenceRoutes.ts';
 import { createPosterStudioRouter } from './src/routes/posterStudioRoutes.ts';
 import { createLogoStudioRouter } from './src/routes/logoStudioRoutes.ts';
 import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
@@ -998,6 +999,7 @@ async function startServer() {
   app.use('/api', createResearchRouter(checkRateLimit));
   app.use('/api', createSkydiveRouter(checkRateLimit));
   app.use('/api', createAutoReplyRouter(checkRateLimit));
+  app.use('/api', createNotificationIntelligenceRouter(checkRateLimit));
   app.use('/api', createPosterStudioRouter(checkRateLimit));
   app.use('/api', createLogoStudioRouter(checkRateLimit));
   app.use('/api', createVisualDesignRouter(checkRateLimit));

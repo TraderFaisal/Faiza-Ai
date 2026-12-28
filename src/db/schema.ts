@@ -1853,3 +1853,126 @@ export const voiceStudioExports = pgTable(
   ]
 );
 
+// ---------------- FAIZA Notification Intelligence Tables ----------------
+
+export const notificationIntelItems = pgTable(
+  'notification_intel_items',
+  {
+    id: text('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    externalKey: text('external_key').notNull(),
+    packageName: text('package_name').notNull(),
+    appId: text('app_id').notNull(),
+    appName: text('app_name').notNull(),
+    sender: text('sender').notNull(),
+    title: text('title').notNull().default(''),
+    messagePreview: text('message_preview').notNull().default(''),
+    wasMasked: boolean('was_masked').notNull().default(false),
+    isGroup: boolean('is_group').notNull().default(false),
+    category: text('category').notNull().default('normal'),
+    confidence: text('confidence').notNull().default('0.55'),
+    priority: text('priority').notNull().default('normal'),
+    safetyLevel: text('safety_level').notNull().default('safe'),
+    isRead: boolean('is_read').notNull().default(false),
+    isArchived: boolean('is_archived').notNull().default(false),
+    isPriorityPinned: boolean('is_priority_pinned').notNull().default(false),
+    isSilent: boolean('is_silent').notNull().default(false),
+    supportsRemoteInput: boolean('supports_remote_input').notNull().default(false),
+    replyStatus: text('reply_status').notNull().default('none'),
+    replyDraft: text('reply_draft'),
+    replySentText: text('reply_sent_text'),
+    replyError: text('reply_error'),
+    replyProvider: text('reply_provider'),
+    replyUpdatedAt: timestamp('reply_updated_at'),
+    fingerprint: text('fingerprint').notNull(),
+    analysisJson: jsonb('analysis_json'),
+    userCorrectedCategory: text('user_corrected_category'),
+    source: text('source').notNull().default('android_listener'),
+    receivedAt: timestamp('received_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('notif_intel_items_user_ext_uidx').on(table.userId, table.externalKey),
+    index('notif_intel_items_user_received_idx').on(table.userId, table.receivedAt),
+    index('notif_intel_items_user_category_idx').on(table.userId, table.category),
+    index('notif_intel_items_user_read_idx').on(table.userId, table.isRead),
+    index('notif_intel_items_user_pkg_idx').on(table.userId, table.packageName),
+    index('notif_intel_items_fingerprint_idx').on(table.userId, table.fingerprint),
+  ]
+);
+
+export const notificationIntelRules = pgTable(
+  'notification_intel_rules',
+  {
+    id: text('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    enabled: boolean('enabled').notNull().default(true),
+    conditionsJson: jsonb('conditions_json').notNull(),
+    actionsJson: jsonb('actions_json').notNull(),
+    replyStyle: text('reply_style').notNull().default('natural'),
+    customReplyTemplate: text('custom_reply_template'),
+    lastTriggeredAt: timestamp('last_triggered_at'),
+    triggerCount: integer('trigger_count').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('notif_intel_rules_user_idx').on(table.userId),
+    index('notif_intel_rules_user_enabled_idx').on(table.userId, table.enabled),
+  ]
+);
+
+export const notificationIntelRuleLogs = pgTable(
+  'notification_intel_rule_logs',
+  {
+    id: text('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    ruleId: text('rule_id').notNull(),
+    ruleName: text('rule_name').notNull(),
+    notificationId: text('notification_id'),
+    sender: text('sender'),
+    appName: text('app_name'),
+    matched: boolean('matched').notNull().default(false),
+    isDryRun: boolean('is_dry_run').notNull().default(false),
+    actionsTriggeredJson: jsonb('actions_triggered_json').notNull(),
+    outcome: text('outcome').notNull().default(''),
+    executedAt: timestamp('executed_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('notif_intel_rule_logs_user_idx').on(table.userId, table.executedAt),
+    index('notif_intel_rule_logs_rule_idx').on(table.ruleId),
+  ]
+);
+
+export const notificationIntelSummaries = pgTable(
+  'notification_intel_summaries',
+  {
+    id: text('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    windowKey: text('window_key').notNull(),
+    fromIso: text('from_iso').notNull(),
+    toIso: text('to_iso').notNull(),
+    language: text('language').notNull().default('english'),
+    headline: text('headline').notNull(),
+    payloadJson: jsonb('payload_json').notNull(),
+    totalAnalyzed: integer('total_analyzed').notNull().default(0),
+    generatedBy: text('generated_by').notNull().default('local_digest'),
+    providerUsed: text('provider_used'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('notif_intel_summaries_user_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+

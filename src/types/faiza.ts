@@ -803,6 +803,7 @@ export type AppPage =
   | 'logo-studio'
   | 'voice-studio'
   | 'photolink-studio'
+  | 'notification-intelligence'
   | 'tools'
   | 'browser'
   | 'vision'
