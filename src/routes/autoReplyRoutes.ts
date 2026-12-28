@@ -20,11 +20,14 @@ import {
   generateSmartAutoReply,
   getAutoReplyQuotaSummary,
 } from '../services/autoReply/smartReplyService.ts';
+import { normalizeAutoReplyRules } from '../types/autoReply.ts';
 import type {
   AutoReplyLogEntry,
   AutoReplyLogStatus,
   AutoReplyReplyLength,
   AutoReplyRules,
+  DiagnosticTestCheck,
+  DiagnosticTestResponse,
   GenerateSmartReplyRequest,
 } from '../types/autoReply.ts';
 
@@ -121,12 +124,17 @@ export function createAutoReplyRouter(checkRateLimit: RateLimitFn): express.Rout
         packageName: String(body.packageName || '').slice(0, 120),
         sender: String(body.sender || 'Unknown').slice(0, 80),
         messageText: String(body.messageText || '').slice(0, 600),
-        contextMessages: Array.isArray(body.contextMessages) ? body.contextMessages.slice(-4) : [],
+        contextMessages: Array.isArray(body.contextMessages)
+          ? body.contextMessages.slice(-(rules.contextWindowSize || 4))
+          : [],
+        contextWindowSize:
+          typeof body.contextWindowSize === 'number' ? body.contextWindowSize : rules.contextWindowSize,
         isGroup: Boolean(body.isGroup),
         language: body.language || rules.language,
         autoMatchLanguage:
           typeof body.autoMatchLanguage === 'boolean' ? body.autoMatchLanguage : rules.autoMatchLanguage,
         personality: body.personality || rules.personality,
+        replyTone: typeof body.replyTone === 'string' ? body.replyTone.slice(0, 40) : rules.replyTone,
         replyLength: safeLength,
         signatureEnabled:
           typeof body.signatureEnabled === 'boolean' ? body.signatureEnabled : rules.signatureEnabled,
@@ -138,7 +146,16 @@ export function createAutoReplyRouter(checkRateLimit: RateLimitFn): express.Rout
         customInstruction: body.customInstruction
           ? String(body.customInstruction).slice(0, 400)
           : rules.customPersonalityPrompt || undefined,
-        preferredProvider: body.preferredProvider,
+        preferredProvider: body.preferredProvider || rules.providerSettings.primaryProvider,
+        secondaryProvider: body.secondaryProvider || rules.providerSettings.secondaryProvider,
+        fallbackChain: Array.isArray(body.fallbackChain)
+          ? body.fallbackChain
+          : rules.providerSettings.fallbackChain,
+        aiFallbackEnabled:
+          typeof body.aiFallbackEnabled === 'boolean' ? body.aiFallbackEnabled : rules.aiFallbackEnabled,
+        timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : rules.providerSettings.timeoutMs,
+        retryAttempts:
+          typeof body.retryAttempts === 'number' ? body.retryAttempts : rules.providerSettings.retryAttempts,
       });
 
       if (!result.ok && (result.failureCategory === 'rate_limit_reached' || result.failureCategory === 'quota_exhausted')) {
@@ -324,6 +341,94 @@ export function createAutoReplyRouter(checkRateLimit: RateLimitFn): express.Rout
       res.json({ cleared: true });
     } catch {
       res.status(500).json({ error: 'Failed to clear automation task queue.' });
+    }
+  });
+
+  // POST /api/auto-reply/diagnostics/test — real, safe, non-destructive self-check
+  router.post('/auto-reply/diagnostics/test', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const userId = req.dbUser!.id;
+      if (!checkRateLimit(`auto_reply_diag:${userId}`, 15, 60_000)) {
+        return res.status(429).json({ error: 'Diagnostic test rate limit reached. Wait a moment.' });
+      }
+      const checks: DiagnosticTestCheck[] = [];
+
+      // 1. Rules & persistence read check
+      const t0 = Date.now();
+      const rules = await getUserAutoReplyRules(userId);
+      const normalized = normalizeAutoReplyRules(rules);
+      checks.push({
+        id: 'rules_store',
+        label: 'Rules Store & Normalization',
+        ok: normalized.taskSettings.maxSteps >= 1 && normalized.taskSettings.maxSteps <= 50,
+        detail: `Mode: ${normalized.autoReplyMode} · Max steps: ${normalized.taskSettings.maxSteps} · Apps enabled: ${normalized.enabledAppIds.length}`,
+        latencyMs: Date.now() - t0,
+      });
+
+      // 2. Language detection check
+      const t1 = Date.now();
+      const langBn = detectMessageLanguage('আমি এখন মিটিংয়ে আছি', 'english');
+      const langBg = detectMessageLanguage('Vai kemon achen?', 'english');
+      const langOk = langBn === 'bangla' && langBg === 'banglish';
+      checks.push({
+        id: 'language_detector',
+        label: 'Language Auto-Detection',
+        ok: langOk,
+        detail: `Bangla -> ${langBn}, Banglish -> ${langBg}`,
+        latencyMs: Date.now() - t1,
+      });
+
+      // 3. Safety classifier check on synthetic OTP & safe samples (no real messages stored)
+      const t2 = Date.now();
+      const otpCheck = classifyMessageSafety('BankAlert', 'Your OTP verification code is 482910. Do not share.');
+      const safeCheck = classifyMessageSafety('Friend', 'Hey, are we meeting at 5pm?');
+      const safetyOk = otpCheck.hardBlock === true && safeCheck.hardBlock === false;
+      checks.push({
+        id: 'safety_classifier',
+        label: 'OTP & Safety Classifier',
+        ok: safetyOk,
+        detail: `Synthetic OTP blocked: ${otpCheck.hardBlock ? 'YES' : 'NO'} · Safe sample passed: ${!safeCheck.hardBlock ? 'YES' : 'NO'}`,
+        latencyMs: Date.now() - t2,
+      });
+
+      // 4. AI provider pool health check (zero API keys exposed)
+      const t3 = Date.now();
+      const quota = await getAutoReplyQuotaSummary();
+      const healthyCount = quota.activeProviders.filter(
+        (p) => p.enabled && (p.healthyKeys > 0 || p.hasEnvKey)
+      ).length;
+      checks.push({
+        id: 'provider_pool',
+        label: 'AI Provider Pool Health',
+        ok: quota.hasHealthyProvider,
+        detail: `${healthyCount} healthy provider(s) available. Primary: ${normalized.providerSettings.primaryProvider}, Fallback: ${normalized.providerSettings.secondaryProvider}.`,
+        latencyMs: Date.now() - t3,
+      });
+
+      // 5. History store read check
+      const t4 = Date.now();
+      const history = await listUserAutoReplyHistory(userId);
+      const stats = computeAutoReplyStats(history);
+      checks.push({
+        id: 'history_store',
+        label: 'History & Retention Check',
+        ok: true,
+        detail: `${history.length} stored entry/entries (${stats.replied} replied, ${stats.pending} pending, ${stats.failed} failed).`,
+        latencyMs: Date.now() - t4,
+      });
+
+      const allOk = checks.every((c) => c.ok);
+      const passedCount = checks.filter((c) => c.ok).length;
+      const response: DiagnosticTestResponse = {
+        ok: allOk,
+        testedAt: new Date().toISOString(),
+        checks,
+        hasHealthyProvider: quota.hasHealthyProvider,
+        summary: `${passedCount}/${checks.length} safe diagnostic checks passed.`,
+      };
+      res.json(response);
+    } catch {
+      res.status(500).json({ error: 'Failed to execute safe diagnostic self-check.' });
     }
   });
 

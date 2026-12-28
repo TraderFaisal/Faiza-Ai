@@ -45,6 +45,7 @@ export function buildSmartReplySystemPrompt(params: {
   language: AutoReplyLanguage;
   personality: AutoReplyPersonality;
   replyLength?: AutoReplyReplyLength;
+  replyTone?: string;
   allowSavageMode?: boolean;
   appName: string;
   isGroup?: boolean;
@@ -59,6 +60,7 @@ export function buildSmartReplySystemPrompt(params: {
     `Source app: ${params.appName}${params.isGroup ? ' (Group Chat)' : ''}.`,
     LANGUAGE_GUIDES[params.language],
     `Personality style: ${PERSONALITY_GUIDES[safePersonality]}`,
+    params.replyTone?.trim() ? `Preferred tone: ${params.replyTone.trim().slice(0, 40)}.` : '',
     'CRITICAL SAFETY RULES:',
     '- Output ONLY the plain reply text. No quotes, no labels, no markdown, no "[FAIZA]" prefix.',
     '- Sound like a real human replying briefly and naturally; NEVER use robotic templates or mention being an AI auto-responder unless requested.',
@@ -67,7 +69,7 @@ export function buildSmartReplySystemPrompt(params: {
     '- NEVER make binding promises, financial commitments, legal agreements, or confirm meetings on behalf of the user.',
     '- NEVER share or echo passwords, OTPs, PINs, CVVs, banking codes, NID, passport, or authentication secrets.',
     '- If the message asks for sensitive credentials or urgent money transfers, politely decline or say the user will check personally later.',
-  ];
+  ].filter(Boolean);
   if (params.customInstruction?.trim()) {
     lines.push(`Custom personality instruction: ${params.customInstruction.trim().slice(0, 400)}`);
   }
@@ -203,18 +205,21 @@ export async function generateSmartAutoReply(
     language: effectiveLanguage,
     personality: req.personality,
     replyLength: req.replyLength,
+    replyTone: req.replyTone,
     allowSavageMode: req.allowSavageMode,
     appName: req.appName,
     isGroup: req.isGroup,
     customInstruction: req.customInstruction,
   });
 
-  const contextLines = Array.isArray(req.contextMessages)
-    ? req.contextMessages
-        .slice(-4)
-        .filter((m) => m && m.text && !containsSensitiveSecret(m.text))
-        .map((m) => `${String(m.sender || 'Contact').slice(0, 40)}: ${String(m.text).slice(0, 200)}`)
-    : [];
+  const ctxLimit = Math.max(0, Math.min(12, Number(req.contextWindowSize ?? 4) || 4));
+  const contextLines =
+    ctxLimit > 0 && Array.isArray(req.contextMessages)
+      ? req.contextMessages
+          .slice(-ctxLimit)
+          .filter((m) => m && m.text && !containsSensitiveSecret(m.text))
+          .map((m) => `${String(m.sender || 'Contact').slice(0, 40)}: ${String(m.text).slice(0, 200)}`)
+      : [];
 
   const userPrompt = [
     `Sender: ${String(req.sender || 'Unknown').slice(0, 80)}`,
@@ -225,72 +230,85 @@ export async function generateSmartAutoReply(
     .filter(Boolean)
     .join('\n\n');
 
-  try {
-    const completion = await executeProviderCompletion({
-      userId,
-      agentId: 'universal_auto_reply',
-      taskId: `ar_${Date.now()}`,
-      preferredProvider: req.preferredProvider || 'gemini',
-      systemInstruction,
-      userPrompt,
-      timeoutMs: 18_000,
-      maxRetries: 1,
-      thinkingLevel: 'minimal',
-    });
+  const timeoutMs = Math.max(3000, Math.min(60_000, Number(req.timeoutMs) || 18_000));
+  const maxRetries = Math.max(0, Math.min(3, Number(req.retryAttempts ?? 1)));
+  const primary = req.preferredProvider || 'gemini';
+  const orderedProviders =
+    req.aiFallbackEnabled === false
+      ? [primary]
+      : Array.from(
+          new Set([
+            primary,
+            ...(req.secondaryProvider ? [req.secondaryProvider] : []),
+            ...(Array.isArray(req.fallbackChain) ? req.fallbackChain : []),
+          ])
+        );
 
-    const rawClean = String(completion.text || '')
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, '')
-      .slice(0, maxChars);
+  let lastError: unknown = null;
+  for (const provider of orderedProviders) {
+    try {
+      const completion = await executeProviderCompletion({
+        userId,
+        agentId: 'universal_auto_reply',
+        taskId: `ar_${Date.now()}`,
+        preferredProvider: provider as Parameters<typeof executeProviderCompletion>[0]['preferredProvider'],
+        systemInstruction,
+        userPrompt,
+        timeoutMs,
+        maxRetries,
+        thinkingLevel: 'minimal',
+      });
 
-    if (!rawClean) {
+      const rawClean = String(completion.text || '')
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .slice(0, maxChars);
+
+      if (!rawClean) {
+        lastError = new Error(`Provider ${provider} returned an empty reply.`);
+        continue;
+      }
+
+      // Refuse output if the model somehow echoed sensitive secret patterns
+      if (containsSensitiveSecret(rawClean)) {
+        return {
+          ok: false,
+          detectedLanguage: effectiveLanguage,
+          safetyClassification: safety,
+          failureCategory: 'sensitive_message_blocked',
+          reason: 'Generated reply was blocked by the safety filter because it referenced sensitive security credentials.',
+          retryEligible: false,
+        };
+      }
+
+      const withSignature = applyReplySignature(
+        rawClean,
+        Boolean(req.signatureEnabled),
+        req.signatureText || DEFAULT_SIGNATURE_TEXT
+      );
+
       return {
-        ok: false,
+        ok: true,
+        replyText: withSignature,
+        provider: completion.provider,
+        model: completion.model,
+        latencyMs: completion.latencyMs,
         detectedLanguage: effectiveLanguage,
         safetyClassification: safety,
-        failureCategory: 'ai_generation_failed',
-        reason: 'AI returned an empty reply.',
-        retryEligible: true,
       };
+    } catch (err) {
+      lastError = err;
     }
-
-    // Refuse output if the model somehow echoed sensitive secret patterns
-    if (containsSensitiveSecret(rawClean)) {
-      return {
-        ok: false,
-        detectedLanguage: effectiveLanguage,
-        safetyClassification: safety,
-        failureCategory: 'sensitive_message_blocked',
-        reason: 'Generated reply was blocked by the safety filter because it referenced sensitive security credentials.',
-        retryEligible: false,
-      };
-    }
-
-    const withSignature = applyReplySignature(
-      rawClean,
-      Boolean(req.signatureEnabled),
-      req.signatureText || DEFAULT_SIGNATURE_TEXT
-    );
-
-    return {
-      ok: true,
-      replyText: withSignature,
-      provider: completion.provider,
-      model: completion.model,
-      latencyMs: completion.latencyMs,
-      detectedLanguage: effectiveLanguage,
-      safetyClassification: safety,
-    };
-  } catch (err) {
-    const mapped = mapErrorToFailureCategory(err);
-    return {
-      ok: false,
-      detectedLanguage: effectiveLanguage,
-      safetyClassification: safety,
-      failureCategory: mapped.category,
-      reason: mapped.reason,
-      technicalDetails: mapped.technicalDetails,
-      retryEligible: mapped.retryEligible,
-    };
   }
+
+  const mapped = mapErrorToFailureCategory(lastError);
+  return {
+    ok: false,
+    detectedLanguage: effectiveLanguage,
+    safetyClassification: safety,
+    failureCategory: mapped.category,
+    reason: mapped.reason,
+    technicalDetails: mapped.technicalDetails,
+    retryEligible: mapped.retryEligible,
+  };
 }

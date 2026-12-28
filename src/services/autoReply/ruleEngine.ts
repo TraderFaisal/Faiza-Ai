@@ -130,26 +130,42 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
   );
 
   const appOverride = rules.perAppSettings?.[app.id];
-  const effectiveCooldownSec = appOverride?.cooldownSeconds ?? rules.cooldownSeconds;
-  const effectiveMaxReplies = appOverride?.maxRepliesPerConversation ?? rules.maxRepliesPerConversation;
+  const contactRulesActive = appOverride?.contactRulesEnabled !== false;
+  const activeContactRule = contactRulesActive ? contactRule : undefined;
+  const effectiveCooldownSec =
+    activeContactRule?.cooldownSeconds ?? appOverride?.cooldownSeconds ?? rules.cooldownSeconds;
+  const effectiveMaxReplies =
+    activeContactRule?.maxReplies ?? appOverride?.maxRepliesPerConversation ?? rules.maxRepliesPerConversation;
   const detectedLang = rules.autoMatchLanguage
     ? detectMessageLanguage(textClean, rules.language)
     : rules.language;
   const effectiveLang: AutoReplyLanguage =
-    contactRule?.preferredLanguage ?? appOverride?.preferredLanguage ?? detectedLang;
+    activeContactRule?.preferredLanguage ?? appOverride?.preferredLanguage ?? detectedLang;
   const requestedPersonality: AutoReplyPersonality =
-    contactRule?.preferredPersonality ?? appOverride?.preferredPersonality ?? rules.personality;
+    activeContactRule?.preferredPersonality ?? appOverride?.preferredPersonality ?? rules.personality;
   const effectivePersonality: AutoReplyPersonality =
     requestedPersonality === 'savage' && !rules.allowSavageMode ? 'normal' : requestedPersonality;
 
   const safety = classifyMessageSafety(event.sender, textClean);
   const messageFingerprint = buildMessageFingerprint(event.packageName, event.sender, textClean);
-  const baseManualApproval = appOverride?.manualApprovalMode ?? rules.manualApprovalMode;
-  const forceApprovalForSafety = safety.requiresApproval;
+  const baseManualApproval =
+    activeContactRule?.requireApproval ??
+    appOverride?.manualApprovalMode ??
+    rules.manualApprovalMode;
+  const financialFlag =
+    rules.financialProtectionEnabled &&
+    safety.categories.some((c) => c === 'payment' || c === 'banking' || c === 'financial');
+  const forceApprovalForSafety =
+    (rules.sensitiveMessageApproval && safety.requiresApproval) || financialFlag;
   const effectiveManualApproval = baseManualApproval || forceApprovalForSafety;
 
-  // 1. Master kill switch / global pause / global toggle
-  if (rules.masterKillSwitch || rules.globalAutomationPaused || !rules.masterEnabled) {
+  // 1. Master kill switch / global pause / global toggle / OFF mode
+  if (
+    rules.masterKillSwitch ||
+    rules.globalAutomationPaused ||
+    !rules.masterEnabled ||
+    rules.autoReplyMode === 'OFF'
+  ) {
     return {
       action: 'ignore',
       status: 'ignored',
@@ -158,7 +174,9 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
         ? 'Master kill switch is active.'
         : rules.globalAutomationPaused
           ? 'Global automation is paused.'
-          : 'Universal Auto Reply is disabled.',
+          : rules.autoReplyMode === 'OFF'
+            ? 'Universal Auto Reply mode is set to OFF.'
+            : 'Universal Auto Reply is disabled.',
       app,
       language: effectiveLang,
       personality: effectivePersonality,
@@ -168,11 +186,13 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
     };
   }
 
-  // 2. Per-app enable toggle
+  // 2. Per-app enable toggle (honors both enabled & autoReplyEnabled)
   const appEnabled =
-    typeof appOverride?.enabled === 'boolean'
-      ? appOverride.enabled
-      : rules.enabledAppIds.includes(app.id);
+    typeof appOverride?.autoReplyEnabled === 'boolean'
+      ? appOverride.autoReplyEnabled
+      : typeof appOverride?.enabled === 'boolean'
+        ? appOverride.enabled
+        : rules.enabledAppIds.includes(app.id);
   if (!appEnabled) {
     return {
       action: 'ignore',
@@ -257,13 +277,20 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
     };
   }
 
-  // 7. Per-contact block rule
-  if (contactRule?.mode === 'block') {
+  // 7. Per-contact block / disable rule
+  if (
+    activeContactRule &&
+    (activeContactRule.mode === 'block' ||
+      activeContactRule.blockAutomation === true ||
+      activeContactRule.autoReplyEnabled === false)
+  ) {
     return {
       action: 'ignore',
       status: 'ignored',
       failureCategory: 'contact_excluded',
-      reason: `${event.sender || 'This contact'} is excluded by your contact rules.`,
+      reason: activeContactRule.blockAutomation
+        ? `Automation is blocked for ${event.sender || 'this contact'}.`
+        : `${event.sender || 'This contact'} is excluded by your contact rules.`,
       app,
       language: effectiveLang,
       personality: effectivePersonality,
@@ -273,8 +300,12 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
     };
   }
 
-  // 8. Group chat default exclusion
-  if (event.isGroup && rules.ignoreGroupChats) {
+  // 8. Group chat default exclusion (per-app override can opt in explicitly)
+  const groupRepliesAllowed =
+    typeof appOverride?.groupReplyEnabled === 'boolean'
+      ? appOverride.groupReplyEnabled
+      : !rules.ignoreGroupChats;
+  if (event.isGroup && !groupRepliesAllowed) {
     return {
       action: 'ignore',
       status: 'ignored',
@@ -321,7 +352,9 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
   }
 
   // 10. Ignore unknown contacts (when enabled & allowlist exists or no explicit allow rule)
-  if (rules.ignoreUnknownContacts && contactRule?.mode !== 'allow') {
+  const explicitlyAllowed =
+    activeContactRule?.mode === 'allow' || activeContactRule?.allowlisted === true;
+  if (rules.ignoreUnknownContacts && !explicitlyAllowed) {
     const knownSet = new Set(rules.knownContacts.map((c) => c.trim().toLowerCase()));
     if (!knownSet.has(senderLower)) {
       return {
@@ -477,13 +510,15 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
     }
   }
 
-  // 13. Determine reply source (contact custom / global custom / AI)
-  const contactCustom = contactRule?.customReply?.trim();
-  const baseCustom = contactCustom || (rules.replyMode === 'custom_only' ? rules.defaultCustomReply.trim() : '');
+  // 13. Determine reply source (contact custom / global custom / CUSTOM_RULES / AI)
+  const contactCustom = activeContactRule?.customReply?.trim();
+  const isCustomMode = rules.replyMode === 'custom_only' || rules.autoReplyMode === 'CUSTOM_RULES';
+  const baseCustom = contactCustom || (isCustomMode ? rules.defaultCustomReply.trim() : '');
   const appInlineCapable =
     app.canSendInlineReply || (app.id === 'other' && rules.allowOtherCompatibleApps);
   const canSendInline = appInlineCapable && event.hasReplyAction;
   const canSendViaFallback = !canSendInline && rules.enableAccessibilityFallback;
+  const aiAllowedForApp = appOverride?.aiReplyEnabled !== false;
 
   if (!canSendInline && !canSendViaFallback) {
     return {
@@ -518,6 +553,21 @@ export function evaluateIncomingMessage(ctx: RuleEvaluationContext): RuleEvaluat
       language: effectiveLang,
       personality: effectivePersonality,
       requiresManualApproval: effectiveManualApproval,
+      safety,
+      messageFingerprint,
+    };
+  }
+
+  if (!aiAllowedForApp) {
+    return {
+      action: 'ignore',
+      status: 'ignored',
+      failureCategory: 'auto_reply_disabled',
+      reason: `AI reply generation is turned off for ${app.name} and no custom rule matched.`,
+      app,
+      language: effectiveLang,
+      personality: effectivePersonality,
+      requiresManualApproval: false,
       safety,
       messageFingerprint,
     };

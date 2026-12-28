@@ -226,14 +226,15 @@ describe('ReliabilityEngine', () => {
 });
 
 describe('MobileSkillsRegistry & TaskPlanner', () => {
-  it('registers real built-in skills and evaluates all 5 reference repositories honestly', () => {
+  it('registers real built-in skills and evaluates all 6 reference repositories honestly', () => {
     const skills = mobileSkillsRegistry.listSkills();
     assert.ok(skills.length >= 10);
     assert.ok(skills.some((s) => s.id === 'ui_interaction'));
     assert.ok(skills.some((s) => s.id === 'screen_analysis'));
     assert.ok(skills.some((s) => s.id === 'error_recovery'));
+    assert.ok(skills.some((s) => s.id === 'invisible_photolink_engine'));
 
-    assert.equal(EVALUATED_OPEN_SOURCE_REPOS.length, 5);
+    assert.equal(EVALUATED_OPEN_SOURCE_REPOS.length, 6);
     assert.equal(
       EVALUATED_OPEN_SOURCE_REPOS.find((r) => r.id === 'mobile-operator')?.integrationStatus,
       'unavailable'
@@ -241,6 +242,10 @@ describe('MobileSkillsRegistry & TaskPlanner', () => {
     assert.equal(
       EVALUATED_OPEN_SOURCE_REPOS.find((r) => r.id === 'uiautomator2')?.integrationStatus,
       'incompatible_dependency'
+    );
+    assert.equal(
+      EVALUATED_OPEN_SOURCE_REPOS.find((r) => r.id === 'ripplink')?.integrationStatus,
+      'unavailable'
     );
   });
 

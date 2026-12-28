@@ -1704,3 +1704,152 @@ export const agenticLogs = pgTable(
     index('agentic_logs_created_at_idx').on(table.createdAt),
   ]
 );
+
+// ---------------- FAIZA Voice Studio (AI Transcription, Diarization, Translation & Export) ----------------
+
+export const voiceStudioProjects = pgTable(
+  'voice_studio_projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    status: text('status').notNull().default('uploaded'),
+    stageLabel: text('stage_label').notNull().default('Ready to transcribe'),
+    progressPct: integer('progress_pct').notNull().default(0),
+    chunksTotal: integer('chunks_total').notNull().default(0),
+    chunksDone: integer('chunks_done').notNull().default(0),
+    sourceLanguage: text('source_language').notNull().default('auto'),
+    detectedLanguage: text('detected_language'),
+    sttProviderRequested: text('stt_provider_requested').notNull().default('auto'),
+    sttProviderUsed: text('stt_provider_used'),
+    removeFillerWords: boolean('remove_filler_words').notNull().default(false),
+    enableDiarization: boolean('enable_diarization').notNull().default(true),
+    storageKey: text('storage_key'),
+    audioStorageKey: text('audio_storage_key'),
+    thumbnailDataUrl: text('thumbnail_data_url'),
+    mediaExpired: boolean('media_expired').notNull().default(false),
+    retentionHours: integer('retention_hours').notNull().default(48),
+    mediaJson: jsonb('media_json').$type<Record<string, unknown>>().notNull(),
+    captionStyleJson: jsonb('caption_style_json').$type<Record<string, unknown>>().notNull(),
+    podcastToolsJson: jsonb('podcast_tools_json').$type<Record<string, unknown>>().notNull().default({}),
+    highlightsJson: jsonb('highlights_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    audioProcessingJson: jsonb('audio_processing_json').$type<Record<string, unknown>>(),
+    processingLogsJson: jsonb('processing_logs_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    usageStatsJson: jsonb('usage_stats_json').$type<Record<string, unknown>>(),
+    lastJobOptionsJson: jsonb('last_job_options_json').$type<Record<string, unknown>>(),
+    errorMessage: text('error_message'),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('voice_studio_projects_user_id_idx').on(table.userId),
+    index('voice_studio_projects_status_idx').on(table.status),
+    index('voice_studio_projects_expires_at_idx').on(table.expiresAt),
+  ]
+);
+
+export const voiceStudioSpeakers = pgTable(
+  'voice_studio_speakers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => voiceStudioProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    labelKey: text('label_key').notNull(),
+    displayName: text('display_name').notNull(),
+    color: text('color').notNull().default('#4ade80'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('voice_studio_speakers_project_idx').on(table.projectId),
+    uniqueIndex('voice_studio_speakers_proj_key_uidx').on(table.projectId, table.labelKey),
+  ]
+);
+
+export const voiceStudioSegments = pgTable(
+  'voice_studio_segments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => voiceStudioProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    segmentIndex: integer('segment_index').notNull(),
+    speakerKey: text('speaker_key').notNull().default('speaker_1'),
+    startMs: integer('start_ms').notNull().default(0),
+    endMs: integer('end_ms').notNull().default(0),
+    text: text('text').notNull(),
+    originalText: text('original_text').notNull(),
+    correctedText: text('corrected_text'),
+    language: text('language'),
+    confidence: integer('confidence'), // 0..100 integer pct when engine provides it
+    wordsJson: jsonb('words_json').$type<Array<Record<string, unknown>>>(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('voice_studio_segments_project_idx').on(table.projectId),
+    uniqueIndex('voice_studio_segments_proj_idx_uidx').on(table.projectId, table.segmentIndex),
+  ]
+);
+
+export const voiceStudioTranslations = pgTable(
+  'voice_studio_translations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => voiceStudioProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    targetLanguage: text('target_language').notNull(),
+    translationStyle: text('translation_style').notNull().default('natural'),
+    providerUsed: text('provider_used').notNull().default('gemini'),
+    segmentsJson: jsonb('segments_json').$type<Array<Record<string, unknown>>>().notNull(),
+    fullText: text('full_text').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('voice_studio_translations_project_idx').on(table.projectId),
+    uniqueIndex('voice_studio_translations_proj_lang_uidx').on(table.projectId, table.targetLanguage),
+  ]
+);
+
+export const voiceStudioExports = pgTable(
+  'voice_studio_exports',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => voiceStudioProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    format: text('format').notNull(),
+    filename: text('filename').notNull(),
+    storageKey: text('storage_key').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    language: text('language'),
+    status: text('status').notNull().default('ready'),
+    errorMessage: text('error_message'),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('voice_studio_exports_project_idx').on(table.projectId),
+    index('voice_studio_exports_user_idx').on(table.userId),
+    index('voice_studio_exports_expires_idx').on(table.expiresAt),
+  ]
+);
+

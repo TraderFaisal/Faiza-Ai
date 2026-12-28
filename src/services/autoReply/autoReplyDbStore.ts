@@ -87,6 +87,12 @@ export async function saveUserAutoReplyRules(
     quietHours: patch.quietHours
       ? { ...current.quietHours, ...patch.quietHours }
       : current.quietHours,
+    taskSettings: patch.taskSettings
+      ? { ...current.taskSettings, ...patch.taskSettings }
+      : current.taskSettings,
+    providerSettings: patch.providerSettings
+      ? { ...current.providerSettings, ...patch.providerSettings }
+      : current.providerSettings,
     perAppSettings: patch.perAppSettings
       ? { ...current.perAppSettings, ...patch.perAppSettings }
       : current.perAppSettings,

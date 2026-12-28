@@ -37,6 +37,7 @@ import { createPosterStudioRouter } from './src/routes/posterStudioRoutes.ts';
 import { createLogoStudioRouter } from './src/routes/logoStudioRoutes.ts';
 import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
 import { createAgenticRouter } from './src/routes/agenticRoutes.ts';
+import { createVoiceStudioRouter } from './src/routes/voiceStudioRoutes.ts';
 import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
 import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
 import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
@@ -736,16 +737,149 @@ async function startServer() {
       needIndex('agentic_logs_task_id_idx', `CREATE INDEX IF NOT EXISTS agentic_logs_task_id_idx ON agentic_logs (task_id)`);
       needIndex('agentic_logs_created_at_idx', `CREATE INDEX IF NOT EXISTS agentic_logs_created_at_idx ON agentic_logs (created_at)`);
 
+      needTable(
+        'voice_studio_projects',
+        `CREATE TABLE IF NOT EXISTS voice_studio_projects (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'uploaded',
+          stage_label TEXT NOT NULL DEFAULT 'Ready to transcribe',
+          progress_pct INTEGER NOT NULL DEFAULT 0,
+          chunks_total INTEGER NOT NULL DEFAULT 0,
+          chunks_done INTEGER NOT NULL DEFAULT 0,
+          source_language TEXT NOT NULL DEFAULT 'auto',
+          detected_language TEXT,
+          stt_provider_requested TEXT NOT NULL DEFAULT 'auto',
+          stt_provider_used TEXT,
+          remove_filler_words BOOLEAN NOT NULL DEFAULT false,
+          enable_diarization BOOLEAN NOT NULL DEFAULT true,
+          storage_key TEXT,
+          audio_storage_key TEXT,
+          media_expired BOOLEAN NOT NULL DEFAULT false,
+          retention_hours INTEGER NOT NULL DEFAULT 48,
+          media_json JSONB NOT NULL,
+          caption_style_json JSONB NOT NULL,
+          podcast_tools_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          error_message TEXT,
+          expires_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('voice_studio_projects_user_id_idx', `CREATE INDEX IF NOT EXISTS voice_studio_projects_user_id_idx ON voice_studio_projects (user_id)`);
+      needIndex('voice_studio_projects_status_idx', `CREATE INDEX IF NOT EXISTS voice_studio_projects_status_idx ON voice_studio_projects (status)`);
+      needIndex('voice_studio_projects_expires_at_idx', `CREATE INDEX IF NOT EXISTS voice_studio_projects_expires_at_idx ON voice_studio_projects (expires_at)`);
+
+      needTable(
+        'voice_studio_speakers',
+        `CREATE TABLE IF NOT EXISTS voice_studio_speakers (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          project_id UUID NOT NULL REFERENCES voice_studio_projects(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          label_key TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          color TEXT NOT NULL DEFAULT '#4ade80',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('voice_studio_speakers_project_idx', `CREATE INDEX IF NOT EXISTS voice_studio_speakers_project_idx ON voice_studio_speakers (project_id)`);
+      needIndex('voice_studio_speakers_proj_key_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS voice_studio_speakers_proj_key_uidx ON voice_studio_speakers (project_id, label_key)`);
+
+      needTable(
+        'voice_studio_segments',
+        `CREATE TABLE IF NOT EXISTS voice_studio_segments (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          project_id UUID NOT NULL REFERENCES voice_studio_projects(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          segment_index INTEGER NOT NULL,
+          speaker_key TEXT NOT NULL DEFAULT 'speaker_1',
+          start_ms INTEGER NOT NULL DEFAULT 0,
+          end_ms INTEGER NOT NULL DEFAULT 0,
+          text TEXT NOT NULL,
+          original_text TEXT NOT NULL,
+          language TEXT,
+          confidence INTEGER,
+          words_json JSONB,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('voice_studio_segments_project_idx', `CREATE INDEX IF NOT EXISTS voice_studio_segments_project_idx ON voice_studio_segments (project_id)`);
+      needIndex('voice_studio_segments_proj_idx_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS voice_studio_segments_proj_idx_uidx ON voice_studio_segments (project_id, segment_index)`);
+
+      needTable(
+        'voice_studio_translations',
+        `CREATE TABLE IF NOT EXISTS voice_studio_translations (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          project_id UUID NOT NULL REFERENCES voice_studio_projects(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          target_language TEXT NOT NULL,
+          provider_used TEXT NOT NULL DEFAULT 'gemini',
+          segments_json JSONB NOT NULL,
+          full_text TEXT NOT NULL DEFAULT '',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('voice_studio_translations_project_idx', `CREATE INDEX IF NOT EXISTS voice_studio_translations_project_idx ON voice_studio_translations (project_id)`);
+      needIndex('voice_studio_translations_proj_lang_uidx', `CREATE UNIQUE INDEX IF NOT EXISTS voice_studio_translations_proj_lang_uidx ON voice_studio_translations (project_id, target_language)`);
+
+      needTable(
+        'voice_studio_exports',
+        `CREATE TABLE IF NOT EXISTS voice_studio_exports (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          project_id UUID NOT NULL REFERENCES voice_studio_projects(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          format TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          storage_key TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          language TEXT,
+          status TEXT NOT NULL DEFAULT 'ready',
+          error_message TEXT,
+          expires_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`
+      );
+      needIndex('voice_studio_exports_project_idx', `CREATE INDEX IF NOT EXISTS voice_studio_exports_project_idx ON voice_studio_exports (project_id)`);
+      needIndex('voice_studio_exports_user_idx', `CREATE INDEX IF NOT EXISTS voice_studio_exports_user_idx ON voice_studio_exports (user_id)`);
+      needIndex('voice_studio_exports_expires_idx', `CREATE INDEX IF NOT EXISTS voice_studio_exports_expires_idx ON voice_studio_exports (expires_at)`);
+
+      needColumn('voice_studio_projects', 'thumbnail_data_url', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS thumbnail_data_url TEXT`);
+      needColumn('voice_studio_projects', 'highlights_json', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS highlights_json JSONB NOT NULL DEFAULT '[]'::jsonb`);
+      needColumn('voice_studio_projects', 'audio_processing_json', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS audio_processing_json JSONB`);
+      needColumn('voice_studio_projects', 'processing_logs_json', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS processing_logs_json JSONB NOT NULL DEFAULT '[]'::jsonb`);
+      needColumn('voice_studio_projects', 'usage_stats_json', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS usage_stats_json JSONB`);
+      needColumn('voice_studio_projects', 'last_job_options_json', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS last_job_options_json JSONB`);
+      needColumn('voice_studio_segments', 'corrected_text', `ALTER TABLE voice_studio_segments ADD COLUMN IF NOT EXISTS corrected_text TEXT`);
+      needColumn('voice_studio_translations', 'translation_style', `ALTER TABLE voice_studio_translations ADD COLUMN IF NOT EXISTS translation_style TEXT NOT NULL DEFAULT 'natural'`);
+
       for (const stmt of missingDdl) {
-        await pool.query(stmt).catch((err) => {
-          console.warn('Schema migration notice (run Cloud SQL UpdateSchema if needed):', stmt.slice(0, 80), err?.message || err);
+        let stopForPermissions = false;
+        await pool.query(stmt).catch((err: { code?: string; message?: string }) => {
+          const msg = err?.message || String(err);
+          if (err?.code === '42501' || /permission denied/i.test(msg)) {
+            console.warn(
+              'Schema migration skipped: database user lacks DDL permission on schema public (run Cloud SQL UpdateSchema if needed).'
+            );
+            stopForPermissions = true;
+            return;
+          }
+          console.warn(
+            'Schema migration notice (run Cloud SQL UpdateSchema if needed):',
+            stmt.slice(0, 80),
+            msg
+          );
         });
+        if (stopForPermissions) break;
       }
     } catch (err: unknown) {
       console.warn('Schema inspection notice:', err instanceof Error ? err.message : err);
     }
   };
-  await ensureSchemaColumns();
+  void ensureSchemaColumns();
 
   void ensurePlansAndAdminSeeded();
   void refreshApiKeyCache();
@@ -868,6 +1002,7 @@ async function startServer() {
   app.use('/api', createLogoStudioRouter(checkRateLimit));
   app.use('/api', createVisualDesignRouter(checkRateLimit));
   app.use('/api', createAgenticRouter(checkRateLimit));
+  app.use('/api', createVoiceStudioRouter(checkRateLimit));
   app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {

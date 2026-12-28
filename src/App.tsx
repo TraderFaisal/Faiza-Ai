@@ -36,20 +36,58 @@ import {
   Wrench,
 } from 'lucide-react';
 
+/**
+ * Retries transient dynamic import failures (e.g., right after a dev server restart)
+ * before propagating the error to ErrorBoundary.
+ */
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+  retries = 2,
+  delayMs = 500
+): React.LazyExoticComponent<T> {
+  return React.lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      try {
+        return await importer();
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const isFetchChunkError = /Failed to fetch dynamically imported module|Loading chunk|Importing a module script failed/i.test(msg);
+        if (!isFetchChunkError || attempt === retries) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delayMs * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  });
+}
+
 const DesignLabPage = React.lazy(() =>
   import('./pages/DesignLab/DesignLabPage.tsx').then((m) => ({ default: m.DesignLabPage }))
 );
-const PosterStudioPage = React.lazy(() =>
+const PosterStudioPage = lazyWithRetry(() =>
   import('./pages/PosterStudio/PosterStudioPage.tsx').then((m) => ({
     default: m.PosterStudioPage,
   }))
 );
-const LogoStudioPage = React.lazy(() =>
+const LogoStudioPage = lazyWithRetry(() =>
   import('./pages/LogoStudio/LogoStudioPage.tsx').then((m) => ({
     default: m.LogoStudioPage,
   }))
 );
-const NewsCardStudioPage = React.lazy(() =>
+const VoiceStudioPage = lazyWithRetry(() =>
+  import('./pages/VoiceStudio/VoiceStudioPage.tsx').then((m) => ({
+    default: m.VoiceStudioPage,
+  }))
+);
+const PhotoLinkStudioPage = lazyWithRetry(() =>
+  import('./pages/PhotoLinkStudio/PhotoLinkStudioPage.tsx').then((m) => ({
+    default: m.PhotoLinkStudioPage,
+  }))
+);
+const NewsCardStudioPage = lazyWithRetry(() =>
   import('./pages/NewsCardStudio/NewsCardStudioPage.tsx').then((m) => ({
     default: m.NewsCardStudioPage,
   }))
@@ -96,7 +134,7 @@ const MobileControlCenter = React.lazy(() =>
     default: m.MobileControlCenter,
   }))
 );
-const CompanionPage = React.lazy(() =>
+const CompanionPage = lazyWithRetry(() =>
   import('./pages/Companion/CompanionPage.tsx').then((m) => ({ default: m.CompanionPage }))
 );
 const IslamicGuidePage = React.lazy(() =>
@@ -260,15 +298,18 @@ const FaizaShell: React.FC = () => {
     const onOffline = () => setBrowserOnline(false);
     const onOpenPermissionCenter = () => setActivePage('mobile-control');
     const onOpenAutoReply = () => setActivePage('mobile-control');
+    const onOpenPhotoLinkStudio = () => setActivePage('photolink-studio');
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
     window.addEventListener('faiza:open-auto-reply', onOpenAutoReply);
+    window.addEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('faiza:open-permission-center', onOpenPermissionCenter);
       window.removeEventListener('faiza:open-auto-reply', onOpenAutoReply);
+      window.removeEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
     };
   }, [setActivePage]);
 
@@ -555,6 +596,8 @@ const FaizaShell: React.FC = () => {
             {activePage === 'poster-studio' && <PosterStudioPage />}
             {activePage === 'news-card-studio' && <NewsCardStudioPage />}
             {activePage === 'logo-studio' && <LogoStudioPage />}
+            {activePage === 'voice-studio' && <VoiceStudioPage />}
+            {activePage === 'photolink-studio' && <PhotoLinkStudioPage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}
             {activePage === 'tools' && <ToolsCenterPage />}
             {activePage === 'browser' && <BrowserPage />}

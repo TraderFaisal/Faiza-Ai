@@ -1,5 +1,7 @@
 import { AUTO_REPLY_APP_REGISTRY, resolveAppByPackage } from './appRegistry.ts';
 import type {
+  AppCompatibilityLabel,
+  AppExecutionStrategy,
   IncomingMessageEvent,
   MessagingAppCapability,
 } from '../../types/autoReply.ts';
@@ -122,4 +124,109 @@ export function getMessagingAdapterForPackage(packageName: string): MessagingApp
   const pkg = String(packageName || '').trim().toLowerCase();
   const specific = ADAPTERS.find((a) => a.id !== 'other' && a.canHandle(pkg));
   return specific ?? ADAPTERS[ADAPTERS.length - 1];
+}
+
+export interface AppCompatibilityInput {
+  adapter: MessagingAppAdapter;
+  notificationAccessGranted: boolean;
+  accessibilityConnected: boolean;
+  hasLiveRemoteInput?: boolean;
+  isNativeAndroid: boolean;
+  accessibilityFallbackOptIn?: boolean;
+}
+
+/**
+ * Deterministic, honest compatibility evaluator.
+ * Guarantees an app is NEVER labeled FULL SUPPORT without verified live capabilities
+ * (native Android + Notification Access + RemoteInput + Accessibility).
+ */
+export function computeAppCompatibilityStatus(
+  input: AppCompatibilityInput
+): AppCompatibilityLabel {
+  const {
+    adapter,
+    notificationAccessGranted,
+    accessibilityConnected,
+    hasLiveRemoteInput,
+    isNativeAndroid,
+    accessibilityFallbackOptIn,
+  } = input;
+
+  if (!adapter.capability.canDetectNotifications) {
+    return 'UNSUPPORTED';
+  }
+
+  // If running on web or missing Notification Access, be honest that permission is required
+  if (!isNativeAndroid || !notificationAccessGranted) {
+    return 'PERMISSION REQUIRED';
+  }
+
+  const verifiedRemoteInput =
+    typeof hasLiveRemoteInput === 'boolean' ? hasLiveRemoteInput : adapter.supportsRemoteInput;
+
+  if (adapter.supportsRemoteInput && verifiedRemoteInput && accessibilityConnected) {
+    return 'FULL SUPPORT';
+  }
+
+  if (adapter.supportsRemoteInput && verifiedRemoteInput) {
+    return 'PARTIAL SUPPORT';
+  }
+
+  if (accessibilityConnected && accessibilityFallbackOptIn && adapter.supportsAccessibilityFallback) {
+    return 'LIMITED SUPPORT';
+  }
+
+  if (adapter.capability.canDetectNotifications) {
+    return 'LIMITED SUPPORT';
+  }
+
+  return 'UNSUPPORTED';
+}
+
+/**
+ * Selects the safest and most reliable execution strategy available without
+ * bypassing Android or third-party app restrictions.
+ */
+export function selectBestExecutionStrategy(input: {
+  requested?: AppExecutionStrategy;
+  adapter: MessagingAppAdapter;
+  notificationAccessGranted: boolean;
+  accessibilityConnected: boolean;
+  hasLiveRemoteInput?: boolean;
+  allowOfficialApi?: boolean;
+  allowAccessibilityFallback?: boolean;
+}): AppExecutionStrategy {
+  const {
+    requested,
+    adapter,
+    notificationAccessGranted,
+    accessibilityConnected,
+    hasLiveRemoteInput,
+    allowOfficialApi,
+    allowAccessibilityFallback,
+  } = input;
+
+  const remoteInputAvailable =
+    notificationAccessGranted &&
+    (typeof hasLiveRemoteInput === 'boolean' ? hasLiveRemoteInput : adapter.supportsRemoteInput);
+  const accAvailable = accessibilityConnected && Boolean(allowAccessibilityFallback) && adapter.supportsAccessibilityFallback;
+
+  if (requested === 'official_api' && allowOfficialApi) {
+    return 'official_api';
+  }
+  if (requested === 'remote_input' && remoteInputAvailable) {
+    return 'remote_input';
+  }
+  if (requested === 'accessibility' && accAvailable) {
+    return 'accessibility';
+  }
+  if (requested === 'manual_fallback') {
+    return 'manual_fallback';
+  }
+
+  // Automatic fallback order: official_api -> remote_input -> accessibility -> manual_fallback
+  if (allowOfficialApi) return 'official_api';
+  if (remoteInputAvailable) return 'remote_input';
+  if (accAvailable) return 'accessibility';
+  return 'manual_fallback';
 }

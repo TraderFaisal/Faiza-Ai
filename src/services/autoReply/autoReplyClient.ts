@@ -7,6 +7,7 @@ import type {
   AutoReplyLogStatus,
   AutoReplyRules,
   AutoReplyStatusResponse,
+  DiagnosticTestResponse,
   GenerateSmartReplyRequest,
   GenerateSmartReplyResponse,
   SafetyClassificationResult,
@@ -148,5 +149,15 @@ export const autoReplyClient = {
       method: 'DELETE',
       headers,
     });
+  },
+
+  async runDiagnosticTest(): Promise<DiagnosticTestResponse> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(resolveApiUrl('/api/auto-reply/diagnostics/test'), {
+      method: 'POST',
+      headers,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as DiagnosticTestResponse;
   },
 };

@@ -16,6 +16,12 @@ import {
 import { DeviceAutomationBridge } from './DeviceAutomationBridge.ts';
 import { resolveUiTarget } from './TargetResolver.ts';
 import type { NativePermissionKey, ScreenSnapshot, UiSelector } from './types.ts';
+import {
+  PHOTOLINK_ALGORITHM_ID,
+  PHOTOLINK_MAX_PAYLOAD_BYTES,
+  PHOTOLINK_RIPPLINK_LIMITATION,
+  validatePhotoLinkUrl,
+} from '../photolink/rippleSignalEngine.ts';
 
 export type MobileSkillStatus = 'active' | 'degraded' | 'unavailable' | 'disabled';
 
@@ -129,6 +135,18 @@ export const EVALUATED_OPEN_SOURCE_REPOS: OpenSourceRepoEvaluation[] = [
     integrationStatus: 'patterns_integrated',
     reusedConcepts: ['JS/TS-to-Native Accessibility bridge pattern', 'Live monitor logs & floating stop control'],
     conflictCheck: 'Reused FAIZA Capacitor plugin & floating orb; no duplicate AccessibilityService.',
+  },
+  {
+    id: 'ripplink',
+    name: 'wantedvikas/ripplink',
+    url: 'https://github.com/wantedvikas/ripplink',
+    license: 'Unverified (not publicly accessible)',
+    architecture: 'Reference repository source code and binary specification were not publicly retrievable during evaluation.',
+    androidSdkCompatibility: 'Not imported — FAIZA uses its own pure-TypeScript Ripple Signal v1 codec.',
+    securityNotes: 'Local client-side processing only. Steganography is NOT encryption.',
+    integrationStatus: 'unavailable',
+    reusedConcepts: ['Concentric ripple-style invisible photo-link UX concept (61-byte UTF-8 URL limit)'],
+    conflictCheck: 'Zero third-party code copied; clearly labeled FAIZA Ripple Signal v1 (Ripplink-inspired) engine implemented.',
   },
 ];
 
@@ -568,6 +586,98 @@ function buildBuiltinSkills(): MobileSkillDefinition[] {
         }
         const r = await DeviceAutomationBridge.emergencyStop();
         return { success: r.stopped, skillId: 'error_recovery', action: 'emergency_stop', verified: r.stopped };
+      },
+    },
+    {
+      id: 'invisible_photolink_engine',
+      name: 'FAIZA Invisible PhotoLink Engine',
+      description:
+        'Embed, decode, and verify invisible URLs inside photographs using the local FAIZA Ripple Signal v1 codec (Ripplink-inspired, 61-byte UTF-8 limit, Hamming(7,4) + CRC32, lossless PNG). Developed by Faisal Ahmed.',
+      version: '1.0.0',
+      source: 'FAIZA Creative Studios (Ripplink-inspired local codec)',
+      license: 'FAIZA Proprietary',
+      category: 'vision',
+      requiredCapabilities: ['Canvas2D', 'LosslessPNG', 'LocalProcessing'],
+      requiredPermissions: [],
+      supportedActions: [
+        'open_studio',
+        'validate_url',
+        'embed_link',
+        'decode_image',
+        'verify_link',
+        'save_gallery',
+        'limitations',
+      ],
+      inputSchema: {
+        url: 'http(s) URL (max 61 UTF-8 bytes)',
+        action: 'open_studio | validate_url | embed_link | decode_image | verify_link | save_gallery | limitations',
+      },
+      outputSchema: {
+        valid: 'boolean?',
+        route: 'string?',
+        utf8Bytes: 'number?',
+        maxBytes: 'number',
+        algorithmId: 'string',
+      },
+      status: 'active',
+      builtin: true,
+      async execute(action, params = {}) {
+        if (action === 'validate_url') {
+          const url = String(params.url || '');
+          const check = validatePhotoLinkUrl(url);
+          return {
+            success: check.valid,
+            skillId: 'invisible_photolink_engine',
+            action,
+            method: 'LOCAL_URL_VALIDATION',
+            verified: check.valid,
+            data: { ...check, algorithmId: PHOTOLINK_ALGORITHM_ID },
+            error: check.error,
+          };
+        }
+        if (action === 'limitations') {
+          return {
+            success: true,
+            skillId: 'invisible_photolink_engine',
+            action,
+            method: 'POLICY_REPORT',
+            data: {
+              algorithmId: PHOTOLINK_ALGORITHM_ID,
+              maxPayloadBytes: PHOTOLINK_MAX_PAYLOAD_BYTES,
+              losslessPngRequired: true,
+              isEncryption: false,
+              limitation: PHOTOLINK_RIPPLINK_LIMITATION,
+              attribution: 'Developed by Faisal Ahmed',
+            },
+          };
+        }
+        // Dispatch navigation or handoff to Invisible PhotoLink Studio UI for local image processing
+        const mode =
+          action === 'decode_image' || action === 'verify_link' ? 'reader' : 'embed';
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('faiza:open-photolink-studio', {
+              detail: {
+                mode,
+                url: typeof params.url === 'string' ? params.url : undefined,
+                requestedAction: action,
+              },
+            })
+          );
+        }
+        return {
+          success: true,
+          skillId: 'invisible_photolink_engine',
+          action,
+          method: 'LOCAL_STUDIO_HANDOFF',
+          data: {
+            route: 'photolink-studio',
+            mode,
+            algorithmId: PHOTOLINK_ALGORITHM_ID,
+            maxPayloadBytes: PHOTOLINK_MAX_PAYLOAD_BYTES,
+            note: 'Images are processed strictly locally in Invisible PhotoLink Studio (no server upload).',
+          },
+        };
       },
     },
   ];

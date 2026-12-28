@@ -74,6 +74,12 @@ class FaizaAutoReplyService : Service() {
         private const val KEY_QH_END_HOUR = "qhEndHour"
         private const val KEY_QH_END_MIN = "qhEndMinute"
         private const val KEY_QH_DAYS = "qhDaysCsv"
+        private const val KEY_MASTER_APP_AUTOMATION = "masterAppAutomationEnabled"
+        private const val KEY_AUTO_REPLY_MODE = "autoReplyMode"
+        private const val KEY_CONTEXT_WINDOW_SIZE = "contextWindowSize"
+        private const val KEY_SENSITIVE_APPROVAL = "sensitiveMessageApproval"
+        private const val KEY_FINANCIAL_PROTECTION = "financialProtectionEnabled"
+        private const val KEY_SMART_DELAY = "smartDelayEnabled"
         private const val DEFAULT_SIGNATURE = "Replied by Fᴀɪᴢᴀ ᴀɪ࿐"
 
         private const val CHANNEL_STATUS = "faiza_auto_reply_status"
@@ -116,7 +122,13 @@ class FaizaAutoReplyService : Service() {
             val quietStartMinute: Int = 0,
             val quietEndHour: Int = 7,
             val quietEndMinute: Int = 0,
-            val quietDaysCsv: String = "0,1,2,3,4,5,6"
+            val quietDaysCsv: String = "0,1,2,3,4,5,6",
+            val masterAppAutomationEnabled: Boolean = true,
+            val autoReplyMode: String = "MANUAL_APPROVAL",
+            val contextWindowSize: Int = 4,
+            val sensitiveMessageApproval: Boolean = true,
+            val financialProtectionEnabled: Boolean = true,
+            val smartDelayEnabled: Boolean = true
         )
 
         private fun prefs(context: Context) =
@@ -180,6 +192,26 @@ class FaizaAutoReplyService : Service() {
             }
             if (json.has("manualApprovalMode")) {
                 sp.putBoolean(KEY_MANUAL_APPROVAL_MODE, json.optBoolean("manualApprovalMode", true))
+            }
+            if (json.has("masterAppAutomationEnabled")) {
+                sp.putBoolean(KEY_MASTER_APP_AUTOMATION, json.optBoolean("masterAppAutomationEnabled", true))
+            }
+            if (json.has("autoReplyMode")) {
+                val m = json.optString("autoReplyMode", "MANUAL_APPROVAL").uppercase()
+                val valid = if (m == "OFF" || m == "MANUAL_APPROVAL" || m == "SMART_AUTO_REPLY" || m == "CUSTOM_RULES") m else "MANUAL_APPROVAL"
+                sp.putString(KEY_AUTO_REPLY_MODE, valid)
+            }
+            if (json.has("contextWindowSize")) {
+                sp.putInt(KEY_CONTEXT_WINDOW_SIZE, json.optInt("contextWindowSize", 4).coerceIn(0, 12))
+            }
+            if (json.has("sensitiveMessageApproval")) {
+                sp.putBoolean(KEY_SENSITIVE_APPROVAL, json.optBoolean("sensitiveMessageApproval", true))
+            }
+            if (json.has("financialProtectionEnabled")) {
+                sp.putBoolean(KEY_FINANCIAL_PROTECTION, json.optBoolean("financialProtectionEnabled", true))
+            }
+            if (json.has("smartDelayEnabled")) {
+                sp.putBoolean(KEY_SMART_DELAY, json.optBoolean("smartDelayEnabled", true))
             }
             if (json.has("language")) {
                 sp.putString(KEY_LANGUAGE, json.optString("language", "banglish").ifBlank { "banglish" })
@@ -320,7 +352,13 @@ class FaizaAutoReplyService : Service() {
                 quietStartMinute = sp.getInt(KEY_QH_START_MIN, 0),
                 quietEndHour = sp.getInt(KEY_QH_END_HOUR, 7),
                 quietEndMinute = sp.getInt(KEY_QH_END_MIN, 0),
-                quietDaysCsv = sp.getString(KEY_QH_DAYS, "0,1,2,3,4,5,6") ?: "0,1,2,3,4,5,6"
+                quietDaysCsv = sp.getString(KEY_QH_DAYS, "0,1,2,3,4,5,6") ?: "0,1,2,3,4,5,6",
+                masterAppAutomationEnabled = sp.getBoolean(KEY_MASTER_APP_AUTOMATION, true),
+                autoReplyMode = sp.getString(KEY_AUTO_REPLY_MODE, "MANUAL_APPROVAL") ?: "MANUAL_APPROVAL",
+                contextWindowSize = sp.getInt(KEY_CONTEXT_WINDOW_SIZE, 4).coerceIn(0, 12),
+                sensitiveMessageApproval = sp.getBoolean(KEY_SENSITIVE_APPROVAL, true),
+                financialProtectionEnabled = sp.getBoolean(KEY_FINANCIAL_PROTECTION, true),
+                smartDelayEnabled = sp.getBoolean(KEY_SMART_DELAY, true)
             )
         }
 
@@ -534,6 +572,12 @@ class FaizaAutoReplyService : Service() {
                 put("allowedPackages", JSONArray(sp.getString(KEY_ALLOWED_PACKAGES, "[]") ?: "[]"))
                 put("allowOtherCompatible", sp.getBoolean(KEY_ALLOW_OTHER_COMPATIBLE, false))
                 put("paused", sp.getBoolean(KEY_PAUSED, false))
+                put("masterAppAutomationEnabled", sp.getBoolean(KEY_MASTER_APP_AUTOMATION, true))
+                put("autoReplyMode", sp.getString(KEY_AUTO_REPLY_MODE, "MANUAL_APPROVAL") ?: "MANUAL_APPROVAL")
+                put("contextWindowSize", sp.getInt(KEY_CONTEXT_WINDOW_SIZE, 4))
+                put("sensitiveMessageApproval", sp.getBoolean(KEY_SENSITIVE_APPROVAL, true))
+                put("financialProtectionEnabled", sp.getBoolean(KEY_FINANCIAL_PROTECTION, true))
+                put("smartDelayEnabled", sp.getBoolean(KEY_SMART_DELAY, true))
                 put("autoMatchLanguage", sp.getBoolean(KEY_AUTO_MATCH_LANG, true))
                 put("replyLength", sp.getString(KEY_REPLY_LENGTH, "short") ?: "short")
                 put("signatureEnabled", sp.getBoolean(KEY_SIG_ENABLED, false))

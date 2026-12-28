@@ -23,9 +23,11 @@ import { evaluateIncomingMessage, sanitizeMessageForStorage } from './ruleEngine
 import {
   type AutoReplyLanguage,
   type AutoReplyLogEntry,
+  type AutoReplyMode,
   type AutoReplyQuotaEntry,
   type AutoReplyRules,
   type DetectedAppCapabilitiesResponse,
+  type DiagnosticTestResponse,
   type GenerateSmartReplyRequest,
   type GenerateSmartReplyResponse,
   type IncomingMessageEvent,
@@ -218,11 +220,19 @@ class AutoReplyOrchestrator {
       language: this.rules.language,
       autoMatchLanguage: this.rules.autoMatchLanguage,
       personality: this.rules.personality,
+      replyTone: this.rules.replyTone,
       replyLength: this.rules.replyLength,
+      contextWindowSize: this.rules.contextWindowSize,
       signatureEnabled: this.rules.signatureEnabled,
       signatureText: this.rules.signatureText,
       allowSavageMode: this.rules.allowSavageMode,
       customInstruction: this.buildCustomInstruction(),
+      preferredProvider: this.rules.providerSettings.primaryProvider,
+      secondaryProvider: this.rules.providerSettings.secondaryProvider,
+      fallbackChain: this.rules.providerSettings.fallbackChain,
+      aiFallbackEnabled: this.rules.aiFallbackEnabled,
+      timeoutMs: this.rules.providerSettings.timeoutMs,
+      retryAttempts: this.rules.providerSettings.retryAttempts,
     };
     return autoReplyClient.generateReply(reqPayload);
   }
@@ -239,6 +249,66 @@ class AutoReplyOrchestrator {
         detectedLanguage: detectMessageLanguage(input.messageText, this.rules.language),
       };
     }
+  }
+
+  async runDiagnosticTest(): Promise<DiagnosticTestResponse> {
+    try {
+      return await autoReplyClient.runDiagnosticTest();
+    } catch {
+      // Honest offline fallback: only test local pure checks and report backend unreachable
+      const t0 = Date.now();
+      const otpCheck = classifyMessageSafety('BankAlert', 'Your OTP verification code is 482910. Do not share.');
+      const safeCheck = classifyMessageSafety('Friend', 'Hey, are we meeting at 5pm?');
+      const langBn = detectMessageLanguage('আমি এখন মিটিংয়ে আছি', 'english');
+      const langBg = detectMessageLanguage('Vai kemon achen?', 'english');
+      const checks = [
+        {
+          id: 'local_safety',
+          label: 'Local OTP & Safety Classifier',
+          ok: otpCheck.hardBlock && !safeCheck.hardBlock,
+          detail: `OTP blocked: ${otpCheck.hardBlock ? 'YES' : 'NO'} · Safe passed: ${!safeCheck.hardBlock ? 'YES' : 'NO'}`,
+          latencyMs: Date.now() - t0,
+        },
+        {
+          id: 'local_language',
+          label: 'Local Language Auto-Detection',
+          ok: langBn === 'bangla' && langBg === 'banglish',
+          detail: `Bangla -> ${langBn}, Banglish -> ${langBg}`,
+          latencyMs: 1,
+        },
+        {
+          id: 'backend_connectivity',
+          label: 'Backend & AI Provider Health',
+          ok: false,
+          detail: 'Could not reach authenticated backend API (sign in or check connectivity).',
+          latencyMs: Date.now() - t0,
+        },
+      ];
+      const passed = checks.filter((c) => c.ok).length;
+      return {
+        ok: false,
+        testedAt: new Date().toISOString(),
+        checks,
+        hasHealthyProvider: false,
+        summary: `${passed}/${checks.length} checks passed (backend unreachable).`,
+      };
+    }
+  }
+
+  async setAutoReplyMode(mode: AutoReplyMode): Promise<AutoReplyRules> {
+    const patch: Partial<AutoReplyRules> = { autoReplyMode: mode };
+    if (mode === 'OFF') {
+      patch.masterEnabled = false;
+    } else if (mode === 'MANUAL_APPROVAL') {
+      patch.manualApprovalMode = true;
+      patch.replyMode = 'ai';
+    } else if (mode === 'SMART_AUTO_REPLY') {
+      patch.manualApprovalMode = false;
+      patch.replyMode = 'ai';
+    } else if (mode === 'CUSTOM_RULES') {
+      patch.replyMode = 'custom_only';
+    }
+    return this.updateRules(patch);
   }
 
   async pauseAutomation(): Promise<void> {
@@ -313,6 +383,12 @@ class AutoReplyOrchestrator {
       quietHours: patch.quietHours
         ? { ...this.rules.quietHours, ...patch.quietHours }
         : this.rules.quietHours,
+      taskSettings: patch.taskSettings
+        ? { ...this.rules.taskSettings, ...patch.taskSettings }
+        : this.rules.taskSettings,
+      providerSettings: patch.providerSettings
+        ? { ...this.rules.providerSettings, ...patch.providerSettings }
+        : this.rules.providerSettings,
       perAppSettings: patch.perAppSettings
         ? { ...this.rules.perAppSettings, ...patch.perAppSettings }
         : this.rules.perAppSettings,
@@ -496,15 +572,23 @@ class AutoReplyOrchestrator {
           sender: event.sender || 'Contact',
           messageText: event.messagePreview,
           contextMessages: event.contextMessages,
+          contextWindowSize: this.rules.contextWindowSize,
           isGroup: event.isGroup,
           language: evaluation.language,
           autoMatchLanguage: this.rules.autoMatchLanguage,
           personality: evaluation.personality,
+          replyTone: this.rules.replyTone,
           replyLength: this.rules.replyLength,
           signatureEnabled: this.rules.signatureEnabled,
           signatureText: this.rules.signatureText,
           allowSavageMode: this.rules.allowSavageMode,
           customInstruction: this.buildCustomInstruction(),
+          preferredProvider: this.rules.providerSettings.primaryProvider,
+          secondaryProvider: this.rules.providerSettings.secondaryProvider,
+          fallbackChain: this.rules.providerSettings.fallbackChain,
+          aiFallbackEnabled: this.rules.aiFallbackEnabled,
+          timeoutMs: this.rules.providerSettings.timeoutMs,
+          retryAttempts: this.rules.providerSettings.retryAttempts,
         });
 
         if (!aiRes.ok || !aiRes.replyText) {
@@ -939,6 +1023,8 @@ export function buildNativeSyncPayload(
     consentAccepted: rules.consentAccepted,
     masterKillSwitch: rules.masterKillSwitch,
     masterEnabled: rules.masterEnabled && !rules.globalAutomationPaused,
+    masterAppAutomationEnabled: rules.masterAppAutomationEnabled,
+    autoReplyMode: rules.autoReplyMode,
     paused: rules.globalAutomationPaused,
     globalAutomationPaused: rules.globalAutomationPaused,
     manualApprovalMode: rules.manualApprovalMode,
@@ -951,6 +1037,10 @@ export function buildNativeSyncPayload(
     personality: rules.personality,
     allowSavageMode: rules.allowSavageMode,
     replyLength: rules.replyLength,
+    contextWindowSize: rules.contextWindowSize,
+    smartDelayEnabled: rules.smartDelayEnabled,
+    sensitiveMessageApproval: rules.sensitiveMessageApproval,
+    financialProtectionEnabled: rules.financialProtectionEnabled,
     signatureEnabled: rules.signatureEnabled,
     signatureText: rules.signatureText,
     customInstruction,

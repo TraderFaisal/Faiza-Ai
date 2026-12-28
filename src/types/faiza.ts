@@ -801,6 +801,8 @@ export type AppPage =
   | 'poster-studio'
   | 'news-card-studio'
   | 'logo-studio'
+  | 'voice-studio'
+  | 'photolink-studio'
   | 'tools'
   | 'browser'
   | 'vision'
