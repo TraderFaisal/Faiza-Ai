@@ -310,11 +310,15 @@ export const QuickToolModals: React.FC = () => {
                     }}
                     className="w-full p-2.5 flex items-center gap-3 text-left hover:bg-white/5 transition-colors"
                   >
-                    <img
-                      src={video.thumbnailUrl}
-                      alt={video.title}
-                      className="w-16 h-10 object-cover rounded-lg border border-white/10 shrink-0"
-                    />
+                    {video.thumbnailUrl ? (
+                      <img
+                        src={video.thumbnailUrl}
+                        alt={video.title}
+                        className="w-16 h-10 object-cover rounded-lg border border-white/10 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-16 h-10 rounded-lg border border-white/10 bg-white/5 shrink-0" />
+                    )}
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-medium text-white line-clamp-1">{video.title}</p>
                       <p className="text-[11px] text-[#8E9BB2] truncate">

@@ -1,5 +1,8 @@
 import type { PosterCategory, PosterTemplate } from '../../types/posterStudio.ts';
 import { buildTemplateFromSeed, type TemplateSeed } from './templateArchetypes.ts';
+import { POSTER_V2_CATEGORIES, POSTER_V2_TEMPLATES } from './posterV2Catalog.ts';
+
+export { POSTER_V2_CATEGORIES, POSTER_V2_TEMPLATES };
 
 /**
  * 122 genuinely distinct, fully editable templates covering every requested category:
@@ -2204,7 +2207,10 @@ const TEMPLATE_SEEDS: TemplateSeed[] = [
   },
 ];
 
-export const POSTER_TEMPLATES: PosterTemplate[] = TEMPLATE_SEEDS.map(buildTemplateFromSeed);
+export const POSTER_TEMPLATES: PosterTemplate[] = [
+  ...TEMPLATE_SEEDS.map(buildTemplateFromSeed),
+  ...POSTER_V2_TEMPLATES,
+];
 
 export const POSTER_CATEGORIES: Array<PosterCategory | 'All' | 'My Templates'> = [
   'All',

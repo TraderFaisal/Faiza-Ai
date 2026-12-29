@@ -207,14 +207,16 @@ export const ResearchImageGallery: React.FC<ResearchImageGalleryProps> = ({
                     className="pointer-events-none z-10 absolute top-0 right-0 w-2.5 h-2.5 border-t-2 border-r-2"
                     style={{ borderColor: palette.accent }}
                   />
-                  <img
-                    src={img.thumbnailUrl}
-                    alt={img.title}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    onError={() => markBroken(img.id)}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
+                  {img.thumbnailUrl ? (
+                    <img
+                      src={img.thumbnailUrl}
+                      alt={img.title}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={() => markBroken(img.id)}
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : null}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
                   <span className="absolute top-1.5 right-1.5 p-1 bg-black/75 border border-white/15 text-white opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                     <Maximize2 className="w-3 h-3" />
@@ -338,17 +340,19 @@ export const ResearchImageGallery: React.FC<ResearchImageGalleryProps> = ({
 
             {/* Scrollable zoom canvas */}
             <div className="relative flex-1 min-h-[240px] max-h-[68dvh] bg-black overflow-auto flex items-center justify-center p-2">
-              <img
-                src={activeLightbox.url}
-                alt={activeLightbox.title}
-                referrerPolicy="no-referrer"
-                onClick={() => setZoom((z) => (z >= 2 ? 1 : z + 0.75))}
-                className="transition-transform duration-200 origin-center object-contain max-h-[65dvh] max-w-full cursor-zoom-in"
-                style={{
-                  transform: `scale(${zoom})`,
-                  cursor: zoom >= 2 ? 'zoom-out' : 'zoom-in',
-                }}
-              />
+              {activeLightbox.url ? (
+                <img
+                  src={activeLightbox.url}
+                  alt={activeLightbox.title}
+                  referrerPolicy="no-referrer"
+                  onClick={() => setZoom((z) => (z >= 2 ? 1 : z + 0.75))}
+                  className="transition-transform duration-200 origin-center object-contain max-h-[65dvh] max-w-full cursor-zoom-in"
+                  style={{
+                    transform: `scale(${zoom})`,
+                    cursor: zoom >= 2 ? 'zoom-out' : 'zoom-in',
+                  }}
+                />
+              ) : null}
 
               {visibleImages.length > 1 && (
                 <>

@@ -5,8 +5,8 @@ import {
   Bot,
   Brain,
   Check,
-  CheckCircle2,
   Clock,
+  Copy,
   Cpu,
   Download,
   Eye,
@@ -15,7 +15,6 @@ import {
   Globe,
   Image,
   KeyRound,
-  Laptop,
   Mail,
   Minus,
   Moon,
@@ -40,6 +39,15 @@ import {
 import { FAIZA_THEME_COLORS, getThemeColorMeta } from '../../constants/themes.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import {
+  DeviceResetSection,
+  type DeviceResetStatusPayload,
+} from '../../components/UserPanel/DeviceResetSection.tsx';
+import { TemplatePurchasesCard } from '../../components/UserPanel/TemplatePurchasesCard.tsx';
+import {
+  fetchMyTemplatePurchases,
+  type TemplatePurchaseRecord,
+} from '../../services/creativeCatalog/templatePurchaseClient.ts';
 import type {
   LanguagePreference,
   RoutingMode,
@@ -145,6 +153,9 @@ export const UserPanelPage: React.FC = () => {
   } = useFaiza();
 
   const [panelData, setPanelData] = useState<UserPanelDashboardData | null>(null);
+  const [deviceResetStatus, setDeviceResetStatus] = useState<DeviceResetStatusPayload | null>(null);
+  const [templatePurchases, setTemplatePurchases] = useState<TemplatePurchaseRecord[]>([]);
+  const [copiedLicense, setCopiedLicense] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -182,8 +193,25 @@ export const UserPanelPage: React.FC = () => {
   const loadPanel = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await apiClient.getUserPanelDashboard();
-      setPanelData(data);
+      const [panelRes, resetRes, purchasesRes] = await Promise.allSettled([
+        apiClient.getUserPanelDashboard(),
+        apiClient.getMyDeviceResetStatus(),
+        fetchMyTemplatePurchases(),
+      ]);
+
+      if (panelRes.status === 'fulfilled') {
+        setPanelData(panelRes.value);
+      } else {
+        throw panelRes.reason;
+      }
+
+      if (resetRes.status === 'fulfilled') {
+        setDeviceResetStatus(resetRes.value);
+      }
+
+      if (purchasesRes.status === 'fulfilled') {
+        setTemplatePurchases(purchasesRes.value.purchases);
+      }
     } catch (err) {
       setNotice({
         ok: false,
@@ -635,12 +663,30 @@ export const UserPanelPage: React.FC = () => {
                 </div>
               )}
 
-              <p className="font-mono text-xs text-slate-500 dark:text-[#8E9BB2] truncate">
-                {userProfile?.email || firebaseUser?.email}
-                {entitlement?.activeLicense
-                  ? ` · License ${entitlement.activeLicense.licenseNumber}`
-                  : ''}
-              </p>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-500 dark:text-[#8E9BB2] min-w-0">
+                <span className="truncate">{userProfile?.email || firebaseUser?.email}</span>
+                {entitlement?.activeLicense && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const licenseNo = entitlement.activeLicense?.licenseNumber;
+                      if (!licenseNo) return;
+                      navigator.clipboard?.writeText(licenseNo).catch(() => {});
+                      setCopiedLicense(true);
+                      window.setTimeout(() => setCopiedLicense(false), 1800);
+                    }}
+                    title="Copy license number"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/80 dark:bg-[#070911] border border-slate-200 dark:border-white/10 hover:border-[#77DDF7]/60 text-[11px] text-slate-700 dark:text-[#C5D2E8] shrink-0"
+                  >
+                    <span>License {entitlement.activeLicense.licenseNumber}</span>
+                    {copiedLicense ? (
+                      <Check className="w-3 h-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-[#77DDF7]" />
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1504,27 +1550,28 @@ export const UserPanelPage: React.FC = () => {
                 </div>
               )}
 
-              <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Laptop className="w-4 h-4 text-[#77DDF7]" />
-                  <div>
-                    <p className="font-medium">Bound Device Security</p>
-                    <p className="font-mono text-[10px] text-slate-500 dark:text-[#8E9BB2]">
-                      {entitlement?.registeredDevices.length || 0} registered · Current:{' '}
-                      {entitlement?.currentDeviceId?.slice(0, 12) || 'browser'}
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`inline-flex items-center gap-1 font-mono text-[11px] ${
-                    entitlement?.deviceAuthorized !== false ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {entitlement?.deviceAuthorized !== false ? 'AUTHORIZED' : 'MISMATCH'}
-                </span>
-              </div>
             </section>
+
+            {/* Self-Service Device Security & 15-Day Reset */}
+            <DeviceResetSection
+              firebaseUid={firebaseUser?.uid}
+              status={deviceResetStatus}
+              loading={loading}
+              deviceAuthorized={entitlement?.deviceAuthorized !== false}
+              fallbackCurrentDeviceId={entitlement?.currentDeviceId}
+              onRefresh={async () => {
+                await Promise.all([loadPanel(), refreshEntitlement()]);
+              }}
+              onNotice={setNotice}
+            />
+
+            {/* Single-Template Manual Payment Orders */}
+            <TemplatePurchasesCard
+              purchases={templatePurchases}
+              onOpenStudio={(studio) =>
+                setActivePage(studio === 'poster' ? 'poster-studio' : 'news-card-studio')
+              }
+            />
 
             {/* Recent Account Activity */}
             <section className="p-5 rounded-2xl bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/10 space-y-3 text-xs">

@@ -295,7 +295,7 @@ export const CaptionsStudioV2Tab: React.FC<CaptionsStudioV2TabProps> = ({
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
             Caption Presets ({CAPTION_TEMPLATES.length})
           </h3>
-          <div className="flex items-center gap-1 overflow-x-auto">
+          <div className="flex items-center gap-1 overflow-x-auto w-full sm:w-auto max-w-full pb-1 overscroll-x-contain">
             {categories.map((cat) => (
               <button
                 key={cat}

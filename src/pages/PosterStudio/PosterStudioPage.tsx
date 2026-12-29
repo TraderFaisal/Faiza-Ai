@@ -107,7 +107,13 @@ import { saveImageToGallery, shareImageExternal } from '../../services/visualDes
 import type { DesignReferenceItem } from '../../types/visualDesign.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
+import { TemplateUnlockModal } from '../../components/Billing/TemplateUnlockModal.tsx';
+import { useTemplatePurchases } from '../../hooks/useTemplatePurchases.ts';
 import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
+import {
+  resolveTemplatePricing,
+  type TemplatePricingInfo,
+} from '../../services/creativeCatalog/templatePricing.ts';
 
 const AUTOSAVE_DRAFT_KEY = 'faiza_poster_studio_autosave_draft_v1';
 
@@ -173,9 +179,35 @@ export const PosterStudioPage: React.FC = () => {
     },
     []
   );
+  const tplPurchases = useTemplatePurchases();
+  const [unlockModal, setUnlockModal] = useState<{
+    open: boolean;
+    templateName: string;
+    pricing: TemplatePricingInfo | null;
+  }>({ open: false, templateName: '', pricing: null });
   const isPosterTplUnlocked = useCallback(
-    (index: number) => isAdmin || index < studioAccess.posterMaxTemplates,
-    [isAdmin, studioAccess.posterMaxTemplates]
+    (index: number, tpl?: PosterTemplate) =>
+      isAdmin ||
+      index < studioAccess.posterMaxTemplates ||
+      Boolean(tpl && tplPurchases.isOwned('poster', tpl.id)),
+    [isAdmin, studioAccess.posterMaxTemplates, tplPurchases]
+  );
+  const openSingleTemplateUnlock = useCallback(
+    (tpl: PosterTemplate, globalIndex: number) => {
+      const pricing = resolveTemplatePricing({
+        studio: 'poster',
+        templateId: tpl.id,
+        globalIndex,
+        tags: tpl.tags,
+        isCustom: tpl.isCustom,
+      });
+      setUnlockModal({
+        open: true,
+        templateName: tpl.name,
+        pricing,
+      });
+    },
+    []
   );
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
@@ -206,13 +238,20 @@ export const PosterStudioPage: React.FC = () => {
     const timer = window.setTimeout(() => {
       if (!active) return;
       void (async () => {
-        const [tpls, savedAssets, savedFonts, savedProjects] = await Promise.all([
+        const results = await Promise.allSettled([
           listCustomTemplates(),
           listPosterAssets(),
           listCustomFonts(),
           listPosterProjects(),
         ]);
         if (!active) return;
+        const tpls = results[0].status === 'fulfilled' ? results[0].value : [];
+        const savedAssets = results[1].status === 'fulfilled' ? results[1].value : [];
+        const savedFonts = results[2].status === 'fulfilled' ? results[2].value : [];
+        const savedProjects =
+          results[3].status === 'fulfilled'
+            ? results[3].value
+            : { items: [], source: 'local' as const };
         startTransition(() => {
           setCustomTemplates(tpls);
           setAssets(savedAssets);
@@ -221,7 +260,7 @@ export const PosterStudioPage: React.FC = () => {
         });
 
         const defs = savedFonts.map(mapSavedFontToDef);
-        await Promise.all(
+        await Promise.allSettled(
           savedFonts.map((f) => registerCustomFontFace(f))
         );
         if (active) setCustomFonts(defs);
@@ -248,6 +287,24 @@ export const PosterStudioPage: React.FC = () => {
     const id = window.setTimeout(() => fitToViewport(doc.width, doc.height), 40);
     return () => window.clearTimeout(id);
   }, [doc.width, doc.height, fitToViewport]);
+
+  // Keep canvas fitted across viewport resize, tablet rotation, and dock toggles
+  useEffect(() => {
+    const el = canvasHostRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let timer = 0;
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        fitToViewport(doc.width, doc.height);
+      }, 90);
+    });
+    ro.observe(el);
+    return () => {
+      window.clearTimeout(timer);
+      ro.disconnect();
+    };
+  }, [doc.height, doc.width, fitToViewport]);
 
   // Safe debounced autosave draft in localStorage (strips heavy inline data URLs BEFORE stringify)
   useEffect(() => {
@@ -448,12 +505,8 @@ export const PosterStudioPage: React.FC = () => {
   const handleSelectTemplate = (template: PosterTemplate) => {
     if (!template.isCustom) {
       const idx = POSTER_TEMPLATES.findIndex((t) => t.id === template.id);
-      if (idx >= 0 && !isPosterTplUnlocked(idx)) {
-        openUpgrade(
-          'Unlock Poster Template',
-          `Your ${studioAccess.planName} plan includes the first ${studioAccess.posterMaxTemplates} starter Poster templates. Upgrade to a 1-Day Pass (৳29) or higher to unlock "${template.name}".`,
-          'PASS_1D'
-        );
+      if (idx >= 0 && !isPosterTplUnlocked(idx, template)) {
+        openSingleTemplateUnlock(template, idx);
         return;
       }
     }
@@ -751,15 +804,11 @@ export const PosterStudioPage: React.FC = () => {
             customFonts={customFonts}
             activeTemplateId={doc.sourceTemplateId}
             freeTemplateCount={studioAccess.posterMaxTemplates}
-            isTemplateUnlocked={(idx) => isPosterTplUnlocked(idx)}
+            isTemplateUnlocked={(idx, tpl) => isPosterTplUnlocked(idx, tpl)}
+            isTemplateOwned={(tpl) => tplPurchases.isOwned('poster', tpl.id)}
+            isTemplatePending={(tpl) => tplPurchases.isPending('poster', tpl.id)}
             onSelectTemplate={handleSelectTemplate}
-            onLockedClick={(tpl) =>
-              openUpgrade(
-                'Unlock Poster Template',
-                `Your ${studioAccess.planName} plan includes ${studioAccess.posterMaxTemplates} starter Poster templates. Upgrade to unlock "${tpl.name}".`,
-                'PASS_1D'
-              )
-            }
+            onLockedClick={(tpl, idx) => openSingleTemplateUnlock(tpl, idx)}
             onDeleteCustomTemplate={async (id) => {
               await deleteCustomTemplate(id);
               setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
@@ -912,7 +961,7 @@ export const PosterStudioPage: React.FC = () => {
             value={doc.title}
             onChange={(e) => commitDocument({ ...doc, title: e.target.value }, false)}
             aria-label="Poster project title"
-            className="h-8 w-36 sm:w-52 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs font-semibold text-white truncate focus:outline-none focus:border-rose-500"
+            className="h-8 w-28 sm:w-52 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs font-semibold text-white truncate focus:outline-none focus:border-rose-500"
           />
 
           <div className="flex items-center gap-0.5 border-l border-white/10 pl-1.5 shrink-0">
@@ -1330,7 +1379,14 @@ export const PosterStudioPage: React.FC = () => {
 
         {/* Mobile Bottom Sheet Drawer */}
         {mobileSheet && (
-          <div className="lg:hidden absolute inset-x-0 bottom-0 top-10 bg-[#0D111C] border-t border-white/15 z-40 flex flex-col shadow-2xl">
+          <>
+            <button
+              type="button"
+              aria-label="Close panel backdrop"
+              onClick={() => setMobileSheet(null)}
+              className="lg:hidden absolute inset-0 bg-black/50 z-30"
+            />
+            <div className="lg:hidden absolute inset-x-0 bottom-0 top-10 bg-[#0D111C] border-t border-white/15 z-40 flex flex-col shadow-2xl rounded-t-2xl overflow-hidden">
             <div className="h-11 px-3 border-b border-white/10 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1.5 overflow-x-auto">
                 {mobileSheet === 'left'
@@ -1377,7 +1433,8 @@ export const PosterStudioPage: React.FC = () => {
             <div className="flex-1 min-h-0 overflow-hidden">
               {mobileSheet === 'left' ? renderLeftPanelContent() : renderRightPanelContent()}
             </div>
-          </div>
+            </div>
+          </>
         )}
       </div>
 
@@ -1449,6 +1506,30 @@ export const PosterStudioPage: React.FC = () => {
         reason={upgradeModal.reason}
         currentPlanCode={studioAccess.planCode}
         recommendedCode={upgradeModal.recommendedCode}
+      />
+
+      <TemplateUnlockModal
+        open={unlockModal.open}
+        onClose={() => setUnlockModal((m) => ({ ...m, open: false }))}
+        onOpenBilling={() => {
+          setUnlockModal((m) => ({ ...m, open: false }));
+          setActivePage('billing');
+        }}
+        templateName={unlockModal.templateName}
+        pricing={unlockModal.pricing}
+        currentPlanCode={studioAccess.planCode}
+        isOwned={Boolean(
+          unlockModal.pricing &&
+            tplPurchases.isOwned(unlockModal.pricing.studio, unlockModal.pricing.templateId)
+        )}
+        isPending={Boolean(
+          unlockModal.pricing &&
+            tplPurchases.isPending(unlockModal.pricing.studio, unlockModal.pricing.templateId)
+        )}
+        onOrderSubmitted={(studio, id) => {
+          tplPurchases.markPending(studio, id);
+          showNotice('Order submitted! Admin verification pending.');
+        }}
       />
 
       <AiPosterModal

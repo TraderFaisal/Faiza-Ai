@@ -133,7 +133,7 @@ export const LogoGallery: React.FC<LogoGalleryProps> = ({
                 >
                   {item.thumbnailDataUrl || item.documentJson.mascotImageDataUrl ? (
                     <img
-                      src={item.thumbnailDataUrl || item.documentJson.mascotImageDataUrl || ''}
+                      src={item.thumbnailDataUrl || item.documentJson.mascotImageDataUrl || undefined}
                       alt={item.title}
                       className="w-full h-full object-cover"
                     />
@@ -255,7 +255,7 @@ export const LogoGallery: React.FC<LogoGalleryProps> = ({
             >
               {previewItem.thumbnailDataUrl || previewItem.documentJson.mascotImageDataUrl ? (
                 <img
-                  src={previewItem.thumbnailDataUrl || previewItem.documentJson.mascotImageDataUrl || ''}
+                  src={previewItem.thumbnailDataUrl || previewItem.documentJson.mascotImageDataUrl || undefined}
                   alt={previewItem.title}
                   className="w-full h-full object-contain"
                 />

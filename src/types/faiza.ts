@@ -802,6 +802,7 @@ export type AppPage =
   | 'news-card-studio'
   | 'logo-studio'
   | 'voice-studio'
+  | 'motion-studio'
   | 'photolink-studio'
   | 'notification-intelligence'
   | 'tools'

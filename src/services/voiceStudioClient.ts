@@ -96,9 +96,16 @@ export async function uploadVoiceStudioMedia(params: {
 
     xhr.onload = () => {
       try {
-        const json = JSON.parse(xhr.responseText || '{}');
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(json as { project: VoiceStudioProjectDetail; streamUrl: string | null });
+        const json = JSON.parse(xhr.responseText || '{}') as {
+          project?: VoiceStudioProjectDetail;
+          streamUrl?: string | null;
+          error?: string;
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && json.project) {
+          resolve({
+            project: json.project,
+            streamUrl: json.streamUrl ? resolveApiUrl(json.streamUrl) : null,
+          });
         } else {
           reject(new Error(json?.error || `Upload failed (${xhr.status})`));
         }
@@ -106,6 +113,7 @@ export async function uploadVoiceStudioMedia(params: {
         reject(new Error(`Upload failed (${xhr.status})`));
       }
     };
+    xhr.onabort = () => reject(new Error('Upload cancelled.'));
     xhr.onerror = () => reject(new Error('Network error during file upload.'));
     xhr.send(form);
   });

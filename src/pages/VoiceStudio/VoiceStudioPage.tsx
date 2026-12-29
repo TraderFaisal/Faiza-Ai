@@ -270,6 +270,8 @@ export const VoiceStudioPage: React.FC = () => {
         setProjects((prev) => prev.map((p) => (p.id === project.id ? project : p)));
         if (project.status === 'completed') {
           showNotice('Transcription complete! Open Editor, Captions, or Highlights.');
+        } else if (project.status === 'failed' && project.errorMessage) {
+          setErrorBanner(project.errorMessage);
         }
       } catch {
         // transient poll error ignored
@@ -328,6 +330,8 @@ export const VoiceStudioPage: React.FC = () => {
       setActiveProject(project);
       setStreamUrl(nextStream);
       setCaptionDraft(project.captionStyle || DEFAULT_CAPTION_STYLE);
+      setCurrentTimeSec(0);
+      setIsPlaying(false);
       setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)]);
       setActiveTab('transcribe');
       showNotice(`Uploaded "${file.name}" (${formatClock(project.media.durationSec)}).`);
@@ -422,6 +426,8 @@ export const VoiceStudioPage: React.FC = () => {
       setProjects((prev) => [copy, ...prev]);
       setActiveProject(copy);
       setStreamUrl(null);
+      setCurrentTimeSec(0);
+      setIsPlaying(false);
       setShowHistoryDrawer(false);
       showNotice(`Duplicated project as "${copy.title}".`);
     } catch (err) {
@@ -851,7 +857,7 @@ export const VoiceStudioPage: React.FC = () => {
     <div
       ref={scrollContainerRef}
       onScroll={(e) => setShowBackToTop(e.currentTarget.scrollTop > 380)}
-      className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain scroll-smooth w-full bg-[#070908] text-zinc-100 pb-24"
+      className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain scroll-smooth w-full bg-[#070908] text-zinc-100 pb-[calc(6rem+env(safe-area-inset-bottom))]"
     >
       <div
         className="w-full"
@@ -882,11 +888,11 @@ export const VoiceStudioPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowHistoryDrawer((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/[0.1] bg-[#0E1311] text-xs font-medium text-zinc-200 hover:border-emerald-400/40 hover:bg-[#131917] transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.1] bg-[#0E1311] text-xs font-medium text-zinc-200 hover:border-emerald-400/40 hover:bg-[#131917] transition-colors whitespace-nowrap shrink-0"
               >
                 <History className="w-3.5 h-3.5 text-emerald-400" />
                 Projects ({projects.length})
@@ -895,7 +901,7 @@ export const VoiceStudioPage: React.FC = () => {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Upload Media
@@ -903,7 +909,7 @@ export const VoiceStudioPage: React.FC = () => {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept={VOICE_STUDIO_SUPPORTED_EXTS.join(',')}
+                accept={`audio/*,video/*,${VOICE_STUDIO_SUPPORTED_EXTS.join(',')}`}
                 className="hidden"
                 onChange={(e) => void handleFileSelected(e.target.files?.[0])}
               />
@@ -1008,13 +1014,17 @@ export const VoiceStudioPage: React.FC = () => {
                                 type="text"
                                 value={renameDraft}
                                 onChange={(e) => setRenameDraft(e.target.value)}
-                                className="w-full rounded border border-emerald-500/60 bg-black px-1.5 py-0.5 text-xs text-zinc-100"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void handleRenameSubmit(p.id);
+                                  else if (e.key === 'Escape') setEditingProjectId(null);
+                                }}
+                                className="w-full rounded border border-emerald-500/60 bg-black px-2 py-1 text-xs text-zinc-100"
                                 autoFocus
                               />
                               <button
                                 type="button"
                                 onClick={() => void handleRenameSubmit(p.id)}
-                                className="p-1 text-emerald-400"
+                                className="p-2 text-emerald-400 shrink-0"
                                 aria-label="Save name"
                               >
                                 <Check className="w-3.5 h-3.5" />
@@ -1243,27 +1253,22 @@ export const VoiceStudioPage: React.FC = () => {
                       playsInline
                       onPlay={() => setIsPlaying(true)}
                       onPause={() => setIsPlaying(false)}
+                      onEnded={() => setIsPlaying(false)}
                       onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
-                      className="w-full max-h-[260px] rounded-xl bg-black border border-white/[0.08]"
+                      className="w-full max-h-[280px] sm:max-h-[340px] rounded-xl bg-black border border-white/[0.08]"
                     />
                   ) : (
                     <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-[#080B0A] px-3 py-2.5">
-                      <button
-                        type="button"
-                        onClick={togglePlayback}
-                        className="w-9 h-9 rounded-full bg-emerald-500 text-zinc-950 flex items-center justify-center hover:bg-emerald-400 shrink-0 transition-colors"
-                        aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-                      >
-                        {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                      </button>
                       <audio
                         ref={mediaRef as React.RefObject<HTMLAudioElement>}
                         src={streamUrl}
                         controls
+                        preload="metadata"
                         onPlay={() => setIsPlaying(true)}
                         onPause={() => setIsPlaying(false)}
+                        onEnded={() => setIsPlaying(false)}
                         onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
-                        className="w-full h-9"
+                        className="w-full h-10"
                       />
                     </div>
                   )}
@@ -1439,12 +1444,12 @@ export const VoiceStudioPage: React.FC = () => {
                   {/* Orchestrator & Audio Processing Controls */}
                   <section className="rounded-xl border border-zinc-800 bg-[#121715] p-4 space-y-4">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs w-full lg:w-auto">
                         <select
                           value={selectedLanguage}
                           onChange={(e) => setSelectedLanguage(e.target.value)}
                           disabled={isJobRunning}
-                          className="rounded-lg border border-zinc-800 bg-[#0D1210] px-2.5 py-1.5 text-zinc-100"
+                          className="flex-1 sm:flex-none min-w-[140px] min-h-[38px] sm:min-h-0 rounded-lg border border-zinc-800 bg-[#0D1210] px-2.5 py-1.5 text-zinc-100"
                           aria-label="Audio language"
                         >
                           {VOICE_STUDIO_LANGUAGES.map((lang) => (
@@ -1458,7 +1463,7 @@ export const VoiceStudioPage: React.FC = () => {
                           value={selectedProvider}
                           onChange={(e) => setSelectedProvider(e.target.value as VoiceStudioSttProviderId)}
                           disabled={isJobRunning}
-                          className="rounded-lg border border-zinc-800 bg-[#0D1210] px-2.5 py-1.5 text-zinc-100"
+                          className="flex-1 sm:flex-none min-w-[150px] min-h-[38px] sm:min-h-0 rounded-lg border border-zinc-800 bg-[#0D1210] px-2.5 py-1.5 text-zinc-100"
                           aria-label="Speech-to-text engine"
                         >
                           {(providers.length > 0
@@ -1478,43 +1483,43 @@ export const VoiceStudioPage: React.FC = () => {
                           ))}
                         </select>
 
-                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer min-h-[36px] sm:min-h-0">
                           <input
                             type="checkbox"
                             checked={enableDiarization}
                             disabled={isJobRunning}
                             onChange={(e) => setEnableDiarization(e.target.checked)}
-                            className="accent-emerald-500 w-3.5 h-3.5"
+                            className="accent-emerald-500 w-4 h-4 sm:w-3.5 sm:h-3.5"
                           />
                           Speakers
                         </label>
-                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer min-h-[36px] sm:min-h-0">
                           <input
                             type="checkbox"
                             checked={removeFillerWords}
                             disabled={isJobRunning}
                             onChange={(e) => setRemoveFillerWords(e.target.checked)}
-                            className="accent-emerald-500 w-3.5 h-3.5"
+                            className="accent-emerald-500 w-4 h-4 sm:w-3.5 sm:h-3.5"
                           />
                           Remove fillers
                         </label>
-                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer min-h-[36px] sm:min-h-0">
                           <input
                             type="checkbox"
                             checked={autoCorrectGrammar}
                             disabled={isJobRunning}
                             onChange={(e) => setAutoCorrectGrammar(e.target.checked)}
-                            className="accent-emerald-500 w-3.5 h-3.5"
+                            className="accent-emerald-500 w-4 h-4 sm:w-3.5 sm:h-3.5"
                           />
                           AI grammar pass
                         </label>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => setShowAdvancedOrchestrator((v) => !v)}
-                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-zinc-800 text-xs text-zinc-300 hover:border-zinc-700"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-2 rounded-lg border border-zinc-800 text-xs text-zinc-300 hover:border-zinc-700 whitespace-nowrap"
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" />
                           Audio &amp; Priority
@@ -1523,7 +1528,7 @@ export const VoiceStudioPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void handleCancelJob()}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-500/50 bg-red-500/10 text-red-300 text-xs font-semibold hover:bg-red-500/20"
+                            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 py-2 rounded-lg border border-red-500/50 bg-red-500/10 text-red-300 text-xs font-semibold hover:bg-red-500/20 whitespace-nowrap"
                           >
                             <Square className="w-3.5 h-3.5 fill-current" />
                             Cancel
@@ -1533,7 +1538,7 @@ export const VoiceStudioPage: React.FC = () => {
                             type="button"
                             onClick={() => void handleStartTranscription()}
                             disabled={activeProject.mediaExpired}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-40"
+                            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-4 py-2 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-40 whitespace-nowrap"
                           >
                             <Mic className="w-3.5 h-3.5" />
                             {activeProject.segments.length > 0 ? 'Re-Transcribe' : 'Start Transcription'}
@@ -1808,7 +1813,7 @@ export const VoiceStudioPage: React.FC = () => {
         <button
           type="button"
           onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="fixed bottom-20 md:bottom-6 right-5 z-30 w-10 h-10 rounded-full border border-emerald-400/35 bg-[#0E1311]/95 backdrop-blur-md text-emerald-300 shadow-lg flex items-center justify-center hover:bg-emerald-500 hover:text-zinc-950 transition-colors"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 right-5 z-30 w-11 h-11 rounded-full border border-emerald-400/35 bg-[#0E1311]/95 backdrop-blur-md text-emerald-300 shadow-lg flex items-center justify-center hover:bg-emerald-500 hover:text-zinc-950 transition-colors"
           aria-label="Scroll to top"
           title="Back to top"
         >

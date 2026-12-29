@@ -1,15 +1,22 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Heart, LayoutGrid, Lock, Rows2, Search, Trash2 } from 'lucide-react';
+import { Bookmark, Heart, LayoutGrid, Rows2, Search, Trash2 } from 'lucide-react';
 import type { PosterCategory, PosterFontDef, PosterTemplate } from '../../types/posterStudio.ts';
 import {
   getSubCategoriesForCategory,
   POSTER_CATEGORIES,
   POSTER_TEMPLATES,
+  POSTER_V2_CATEGORIES,
 } from '../../services/posterStudio/templateCatalog.ts';
+import {
+  FREE_POSTER_STARTER_COUNT,
+  resolveTemplatePricing,
+  type TemplatePlanTier,
+} from '../../services/creativeCatalog/templatePricing.ts';
+import { GoldCrownSvg, GoldDiamondSvg, GoldTierBadge } from '../Billing/GoldTierBadge.tsx';
 import { PosterRenderSurface } from './PosterRenderSurface.tsx';
 
 const FAV_STORAGE_KEY = 'faiza_poster_favorites_v1';
-const PAGE_STEP = 12;
+const PAGE_STEP = 10;
 
 function loadFavorites(): string[] {
   try {
@@ -28,8 +35,10 @@ interface TemplateGalleryProps {
   activeTemplateId?: string;
   freeTemplateCount?: number;
   isTemplateUnlocked?: (index: number, template: PosterTemplate) => boolean;
+  isTemplateOwned?: (template: PosterTemplate) => boolean;
+  isTemplatePending?: (template: PosterTemplate) => boolean;
   onSelectTemplate: (template: PosterTemplate) => void;
-  onLockedClick?: (template: PosterTemplate) => void;
+  onLockedClick?: (template: PosterTemplate, globalIndex: number) => void;
   onDeleteCustomTemplate: (id: string) => void;
 }
 
@@ -52,7 +61,7 @@ const TemplateMiniPreview: React.FC<{
         const entry = entries[0];
         if (entry) setIsVisible(entry.isIntersecting);
       },
-      { rootMargin: '220px 0px', threshold: 0.01 }
+      { rootMargin: '120px 0px', threshold: 0.01 }
     );
     io.observe(el);
     return () => io.disconnect();
@@ -129,8 +138,10 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
   customTemplates,
   customFonts,
   activeTemplateId,
-  freeTemplateCount = 8,
+  freeTemplateCount = FREE_POSTER_STARTER_COUNT,
   isTemplateUnlocked,
+  isTemplateOwned,
+  isTemplatePending,
   onSelectTemplate,
   onLockedClick,
   onDeleteCustomTemplate,
@@ -139,7 +150,10 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
   const deferredQuery = useDeferredValue(query);
   const [category, setCategory] = useState<PosterCategory | 'All' | 'My Templates'>('All');
   const [subCategory, setSubCategory] = useState<string>('All');
-  const [scopeTab, setScopeTab] = useState<'ALL' | 'FREE' | 'FAV'>('ALL');
+  const [scopeTab, setScopeTab] = useState<'ALL' | 'V2' | 'FREE' | 'OWNED' | 'FAV'>('ALL');
+  const [v2CatFilter, setV2CatFilter] = useState<string>('ALL');
+  const [tierFilter, setTierFilter] = useState<'ALL' | TemplatePlanTier>('ALL');
+  const [sortBy, setSortBy] = useState<'DEFAULT' | 'PRICE_LOW' | 'NEWEST' | 'NAME'>('DEFAULT');
   const [viewMode, setViewMode] = useState<'GRID' | 'LARGE'>('GRID');
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
@@ -150,8 +164,40 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
     return map;
   }, []);
 
+  const pricingMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resolveTemplatePricing>>();
+    POSTER_TEMPLATES.forEach((t, idx) => {
+      map.set(
+        t.id,
+        resolveTemplatePricing({
+          studio: 'poster',
+          templateId: t.id,
+          globalIndex: idx,
+          tags: t.tags,
+        })
+      );
+    });
+    return map;
+  }, []);
+
+  const getPricing = (tpl: PosterTemplate) => {
+    if (tpl.isCustom) {
+      return resolveTemplatePricing({ studio: 'poster', templateId: tpl.id, globalIndex: 0, isCustom: true });
+    }
+    return (
+      pricingMap.get(tpl.id) ||
+      resolveTemplatePricing({
+        studio: 'poster',
+        templateId: tpl.id,
+        globalIndex: builtInIndexMap.get(tpl.id) ?? 999,
+        tags: tpl.tags,
+      })
+    );
+  };
+
   const checkUnlocked = (tpl: PosterTemplate): boolean => {
     if (tpl.isCustom) return true;
+    if (isTemplateOwned?.(tpl)) return true;
     const idx = builtInIndexMap.get(tpl.id) ?? 0;
     if (isTemplateUnlocked) return isTemplateUnlocked(idx, tpl);
     return idx < freeTemplateCount;
@@ -184,10 +230,16 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
 
     const favSet = new Set(favorites);
     const q = deferredQuery.trim().toLowerCase();
-    return source.filter((tpl) => {
+    const list = source.filter((tpl) => {
+      const isV2 = tpl.tags?.includes('poster-v2');
+      const pricing = getPricing(tpl);
+      if (scopeTab === 'V2' && !isV2) return false;
+      if (scopeTab === 'OWNED' && !isTemplateOwned?.(tpl)) return false;
+      if (v2CatFilter !== 'ALL' && !tpl.tags?.includes(v2CatFilter)) return false;
+      if (tierFilter !== 'ALL' && pricing.tier !== tierFilter) return false;
       if (subCategory !== 'All' && tpl.subCategory !== subCategory) return false;
       if (scopeTab === 'FAV' && !favSet.has(tpl.id)) return false;
-      if (scopeTab === 'FREE' && !checkUnlocked(tpl)) return false;
+      if (scopeTab === 'FREE' && !pricing.isFree) return false;
       if (!q) return true;
       return (
         tpl.name.toLowerCase().includes(q) ||
@@ -196,8 +248,24 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
         tpl.tags.some((tag) => tag.toLowerCase().includes(q))
       );
     });
+    if (sortBy === 'NAME') return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    if (sortBy === 'PRICE_LOW') {
+      return [...list].sort((a, b) => getPricing(a).singlePriceBdt - getPricing(b).singlePriceBdt);
+    }
+    if (sortBy === 'NEWEST') {
+      return [...list].sort(
+        (a, b) => Number(b.tags?.includes('poster-v2')) - Number(a.tags?.includes('poster-v2')) || a.id.localeCompare(b.id)
+      );
+    }
+    return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, customTemplates, deferredQuery, subCategory, scopeTab, favorites, builtInIndexMap, isTemplateUnlocked, freeTemplateCount]);
+  }, [category, customTemplates, deferredQuery, subCategory, scopeTab, v2CatFilter, tierFilter, sortBy, favorites, builtInIndexMap, isTemplateUnlocked, isTemplateOwned, freeTemplateCount, pricingMap]);
+
+  const paidCount = useMemo(
+    () => POSTER_TEMPLATES.filter((t) => !getPricing(t).isFree).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pricingMap]
+  );
 
   const shown = filtered.slice(0, visibleCount);
 
@@ -210,7 +278,7 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
               Template Library
             </h3>
             <span className="text-[10px] text-slate-400 tabular-nums">
-              {shown.length}/{filtered.length} shown
+              {shown.length}/{filtered.length} · <span className="text-emerald-300">{FREE_POSTER_STARTER_COUNT} Free</span> · <span className="text-amber-300">{paidCount} Paid</span>
             </span>
           </div>
           <button
@@ -225,12 +293,14 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
         </div>
 
         {/* Scope Chips */}
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-white/[0.03] p-1 border border-white/10">
+        <div className="grid grid-cols-5 gap-1 rounded-lg bg-white/[0.03] p-1 border border-white/10">
           {(
             [
               { id: 'ALL', label: 'All' },
-              { id: 'FREE', label: 'Unlocked' },
-              { id: 'FAV', label: `Fav (${favorites.length})` },
+              { id: 'V2', label: 'V2' },
+              { id: 'FREE', label: 'Free' },
+              { id: 'OWNED', label: 'Owned' },
+              { id: 'FAV', label: 'Fav' },
             ] as const
           ).map((tab) => (
             <button
@@ -240,9 +310,13 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
                 setScopeTab(tab.id);
                 setVisibleCount(PAGE_STEP);
               }}
-              className={`h-7 rounded-md text-[10px] font-semibold transition-colors ${
+              className={`h-7 rounded-md text-[10px] font-semibold transition-colors whitespace-nowrap ${
                 scopeTab === tab.id
-                  ? 'bg-rose-600 text-white'
+                  ? tab.id === 'V2'
+                    ? 'bg-cyan-500 text-slate-950 font-bold'
+                    : tab.id === 'FREE' || tab.id === 'OWNED'
+                      ? 'bg-emerald-500 text-slate-950 font-bold'
+                      : 'bg-rose-600 text-white'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -250,6 +324,76 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
             </button>
           ))}
         </div>
+
+        {/* Tier & Sort */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <select
+            value={tierFilter}
+            onChange={(e) => {
+              setTierFilter(e.target.value as 'ALL' | TemplatePlanTier);
+              setVisibleCount(PAGE_STEP);
+            }}
+            aria-label="Filter poster tier"
+            className="h-7 px-2 rounded-lg bg-[#141926] border border-white/10 text-[10px] text-slate-200"
+          >
+            <option value="ALL">All Plans &amp; Prices</option>
+            <option value="FREE">Free Starter (৳0)</option>
+            <option value="PASS_1D">1-Day Pass (৳9)</option>
+            <option value="PASS_7D">7-Day Plan (৳15)</option>
+            <option value="PASS_15D">15-Day Pro (৳19)</option>
+            <option value="PLAN_30D">30-Day Pro (৳29)</option>
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => {
+              setSortBy(e.target.value as 'DEFAULT' | 'PRICE_LOW' | 'NEWEST' | 'NAME');
+              setVisibleCount(PAGE_STEP);
+            }}
+            aria-label="Sort poster templates"
+            className="h-7 px-2 rounded-lg bg-[#141926] border border-white/10 text-[10px] text-slate-200"
+          >
+            <option value="DEFAULT">Sort: Default</option>
+            <option value="PRICE_LOW">Sort: Price Low → High</option>
+            <option value="NEWEST">Sort: V2 Newest</option>
+            <option value="NAME">Sort: Name A–Z</option>
+          </select>
+        </div>
+
+        {scopeTab === 'V2' && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => {
+                setV2CatFilter('ALL');
+                setVisibleCount(PAGE_STEP);
+              }}
+              className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                v2CatFilter === 'ALL'
+                  ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
+                  : 'border-white/10 bg-white/[0.03] text-slate-300'
+              }`}
+            >
+              All 100
+            </button>
+            {POSTER_V2_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => {
+                  setV2CatFilter(cat.id);
+                  setVisibleCount(PAGE_STEP);
+                }}
+                className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                  v2CatFilter === cat.id
+                    ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
+                    : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
+                }`}
+              >
+                {cat.shortLabel}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -323,58 +467,87 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
               {shown.map((tpl) => {
                 const isActive = tpl.id === activeTemplateId;
                 const unlocked = checkUnlocked(tpl);
+                const owned = Boolean(isTemplateOwned?.(tpl));
+                const pending = Boolean(isTemplatePending?.(tpl));
+                const pricing = getPricing(tpl);
                 const isFav = favorites.includes(tpl.id);
                 const bIdx = builtInIndexMap.get(tpl.id) ?? 999;
 
                 return (
                   <div
                     key={tpl.id}
-                    style={{ contentVisibility: 'auto' }}
-                    className={`group relative rounded-lg border transition-all overflow-hidden bg-white/[0.03] ${
+                    style={{ contentVisibility: 'auto', contain: 'layout style' }}
+                    className={`group relative rounded-xl border overflow-hidden ${
                       isActive
-                        ? 'border-rose-500 ring-1 ring-rose-500/40'
-                        : unlocked
-                          ? 'border-white/10 hover:border-white/25'
-                          : 'border-amber-500/25 hover:border-amber-400/50'
+                        ? 'border-rose-400 ring-2 ring-rose-500/45 bg-slate-900/95 shadow-[0_0_20px_rgba(244,63,94,0.28)]'
+                        : !unlocked
+                          ? 'faiza-gold-card'
+                          : 'faiza-gold-surface-card'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => {
                         if (!unlocked && onLockedClick) {
-                          onLockedClick(tpl);
+                          onLockedClick(tpl, bIdx);
                           return;
                         }
                         onSelectTemplate(tpl);
                       }}
-                      className="w-full text-left p-1.5 space-y-1.5"
+                      className="w-full text-left p-1.5 space-y-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                     >
-                      <div className="relative">
+                      <div className="relative rounded-lg overflow-hidden ring-1 ring-white/10">
                         <TemplateMiniPreview
                           template={tpl}
                           customFonts={customFonts}
                           large={viewMode === 'LARGE'}
                         />
-                        <div className="absolute top-1.5 left-1.5 flex items-center gap-1 pointer-events-none">
-                          {!unlocked ? (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/95 text-[9px] font-extrabold text-slate-950">
-                              <Lock className="w-2.5 h-2.5" />
-                              PRO
-                            </span>
-                          ) : !tpl.isCustom && bIdx < freeTemplateCount ? (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/90 text-[9px] font-bold text-slate-950">
-                              FREE
-                            </span>
-                          ) : null}
+                        <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none" />
+                        <div className="absolute top-1.5 left-1.5 flex items-center gap-1 pointer-events-none z-10">
+                          {owned ? (
+                            <GoldTierBadge variant="owned" size="xs" />
+                          ) : pending ? (
+                            <GoldTierBadge variant="pending" size="xs" />
+                          ) : pricing.isFree ? (
+                            <GoldTierBadge variant="free" size="xs" />
+                          ) : !unlocked ? (
+                            <GoldTierBadge
+                              variant={pricing.isPro ? 'pro' : 'paid'}
+                              label={pricing.shortBadge}
+                              priceBdt={pricing.singlePriceBdt}
+                              size="xs"
+                            />
+                          ) : (
+                            <GoldTierBadge
+                              variant={pricing.isPro ? 'pro' : 'paid'}
+                              label={pricing.shortBadge}
+                              showPrice={false}
+                              size="xs"
+                            />
+                          )}
                         </div>
                       </div>
-                      <div className="px-0.5">
-                        <div className="text-[11px] font-medium text-slate-100 truncate pr-6">
-                          {tpl.name}
+                      <div className="px-0.5 space-y-1.5">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-semibold text-slate-50 truncate leading-tight">
+                              {tpl.name}
+                            </div>
+                            <div className="text-[9.5px] text-slate-400 truncate mt-0.5">
+                              {tpl.subCategory}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          {tpl.subCategory} · {tpl.width}×{tpl.height}
-                        </div>
+                        {!unlocked && !owned && !pending && (
+                          <div className="faiza-gold-cta h-7 w-full rounded-lg flex items-center justify-center gap-1 text-[10px] font-black tracking-wide">
+                            {pricing.isPro ? (
+                              <GoldCrownSvg className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <GoldDiamondSvg className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>Unlock · ৳{pricing.singlePriceBdt}</span>
+                          </div>
+                        )}
                       </div>
                     </button>
 
@@ -382,7 +555,7 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
                       type="button"
                       onClick={() => toggleFavorite(tpl.id)}
                       aria-label={isFav ? 'Remove favorite' : 'Favorite template'}
-                      className="absolute top-2 right-2 p-1 rounded bg-black/70 text-slate-200 hover:text-rose-400 transition-colors"
+                      className="absolute top-2.5 right-2.5 z-10 p-1 rounded-full bg-black/65 backdrop-blur-xs border border-white/15 text-slate-200 hover:text-rose-400 hover:border-rose-400/50 transition-colors"
                     >
                       <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-rose-400 text-rose-400' : ''}`} />
                     </button>

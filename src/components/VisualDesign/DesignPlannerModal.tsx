@@ -209,7 +209,11 @@ export const DesignPlannerModal: React.FC<DesignPlannerModalProps> = ({
                     key={r.id}
                     className="flex items-center gap-2 pr-2.5 rounded-lg border border-white/10 bg-white/[0.03] overflow-hidden"
                   >
-                    <img src={r.imageUrl} alt={r.title} className="w-9 h-9 object-cover" />
+                    {r.imageUrl ? (
+                      <img src={r.imageUrl} alt={r.title} className="w-9 h-9 object-cover" />
+                    ) : (
+                      <div className="w-9 h-9 bg-white/5 shrink-0" />
+                    )}
                     <div className="min-w-0">
                       <div className="text-[11px] font-semibold text-white truncate max-w-[140px]">
                         {r.title}

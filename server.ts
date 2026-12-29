@@ -39,6 +39,9 @@ import { createLogoStudioRouter } from './src/routes/logoStudioRoutes.ts';
 import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
 import { createAgenticRouter } from './src/routes/agenticRoutes.ts';
 import { createVoiceStudioRouter } from './src/routes/voiceStudioRoutes.ts';
+import { createMotionStudioRouter } from './src/routes/motionStudioRoutes.ts';
+import { createCreativeCatalogRouter } from './src/routes/creativeCatalogRoutes.ts';
+import { createTemplatePurchaseRouter } from './src/routes/templatePurchaseRoutes.ts';
 import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
 import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
 import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
@@ -856,6 +859,12 @@ async function startServer() {
       needColumn('voice_studio_projects', 'last_job_options_json', `ALTER TABLE voice_studio_projects ADD COLUMN IF NOT EXISTS last_job_options_json JSONB`);
       needColumn('voice_studio_segments', 'corrected_text', `ALTER TABLE voice_studio_segments ADD COLUMN IF NOT EXISTS corrected_text TEXT`);
       needColumn('voice_studio_translations', 'translation_style', `ALTER TABLE voice_studio_translations ADD COLUMN IF NOT EXISTS translation_style TEXT NOT NULL DEFAULT 'natural'`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS creative_brand_profiles (user_id TEXT PRIMARY KEY, profile_json JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS template_purchases (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, studio TEXT NOT NULL, template_id TEXT NOT NULL, template_name TEXT NOT NULL, plan_tier TEXT NOT NULL, amount_bdt INTEGER NOT NULL, payment_method TEXT NOT NULL, sender_number TEXT, transaction_id TEXT NOT NULL, payment_reference TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'PENDING', admin_note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ, reviewed_by INTEGER)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS template_purchases_user_status_idx ON template_purchases (user_id, status)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS template_purchases_studio_tpl_idx ON template_purchases (studio, template_id)`);
+      needColumn('users', 'last_device_reset_at', `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_device_reset_at TIMESTAMPTZ`);
+      needColumn('users', 'device_reset_count', `ALTER TABLE users ADD COLUMN IF NOT EXISTS device_reset_count INTEGER NOT NULL DEFAULT 0`);
 
       for (const stmt of missingDdl) {
         let stopForPermissions = false;
@@ -1005,6 +1014,9 @@ async function startServer() {
   app.use('/api', createVisualDesignRouter(checkRateLimit));
   app.use('/api', createAgenticRouter(checkRateLimit));
   app.use('/api', createVoiceStudioRouter(checkRateLimit));
+  app.use('/api', createMotionStudioRouter(checkRateLimit));
+  app.use('/api', createCreativeCatalogRouter(checkRateLimit));
+  app.use('/api', createTemplatePurchaseRouter(checkRateLimit));
   app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {

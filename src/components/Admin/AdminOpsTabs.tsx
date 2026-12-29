@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Laptop, Plus, RotateCcw, Save, Send, ShieldAlert, Trash2, Wallet } from 'lucide-react';
 import { apiClient } from '../../services/apiClient.ts';
 import type { PaymentMethodInfo, PaymentRecord, PaymentStatus, SubscriptionPlan } from '../../types/faiza.ts';
+import {
+  fetchAdminTemplatePurchases,
+  reviewAdminTemplatePurchase,
+  type TemplatePurchaseRecord,
+} from '../../services/creativeCatalog/templatePurchaseClient.ts';
 
 // ---------------- LICENSES TAB ----------------
 export const AdminLicensesTab: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
@@ -147,6 +152,7 @@ export const AdminLicensesTab: React.FC<{ onChanged?: () => void }> = ({ onChang
 // ---------------- PAYMENTS TAB ----------------
 export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
   const [rows, setRows] = useState<PaymentRecord[]>([]);
+  const [tplOrders, setTplOrders] = useState<TemplatePurchaseRecord[]>([]);
   const [methods, setMethods] = useState<PaymentMethodInfo[]>([]);
   const [drafts, setDrafts] = useState<Record<string, PaymentMethodInfo>>({});
   const [loading, setLoading] = useState(true);
@@ -166,12 +172,14 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [payRes, methodRes] = await Promise.all([
+      const [payRes, methodRes, tplRes] = await Promise.all([
         apiClient.listAdminPayments(),
         apiClient.listAdminPaymentMethods(),
+        fetchAdminTemplatePurchases('ALL').catch(() => [] as TemplatePurchaseRecord[]),
       ]);
       setRows(payRes);
       setMethods(methodRes);
+      setTplOrders(tplRes);
       const nextDrafts: Record<string, PaymentMethodInfo> = {};
       for (const m of methodRes) {
         nextDrafts[m.id] = { ...m };
@@ -191,6 +199,18 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
     setMsg({ ok: true, text: `Updated payment status to ${status}.` });
     await load();
     onChanged?.();
+  };
+
+  const handleTemplateOrderReview = async (id: string, status: 'APPROVED' | 'REJECTED') => {
+    setMsg(null);
+    try {
+      await reviewAdminTemplatePurchase(id, status);
+      setMsg({ ok: true, text: `Single-template order marked as ${status}.` });
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : 'Failed to update template order.' });
+    }
   };
 
   const handleSaveMethod = async (id: string) => {
@@ -544,6 +564,97 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
                       <option value="CANCELLED">CANCELLED</option>
                       <option value="REFUNDED">REFUNDED (Revoke)</option>
                     </select>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Single-Template Manual Payment Orders */}
+      <div className="rounded-xl border border-emerald-400/25 bg-[#0C1220] overflow-x-auto">
+        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white">Single-Template Manual Payment Orders</h3>
+            <p className="text-[11px] text-[#8E9BB2]">
+              Low-cost Poster &amp; News template unlocks submitted with bKash/Nagad/Rocket TrxID.
+            </p>
+          </div>
+          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold">
+            {tplOrders.filter((o) => o.status === 'PENDING').length} Pending
+          </span>
+        </div>
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-white/10 text-[#8E9BB2] font-mono text-[11px]">
+              <th className="py-2.5 px-4">Ref / TrxID</th>
+              <th className="py-2.5 px-3">User</th>
+              <th className="py-2.5 px-3">Template</th>
+              <th className="py-2.5 px-3">Method / Sender</th>
+              <th className="py-2.5 px-3">Amount</th>
+              <th className="py-2.5 px-3">Status</th>
+              <th className="py-2.5 px-4 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/10 font-mono">
+            {tplOrders.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-5 text-center text-[#8E9BB2]">
+                  No single-template orders yet.
+                </td>
+              </tr>
+            ) : (
+              tplOrders.map((o) => (
+                <tr key={o.id}>
+                  <td className="py-2.5 px-4 text-[11px]">
+                    {o.paymentReference}
+                    <span className="block text-[10px] text-[#77DDF7]">TX: {o.transactionId}</span>
+                  </td>
+                  <td className="py-2.5 px-3 font-sans">{o.userEmail || `User #${o.userId}`}</td>
+                  <td className="py-2.5 px-3 font-sans">
+                    <span className="text-white">{o.templateName}</span>
+                    <span className="block text-[10px] text-[#8E9BB2] uppercase">
+                      {o.studio} · {o.planTier}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-[11px]">
+                    {o.paymentMethod}
+                    {o.senderNumber && <span className="block text-[10px] text-[#8E9BB2]">{o.senderNumber}</span>}
+                  </td>
+                  <td className="py-2.5 px-3 tabular-nums text-emerald-300 font-bold">৳{o.amountBdt}</td>
+                  <td className="py-2.5 px-3">
+                    <span
+                      className={
+                        o.status === 'APPROVED'
+                          ? 'text-emerald-400'
+                          : o.status === 'PENDING'
+                            ? 'text-amber-300'
+                            : 'text-rose-400'
+                      }
+                    >
+                      {o.status}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                    {o.status !== 'APPROVED' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleTemplateOrderReview(o.id, 'APPROVED')}
+                        className="px-2.5 py-1 rounded bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[10px] font-semibold hover:bg-emerald-500/35"
+                      >
+                        Approve
+                      </button>
+                    )}
+                    {o.status === 'PENDING' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleTemplateOrderReview(o.id, 'REJECTED')}
+                        className="px-2.5 py-1 rounded bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[10px] font-semibold hover:bg-rose-500/30"
+                      >
+                        Reject
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))

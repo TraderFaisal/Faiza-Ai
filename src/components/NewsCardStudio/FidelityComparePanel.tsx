@@ -207,11 +207,13 @@ export const FidelityComparePanel: React.FC<FidelityComparePanelProps> = ({
 
         {profile && (
           <div className="rounded-xl border border-white/10 bg-[#0d141d] p-2.5 flex items-center gap-2.5">
-            <img
-              src={profile.imageUrl}
-              alt={profile.refCode}
-              className="w-12 h-14 rounded-lg object-cover border border-white/15 shrink-0"
-            />
+            {profile.imageUrl && (
+              <img
+                src={profile.imageUrl}
+                alt={profile.refCode}
+                className="w-12 h-14 rounded-lg object-cover border border-white/15 shrink-0"
+              />
+            )}
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="text-[11px] font-bold text-white truncate">{profile.title}</div>
               <div className="text-[10px] text-slate-400">

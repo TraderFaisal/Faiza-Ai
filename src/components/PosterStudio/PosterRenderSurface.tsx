@@ -354,7 +354,9 @@ const PosterRenderSurfaceBase: React.FC<PosterRenderSurfaceProps> = ({
                       e.stopPropagation();
                       onPlaceholderClick(layer);
                     }}
-                    className="w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/10 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 text-slate-900 hover:bg-black/20 transition-colors px-4 text-center"
+                    className={`w-full h-full rounded-2xl border-2 border-dashed border-black/35 bg-black/15 flex flex-col items-center justify-center gap-3 text-slate-900 hover:bg-black/25 transition-colors px-4 text-center ${
+                      thumbnailMode ? '' : 'backdrop-blur-[2px]'
+                    }`}
                   >
                     <div className="w-16 h-16 rounded-full bg-white/85 flex items-center justify-center shadow-lg">
                       <ImagePlus className="w-8 h-8 text-rose-700" />
@@ -414,7 +416,7 @@ const PosterRenderSurfaceBase: React.FC<PosterRenderSurfaceProps> = ({
                   )}
                 </div>
                 )
-              ) : (
+              ) : layer.src ? (
                 <div
                   className="w-full h-full flex items-center justify-center"
                   style={
@@ -440,7 +442,7 @@ const PosterRenderSurfaceBase: React.FC<PosterRenderSurfaceProps> = ({
                     }}
                   />
                 </div>
-              )
+              ) : null
             )}
 
             {renderSelectionOverlay?.(layer)}

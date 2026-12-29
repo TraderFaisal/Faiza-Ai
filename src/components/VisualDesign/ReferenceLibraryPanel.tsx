@@ -326,15 +326,17 @@ export const ReferenceLibraryPanel: React.FC<ReferenceLibraryPanelProps> = ({
                     onClick={() => onToggleSelect(item)}
                     className="relative aspect-[4/5] w-full bg-[#090d12] overflow-hidden text-left"
                   >
-                    <img
-                      src={item.imageUrl}
-                      alt={item.title}
-                      loading="lazy"
-                      className="w-full h-full object-cover object-top"
-                      onError={(ev) => {
-                        (ev.currentTarget as HTMLImageElement).style.opacity = '0.15';
-                      }}
-                    />
+                    {item.imageUrl ? (
+                      <img
+                        src={item.imageUrl}
+                        alt={item.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover object-top"
+                        onError={(ev) => {
+                          (ev.currentTarget as HTMLImageElement).style.opacity = '0.15';
+                        }}
+                      />
+                    ) : null}
                     <div
                       className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/90 via-black/40 to-transparent pointer-events-none"
                     />
@@ -469,11 +471,15 @@ export const ReferenceLibraryPanel: React.FC<ReferenceLibraryPanelProps> = ({
 
             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-[180px_1fr] gap-4">
-                <img
-                  src={inspectRef.imageUrl}
-                  alt={inspectRef.title}
-                  className="w-full aspect-[4/5] object-cover rounded-xl border border-white/10"
-                />
+                {inspectRef.imageUrl ? (
+                  <img
+                    src={inspectRef.imageUrl}
+                    alt={inspectRef.title}
+                    className="w-full aspect-[4/5] object-cover rounded-xl border border-white/10"
+                  />
+                ) : (
+                  <div className="w-full aspect-[4/5] rounded-xl border border-white/10 bg-[#090d12]" />
+                )}
                 <div className="space-y-3">
                   <p className="text-xs text-slate-300 leading-relaxed">{inspectRef.summary}</p>
                   <div className="flex flex-wrap gap-1.5">

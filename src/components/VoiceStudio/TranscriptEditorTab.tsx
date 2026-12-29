@@ -344,15 +344,15 @@ export const TranscriptEditorTab: React.FC<TranscriptEditorTabProps> = ({
 
       {/* Search / Replace / Wrap / Undo / Restore / Save Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <div className="relative flex-1 max-w-xs">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+          <div className="relative flex-1 min-w-[160px] max-w-full sm:max-w-xs">
             <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search transcript..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-zinc-800 bg-[#0D1210] text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/60"
+              className="w-full pl-8 pr-3 py-2 sm:py-1.5 rounded-lg border border-zinc-800 bg-[#0D1210] text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/60"
             />
           </div>
           <button

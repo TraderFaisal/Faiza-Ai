@@ -3,16 +3,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  Crown,
   Eye,
   Heart,
   Layers,
-  Lock,
   Sparkles,
   X,
 } from 'lucide-react';
 import type { PosterFontDef } from '../../types/posterStudio.ts';
 import type { NewsCardTemplateRecord } from '../../types/newsCardStudio.ts';
+import { GoldCrownSvg, GoldDiamondSvg, GoldTierBadge } from '../Billing/GoldTierBadge.tsx';
 import { TemplatePreviewThumb } from './TemplatePreviewThumb.tsx';
 
 interface TemplateQuickPreviewModalProps {
@@ -20,6 +19,9 @@ interface TemplateQuickPreviewModalProps {
   allTemplates: NewsCardTemplateRecord[];
   customFonts: PosterFontDef[];
   isLocked: boolean;
+  singlePriceBdt?: number;
+  tierLabel?: string;
+  isPending?: boolean;
   onClose: () => void;
   onNavigate: (tpl: NewsCardTemplateRecord) => void;
   onUseTemplate: (tpl: NewsCardTemplateRecord, openCompare?: boolean) => void;
@@ -33,6 +35,9 @@ export const TemplateQuickPreviewModal: React.FC<TemplateQuickPreviewModalProps>
   allTemplates,
   customFonts,
   isLocked,
+  singlePriceBdt,
+  tierLabel,
+  isPending = false,
   onClose,
   onNavigate,
   onUseTemplate,
@@ -91,10 +96,16 @@ export const TemplateQuickPreviewModal: React.FC<TemplateQuickPreviewModalProps>
                 {template.designDirection}
               </span>
               {isLocked && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200">
-                  <Lock className="w-3 h-3" />
-                  Plan Required
-                </span>
+                isPending ? (
+                  <GoldTierBadge variant="pending" label="Pending Verification" size="sm" />
+                ) : (
+                  <GoldTierBadge
+                    variant={tierLabel?.toUpperCase() === 'PRO' ? 'pro' : 'paid'}
+                    label={tierLabel || 'PRO'}
+                    priceBdt={singlePriceBdt}
+                    size="sm"
+                  />
+                )
               )}
             </div>
             <h3 className="mt-1 text-sm sm:text-base font-bold text-white truncate">
@@ -125,8 +136,14 @@ export const TemplateQuickPreviewModal: React.FC<TemplateQuickPreviewModalProps>
               </button>
             )}
 
-            <div className="w-full max-w-[440px] rounded-xl overflow-hidden border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65)] bg-black">
-              {showRef ? (
+            <div
+              className={`w-full max-w-[440px] rounded-xl overflow-hidden bg-black ${
+                isLocked
+                  ? 'border border-amber-300/45 shadow-[0_20px_60px_rgba(0,0,0,0.7),0_0_32px_rgba(245,185,22,0.2)]'
+                  : 'border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.65)]'
+              }`}
+            >
+              {showRef && template.referenceImageUrl ? (
                 <div
                   className="w-full overflow-hidden bg-black"
                   style={{ aspectRatio: `${template.width} / ${template.height}` }}
@@ -161,25 +178,27 @@ export const TemplateQuickPreviewModal: React.FC<TemplateQuickPreviewModalProps>
 
           {/* Info & Action Rail */}
           <div className="md:col-span-4 flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white/[0.04] p-1 border border-white/10">
+            <div className={`grid gap-1.5 rounded-xl bg-white/[0.04] p-1 border border-white/10 ${template.referenceImageUrl ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <button
                 type="button"
                 onClick={() => setShowRef(false)}
                 className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors ${
-                  !showRef ? 'bg-[#22FF88] text-slate-950' : 'text-slate-300 hover:text-white'
+                  !showRef || !template.referenceImageUrl ? 'bg-[#22FF88] text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
                 Editable Card
               </button>
-              <button
-                type="button"
-                onClick={() => setShowRef(true)}
-                className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors ${
-                  showRef ? 'bg-[#22FF88] text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Original Ref
-              </button>
+              {template.referenceImageUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowRef(true)}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors ${
+                    showRef ? 'bg-[#22FF88] text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Original Ref
+                </button>
+              )}
             </div>
 
             <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2 text-xs">
@@ -247,10 +266,18 @@ export const TemplateQuickPreviewModal: React.FC<TemplateQuickPreviewModalProps>
               <button
                 type="button"
                 onClick={() => onUnlockClick(template)}
-                className="w-full h-11 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 hover:brightness-110 transition-all shadow-lg"
+                className="faiza-gold-cta w-full h-11 rounded-xl font-black text-sm inline-flex items-center justify-center gap-2"
               >
-                <Crown className="w-4 h-4" />
-                Unlock Template (৳29+)
+                {tierLabel?.toUpperCase() === 'PRO' ? (
+                  <GoldCrownSvg className="w-4 h-4 shrink-0" />
+                ) : (
+                  <GoldDiamondSvg className="w-4 h-4 shrink-0" />
+                )}
+                {isPending
+                  ? 'Payment Pending Review'
+                  : singlePriceBdt
+                    ? `Unlock Now · ৳${singlePriceBdt} / Plan`
+                    : 'Unlock Template (৳9+)'}
               </button>
             ) : (
               <div className="space-y-2">

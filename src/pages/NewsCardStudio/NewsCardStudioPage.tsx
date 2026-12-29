@@ -6,6 +6,7 @@ import {
   AlignEndVertical,
   AlignStartHorizontal,
   AlignStartVertical,
+  Building2,
   Clock,
   Download,
   ImagePlus,
@@ -91,9 +92,21 @@ import { TemplateLibraryPanel } from '../../components/NewsCardStudio/TemplateLi
 import { TemplateQuickPreviewModal } from '../../components/NewsCardStudio/TemplateQuickPreviewModal.tsx';
 import { FidelityComparePanel } from '../../components/NewsCardStudio/FidelityComparePanel.tsx';
 import { NewsPhotoPanel } from '../../components/NewsCardStudio/NewsPhotoPanel.tsx';
+import { BrandIdentityPanel } from '../../components/NewsCardStudio/BrandIdentityPanel.tsx';
+import {
+  applyBrandProfileToDocument,
+  loadNewsBrandProfile,
+} from '../../services/newsCardStudio/newsV2Catalog.ts';
+import type { NewsBrandProfile } from '../../types/creativeCatalog.ts';
 import { CutoutRefineModal } from '../../components/PosterStudio/CutoutRefineModal.tsx';
 import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
+import { TemplateUnlockModal } from '../../components/Billing/TemplateUnlockModal.tsx';
+import { useTemplatePurchases } from '../../hooks/useTemplatePurchases.ts';
 import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
+import {
+  resolveTemplatePricing,
+  type TemplatePricingInfo,
+} from '../../services/creativeCatalog/templatePricing.ts';
 import type {
   CompareViewMode,
   FidelityMode,
@@ -225,6 +238,8 @@ export const NewsCardStudioPage: React.FC = () => {
   const [templatesLoading, setTemplatesLoading] = useState(true);
   const [queueState, setQueueState] = useState<NewsCardQueueState>(EMPTY_QUEUE_STATE);
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>('NCST-REF01-T01');
+  const [brandProfile, setBrandProfile] = useState<NewsBrandProfile>(() => loadNewsBrandProfile());
+  const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [compareMode, setCompareMode] = useState<CompareViewMode>('edit');
   const [overlayOpacity, setOverlayOpacity] = useState(0.45);
   const [splitPercent, setSplitPercent] = useState(50);
@@ -287,9 +302,37 @@ export const NewsCardStudioPage: React.FC = () => {
     };
   }, []);
 
+  const tplPurchases = useTemplatePurchases();
+  const [unlockModal, setUnlockModal] = useState<{
+    open: boolean;
+    templateName: string;
+    pricing: TemplatePricingInfo | null;
+  }>({ open: false, templateName: '', pricing: null });
+
   const isNewsTplUnlocked = useCallback(
-    (index: number) => isAdmin || index < studioAccess.newsCardMaxTemplates,
-    [isAdmin, studioAccess.newsCardMaxTemplates]
+    (index: number, tpl?: NewsCardTemplateRecord) =>
+      isAdmin ||
+      index < studioAccess.newsCardMaxTemplates ||
+      Boolean(tpl && tplPurchases.isOwned('news', tpl.id)),
+    [isAdmin, studioAccess.newsCardMaxTemplates, tplPurchases]
+  );
+
+  const openSingleTemplateUnlock = useCallback(
+    (tpl: NewsCardTemplateRecord, globalIndex: number) => {
+      const pricing = resolveTemplatePricing({
+        studio: 'news',
+        templateId: tpl.id,
+        globalIndex,
+        tags: tpl.tags,
+        isCustom: !tpl.isBuiltIn,
+      });
+      setUnlockModal({
+        open: true,
+        templateName: tpl.name,
+        pricing,
+      });
+    },
+    []
   );
 
   const openUpgrade = useCallback(
@@ -455,12 +498,8 @@ export const NewsCardStudioPage: React.FC = () => {
   const handleSelectTemplate = useCallback(
     (tpl: NewsCardTemplateRecord, openCompare = false) => {
       const idx = templates.findIndex((t) => t.id === tpl.id);
-      if (idx >= 0 && !isNewsTplUnlocked(idx)) {
-        openUpgrade(
-          'Unlock News Card Template',
-          `Your ${studioAccess.planName} plan includes the first ${studioAccess.newsCardMaxTemplates} starter News Card templates. Upgrade to a 1-Day Pass (৳29) or higher to unlock "${tpl.name}" and more V3 unique designs.`,
-          'PASS_1D'
-        );
+      if (idx >= 0 && !isNewsTplUnlocked(idx, tpl)) {
+        openSingleTemplateUnlock(tpl, idx);
         return;
       }
       setActiveTemplateId(tpl.id);
@@ -473,7 +512,10 @@ export const NewsCardStudioPage: React.FC = () => {
         }
         return next;
       });
-      const nextDoc = cloneDocumentStructural(tpl.document);
+      const clonedDoc = cloneDocumentStructural(tpl.document);
+      const nextDoc = brandProfile.autoApply
+        ? applyBrandProfileToDocument(clonedDoc, brandProfile)
+        : clonedDoc;
       setHistory((h) => pushHistory(h, nextDoc));
       setSelectedIds([]);
       setCompareMode(openCompare ? 'split' : 'edit');
@@ -490,7 +532,7 @@ export const NewsCardStudioPage: React.FC = () => {
           : `Loaded editable template ${tpl.id}.`
       );
     },
-    [templates, isNewsTplUnlocked, openUpgrade, studioAccess.planName, studioAccess.newsCardMaxTemplates, fitToViewport, showNotice]
+    [templates, isNewsTplUnlocked, openUpgrade, studioAccess.planName, studioAccess.newsCardMaxTemplates, fitToViewport, showNotice, brandProfile]
   );
 
   const handleToggleFavoriteTpl = useCallback(
@@ -992,7 +1034,9 @@ export const NewsCardStudioPage: React.FC = () => {
                   active ? 'border-[#22FF88] ring-1 ring-[#22FF88]/60' : 'border-white/15 opacity-80 hover:opacity-100'
                 }`}
               >
-                <img src={ref.imageUrl} alt={ref.title} className="w-full h-full object-cover" />
+                {ref.imageUrl ? (
+                  <img src={ref.imageUrl} alt={ref.title} className="w-full h-full object-cover" />
+                ) : null}
               </button>
             );
           })}
@@ -1279,6 +1323,20 @@ export const NewsCardStudioPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setBrandModalOpen(true)}
+            className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              brandProfile.autoApply
+                ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                : 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
+            }`}
+            title="Configure reusable News Brand Identity"
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Brand</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleSaveProject}
             disabled={saving}
             className="h-8 px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5"
@@ -1364,16 +1422,12 @@ export const NewsCardStudioPage: React.FC = () => {
                 customFonts={customFonts}
                 recentTemplateIds={recentTemplateIds}
                 freeTemplateCount={studioAccess.newsCardMaxTemplates}
-                isTemplateUnlocked={(idx) => isNewsTplUnlocked(idx)}
+                isTemplateUnlocked={(idx, tpl) => isNewsTplUnlocked(idx, tpl)}
+                isTemplateOwned={(tpl) => tplPurchases.isOwned('news', tpl.id)}
+                isTemplatePending={(tpl) => tplPurchases.isPending('news', tpl.id)}
                 onSelectTemplate={handleSelectTemplate}
                 onQuickPreview={(tpl) => setPreviewTpl(tpl)}
-                onLockedClick={(tpl) =>
-                  openUpgrade(
-                    'Unlock Premium News Template',
-                    `Your ${studioAccess.planName} plan includes ${studioAccess.newsCardMaxTemplates} starter templates. Upgrade to unlock "${tpl.name}" and up to all 100 unique V3 designs.`,
-                    'PASS_1D'
-                  )
-                }
+                onLockedClick={(tpl, idx) => openSingleTemplateUnlock(tpl, idx)}
                 onToggleFavorite={handleToggleFavoriteTpl}
                 onDuplicate={handleDuplicateTpl}
                 onRename={handleRenameTpl}
@@ -1576,11 +1630,13 @@ export const NewsCardStudioPage: React.FC = () => {
                 <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-2">
                   Original {activeRefProfile.refCode} ({activeRefProfile.originalWidth}×{activeRefProfile.originalHeight})
                 </div>
-                <img
-                  src={activeRefProfile.imageUrl}
-                  alt={`Original ${activeRefProfile.refCode}`}
-                  className="max-w-full max-h-[calc(100%-28px)] object-contain rounded border border-white/15 shadow-2xl"
-                />
+                {activeRefProfile.imageUrl && (
+                  <img
+                    src={activeRefProfile.imageUrl}
+                    alt={`Original ${activeRefProfile.refCode}`}
+                    className="max-w-full max-h-[calc(100%-28px)] object-contain rounded border border-white/15 shadow-2xl"
+                  />
+                )}
               </div>
             )}
 
@@ -1616,16 +1672,18 @@ export const NewsCardStudioPage: React.FC = () => {
                       height: `${doc.height * zoom}px`,
                     }}
                   >
-                    <img
-                      src={activeRefProfile.imageUrl}
-                      alt={`${activeRefProfile.refCode} compare guide`}
-                      className="w-full h-full object-fill select-none"
-                      style={
-                        compareMode === 'overlay'
-                          ? { opacity: overlayOpacity }
-                          : { clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }
-                      }
-                    />
+                    {activeRefProfile.imageUrl && (
+                      <img
+                        src={activeRefProfile.imageUrl}
+                        alt={`${activeRefProfile.refCode} compare guide`}
+                        className="w-full h-full object-fill select-none"
+                        style={
+                          compareMode === 'overlay'
+                            ? { opacity: overlayOpacity }
+                            : { clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }
+                        }
+                      />
+                    )}
                     {compareMode === 'split' && (
                       <div
                         className="absolute inset-y-0 w-0.5 bg-[#22FF88] shadow-[0_0_8px_#22FF88]"
@@ -1868,16 +1926,12 @@ export const NewsCardStudioPage: React.FC = () => {
                     customFonts={customFonts}
                     recentTemplateIds={recentTemplateIds}
                     freeTemplateCount={studioAccess.newsCardMaxTemplates}
-                    isTemplateUnlocked={(idx) => isNewsTplUnlocked(idx)}
+                    isTemplateUnlocked={(idx, tpl) => isNewsTplUnlocked(idx, tpl)}
+                    isTemplateOwned={(tpl) => tplPurchases.isOwned('news', tpl.id)}
+                    isTemplatePending={(tpl) => tplPurchases.isPending('news', tpl.id)}
                     onSelectTemplate={handleSelectTemplate}
                     onQuickPreview={(tpl) => setPreviewTpl(tpl)}
-                    onLockedClick={(tpl) =>
-                      openUpgrade(
-                        'Unlock Premium News Template',
-                        `Your ${studioAccess.planName} plan includes ${studioAccess.newsCardMaxTemplates} starter templates. Upgrade to unlock "${tpl.name}".`,
-                        'PASS_1D'
-                      )
-                    }
+                    onLockedClick={(tpl, idx) => openSingleTemplateUnlock(tpl, idx)}
                     onToggleFavorite={handleToggleFavoriteTpl}
                     onDuplicate={handleDuplicateTpl}
                     onRename={handleRenameTpl}
@@ -2142,25 +2196,40 @@ export const NewsCardStudioPage: React.FC = () => {
         </div>
       )}
 
-      <TemplateQuickPreviewModal
-        template={previewTpl}
-        allTemplates={templates}
-        customFonts={customFonts}
-        isLocked={previewTpl ? !isNewsTplUnlocked(templates.findIndex((t) => t.id === previewTpl.id)) : false}
-        onClose={() => setPreviewTpl(null)}
-        onNavigate={(next) => setPreviewTpl(next)}
-        onUseTemplate={(tpl, openCompare) => handleSelectTemplate(tpl, openCompare)}
-        onUnlockClick={(tpl) => {
-          setPreviewTpl(null);
-          openUpgrade(
-            'Unlock News Card Template',
-            `Your ${studioAccess.planName} plan includes ${studioAccess.newsCardMaxTemplates} starter templates. Upgrade to unlock "${tpl.name}" and more V3 unique designs.`,
-            'PASS_1D'
-          );
-        }}
-        onToggleFavorite={handleToggleFavoriteTpl}
-        onDuplicate={handleDuplicateTpl}
-      />
+      {(() => {
+        const pIdx = previewTpl ? templates.findIndex((t) => t.id === previewTpl.id) : -1;
+        const pPricing =
+          previewTpl && pIdx >= 0
+            ? resolveTemplatePricing({
+                studio: 'news',
+                templateId: previewTpl.id,
+                globalIndex: pIdx,
+                tags: previewTpl.tags,
+                isCustom: !previewTpl.isBuiltIn,
+              })
+            : null;
+        return (
+          <TemplateQuickPreviewModal
+            template={previewTpl}
+            allTemplates={templates}
+            customFonts={customFonts}
+            isLocked={previewTpl ? !isNewsTplUnlocked(pIdx, previewTpl) : false}
+            singlePriceBdt={pPricing?.singlePriceBdt}
+            tierLabel={pPricing?.shortBadge}
+            isPending={Boolean(previewTpl && tplPurchases.isPending('news', previewTpl.id))}
+            onClose={() => setPreviewTpl(null)}
+            onNavigate={(next) => setPreviewTpl(next)}
+            onUseTemplate={(tpl, openCompare) => handleSelectTemplate(tpl, openCompare)}
+            onUnlockClick={(tpl) => {
+              const idx = templates.findIndex((t) => t.id === tpl.id);
+              setPreviewTpl(null);
+              openSingleTemplateUnlock(tpl, idx >= 0 ? idx : 999);
+            }}
+            onToggleFavorite={handleToggleFavoriteTpl}
+            onDuplicate={handleDuplicateTpl}
+          />
+        );
+      })()}
 
       <PlanUpgradeModal
         open={upgradeModal.open}
@@ -2170,6 +2239,30 @@ export const NewsCardStudioPage: React.FC = () => {
         reason={upgradeModal.reason}
         currentPlanCode={studioAccess.planCode}
         recommendedCode={upgradeModal.recommendedCode}
+      />
+
+      <TemplateUnlockModal
+        open={unlockModal.open}
+        onClose={() => setUnlockModal((m) => ({ ...m, open: false }))}
+        onOpenBilling={() => {
+          setUnlockModal((m) => ({ ...m, open: false }));
+          setActivePage('billing');
+        }}
+        templateName={unlockModal.templateName}
+        pricing={unlockModal.pricing}
+        currentPlanCode={studioAccess.planCode}
+        isOwned={Boolean(
+          unlockModal.pricing &&
+            tplPurchases.isOwned(unlockModal.pricing.studio, unlockModal.pricing.templateId)
+        )}
+        isPending={Boolean(
+          unlockModal.pricing &&
+            tplPurchases.isPending(unlockModal.pricing.studio, unlockModal.pricing.templateId)
+        )}
+        onOrderSubmitted={(studio, id) => {
+          tplPurchases.markPending(studio, id);
+          showNotice('Order submitted! Admin verification pending.');
+        }}
       />
 
       {/* Always-mounted file inputs so mobile dock, canvas placeholders, and Photo/Form tabs always work */}
@@ -2225,6 +2318,17 @@ export const NewsCardStudioPage: React.FC = () => {
           commitDocument(nextDoc, true);
           setSelectedIds([]);
           showNotice('Built editable news card layers from AI Design Plan.');
+        }}
+      />
+      <BrandIdentityPanel
+        open={brandModalOpen}
+        profile={brandProfile}
+        onClose={() => setBrandModalOpen(false)}
+        onChange={setBrandProfile}
+        onApplyNow={(nextBrand) => {
+          const updated = applyBrandProfileToDocument(history.present, nextBrand);
+          commitDocument(updated, true);
+          showNotice(`Applied brand "${nextBrand.organizationName}" to current card.`);
         }}
       />
     </div>

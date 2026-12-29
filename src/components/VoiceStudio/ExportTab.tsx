@@ -117,8 +117,8 @@ export const ExportTab: React.FC<ExportTabProps> = ({
           )}
         </div>
 
-        <label className="inline-flex items-center gap-2 text-zinc-400">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+        <label className="inline-flex flex-wrap items-center gap-2 text-zinc-400">
+          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>Auto-delete media after</span>
           <select
             value={retentionHours}

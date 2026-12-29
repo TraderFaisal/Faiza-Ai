@@ -1114,7 +1114,7 @@ export const BillingDashboard: React.FC = () => {
           <div className="flex items-center gap-2.5 text-xs text-[#9AA8C7]">
             <Mail className="w-4 h-4 text-[#00F5D4]" />
             <span>
-              Need license assistance, payment verification, or a device transfer reset? Contact{' '}
+              Need license assistance or payment verification? You can reset your bound device once every 15 days from the User Panel, or contact{' '}
               <strong className="text-white">faisal.sokal55@gmail.com</strong>.
             </span>
           </div>
@@ -1137,7 +1137,7 @@ export const BillingDashboard: React.FC = () => {
                 {redeemInput.trim().toUpperCase()}
               </span>{' '}
               on this device (<span className="font-mono text-white">{boundDevice?.deviceName || 'Current Device'}</span>).
-              Lifetime licenses are permanently bound to one device unless reset by support.
+              Lifetime licenses bind to one device at a time. You can self-reset once every 15 days from the User Panel.
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button

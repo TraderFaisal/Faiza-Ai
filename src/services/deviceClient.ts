@@ -44,6 +44,16 @@ export function getStoredDeviceCredentials(uid?: string | null): {
   }
 }
 
+export function clearStoredDeviceCredentials(uid?: string | null): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.removeItem(`${DEVICE_ID_PREFIX}${uid}`);
+    window.localStorage.removeItem(`${DEVICE_PROOF_PREFIX}${uid}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function getDeviceHeaders(uid?: string | null): Record<string, string> {
   const { deviceId, deviceProof } = getStoredDeviceCredentials(uid);
   const headers: Record<string, string> = {};

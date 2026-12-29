@@ -1,0 +1,1203 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Download,
+  Layers,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Sparkles,
+  Subtitles,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
+import {
+  MOTION_SUPPORTED_AUDIO_ACCEPT,
+  MOTION_SUPPORTED_VIDEO_ACCEPT,
+  type MotionAspectRatio,
+  type MotionCapabilities,
+  type MotionProject,
+} from '../../types/motionStudio.ts';
+import type { MotionV2Preset } from '../../types/creativeCatalog.ts';
+import {
+  createEmptyMotionProject,
+  resolveCanvasDimensions,
+} from '../../services/motionStudio/presets.ts';
+import { renderMotionFrame } from '../../services/motionStudio/canvasRenderer.ts';
+import {
+  fetchMotionCapabilities,
+  generateAutoCaptionsFromVideo,
+  translateMotionCaptions,
+} from '../../services/motionStudio/motionClient.ts';
+import {
+  deleteMotionProject,
+  detectScenesFromVideo,
+  detectSilenceFromVideoFile,
+  duplicateMotionProject,
+  getNextNonSilentTime,
+  listMotionProjects,
+  moveCaption,
+  saveMotionProject,
+  splitCaptionAtTime,
+  splitClipAtTime,
+  trimCaption,
+} from '../../services/motionStudio/motionProjectStore.ts';
+import { playMotionSfx } from '../../services/motionStudio/sfxEngine.ts';
+import { formatClock } from '../../services/voiceStudioClient.ts';
+import {
+  MotionHomeScreen,
+  type MotionInspectorTab,
+} from '../../components/MotionStudio/MotionHomeScreen.tsx';
+import {
+  MotionTimeline,
+  type TimelineSelection,
+} from '../../components/MotionStudio/MotionTimeline.tsx';
+import { MotionInspectorPanels } from '../../components/MotionStudio/MotionInspectorPanels.tsx';
+import { MotionExportModal } from '../../components/MotionStudio/MotionExportModal.tsx';
+import { MotionV2PresetsPanel } from '../../components/MotionStudio/MotionV2PresetsPanel.tsx';
+
+const MAX_HISTORY = 40;
+
+export const MotionStudioPage: React.FC = () => {
+  const [recentProjects, setRecentProjects] = useState<MotionProject[]>(() => listMotionProjects());
+  const [project, setProject] = useState<MotionProject | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<MotionInspectorTab>('captions');
+  const [mobilePane, setMobilePane] = useState<'timeline' | MotionInspectorTab>('timeline');
+  const [selected, setSelected] = useState<TimelineSelection | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [v2DrawerOpen, setV2DrawerOpen] = useState(false);
+  const [capabilities, setCapabilities] = useState<MotionCapabilities | null>(null);
+
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [bgmUrl, setBgmUrl] = useState<string | null>(null);
+
+  const [playing, setPlaying] = useState(false);
+  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [aiCaptionBusy, setAiCaptionBusy] = useState(false);
+  const [aiCaptionStatus, setAiCaptionStatus] = useState('');
+  const [aiCaptionPct, setAiCaptionPct] = useState(0);
+  const [translating, setTranslating] = useState(false);
+  const [detectingSilence, setDetectingSilence] = useState(false);
+  const [detectingScenes, setDetectingScenes] = useState(false);
+
+  const undoStackRef = useRef<MotionProject[]>([]);
+  const redoStackRef = useRef<MotionProject[]>([]);
+  const [historyTick, setHistoryTick] = useState(0);
+
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const bgmInputRef = useRef<HTMLInputElement | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const bgmElRef = useRef<HTMLAudioElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const projectRef = useRef<MotionProject | null>(null);
+  const timeRef = useRef(0);
+  const firedSfxRef = useRef<Set<string>>(new Set());
+
+  projectRef.current = project;
+  timeRef.current = currentTimeSec;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    fetchMotionCapabilities()
+      .then(setCapabilities)
+      .catch(() => setCapabilities(null));
+  }, []);
+
+  // Revoke object URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (bgmUrl) URL.revokeObjectURL(bgmUrl);
+    };
+  }, [bgmUrl]);
+
+  // Autosave active project to localStorage
+  useEffect(() => {
+    if (!project) return;
+    const timer = window.setTimeout(() => {
+      const updatedList = saveMotionProject(project);
+      setRecentProjects(updatedList);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [project]);
+
+  const pushUndoSnapshot = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    undoStackRef.current.push(current);
+    if (undoStackRef.current.length > MAX_HISTORY) undoStackRef.current.shift();
+    redoStackRef.current = [];
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const updateProject = useCallback(
+    (updater: (prev: MotionProject) => MotionProject, recordHistory = true) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        if (recordHistory) {
+          undoStackRef.current.push(prev);
+          if (undoStackRef.current.length > MAX_HISTORY) undoStackRef.current.shift();
+          redoStackRef.current = [];
+          setHistoryTick((t) => t + 1);
+        }
+        return updater(prev);
+      });
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    const prev = undoStackRef.current.pop();
+    if (!prev || !projectRef.current) return;
+    redoStackRef.current.push(projectRef.current);
+    setProject(prev);
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    const next = redoStackRef.current.pop();
+    if (!next || !projectRef.current) return;
+    undoStackRef.current.push(projectRef.current);
+    setProject(next);
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const handleSeek = useCallback((t: number) => {
+    const maxD = projectRef.current?.durationSec ?? 15;
+    const clamped = Math.max(0, Math.min(maxD, t));
+    setCurrentTimeSec(clamped);
+    timeRef.current = clamped;
+    firedSfxRef.current.clear();
+    try {
+      if (videoElRef.current && Number.isFinite(videoElRef.current.duration)) {
+        videoElRef.current.currentTime = Math.min(videoElRef.current.duration, clamped);
+      }
+      if (bgmElRef.current && Number.isFinite(bgmElRef.current.duration) && bgmElRef.current.duration > 0) {
+        bgmElRef.current.currentTime = clamped % bgmElRef.current.duration;
+      }
+    } catch {
+      // ignore seek errors before metadata is ready
+    }
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    setPlaying((wasPlaying) => {
+      const next = !wasPlaying;
+      const vid = videoElRef.current;
+      const bgm = bgmElRef.current;
+      if (next) {
+        if (timeRef.current >= (projectRef.current?.durationSec ?? 15) - 0.08) {
+          handleSeek(0);
+        }
+        if (vid && vid.src) {
+          vid.volume = Math.max(0, Math.min(1, projectRef.current?.videoVolume ?? 1));
+          void vid.play().catch(() => undefined);
+        }
+        if (bgm && bgm.src) {
+          bgm.volume = Math.max(0, Math.min(1, projectRef.current?.bgmVolume ?? 0.35));
+          void bgm.play().catch(() => undefined);
+        }
+      } else {
+        vid?.pause();
+        bgm?.pause();
+      }
+      return next;
+    });
+  }, [handleSeek]);
+
+  // Keep live volume synced
+  useEffect(() => {
+    if (videoElRef.current && project) {
+      videoElRef.current.volume = Math.max(0, Math.min(1, project.videoVolume));
+    }
+    if (bgmElRef.current && project) {
+      bgmElRef.current.volume = Math.max(0, Math.min(1, project.bgmVolume));
+    }
+  }, [project?.videoVolume, project?.bgmVolume]);
+
+  // Main 60fps canvas render loop
+  useEffect(() => {
+    if (!project) return;
+    let rafId = 0;
+    let lastMs = performance.now();
+
+    const draw = (nowMs: number) => {
+      const dt = Math.min(0.1, (nowMs - lastMs) / 1000);
+      lastMs = nowMs;
+
+      const proj = projectRef.current;
+      if (!proj) return;
+
+      let t = timeRef.current;
+      if (playing) {
+        const vid = videoElRef.current;
+        if (vid && vid.src && !vid.paused && Number.isFinite(vid.currentTime)) {
+          t = vid.currentTime;
+        } else {
+          t += dt;
+        }
+
+        // Skip silence if enabled
+        if (proj.skipSilence && proj.silenceRanges.length > 0) {
+          const jumped = getNextNonSilentTime(t, proj.silenceRanges);
+          if (jumped > t + 0.05) {
+            t = jumped;
+            if (vid && vid.src) vid.currentTime = Math.min(vid.duration || jumped, jumped);
+          }
+        }
+
+        // Fire SFX cues as playhead crosses them
+        for (const clip of proj.audioClips) {
+          if (clip.kind === 'sfx' && clip.sfxId && !firedSfxRef.current.has(clip.id)) {
+            if (t >= clip.startSec && t <= clip.startSec + 0.25) {
+              firedSfxRef.current.add(clip.id);
+              playMotionSfx(clip.sfxId, clip.volume);
+            }
+          }
+        }
+
+        if (t >= proj.durationSec) {
+          t = proj.durationSec;
+          setPlaying(false);
+          videoElRef.current?.pause();
+          bgmElRef.current?.pause();
+          firedSfxRef.current.clear();
+        }
+        timeRef.current = t;
+        setCurrentTimeSec(t);
+      }
+
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const dims = resolveCanvasDimensions(proj.aspectRatio, '720p');
+        if (canvas.width !== dims.width || canvas.height !== dims.height) {
+          canvas.width = dims.width;
+          canvas.height = dims.height;
+        }
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          renderMotionFrame({
+            ctx,
+            width: dims.width,
+            height: dims.height,
+            video: videoElRef.current,
+            project: proj,
+            timeSec: t,
+          });
+        }
+      }
+
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [project !== null, playing]);
+
+  const handleSplitAtPlayhead = useCallback(() => {
+    const t = timeRef.current;
+    updateProject((prev) => ({
+      ...prev,
+      clips: splitClipAtTime(prev.clips, t),
+      captions: splitCaptionAtTime(prev.captions, t),
+    }));
+    showToast(`Split at ${formatClock(t)}`);
+  }, [updateProject, showToast]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!selected) return;
+    updateProject((prev) => {
+      if (selected.kind === 'caption') {
+        return { ...prev, captions: prev.captions.filter((c) => c.id !== selected.id) };
+      }
+      if (selected.kind === 'graphic') {
+        return { ...prev, graphics: prev.graphics.filter((g) => g.id !== selected.id) };
+      }
+      if (selected.kind === 'audio') {
+        return { ...prev, audioClips: prev.audioClips.filter((a) => a.id !== selected.id) };
+      }
+      if (selected.kind === 'clip' && prev.clips.length > 1) {
+        return { ...prev, clips: prev.clips.filter((c) => c.id !== selected.id) };
+      }
+      return prev;
+    });
+    setSelected(null);
+  }, [selected, updateProject]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    if (!project) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if (inInput) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        handleSplitAtPlayhead();
+      } else if (e.key === 'ArrowLeft') {
+        handleSeek(timeRef.current - 1);
+      } else if (e.key === 'ArrowRight') {
+        handleSeek(timeRef.current + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [project !== null, togglePlay, handleUndo, handleRedo, handleSplitAtPlayhead, handleSeek]);
+
+  const handleVideoFileSelected = (file: File | null) => {
+    if (!file) return;
+    setPlaying(false);
+    videoElRef.current?.pause();
+    bgmElRef.current?.pause();
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    const nextUrl = URL.createObjectURL(file);
+    setVideoFile(file);
+    setVideoUrl(nextUrl);
+
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.src = nextUrl;
+    probe.onerror = () => {
+      showToast('Could not read video metadata. Please choose a valid MP4, MOV, or WEBM file.');
+    };
+    probe.onloadedmetadata = () => {
+      const rawDur = Number(probe.duration);
+      const duration = Number.isFinite(rawDur) && rawDur > 0 ? Math.max(1, Number(rawDur.toFixed(2))) : 15;
+      const isPortrait = probe.videoHeight > probe.videoWidth;
+      const baseTitle = file.name.replace(/\.[^/.]+$/, '').slice(0, 60) || 'Motion Video';
+
+      // Capture quick poster thumbnail
+      probe.currentTime = Math.min(0.4, duration / 2);
+      probe.onseeked = () => {
+        let thumb: string | undefined;
+        try {
+          const tc = document.createElement('canvas');
+          tc.width = 320;
+          tc.height = 180;
+          const tctx = tc.getContext('2d');
+          if (tctx) {
+            tctx.drawImage(probe, 0, 0, tc.width, tc.height);
+            thumb = tc.toDataURL('image/jpeg', 0.72);
+          }
+        } catch {
+          // ignore
+        }
+
+        if (projectRef.current) {
+          updateProject((prev) => ({
+            ...prev,
+            mediaName: file.name,
+            mediaSizeBytes: file.size,
+            mediaType: file.type,
+            durationSec: duration,
+            thumbnailDataUrl: thumb || prev.thumbnailDataUrl,
+            clips: [
+              {
+                id: `clip_${Date.now()}`,
+                label: baseTitle,
+                sourceStartSec: 0,
+                sourceEndSec: duration,
+                timelineStartSec: 0,
+                volume: 1,
+                muted: false,
+                speed: 1,
+              },
+            ],
+          }));
+        } else {
+          const created = createEmptyMotionProject(baseTitle);
+          created.aspectRatio = isPortrait ? '9:16' : '16:9';
+          created.durationSec = duration;
+          created.mediaName = file.name;
+          created.mediaSizeBytes = file.size;
+          created.mediaType = file.type;
+          created.thumbnailDataUrl = thumb;
+          created.clips = [
+            {
+              id: `clip_${Date.now()}`,
+              label: baseTitle,
+              sourceStartSec: 0,
+              sourceEndSec: duration,
+              timelineStartSec: 0,
+              volume: 1,
+              muted: false,
+              speed: 1,
+            },
+          ];
+          undoStackRef.current = [];
+          redoStackRef.current = [];
+          setProject(created);
+          setInspectorTab('captions');
+          setMobilePane('captions');
+        }
+        setCurrentTimeSec(0);
+        showToast(`Loaded ${file.name}`);
+      };
+    };
+  };
+
+  const handleBgmSelected = (file: File | null) => {
+    if (!file) return;
+    if (bgmUrl) URL.revokeObjectURL(bgmUrl);
+    setBgmUrl(URL.createObjectURL(file));
+    updateProject((prev) => ({ ...prev, bgmName: file.name }));
+    showToast(`Added BGM: ${file.name}`);
+  };
+
+  const handleRunAutoCaptions = async (language: string, removeFillers: boolean) => {
+    if (!videoFile || !project) {
+      showToast('Please import a video file first.');
+      return;
+    }
+    setAiCaptionBusy(true);
+    setAiCaptionPct(4);
+    setAiCaptionStatus('Preparing media for AI transcription…');
+    try {
+      const res = await generateAutoCaptionsFromVideo({
+        file: videoFile,
+        title: project.title,
+        language,
+        enableDiarization: true,
+        removeFillerWords: removeFillers,
+        onStatus: (label, pct) => {
+          setAiCaptionStatus(label);
+          setAiCaptionPct(pct);
+        },
+      });
+      updateProject((prev) => ({
+        ...prev,
+        voiceStudioProjectId: res.voiceStudioProjectId,
+        language: res.detectedLanguage,
+        captions: res.captions,
+      }));
+      showToast(`Generated ${res.captions.length} AI caption segments!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Auto caption failed.');
+    } finally {
+      setAiCaptionBusy(false);
+    }
+  };
+
+  const handleTranslateCaptions = async (targetLanguage: string) => {
+    if (!project?.voiceStudioProjectId) return;
+    setTranslating(true);
+    try {
+      const translated = await translateMotionCaptions(project.voiceStudioProjectId, targetLanguage);
+      updateProject((prev) => ({ ...prev, captions: translated }));
+      showToast(`Translated ${translated.length} captions to ${targetLanguage.toUpperCase()}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Translation failed.');
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleDetectSilence = async () => {
+    if (!videoFile) return;
+    setDetectingSilence(true);
+    try {
+      const ranges = await detectSilenceFromVideoFile(videoFile);
+      updateProject((prev) => ({ ...prev, silenceRanges: ranges }));
+      showToast(
+        ranges.length > 0
+          ? `Detected ${ranges.length} silent sections.`
+          : 'No long silences detected.'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Silence analysis failed.');
+    } finally {
+      setDetectingSilence(false);
+    }
+  };
+
+  const handleDetectScenes = async () => {
+    if (!videoUrl || !project) return;
+    setDetectingScenes(true);
+    try {
+      const markers = await detectScenesFromVideo(videoUrl, project.durationSec);
+      updateProject((prev) => ({ ...prev, sceneMarkers: markers }));
+      showToast(
+        markers.length > 0 ? `Detected ${markers.length} scene changes.` : 'No sharp scene cuts found.'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Scene detection failed.');
+    } finally {
+      setDetectingScenes(false);
+    }
+  };
+
+  const hiddenInputs = (
+    <>
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept={`video/*,${MOTION_SUPPORTED_VIDEO_ACCEPT}`}
+        className="hidden"
+        onChange={(e) => {
+          handleVideoFileSelected(e.target.files?.[0] || null);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={bgmInputRef}
+        type="file"
+        accept={`audio/*,${MOTION_SUPPORTED_AUDIO_ACCEPT}`}
+        className="hidden"
+        onChange={(e) => {
+          handleBgmSelected(e.target.files?.[0] || null);
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+
+  if (!project) {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#05070B]">
+        {hiddenInputs}
+        <MotionHomeScreen
+          recentProjects={recentProjects}
+          onImportVideo={() => videoInputRef.current?.click()}
+          onStartBlank={(initialTab) => {
+            undoStackRef.current = [];
+            redoStackRef.current = [];
+            setHistoryTick((t) => t + 1);
+            setProject(createEmptyMotionProject('New Motion Edit'));
+            const nextTab = initialTab || 'captions';
+            setInspectorTab(nextTab);
+            setMobilePane(nextTab);
+            setCurrentTimeSec(0);
+          }}
+          onOpenProject={(proj, tab) => {
+            undoStackRef.current = [];
+            redoStackRef.current = [];
+            setHistoryTick((t) => t + 1);
+            setProject(proj);
+            const nextTab = tab || 'captions';
+            setInspectorTab(nextTab);
+            setMobilePane(nextTab);
+            setCurrentTimeSec(0);
+            if (proj.mediaName && !videoUrl) {
+              showToast('Re-import the source video file to preview and export.');
+            }
+          }}
+          onOpenExportCenter={() => {
+            if (recentProjects.length > 0) {
+              setProject(recentProjects[0]);
+              setExportOpen(true);
+            } else {
+              setProject(createEmptyMotionProject('Quick Motion Export'));
+              setExportOpen(true);
+            }
+          }}
+          onDuplicateProject={(proj) => {
+            duplicateMotionProject(proj);
+            setRecentProjects(listMotionProjects());
+            showToast('Project duplicated.');
+          }}
+          onDeleteProject={(id) => {
+            setRecentProjects(deleteMotionProject(id));
+            showToast('Project deleted.');
+          }}
+        />
+        {toast && (
+          <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 rounded-xl border border-emerald-400/35 bg-[#0B141D] px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-xl text-center sm:text-left">
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const aspectClass =
+    project.aspectRatio === '9:16'
+      ? 'aspect-[9/16] h-full w-auto max-w-full max-h-full'
+      : project.aspectRatio === '4:5'
+        ? 'aspect-[4/5] h-full w-auto max-w-full max-h-full'
+        : project.aspectRatio === '1:1'
+          ? 'aspect-square h-full w-auto max-w-full max-h-full'
+          : 'aspect-video w-full h-auto max-w-full max-h-full';
+
+  const canUndo = undoStackRef.current.length > 0;
+  const canRedo = redoStackRef.current.length > 0;
+
+  const mobileTabs: Array<{ id: 'timeline' | MotionInspectorTab; label: string; icon: React.ReactNode }> = [
+    { id: 'timeline', label: 'Timeline', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
+    { id: 'captions', label: 'Captions', icon: <Subtitles className="w-3.5 h-3.5" /> },
+    { id: 'templates', label: 'Style', icon: <Sparkles className="w-3.5 h-3.5" /> },
+    { id: 'graphics', label: 'Graphics', icon: <Layers className="w-3.5 h-3.5" /> },
+    { id: 'effects', label: 'Effects', icon: <Wand2 className="w-3.5 h-3.5" /> },
+  ];
+
+  // Ensure undo/redo buttons re-evaluate when historyTick updates
+  void historyTick;
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#05070B] text-white">
+      {hiddenInputs}
+      {/* Hidden media elements powering the live canvas & Web Audio */}
+      <video
+        ref={videoElRef}
+        src={videoUrl || undefined}
+        playsInline
+        preload="metadata"
+        crossOrigin="anonymous"
+        onEnded={() => {
+          setPlaying(false);
+          bgmElRef.current?.pause();
+          firedSfxRef.current.clear();
+        }}
+        className="hidden"
+      />
+      <audio ref={bgmElRef} src={bgmUrl || undefined} loop preload="metadata" crossOrigin="anonymous" className="hidden" />
+
+      {/* Top Studio Bar */}
+      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2 border-b border-white/10 bg-[#070A10] shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              setPlaying(false);
+              videoElRef.current?.pause();
+              bgmElRef.current?.pause();
+              setProject(null);
+            }}
+            className="w-10 h-10 flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
+            title="Back to Motion Studio Home"
+            aria-label="Back to Motion Studio Home"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <input
+            type="text"
+            value={project.title}
+            onChange={(e) => updateProject((prev) => ({ ...prev, title: e.target.value }), false)}
+            aria-label="Project title"
+            className="min-w-0 w-full max-w-[140px] sm:max-w-[240px] bg-transparent font-display text-sm font-bold text-white border-b border-transparent focus:border-emerald-400 outline-none truncate py-1"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Compact Mobile Aspect Ratio Selector */}
+          <select
+            aria-label="Aspect ratio"
+            value={project.aspectRatio}
+            onChange={(e) =>
+              updateProject((prev) => ({ ...prev, aspectRatio: e.target.value as MotionAspectRatio }))
+            }
+            className="sm:hidden h-10 rounded-xl border border-white/15 bg-[#090D14] px-2 text-[11px] font-mono tabular-nums font-semibold text-emerald-200 outline-none"
+          >
+            {(['9:16', '16:9', '1:1', '4:5'] as MotionAspectRatio[]).map((ar) => (
+              <option key={ar} value={ar}>
+                {ar}
+              </option>
+            ))}
+          </select>
+
+          <div className="hidden sm:flex items-center rounded-xl border border-white/10 bg-[#090D14] p-0.5 text-[11px] font-semibold">
+            {(['9:16', '16:9', '1:1', '4:5'] as MotionAspectRatio[]).map((ar) => (
+              <button
+                key={ar}
+                type="button"
+                onClick={() => updateProject((prev) => ({ ...prev, aspectRatio: ar }))}
+                className={`px-2 py-1.5 rounded-lg font-mono tabular-nums cursor-pointer ${
+                  project.aspectRatio === ar
+                    ? 'bg-emerald-400/20 text-emerald-200'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {ar}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => videoInputRef.current?.click()}
+            aria-label={videoFile ? 'Replace video' : 'Import video'}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] w-10 sm:w-auto sm:px-3 h-10 text-xs font-semibold text-white hover:bg-white/[0.1] cursor-pointer"
+          >
+            <Upload className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+            <span className="hidden sm:inline whitespace-nowrap">{videoFile ? 'Replace' : 'Import'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setV2DrawerOpen((v) => !v)}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 sm:px-3 h-10 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+              v2DrawerOpen
+                ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                : 'border-violet-400/35 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'
+            }`}
+            title="Open Motion Studio V2 Presets & AI Generator"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">V2 Presets</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPlaying(false);
+              videoElRef.current?.pause();
+              bgmElRef.current?.pause();
+              setExportOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#00F5A0] to-[#00D9FF] px-3 sm:px-3.5 h-10 text-xs font-bold text-[#05070B] hover:brightness-110 transition cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Export</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Responsive Workspace: CapCut-style pinned preview + tabbed pane on < lg, full split on lg+ */}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+        {/* Left: Preview Canvas + Transport + (Desktop Docked Timeline) */}
+        <div className="flex flex-col min-w-0 lg:flex-1 lg:min-h-0 shrink-0 lg:shrink">
+          {/* Canvas Stage */}
+          <div className="h-[34dvh] min-h-[196px] max-h-[340px] sm:h-[38dvh] sm:max-h-[400px] lg:h-auto lg:max-h-none lg:flex-1 lg:min-h-[280px] flex items-center justify-center p-2.5 sm:p-4 lg:p-5 bg-[radial-gradient(circle_at_center,rgba(0,245,160,0.06),transparent_65%)] overflow-hidden relative">
+            <div className={`relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-black ${aspectClass} flex items-center justify-center`}>
+              <canvas ref={canvasRef} className="w-full h-full object-contain block" />
+              {!videoUrl && (
+                <button
+                  type="button"
+                  onClick={() => videoInputRef.current?.click()}
+                  className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/25 hover:bg-black/15 transition cursor-pointer p-3 text-center"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-400/15 border border-emerald-400/35 flex items-center justify-center">
+                    <Upload className="w-5 h-5 text-emerald-300" />
+                  </div>
+                  <span className="text-xs font-semibold text-white">Tap to Import Video</span>
+                  <span className="text-[10px] text-slate-400">MP4 · MOV · WEBM · MKV</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Transport Bar */}
+          <div className="flex items-center justify-center gap-2 sm:gap-3 py-1.5 sm:py-2 px-3 border-t border-white/[0.06] bg-[#080B12] shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSeek(Math.max(0, currentTimeSec - 2))}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-slate-300 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+              title="Back 2s"
+              aria-label="Back 2 seconds"
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-gradient-to-r from-[#00F5A0] to-[#00D9FF] text-[#05070B] flex items-center justify-center shadow-lg shadow-emerald-400/20 hover:brightness-110 transition cursor-pointer"
+              title={playing ? 'Pause (Space)' : 'Play (Space)'}
+              aria-label={playing ? 'Pause' : 'Play'}
+            >
+              {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSeek(Math.min(project.durationSec, currentTimeSec + 2))}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-slate-300 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+              title="Forward 2s"
+              aria-label="Forward 2 seconds"
+            >
+              <SkipForward className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSeek(Math.max(0, currentTimeSec - 1 / 30))}
+              className="hidden sm:inline-flex px-2 h-8 items-center justify-center rounded-lg border border-white/10 text-[10px] font-mono text-slate-300 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+              title="Previous frame (-1f)"
+            >
+              -1f
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSeek(Math.min(project.durationSec, currentTimeSec + 1 / 30))}
+              className="hidden sm:inline-flex px-2 h-8 items-center justify-center rounded-lg border border-white/10 text-[10px] font-mono text-slate-300 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+              title="Next frame (+1f)"
+            >
+              +1f
+            </button>
+            <button
+              type="button"
+              onClick={() => updateProject((prev) => ({ ...prev, snapToGrid: !prev.snapToGrid }), false)}
+              className={`hidden sm:inline-flex px-2.5 h-8 items-center justify-center rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                project.snapToGrid
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/10 text-slate-400 hover:text-white'
+              }`}
+              title="Toggle snap to 0.5s grid"
+            >
+              Snap
+            </button>
+            <span className="ml-1 sm:ml-2 font-mono tabular-nums text-[11px] sm:text-xs text-slate-300 whitespace-nowrap">
+              {formatClock(currentTimeSec)} / {formatClock(project.durationSec)}
+            </span>
+          </div>
+
+          {/* Desktop Docked Timeline */}
+          <div className="hidden lg:flex flex-col shrink-0">
+            <MotionTimeline
+              project={project}
+              currentTimeSec={currentTimeSec}
+              selected={selected}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onSeek={handleSeek}
+              onSelect={setSelected}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDeleteSelected={handleDeleteSelected}
+              onZoomChange={(zoom) => updateProject((prev) => ({ ...prev, timelineZoom: zoom }), false)}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onDragStart={pushUndoSnapshot}
+              onMoveCaption={(id, ns) =>
+                updateProject(
+                  (prev) => ({ ...prev, captions: moveCaption(prev.captions, id, ns, prev.durationSec) }),
+                  false
+                )
+              }
+              onTrimCaption={(id, ns, ne) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    captions: trimCaption(prev.captions, id, ns, ne, prev.durationSec),
+                  }),
+                  false
+                )
+              }
+              onMoveGraphic={(id, ns) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    graphics: prev.graphics.map((g) => {
+                      if (g.id !== id || g.locked) return g;
+                      const snapped = prev.snapToGrid ? Math.round(ns * 2) / 2 : ns;
+                      const len = Math.max(0.5, g.endSec - g.startSec);
+                      const startSec = Number(Math.max(0, Math.min(prev.durationSec - len, snapped)).toFixed(2));
+                      return { ...g, startSec, endSec: Number((startSec + len).toFixed(2)) };
+                    }),
+                  }),
+                  false
+                )
+              }
+            />
+          </div>
+        </div>
+
+        {/* Mobile/Tablet Segmented Tab Bar */}
+        <div className="lg:hidden grid grid-cols-5 border-y border-white/10 bg-[#070A10] shrink-0">
+          {mobileTabs.map((tab) => {
+            const active = mobilePane === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setMobilePane(tab.id);
+                  if (tab.id !== 'timeline') setInspectorTab(tab.id);
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 py-2 min-h-[48px] text-[10px] font-semibold transition border-b-2 cursor-pointer ${
+                  active
+                    ? 'border-emerald-400 text-emerald-300 bg-emerald-400/[0.06]'
+                    : 'border-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab.icon}
+                <span className="truncate max-w-full px-0.5">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Mobile/Tablet Active Pane (Timeline OR Inspector) */}
+        <div className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden">
+          {mobilePane === 'timeline' ? (
+            <MotionTimeline
+              project={project}
+              currentTimeSec={currentTimeSec}
+              selected={selected}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              fullHeight
+              onSeek={handleSeek}
+              onSelect={setSelected}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDeleteSelected={handleDeleteSelected}
+              onZoomChange={(zoom) => updateProject((prev) => ({ ...prev, timelineZoom: zoom }), false)}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onDragStart={pushUndoSnapshot}
+              onMoveCaption={(id, ns) =>
+                updateProject(
+                  (prev) => ({ ...prev, captions: moveCaption(prev.captions, id, ns, prev.durationSec) }),
+                  false
+                )
+              }
+              onTrimCaption={(id, ns, ne) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    captions: trimCaption(prev.captions, id, ns, ne, prev.durationSec),
+                  }),
+                  false
+                )
+              }
+              onMoveGraphic={(id, ns) =>
+                updateProject(
+                  (prev) => ({
+                    ...prev,
+                    graphics: prev.graphics.map((g) => {
+                      if (g.id !== id || g.locked) return g;
+                      const snapped = prev.snapToGrid ? Math.round(ns * 2) / 2 : ns;
+                      const len = Math.max(0.5, g.endSec - g.startSec);
+                      const startSec = Number(Math.max(0, Math.min(prev.durationSec - len, snapped)).toFixed(2));
+                      return { ...g, startSec, endSec: Number((startSec + len).toFixed(2)) };
+                    }),
+                  }),
+                  false
+                )
+              }
+            />
+          ) : (
+            <MotionInspectorPanels
+              activeTab={mobilePane}
+              onTabChange={(tab) => {
+                setInspectorTab(tab);
+                setMobilePane(tab);
+              }}
+              hideTabsOnMobile
+              project={project}
+              currentTimeSec={currentTimeSec}
+              selected={selected}
+              hasVideoFile={Boolean(videoFile)}
+              aiCaptionBusy={aiCaptionBusy}
+              aiCaptionStatus={aiCaptionStatus}
+              aiCaptionPct={aiCaptionPct}
+              translating={translating}
+              detectingSilence={detectingSilence}
+              detectingScenes={detectingScenes}
+              onUpdateProject={updateProject}
+              onSelect={setSelected}
+              onSeek={handleSeek}
+              onRunAutoCaptions={handleRunAutoCaptions}
+              onTranslateCaptions={handleTranslateCaptions}
+              onDetectSilence={handleDetectSilence}
+              onDetectScenes={handleDetectScenes}
+              onUploadBgm={() => bgmInputRef.current?.click()}
+              onClearBgm={() => {
+                if (bgmUrl) URL.revokeObjectURL(bgmUrl);
+                setBgmUrl(null);
+                updateProject((prev) => ({ ...prev, bgmName: undefined }));
+              }}
+            />
+          )}
+        </div>
+
+        {/* Desktop Right Docked Inspector */}
+        <div className="hidden lg:flex min-h-0 shrink-0">
+          <MotionInspectorPanels
+            activeTab={inspectorTab}
+            onTabChange={(tab) => {
+              setInspectorTab(tab);
+              setMobilePane(tab);
+            }}
+            project={project}
+            currentTimeSec={currentTimeSec}
+            selected={selected}
+            hasVideoFile={Boolean(videoFile)}
+            aiCaptionBusy={aiCaptionBusy}
+            aiCaptionStatus={aiCaptionStatus}
+            aiCaptionPct={aiCaptionPct}
+            translating={translating}
+            detectingSilence={detectingSilence}
+            detectingScenes={detectingScenes}
+            onUpdateProject={updateProject}
+            onSelect={setSelected}
+            onSeek={handleSeek}
+            onRunAutoCaptions={handleRunAutoCaptions}
+            onTranslateCaptions={handleTranslateCaptions}
+            onDetectSilence={handleDetectSilence}
+            onDetectScenes={handleDetectScenes}
+            onUploadBgm={() => bgmInputRef.current?.click()}
+            onClearBgm={() => {
+              if (bgmUrl) URL.revokeObjectURL(bgmUrl);
+              setBgmUrl(null);
+              updateProject((prev) => ({ ...prev, bgmName: undefined }));
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Motion Studio V2 Presets & AI Generator Slide-Over Drawer */}
+      {v2DrawerOpen && (
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-black/55 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setV2DrawerOpen(false);
+          }}
+        >
+          <aside className="flex h-full w-full max-w-sm flex-col border-l border-white/15 bg-[#070B12] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div>
+                <h2 className="font-display text-sm font-bold text-white">Motion Studio V2.0</h2>
+                <p className="text-[10px] text-slate-400">100 presets, atmosphere & AI generator</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setV2DrawerOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                aria-label="Close V2 presets drawer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3.5">
+              <MotionV2PresetsPanel
+                activePresetId={project.activePresetId}
+                aspectRatio={project.aspectRatio}
+                atmosphere={project.atmosphere}
+                camera={project.camera}
+                easing={project.easing}
+                onApplyPreset={(preset: MotionV2Preset) => {
+                  updateProject((prev) => {
+                    const nextDur = Math.max(prev.durationSec, preset.durationSec);
+                    const introLayer = {
+                      id: `v2_${preset.id}_${Date.now()}`,
+                      type: (preset.category === 'outro_end_screen'
+                        ? 'outro'
+                        : preset.category === 'news_motion_graphics'
+                          ? 'lower_third'
+                          : 'intro') as 'intro' | 'outro' | 'lower_third',
+                      label: preset.name,
+                      text: preset.typography.headline,
+                      subtext: preset.typography.subtitle,
+                      startSec: preset.category === 'outro_end_screen' ? Math.max(0, nextDur - 4) : 0,
+                      endSec: preset.category === 'outro_end_screen' ? nextDur : Math.min(nextDur, preset.durationSec),
+                      x: 50,
+                      y: preset.category === 'news_motion_graphics' ? 78 : 48,
+                      scale: 1,
+                      rotation: 0,
+                      accentColor: preset.palette.accent,
+                      secondaryColor: preset.palette.accentSecondary,
+                      opacity: 1,
+                      animation: 'pop' as const,
+                    };
+                    return {
+                      ...prev,
+                      activePresetId: preset.id,
+                      aspectRatio: prev.mediaName ? prev.aspectRatio : preset.aspectRatio,
+                      durationSec: nextDur,
+                      easing: preset.easing,
+                      camera: preset.camera,
+                      atmosphere: preset.atmosphere,
+                      effects: {
+                        ...prev.effects,
+                        transition: preset.transition,
+                      },
+                      captionStyle: {
+                        ...prev.captionStyle,
+                        fontFamily: preset.typography.fontFamily,
+                        fontWeight: preset.typography.fontWeight,
+                        color: preset.palette.textPrimary,
+                        highlightColor: preset.palette.accent,
+                        glowColor: preset.palette.accentSecondary,
+                        glowIntensity: Math.min(30, preset.atmosphere.glowIntensity),
+                        animation: preset.typography.animation,
+                        uppercase: preset.typography.uppercase,
+                      },
+                      graphics: [
+                        ...prev.graphics.filter((g) => !g.id.startsWith('v2_')),
+                        introLayer,
+                      ],
+                    };
+                  });
+                  handleSeek(0.2);
+                  showToast(`Applied V2 preset "${preset.name}"`);
+                }}
+                onUpdateAtmosphere={(patch) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    atmosphere: {
+                      bgStyle: prev.atmosphere?.bgStyle ?? 'dark_mesh',
+                      particles: prev.atmosphere?.particles ?? 'none',
+                      particleDensity: prev.atmosphere?.particleDensity ?? 0,
+                      lightStreaks: prev.atmosphere?.lightStreaks ?? false,
+                      smokeDust: prev.atmosphere?.smokeDust ?? false,
+                      glowIntensity: prev.atmosphere?.glowIntensity ?? 12,
+                      shapes: prev.atmosphere?.shapes ?? 'none',
+                      audioReactive: prev.atmosphere?.audioReactive ?? false,
+                      beatBpm: prev.atmosphere?.beatBpm ?? 118,
+                      ...patch,
+                    },
+                  }))
+                }
+                onUpdateCamera={(patch) =>
+                  updateProject((prev) => ({
+                    ...prev,
+                    camera: {
+                      type: prev.camera?.type ?? 'static',
+                      zoomFrom: prev.camera?.zoomFrom ?? 1,
+                      zoomTo: prev.camera?.zoomTo ?? 1,
+                      panX: prev.camera?.panX ?? 0,
+                      panY: prev.camera?.panY ?? 0,
+                      shakeIntensity: prev.camera?.shakeIntensity ?? 0,
+                      parallaxDepth: prev.camera?.parallaxDepth ?? 0,
+                      ...patch,
+                    },
+                  }))
+                }
+                onUpdateEasing={(nextEasing) =>
+                  updateProject((prev) => ({ ...prev, easing: nextEasing }))
+                }
+              />
+            </div>
+          </aside>
+        </div>
+      )}
+
+      <MotionExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        project={project}
+        videoUrl={videoUrl}
+        bgmUrl={bgmUrl}
+        capabilities={capabilities}
+        previewVideoRef={videoElRef}
+        currentTimeSec={currentTimeSec}
+      />
+
+      {toast && (
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 rounded-xl border border-emerald-400/35 bg-[#0B141D] px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-xl text-center sm:text-left">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};

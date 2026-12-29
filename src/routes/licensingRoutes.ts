@@ -90,6 +90,201 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
     }
   });
 
+  // ---------------- SELF-SERVICE DEVICE RESET (ONCE EVERY 15 DAYS) ----------------
+  const DEVICE_RESET_COOLDOWN_DAYS = 15;
+  const DEVICE_RESET_COOLDOWN_MS = DEVICE_RESET_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+
+  async function computeDeviceResetStatus(userId: number) {
+    const [uRes, devRes] = await Promise.all([
+      pool.query(
+        `SELECT last_device_reset_at, device_reset_count FROM users WHERE id = $1 LIMIT 1`,
+        [userId]
+      ),
+      db
+        .select({
+          id: registeredDevices.id,
+          deviceId: registeredDevices.deviceId,
+          deviceName: registeredDevices.deviceName,
+          devicePlatform: registeredDevices.devicePlatform,
+          status: registeredDevices.status,
+          lastActivityAt: registeredDevices.lastActivityAt,
+          createdAt: registeredDevices.createdAt,
+        })
+        .from(registeredDevices)
+        .where(eq(registeredDevices.userId, userId))
+        .orderBy(desc(registeredDevices.lastActivityAt))
+        .limit(20),
+    ]);
+
+    const row = uRes.rows[0] as { last_device_reset_at?: string | Date | null; device_reset_count?: number } | undefined;
+    const lastResetDate = row?.last_device_reset_at ? new Date(row.last_device_reset_at) : null;
+    const lastResetMs = lastResetDate && Number.isFinite(lastResetDate.getTime()) ? lastResetDate.getTime() : null;
+    const now = Date.now();
+    const nextEligibleMs = lastResetMs !== null ? lastResetMs + DEVICE_RESET_COOLDOWN_MS : null;
+    const remainingMs = nextEligibleMs !== null ? Math.max(0, nextEligibleMs - now) : 0;
+    const canReset = remainingMs === 0;
+    const remainingDays = Math.floor(remainingMs / (24 * 60 * 60 * 1000));
+    const remainingHours = Math.ceil((remainingMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+    const activeDevicesCount = devRes.filter((d) => d.status === 'ACTIVE').length;
+
+    return {
+      cooldownDays: DEVICE_RESET_COOLDOWN_DAYS,
+      canReset,
+      lastResetAt: lastResetDate ? lastResetDate.toISOString() : null,
+      nextEligibleAt: nextEligibleMs !== null ? new Date(nextEligibleMs).toISOString() : null,
+      remainingMs,
+      remainingDays,
+      remainingHours,
+      resetCount: Number(row?.device_reset_count || 0),
+      activeDevicesCount,
+      devices: devRes.map((d) => ({
+        id: d.id,
+        deviceId: d.deviceId,
+        deviceName: d.deviceName,
+        devicePlatform: d.devicePlatform,
+        status: d.status as 'ACTIVE' | 'RESET' | 'BLOCKED',
+        lastActivityAt: d.lastActivityAt.toISOString(),
+        createdAt: d.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  router.get('/devices/reset-status', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const userId = req.dbUser!.id;
+      const status = await computeDeviceResetStatus(userId);
+      const currentDeviceId =
+        req.verifiedDevice?.verified
+          ? req.verifiedDevice.deviceId
+          : typeof req.headers['x-device-id'] === 'string'
+            ? req.headers['x-device-id']
+            : null;
+      res.json({
+        ...status,
+        currentDeviceId,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load device reset status' });
+    }
+  });
+
+  router.post('/devices/reset-self', requireAuth, async (req: AuthRequest, res: Response) => {
+    const userId = req.dbUser!.id;
+    const rateKey = `self-device-reset:${userId}`;
+    if (!checkRateLimit(rateKey, 5, 60_000)) {
+      return res.status(429).json({ error: 'Too many device reset attempts. Please wait a moment.' });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lockRes = await client.query(
+        `SELECT last_device_reset_at, device_reset_count FROM users WHERE id = $1 FOR UPDATE`,
+        [userId]
+      );
+      if (lockRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Account not found.' });
+      }
+
+      const lastRaw = lockRes.rows[0].last_device_reset_at as string | Date | null;
+      const lastDate = lastRaw ? new Date(lastRaw) : null;
+      const now = Date.now();
+      if (lastDate && Number.isFinite(lastDate.getTime())) {
+        const nextEligibleMs = lastDate.getTime() + DEVICE_RESET_COOLDOWN_MS;
+        if (now < nextEligibleMs) {
+          const remMs = nextEligibleMs - now;
+          const remDays = Math.floor(remMs / (24 * 60 * 60 * 1000));
+          const remHours = Math.ceil((remMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+          await client.query('ROLLBACK');
+          const status = await computeDeviceResetStatus(userId);
+          return res.status(429).json({
+            error: `You can reset your device once every ${DEVICE_RESET_COOLDOWN_DAYS} days. Try again in ${remDays}d ${remHours}h.`,
+            status,
+          });
+        }
+      }
+
+      const licRes = await client.query(
+        `SELECT id, redeem_code_id FROM licenses WHERE user_id = $1 AND status = 'ACTIVE'`,
+        [userId]
+      );
+      const resetLicenses = licRes.rows.length;
+
+      if (resetLicenses > 0) {
+        await client.query(
+          `UPDATE licenses
+           SET bound_device_id = NULL, device_name = NULL, device_platform = NULL, updated_at = NOW()
+           WHERE user_id = $1 AND status = 'ACTIVE'`,
+          [userId]
+        );
+        const redeemIds = licRes.rows
+          .map((r) => r.redeem_code_id as string | null)
+          .filter((x): x is string => Boolean(x));
+        if (redeemIds.length > 0) {
+          await client.query(
+            `UPDATE redeem_codes SET bound_device_id = NULL, updated_at = NOW() WHERE id = ANY($1::uuid[])`,
+            [redeemIds]
+          );
+        }
+      }
+
+      const devUpdate = await client.query(
+        `UPDATE registered_devices SET status = 'RESET' WHERE user_id = $1 AND status = 'ACTIVE'`,
+        [userId]
+      );
+      const resetDevices = devUpdate.rowCount ?? 0;
+
+      await client.query(
+        `UPDATE users
+         SET last_device_reset_at = NOW(), device_reset_count = COALESCE(device_reset_count, 0) + 1
+         WHERE id = $1`,
+        [userId]
+      );
+
+      await client.query(
+        `INSERT INTO user_activity_logs (user_id, action, details, ip_address)
+         VALUES ($1, $2, $3::jsonb, $4)`,
+        [
+          userId,
+          'DEVICE_SELF_RESET',
+          JSON.stringify({ resetLicenses, resetDevices, cooldownDays: DEVICE_RESET_COOLDOWN_DAYS }),
+          req.clientIp || null,
+        ]
+      ).catch(() => {});
+
+      await client.query('COMMIT');
+
+      res.clearCookie('faiza_dev_proof', {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'none',
+        partitioned: true,
+      });
+
+      await createNotification({
+        userId,
+        title: 'Device Binding Reset',
+        message: `You successfully reset your bound devices (${resetDevices} cleared). Your next sign-in will bind automatically. Next self-reset available in ${DEVICE_RESET_COOLDOWN_DAYS} days.`,
+        category: 'SECURITY',
+      }).catch(() => {});
+
+      const status = await computeDeviceResetStatus(userId);
+      res.json({
+        ok: true,
+        resetLicenses,
+        resetDevices,
+        message: `Device reset complete! You can bind a new device on your next sign-in. Next reset available in ${DEVICE_RESET_COOLDOWN_DAYS} days.`,
+        status,
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to reset devices' });
+    } finally {
+      client.release();
+    }
+  });
+
   // ---------------- PUBLIC / USER PLANS & LICENSE DASHBOARD ----------------
   router.get('/plans', requireAuth, async (_req: AuthRequest, res: Response) => {
     try {

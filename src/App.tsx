@@ -82,6 +82,11 @@ const VoiceStudioPage = lazyWithRetry(() =>
     default: m.VoiceStudioPage,
   }))
 );
+const MotionStudioPage = lazyWithRetry(() =>
+  import('./pages/MotionStudio/MotionStudioPage.tsx').then((m) => ({
+    default: m.MotionStudioPage,
+  }))
+);
 const PhotoLinkStudioPage = lazyWithRetry(() =>
   import('./pages/PhotoLinkStudio/PhotoLinkStudioPage.tsx').then((m) => ({
     default: m.PhotoLinkStudioPage,
@@ -305,12 +310,14 @@ const FaizaShell: React.FC = () => {
     const onOpenAutoReply = () => setActivePage('mobile-control');
     const onOpenPhotoLinkStudio = () => setActivePage('photolink-studio');
     const onOpenNotificationIntelligence = () => setActivePage('notification-intelligence');
+    const onOpenMotionStudio = () => setActivePage('motion-studio');
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
     window.addEventListener('faiza:open-auto-reply', onOpenAutoReply);
     window.addEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
     window.addEventListener('faiza:open-notification-intelligence', onOpenNotificationIntelligence);
+    window.addEventListener('faiza:open-motion-studio', onOpenMotionStudio);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
@@ -318,6 +325,7 @@ const FaizaShell: React.FC = () => {
       window.removeEventListener('faiza:open-auto-reply', onOpenAutoReply);
       window.removeEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
       window.removeEventListener('faiza:open-notification-intelligence', onOpenNotificationIntelligence);
+      window.removeEventListener('faiza:open-motion-studio', onOpenMotionStudio);
     };
   }, [setActivePage]);
 
@@ -605,6 +613,7 @@ const FaizaShell: React.FC = () => {
             {activePage === 'news-card-studio' && <NewsCardStudioPage />}
             {activePage === 'logo-studio' && <LogoStudioPage />}
             {activePage === 'voice-studio' && <VoiceStudioPage />}
+            {activePage === 'motion-studio' && <MotionStudioPage />}
             {activePage === 'photolink-studio' && <PhotoLinkStudioPage />}
             {activePage === 'notification-intelligence' && <NotificationIntelligencePage />}
             {activePage === 'nokia-games' && <NokiaGamesPage />}

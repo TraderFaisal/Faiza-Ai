@@ -988,6 +988,57 @@ export const apiClient = {
       body: JSON.stringify({ displayName }),
     }),
 
+  getMyDeviceResetStatus: () =>
+    apiRequest<{
+      cooldownDays: number;
+      canReset: boolean;
+      lastResetAt: string | null;
+      nextEligibleAt: string | null;
+      remainingMs: number;
+      remainingDays: number;
+      remainingHours: number;
+      resetCount: number;
+      activeDevicesCount: number;
+      currentDeviceId: string | null;
+      devices: Array<{
+        id: string;
+        deviceId: string;
+        deviceName: string | null;
+        devicePlatform: string | null;
+        status: 'ACTIVE' | 'RESET' | 'BLOCKED';
+        lastActivityAt: string;
+        createdAt: string;
+      }>;
+    }>('/api/devices/reset-status'),
+
+  resetMyDevicesSelf: () =>
+    apiRequest<{
+      ok: boolean;
+      resetLicenses: number;
+      resetDevices: number;
+      message: string;
+      status: {
+        cooldownDays: number;
+        canReset: boolean;
+        lastResetAt: string | null;
+        nextEligibleAt: string | null;
+        remainingMs: number;
+        remainingDays: number;
+        remainingHours: number;
+        resetCount: number;
+        activeDevicesCount: number;
+        devices: Array<{
+          id: string;
+          deviceId: string;
+          deviceName: string | null;
+          devicePlatform: string | null;
+          status: 'ACTIVE' | 'RESET' | 'BLOCKED';
+          lastActivityAt: string;
+          createdAt: string;
+        }>;
+      };
+    }>('/api/devices/reset-self', { method: 'POST' }),
+
   createUserShortcut: (payload: {
     title: string;
     prompt: string;

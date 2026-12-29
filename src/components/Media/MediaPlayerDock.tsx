@@ -347,11 +347,15 @@ export const MediaPlayerDock: React.FC = () => {
                 onClick={() => playYouTubeTrack(v, youtubePickerData.videos, youtubePickerData.query)}
                 className="w-full p-2.5 flex items-center gap-2.5 text-left hover:bg-white/5 transition-colors"
               >
-                <img
-                  src={v.thumbnailUrl}
-                  alt={v.title}
-                  className="w-16 h-10 object-cover rounded-lg border border-white/10 shrink-0"
-                />
+                {v.thumbnailUrl ? (
+                  <img
+                    src={v.thumbnailUrl}
+                    alt={v.title}
+                    className="w-16 h-10 object-cover rounded-lg border border-white/10 shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-10 rounded-lg border border-white/10 bg-white/5 shrink-0" />
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-[#EAF0FA] line-clamp-1">{v.title}</p>
                   <p className="text-[11px] text-[#8E9BB2] truncate">
