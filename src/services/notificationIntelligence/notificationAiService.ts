@@ -137,6 +137,7 @@ export async function analyzeNotificationWithAi(params: {
         userPrompt,
         timeoutMs: 12_000,
         maxRetries: 1,
+        jsonMode: true,
         thinkingLevel: 'minimal',
       });
       const parsed = extractJsonObject(completion.text);
@@ -278,6 +279,7 @@ export async function generateNotificationSummaryWithAi(params: {
         userPrompt: `Window: ${params.window}\nNotifications:\n${lines.join('\n')}`,
         timeoutMs: 15_000,
         maxRetries: 1,
+        jsonMode: true,
         thinkingLevel: 'minimal',
       });
       const parsed = extractJsonObject(completion.text);

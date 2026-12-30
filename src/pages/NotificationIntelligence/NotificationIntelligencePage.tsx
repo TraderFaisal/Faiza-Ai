@@ -541,8 +541,37 @@ export const NotificationIntelligencePage: React.FC = () => {
             }) => {
               const res = await notificationIntelClient.generateSummary(payload);
               setSummaries((prev) => [res.summary, ...prev]);
-              notify('Summary generated.');
+              notify(
+                res.summary.generatedBy === 'ai_model'
+                  ? `AI summary generated via ${res.summary.providerUsed || 'AI core'}.`
+                  : 'Local privacy summary generated.'
+              );
               return res.summary;
+            }}
+            onQuickTestSummarize={async (sample) => {
+              const pkg = sample.appName.toLowerCase().includes('gmail')
+                ? 'com.google.android.gm'
+                : sample.appName.toLowerCase().includes('telegram')
+                  ? 'org.telegram.messenger'
+                  : 'com.whatsapp';
+              await notificationIntelClient.ingestNotification({
+                packageName: pkg,
+                appName: sample.appName,
+                sender: sample.sender,
+                messageText: sample.messageText,
+                source: 'user_input',
+              });
+              const res = await notificationIntelClient.generateSummary({
+                window: 'today',
+                language: sample.language,
+              });
+              setSummaries((prev) => [res.summary, ...prev]);
+              await refreshAll(false);
+              notify(
+                res.summary.generatedBy === 'ai_model'
+                  ? `Alert AI test passed — summarized via ${res.summary.providerUsed || 'AI'}.`
+                  : 'Alert AI test passed — grounded digest generated.'
+              );
             }}
             onSpeakSummary={(s) => void voiceNotificationController.speakSummary(s, settings)}
             onClearSummaries={async () => {

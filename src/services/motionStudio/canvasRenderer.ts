@@ -539,7 +539,7 @@ function drawMotionGraphic(
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0,0,0,0.45)';
     ctx.shadowBlur = 18 * unit;
-    ctx.fillText(item.text || '🔥', 0, 0);
+    ctx.fillText(item.text || 'HOT', 0, 0);
     ctx.restore();
     return;
   }

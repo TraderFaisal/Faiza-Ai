@@ -284,4 +284,24 @@ describe('FAIZA Notification Intelligence Core', () => {
     assert.equal(parseNotificationVoiceCommand('FAIZA, pause notification intelligence').action, 'pause_intelligence');
     assert.equal(parseNotificationVoiceCommand('FAIZA, resume notification intelligence').action, 'resume_intelligence');
   });
+
+  it('summarizes personal, financial, and normal notifications even without urgent or business items', () => {
+    const recs = [
+      makeRecord({ id: 'p1', category: 'personal', priority: 'normal', sender: 'Tania', messagePreview: 'Ajke sondhay dekha korbo?' }),
+      makeRecord({ id: 'f1', category: 'financial', priority: 'high', appId: 'bkash', appName: 'bKash', sender: 'bKash', messagePreview: 'Received BDT 1500 from Kamal.' }),
+      makeRecord({ id: 'n1', category: 'normal', priority: 'low', appId: 'telegram', appName: 'Telegram', sender: 'Tech Group', messagePreview: 'New article shared.' }),
+    ];
+    const bounds = resolveSummaryWindowBounds('today');
+    const digest = buildLocalNotificationSummary(
+      recs,
+      'today',
+      new Date(bounds.fromMs).toISOString(),
+      new Date(bounds.toMs).toISOString(),
+      'bangla'
+    );
+    assert.equal(digest.totalAnalyzed, 3);
+    assert.ok(digest.importantMessages.length >= 2, 'Should surface personal/financial notifications in digest');
+    assert.ok(digest.headline.includes('3টি'));
+    assert.ok(digest.suggestedActions.length >= 1);
+  });
 });

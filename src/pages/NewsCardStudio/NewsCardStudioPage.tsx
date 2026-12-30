@@ -7,6 +7,8 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   Building2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   ImagePlus,
@@ -54,6 +56,7 @@ import {
   cloneDocumentStructural,
   cloneLayerStructural,
   createImageLayer,
+  createTextLayer,
   generatePosterId,
   pushHistory,
   redoHistory,
@@ -89,6 +92,7 @@ import { ExportPanel } from '../../components/PosterStudio/ExportPanel.tsx';
 import { ReferenceLibraryPanel } from '../../components/VisualDesign/ReferenceLibraryPanel.tsx';
 import { DesignPlannerModal } from '../../components/VisualDesign/DesignPlannerModal.tsx';
 import { TemplateLibraryPanel } from '../../components/NewsCardStudio/TemplateLibraryPanel.tsx';
+import { TemplatePreviewThumb } from '../../components/NewsCardStudio/TemplatePreviewThumb.tsx';
 import { TemplateQuickPreviewModal } from '../../components/NewsCardStudio/TemplateQuickPreviewModal.tsx';
 import { FidelityComparePanel } from '../../components/NewsCardStudio/FidelityComparePanel.tsx';
 import { NewsPhotoPanel } from '../../components/NewsCardStudio/NewsPhotoPanel.tsx';
@@ -101,12 +105,20 @@ import type { NewsBrandProfile } from '../../types/creativeCatalog.ts';
 import { CutoutRefineModal } from '../../components/PosterStudio/CutoutRefineModal.tsx';
 import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
 import { TemplateUnlockModal } from '../../components/Billing/TemplateUnlockModal.tsx';
+import { GoldTierBadge } from '../../components/Billing/GoldTierBadge.tsx';
 import { useTemplatePurchases } from '../../hooks/useTemplatePurchases.ts';
 import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
 import {
   resolveTemplatePricing,
   type TemplatePricingInfo,
 } from '../../services/creativeCatalog/templatePricing.ts';
+import {
+  clearPendingCaptionHandoff,
+  consumePendingCaptionHandoff,
+  NEWS_CARD_STUDIO_HANDOFF_TARGETS,
+  subscribeCaptionHandoff,
+} from '../../services/captionStudio/studioHandoff.ts';
+import type { CaptionStudioHandoff } from '../../types/captionStudio.ts';
 import type {
   CompareViewMode,
   FidelityMode,
@@ -260,6 +272,7 @@ export const NewsCardStudioPage: React.FC = () => {
   const [leftTab, setLeftTab] = useState<LeftNewsTab>('templates');
   const [rightTab, setRightTab] = useState<RightDockTab>('export');
   const [mobileSheet, setMobileSheet] = useState<null | 'left' | 'right'>(null);
+  const [topChromeHidden, setTopChromeHidden] = useState(false);
   const [zoom, setZoom] = useState(0.45);
   const [transparentExport, setTransparentExport] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
@@ -423,7 +436,9 @@ export const NewsCardStudioPage: React.FC = () => {
   useEffect(() => {
     const id = window.setTimeout(() => fitToViewport(doc.width, doc.height), 50);
     return () => window.clearTimeout(id);
-  }, [doc.width, doc.height, fitToViewport]);
+  }, [doc.width, doc.height, topChromeHidden, fitToViewport]);
+
+  const quickNewsStrip = useMemo(() => templates.slice(0, 14), [templates]);
 
   const rebuildFromDraft = useCallback(
     (nextDraft: NewsCardDraft, refOverride?: DesignReferenceItem | null, record = false) => {
@@ -437,6 +452,85 @@ export const NewsCardStudioPage: React.FC = () => {
     },
     [editorialRefs, selectedRef]
   );
+
+  const appliedCaptionHandoffRef = useRef<Set<string>>(new Set());
+  const latestDraftRef = useRef<NewsCardDraft>(draft);
+  latestDraftRef.current = draft;
+
+  const applyCaptionHandoff = useCallback(
+    (handoff: CaptionStudioHandoff) => {
+      if (!handoff || !NEWS_CARD_STUDIO_HANDOFF_TARGETS.includes(handoff.target)) return;
+      if (appliedCaptionHandoffRef.current.has(handoff.id)) return;
+      appliedCaptionHandoffRef.current.add(handoff.id);
+      clearPendingCaptionHandoff();
+
+      const hasBangla = /[\u0980-\u09FF]/.test(handoff.text);
+
+      if (handoff.target === 'news-editor') {
+        const insertedId = generatePosterId('text');
+        setHistory((h) => {
+          const layer = createTextLayer(
+            h.present,
+            handoff.text.length <= 72 ? 'heading' : 'quote',
+            handoff.text
+          );
+          layer.id = insertedId;
+          layer.name = `Caption • ${handoff.categoryLabel}`;
+          layer.fontFamily = hasBangla ? 'Hind Siliguri' : 'Poppins';
+          layer.fontSize =
+            handoff.text.length <= 50
+              ? Math.min(58, Math.round(h.present.width * 0.052))
+              : handoff.text.length <= 125
+                ? Math.min(42, Math.round(h.present.width * 0.038))
+                : Math.min(32, Math.round(h.present.width * 0.03));
+          layer.textAlign = 'center';
+          layer.width = Math.round(Math.min(h.present.width * 0.84, 880));
+          layer.height = Math.round(
+            Math.max(110, Math.min(h.present.height * 0.42, Math.ceil(handoff.text.length / 26) * layer.fontSize * 1.45))
+          );
+          layer.x = Math.round((h.present.width - layer.width) / 2);
+          layer.y = Math.round((h.present.height - layer.height) / 2);
+          const next: PosterDocument = {
+            ...h.present,
+            updatedAt: new Date().toISOString(),
+            layers: [...h.present.layers, layer],
+          };
+          return pushHistory(h, next);
+        });
+        setSelectedIds([insertedId]);
+        setRightTab('properties');
+        showNotice(`Added ${handoff.language} caption to News Studio canvas`);
+        return;
+      }
+
+      const curr = latestDraftRef.current;
+      let nextDraft: NewsCardDraft = curr;
+      let label = 'Headline';
+      if (handoff.target === 'news-poster-headline') {
+        nextDraft = { ...curr, headline: handoff.text, highlightPhrase: '' };
+        label = 'Headline';
+      } else if (handoff.target === 'news-poster-subtitle') {
+        nextDraft = { ...curr, supportingText: handoff.text };
+        label = 'Subtitle';
+      } else if (handoff.target === 'news-poster-caption') {
+        nextDraft = { ...curr, footerText: handoff.text };
+        label = 'Footer Caption';
+      }
+      rebuildFromDraft(nextDraft, undefined, true);
+      showNotice(`Applied ${handoff.language} caption to News Poster ${label}`);
+    },
+    [rebuildFromDraft, showNotice]
+  );
+
+  useEffect(() => {
+    const pending = consumePendingCaptionHandoff(NEWS_CARD_STUDIO_HANDOFF_TARGETS);
+    if (pending) {
+      applyCaptionHandoff(pending);
+    }
+    return subscribeCaptionHandoff((handoff) => {
+      applyCaptionHandoff(handoff);
+    });
+  }, [applyCaptionHandoff]);
 
   const updateLayer = useCallback(
     (layerId: string, patch: Partial<PosterLayer>, recordHistory = false) => {
@@ -1238,16 +1332,17 @@ export const NewsCardStudioPage: React.FC = () => {
   );
 
   return (
-    <div className="flex flex-col h-full w-full min-h-0 bg-[#05080d] text-slate-100 overflow-hidden">
-      {/* Top Studio Header */}
-      <header className="h-12 shrink-0 border-b border-white/10 bg-[#080d14] px-2.5 sm:px-4 flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className="flex flex-col flex-1 h-full w-full min-h-0 bg-[#05080d] text-slate-100 overflow-hidden relative">
+      {/* Top Studio Header (collapsible via Less/More toggle for full template view) */}
+      {!topChromeHidden ? (
+      <header className="h-12 shrink-0 border-b border-white/10 bg-[#080d14] px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2 z-20 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
           <span className="w-8 h-8 rounded-lg bg-[#22FF88]/15 border border-[#22FF88]/40 text-[#22FF88] flex items-center justify-center shrink-0">
             <Newspaper className="w-4 h-4" />
           </span>
           <div className="min-w-0">
-            <h1 className="text-xs sm:text-sm font-bold text-white truncate leading-tight">
-              News Card Studio Pro
+            <h1 className="text-xs sm:text-sm font-bold text-white truncate leading-tight max-w-[110px] sm:max-w-none">
+              News Studio
             </h1>
           </div>
 
@@ -1347,22 +1442,57 @@ export const NewsCardStudioPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setTopChromeHidden(true)}
+            title="Hide top bar text to see full template"
+            aria-label="Hide top bars"
+            className="h-8 px-2 rounded-lg border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-[11px] font-bold text-amber-200 flex items-center gap-1 whitespace-nowrap"
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Less</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setRightTab('export');
               if (window.innerWidth < 1024) setMobileSheet('right');
             }}
-            className="h-8 px-3 rounded-lg bg-[#22FF88] hover:bg-[#1be679] text-xs font-bold text-[#05140c] flex items-center gap-1.5 whitespace-nowrap"
+            className="h-8 px-2.5 sm:px-3 rounded-lg bg-[#22FF88] hover:bg-[#1be679] text-xs font-bold text-[#05140c] flex items-center gap-1 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Export
+            <span>Export</span>
           </button>
         </div>
       </header>
+      ) : (
+        <div className="shrink-0 h-8 px-2.5 bg-[#080d14]/95 border-b border-white/10 flex items-center justify-between gap-2 z-20">
+          <span className="text-[11px] font-semibold text-slate-300 truncate">
+            Full Template Preview · {doc.width}×{doc.height}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => fitToViewport()}
+              className="h-6 px-2 rounded-md bg-white/10 text-[10px] font-medium text-slate-200"
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              onClick={() => setTopChromeHidden(false)}
+              className="h-6 px-2.5 rounded-md bg-amber-500/20 border border-amber-400/45 text-amber-200 text-[10px] font-bold flex items-center gap-1 whitespace-nowrap"
+            >
+              <ChevronDown className="w-3 h-3" />
+              More
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {/* Desktop Left Panel */}
-        <aside className="hidden lg:flex w-88 shrink-0 flex-col border-r border-white/10 bg-[#080d14] min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex w-72 xl:w-88 shrink-0 flex-col border-r border-white/10 bg-[#080d14] min-h-0 overflow-hidden">
           <div className="flex items-center border-b border-white/10 shrink-0 overflow-x-auto no-scrollbar">
             {(
               [
@@ -1530,7 +1660,8 @@ export const NewsCardStudioPage: React.FC = () => {
 
         {/* Center Interactive Canvas */}
         <div ref={canvasHostRef} className="flex-1 min-w-0 min-h-0 relative flex flex-col bg-[#04070b]">
-          {/* Active Template / Alignment / Compare Strip */}
+          {/* Active Template / Alignment / Compare Strip (hidden when Less mode is active) */}
+          {!topChromeHidden && (
           <div className="shrink-0 h-10 px-2.5 border-b border-white/10 bg-[#080d14]/90 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar z-10">
             <div className="flex items-center gap-1.5 shrink-0">
               {activeRefProfile && (
@@ -1622,6 +1753,75 @@ export const NewsCardStudioPage: React.FC = () => {
               </div>
             )}
           </div>
+          )}
+
+          {/* Mobile / Tablet Live Quick Template Strip (templates immediately visible!) */}
+          {!topChromeHidden && (
+            <div className="lg:hidden shrink-0 border-b border-white/10 bg-[#080d14]/95 px-2 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar z-10">
+              <button
+                type="button"
+                onClick={() => {
+                  setLeftTab('templates');
+                  setMobileSheet('left');
+                }}
+                className="shrink-0 h-[78px] w-[72px] rounded-xl border border-amber-400/45 bg-gradient-to-b from-amber-500/20 to-amber-500/5 px-1.5 flex flex-col items-center justify-center gap-1 text-amber-200"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span className="text-[10px] font-bold leading-tight text-center">
+                  {templatesLoading ? 'Loading' : `All ${templates.length}`}
+                </span>
+              </button>
+              {quickNewsStrip.map((tpl, idx) => {
+                const pr = resolveTemplatePricing({
+                  studio: 'news',
+                  templateId: tpl.id,
+                  globalIndex: idx,
+                  tags: tpl.tags,
+                  isCustom: !tpl.isBuiltIn,
+                });
+                const owned = tplPurchases.isOwned('news', tpl.id);
+                const unlocked = isNewsTplUnlocked(idx, tpl);
+                const active = activeTemplateId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      if (!unlocked) {
+                        openSingleTemplateUnlock(tpl, idx);
+                        return;
+                      }
+                      handleSelectTemplate(tpl, false);
+                    }}
+                    className={`relative shrink-0 w-[68px] h-[78px] rounded-xl overflow-hidden border bg-[#060a10] transition ${
+                      active
+                        ? 'border-[#22FF88] ring-2 ring-[#22FF88]/45'
+                        : !pr.isFree
+                          ? 'border-amber-400/45'
+                          : 'border-white/15'
+                    }`}
+                    title={tpl.name}
+                  >
+                    <TemplatePreviewThumb
+                      document={tpl.document}
+                      customFonts={customFonts}
+                      eager
+                      minHeight={0}
+                      className="w-full h-full"
+                    />
+                    <div className="absolute top-1 left-1 pointer-events-none z-10">
+                      <GoldTierBadge
+                        variant={owned ? 'owned' : pr.isFree ? 'free' : pr.isPro ? 'pro' : 'paid'}
+                        label={owned ? 'OWN' : pr.isFree ? 'FREE' : pr.isPro ? 'PRO' : 'PAID'}
+                        showPrice={false}
+                        size="xs"
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Interactive Canvas + Non-Exported Reference Comparison Viewport */}
           <div className="flex-1 min-h-0 relative flex overflow-hidden">
@@ -1728,7 +1928,7 @@ export const NewsCardStudioPage: React.FC = () => {
         </div>
 
         {/* Desktop Right Inspector */}
-        <aside className="hidden lg:flex w-76 shrink-0 flex-col border-l border-white/10 bg-[#080d14] min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex w-64 xl:w-76 shrink-0 flex-col border-l border-white/10 bg-[#080d14] min-h-0 overflow-hidden">
           <div className="grid grid-cols-3 border-b border-white/10 shrink-0">
             {(
               [
@@ -1835,7 +2035,14 @@ export const NewsCardStudioPage: React.FC = () => {
 
         {/* Mobile Bottom Sheet */}
         {mobileSheet && (
-          <div className="lg:hidden absolute inset-x-0 bottom-0 top-10 bg-[#080d14] border-t border-white/15 z-40 flex flex-col shadow-2xl">
+          <>
+            <button
+              type="button"
+              aria-label="Close drawer backdrop"
+              onClick={() => setMobileSheet(null)}
+              className="lg:hidden absolute inset-0 bg-black/55 z-30"
+            />
+            <div className="lg:hidden absolute inset-x-0 bottom-0 top-2 bg-[#080d14] border-t border-white/15 z-40 flex flex-col shadow-2xl rounded-t-2xl overflow-hidden">
             <div className="h-11 px-3 border-b border-white/10 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {mobileSheet === 'left' ? (
@@ -2109,6 +2316,7 @@ export const NewsCardStudioPage: React.FC = () => {
               )}
             </div>
           </div>
+          </>
         )}
       </div>
 
@@ -2123,7 +2331,7 @@ export const NewsCardStudioPage: React.FC = () => {
           className="flex flex-col items-center justify-center gap-0.5 text-slate-200 min-h-[44px]"
         >
           <LayoutGrid className="w-4 h-4 text-[#22FF88]" />
-          <span className="text-[10px]">100 Tpl</span>
+          <span className="text-[10px]">Templates</span>
         </button>
         <button
           type="button"

@@ -1,4 +1,4 @@
-export type TemplateStudioKind = 'poster' | 'news';
+export type TemplateStudioKind = 'poster' | 'news' | 'caption';
 
 export type TemplatePlanTier = 'FREE' | 'PASS_1D' | 'PASS_7D' | 'PASS_15D' | 'PLAN_30D';
 
@@ -19,6 +19,7 @@ export interface TemplatePricingInfo {
 
 export const FREE_POSTER_STARTER_COUNT = 8;
 export const FREE_NEWS_STARTER_COUNT = 6;
+export const PREMIUM_CAPTION_PRICE_BDT = 5;
 
 export const TEMPLATE_PLAN_TIER_META: Record<
   TemplatePlanTier,
@@ -128,12 +129,46 @@ export function resolveTemplatePricing(params: {
 
   if (isCustom) return build('FREE');
 
+  // Premium single captions are always priced strictly at ৳5
+  if (studio === 'caption') {
+    const meta = TEMPLATE_PLAN_TIER_META.PASS_7D;
+    return {
+      studio: 'caption',
+      templateId,
+      tier: 'PASS_7D',
+      tierLabel: 'Golden Premium Caption',
+      shortBadge: 'PREMIUM',
+      isFree: false,
+      isPro: true,
+      singlePriceBdt: PREMIUM_CAPTION_PRICE_BDT,
+      planCode: meta.planCode,
+      planPriceBdt: meta.planPriceBdt,
+      colorClass: 'faiza-gold-badge faiza-gold-pro',
+      borderClass: 'border-yellow-300/65',
+    };
+  }
+
+  const isV3 =
+    templateId.startsWith('PSTV3-') ||
+    templateId.startsWith('NEWSV3-') ||
+    tags.includes('signature-v3');
   const isV2 =
     templateId.startsWith('PSTV2-') ||
     templateId.startsWith('NEWSV2-') ||
     tags.includes('poster-v2') ||
     tags.includes('news-v2');
   const hasPremiumTag = tags.includes('premium');
+
+  // V3 Signature Collection: 100% PAID / PRO (never FREE)
+  if (isV3) {
+    if (hasPremiumTag) return build('PLAN_30D');
+    const numMatch = templateId.match(/(\d+)$/);
+    const num = numMatch ? Number(numMatch[1]) : 1;
+    // Flagship V3 distribution: ~30% PAID (৳15 / PASS_7D), ~35% PRO (৳19 / PASS_15D), ~35% PRO (৳29 / PLAN_30D)
+    if (num % 3 === 1) return build('PASS_7D');
+    if (num % 3 === 2) return build('PASS_15D');
+    return build('PLAN_30D');
+  }
 
   // Starter free set (always matches plan index cap for first N templates)
   if (globalIndex >= 0 && globalIndex < freeCap) {

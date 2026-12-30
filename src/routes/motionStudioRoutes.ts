@@ -15,6 +15,10 @@ import {
 } from '../services/voiceStudio/storagePaths.ts';
 import { executeProviderCompletion } from '../services/multiAgent/providerHub.ts';
 import { MOTION_V2_PRESETS } from '../services/motionStudio/motionV2Presets.ts';
+import {
+  getMediaEngineDiagnostics,
+  getResolvedBinaryPath,
+} from '../services/media/ffmpegBinaries.ts';
 import type {
   MotionAspectRatio,
   MotionCapabilities,
@@ -40,40 +44,27 @@ function ensureMotionDirs(): void {
   }
 }
 
-function checkBinaryAvailable(bin: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const child = spawn(bin, ['-version'], { shell: false, stdio: 'ignore' });
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // ignore
-      }
-      resolve(false);
-    }, 3500);
-    child.on('error', () => {
-      clearTimeout(timer);
-      resolve(false);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve(code === 0);
-    });
-  });
-}
-
-let cachedBinaryCheck: { checkedAt: number; ffmpeg: boolean; ffprobe: boolean } | null = null;
-async function getBinaryAvailability(): Promise<{ ffmpeg: boolean; ffprobe: boolean }> {
-  const now = Date.now();
-  if (cachedBinaryCheck && now - cachedBinaryCheck.checkedAt < 60_000) {
-    return { ffmpeg: cachedBinaryCheck.ffmpeg, ffprobe: cachedBinaryCheck.ffprobe };
-  }
-  const [ffmpeg, ffprobe] = await Promise.all([
-    checkBinaryAvailable('ffmpeg'),
-    checkBinaryAvailable('ffprobe'),
-  ]);
-  cachedBinaryCheck = { checkedAt: now, ffmpeg, ffprobe };
-  return { ffmpeg, ffprobe };
+async function getBinaryAvailability(): Promise<{
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  ffmpegPath: string | null;
+  ffprobePath: string | null;
+  ffmpegVersion: string | null;
+  ffprobeVersion: string | null;
+  ffmpegSource: string;
+  ffprobeSource: string;
+}> {
+  const diag = await getMediaEngineDiagnostics(false);
+  return {
+    ffmpeg: diag.ffmpeg.available,
+    ffprobe: diag.ffprobe.available,
+    ffmpegPath: diag.ffmpeg.path,
+    ffprobePath: diag.ffprobe.path,
+    ffmpegVersion: diag.ffmpeg.version,
+    ffprobeVersion: diag.ffprobe.version,
+    ffmpegSource: diag.ffmpeg.source,
+    ffprobeSource: diag.ffprobe.source,
+  };
 }
 
 function parseResolution(raw: unknown): MotionExportResolution {
@@ -183,15 +174,21 @@ export function createMotionStudioRouter(checkRateLimit: RateLimitFn) {
       res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
       return;
     }
-    const { ffmpeg } = await getBinaryAvailability();
+    const info = await getBinaryAvailability();
     const caps: MotionCapabilities = {
-      ffmpegAvailable: ffmpeg,
-      mp4TranscodeSupported: ffmpeg,
-      gifExportSupported: ffmpeg,
+      ffmpegAvailable: info.ffmpeg,
+      ffprobeAvailable: info.ffprobe,
+      captionsReady: info.ffmpeg && info.ffprobe,
+      ffmpegVersion: info.ffmpegVersion,
+      ffprobeVersion: info.ffprobeVersion,
+      ffmpegSource: info.ffmpegSource,
+      ffprobeSource: info.ffprobeSource,
+      mp4TranscodeSupported: info.ffmpeg,
+      gifExportSupported: info.ffmpeg,
       bengaliFontAvailable: hasBengaliSystemFont(),
       maxUploadBytes: MOTION_MAX_UPLOAD_BYTES,
       supportedResolutions: ['720p', '1080p', '1440p', '4k'],
-      codecs: ffmpeg ? ['libx264', 'aac', 'libvpx-vp9', 'gif'] : ['libvpx-vp9'],
+      codecs: info.ffmpeg ? ['libx264', 'aac', 'libvpx-vp9', 'gif'] : ['libvpx-vp9'],
     };
     res.json(caps);
   });
@@ -315,8 +312,9 @@ export function createMotionStudioRouter(checkRateLimit: RateLimitFn) {
       req.on('close', onCloseAbort);
 
       try {
+        const ffmpegBin = await getResolvedBinaryPath('ffmpeg');
         await new Promise<void>((resolve, reject) => {
-          const child = spawn('ffmpeg', args, { shell: false, stdio: ['ignore', 'ignore', 'pipe'] });
+          const child = spawn(ffmpegBin, args, { shell: false, stdio: ['ignore', 'ignore', 'pipe'] });
           ffmpegChild = child;
           let stderrTail = '';
 
@@ -448,9 +446,10 @@ export function createMotionStudioRouter(checkRateLimit: RateLimitFn) {
         const downloadName = sanitizeDownloadFilename(rawTitle, '.gif');
 
         const filter = `fps=${fps},scale=${maxWidth}:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer`;
+        const ffmpegBin = await getResolvedBinaryPath('ffmpeg');
         await new Promise<void>((resolve, reject) => {
           const child = spawn(
-            'ffmpeg',
+            ffmpegBin,
             ['-y', '-i', inputPath, '-vf', filter, '-loop', '0', outputPath!],
             { shell: false, stdio: ['ignore', 'ignore', 'pipe'] }
           );

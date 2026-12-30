@@ -1,5 +1,6 @@
 import React from 'react';
-import { BookOpen, Briefcase, Cpu, Flame, Maximize2, Mic, MoonStar, RotateCcw, SlidersHorizontal, TrendingUp } from 'lucide-react';
+import { BookOpen, Briefcase, Cpu, Flame, Flower2, Maximize2, Mic, MoonStar, RotateCcw, SlidersHorizontal, TrendingUp } from 'lucide-react';
+import { SemanticVectorIcon } from '../Icons/PremiumIcons.tsx';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import type {
   AccentColorId,
@@ -592,17 +593,27 @@ export const HologramStage: React.FC<HologramStageProps> = ({
                             : stateMeta.primaryHex,
               }}
             >
-              {mode === 'ultron'
-                ? `ULTRON MODE · ${ultronMeta.label}`
-                : mode === 'girlfriend'
-                  ? `${girlfriendUltraMeta?.emoji || girlfriendMeta.emoji} ${girlfriendUltraMeta?.label || girlfriendMeta.label} · ${isSpeaking || state === 'SPEAKING' ? 'SPEAKING' : stateMeta.label}`
-                  : mode === 'savage'
-                    ? `SAVAGE MODE ON 😈 · ${savageExpr}`
-                    : mode === 'businessman'
-                      ? businessmanMeta.label
-                      : mode === 'islamic'
-                        ? islamicMeta.label
-                        : stateMeta.label}
+              {mode === 'ultron' ? (
+                `ULTRON MODE · ${ultronMeta.label}`
+              ) : mode === 'girlfriend' ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <SemanticVectorIcon token={girlfriendUltraMeta?.emoji || girlfriendMeta.emoji} className="w-3.5 h-3.5" />
+                  <span>
+                    {girlfriendUltraMeta?.label || girlfriendMeta.label} · {isSpeaking || state === 'SPEAKING' ? 'SPEAKING' : stateMeta.label}
+                  </span>
+                </span>
+              ) : mode === 'savage' ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-rose-400" />
+                  <span>SAVAGE MODE ON · {savageExpr}</span>
+                </span>
+              ) : mode === 'businessman' ? (
+                businessmanMeta.label
+              ) : mode === 'islamic' ? (
+                islamicMeta.label
+              ) : (
+                stateMeta.label
+              )}
             </p>
           )}
           <p
@@ -830,7 +841,7 @@ export const HologramStage: React.FC<HologramStageProps> = ({
                               : 'border-white/10 bg-[#0A0D16]/75 text-[#A2A8BC] hover:text-[#F4F6FF]'
                 }`}
               >
-                {isGirlfriendBtn && <span aria-hidden="true" className="text-[11px] leading-none">🌹</span>}
+                {isGirlfriendBtn && <Flower2 className="w-3.5 h-3.5 text-pink-300 shrink-0" />}
                 {isUltronBtn && <Cpu className="w-3.5 h-3.5 text-red-400 shrink-0" />}
                 {isIslamicBtn && <MoonStar className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
                 {isBusinessmanBtn && <Briefcase className="w-3.5 h-3.5 text-amber-300 shrink-0" />}

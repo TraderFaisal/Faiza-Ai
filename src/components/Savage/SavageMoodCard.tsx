@@ -81,11 +81,9 @@ export const SavageMoodCard: React.FC<SavageMoodCardProps> = ({
         <div className="flex-1 min-w-0 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-sm leading-none" aria-hidden="true">
-                🔥
-              </span>
+              <Flame className="w-4 h-4 text-rose-400 shrink-0" />
               <h3 className="font-display text-sm sm:text-[15px] font-bold tracking-wide text-white truncate">
-                SAVAGE MODE 😈
+                SAVAGE MODE
               </h3>
             </div>
             <span

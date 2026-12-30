@@ -28,7 +28,7 @@ interface TemplateUnlockModalProps {
   currentPlanCode?: string;
   isPending?: boolean;
   isOwned?: boolean;
-  onOrderSubmitted?: (studio: 'poster' | 'news', templateId: string) => void;
+  onOrderSubmitted?: (studio: 'poster' | 'news' | 'caption', templateId: string) => void;
 }
 
 const QUICK_PLANS = STUDIO_PLAN_CATALOG.filter((p) =>
@@ -173,8 +173,13 @@ export const TemplateUnlockModal: React.FC<TemplateUnlockModalProps> = ({
               <h2 className="mt-1 text-base sm:text-lg font-extrabold text-white truncate">
                 {templateName}
               </h2>
-              <p className="text-[11px] text-slate-400 capitalize">
-                {pricing.studio === 'poster' ? 'Poster Studio' : 'News Card Studio'} · Single buy ৳{pricing.singlePriceBdt} lifetime
+              <p className="text-[11px] text-slate-400">
+                {pricing.studio === 'poster'
+                  ? 'Poster Studio'
+                  : pricing.studio === 'caption'
+                    ? 'Caption Writer Studio'
+                    : 'News Card Studio'}{' '}
+                · Single buy ৳{pricing.singlePriceBdt} lifetime
               </p>
             </div>
           </div>
@@ -344,7 +349,8 @@ export const TemplateUnlockModal: React.FC<TemplateUnlockModalProps> = ({
                 )}
 
                 <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Manual verification keeps prices low (৳9–৳29). Your template unlocks permanently as soon as admin confirms the TrxID.
+                  Manual verification keeps prices low (৳5–৳29). Your{' '}
+                  {pricing.studio === 'caption' ? 'premium caption' : 'template'} unlocks permanently as soon as admin confirms the TrxID.
                 </p>
 
                 <button

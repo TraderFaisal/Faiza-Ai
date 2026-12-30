@@ -8,7 +8,9 @@ import {
   NEWS_V2_CATEGORIES,
   NEWS_V2_TEMPLATES,
 } from '../services/newsCardStudio/newsV2Catalog.ts';
+import { NEWS_V3_TEMPLATES } from '../services/newsCardStudio/newsV3Data.ts';
 import { POSTER_V2_CATEGORIES, POSTER_V2_TEMPLATES } from '../services/posterStudio/posterV2Catalog.ts';
+import { POSTER_V3_TEMPLATES } from '../services/posterStudio/posterV3Data.ts';
 import type {
   CreativeAssetTier,
   CreativeAssetType,
@@ -96,10 +98,11 @@ function getCatalogMeta(): CreativeCatalogItemMeta[] {
     previewHint: `${p.durationSec}s • ${p.camera.type.replace(/_/g, ' ')}`,
   }));
 
-  const newsItems: CreativeCatalogItemMeta[] = NEWS_V2_TEMPLATES.map((t, idx) => {
-    const catId = t.referenceId.replace(/^v2-/, '');
+  const allNews = [...NEWS_V2_TEMPLATES, ...NEWS_V3_TEMPLATES];
+  const newsItems: CreativeCatalogItemMeta[] = allNews.map((t, idx) => {
+    const catId = t.referenceId.replace(/^v[23]-/, '');
     const catLabel = NEWS_V2_CATEGORIES.find((c) => c.id === catId)?.label || 'News';
-    const isPremium = t.tags.includes('premium');
+    const isPremium = t.tags.includes('premium') || t.tags.includes('signature-v3');
     return {
       id: t.id,
       name: t.name,
@@ -112,15 +115,16 @@ function getCatalogMeta(): CreativeCatalogItemMeta[] {
       height: t.height,
       palette: [t.document.background.color, '#dc2626', '#facc15'],
       tags: t.tags,
-      featured: idx % 10 === 0,
+      featured: t.tags.includes('signature-v3') ? idx % 5 === 0 : idx % 10 === 0,
       previewHint: `${t.width}×${t.height} • ${t.archetypeId.replace(/_/g, ' ')}`,
     };
   });
 
-  const posterItems: CreativeCatalogItemMeta[] = POSTER_V2_TEMPLATES.map((t, idx) => {
+  const allPosters = [...POSTER_V2_TEMPLATES, ...POSTER_V3_TEMPLATES];
+  const posterItems: CreativeCatalogItemMeta[] = allPosters.map((t, idx) => {
     const catId = t.tags[1] || 'business_corporate';
     const catLabel = POSTER_V2_CATEGORIES.find((c) => c.id === catId)?.label || t.subCategory;
-    const isPremium = t.tags.includes('premium');
+    const isPremium = t.tags.includes('premium') || t.tags.includes('signature-v3');
     return {
       id: t.id,
       name: t.name,
@@ -133,7 +137,7 @@ function getCatalogMeta(): CreativeCatalogItemMeta[] {
       height: t.height,
       palette: [t.background.color, '#10b981', '#22d3ee'],
       tags: t.tags,
-      featured: idx % 10 === 0,
+      featured: t.tags.includes('signature-v3') ? idx % 5 === 0 : idx % 10 === 0,
       previewHint: `${t.width}×${t.height} • ${t.layoutArchetype.replace(/_/g, ' ')}`,
     };
   });
@@ -152,11 +156,13 @@ export function createCreativeCatalogRouter(checkRateLimit: RateLimitFn): expres
       return;
     }
 
+    const allNews = [...NEWS_V2_TEMPLATES, ...NEWS_V3_TEMPLATES];
+    const allPosters = [...POSTER_V2_TEMPLATES, ...POSTER_V3_TEMPLATES];
     const summary: CreativeCatalogSummary = {
       motion: MOTION_V2_PRESETS.length,
-      news: NEWS_V2_TEMPLATES.length,
-      poster: POSTER_V2_TEMPLATES.length,
-      total: MOTION_V2_PRESETS.length + NEWS_V2_TEMPLATES.length + POSTER_V2_TEMPLATES.length,
+      news: allNews.length,
+      poster: allPosters.length,
+      total: MOTION_V2_PRESETS.length + allNews.length + allPosters.length,
       categories: {
         motion: MOTION_V2_CATEGORIES.map((c) => ({
           id: c.id,
@@ -166,12 +172,12 @@ export function createCreativeCatalogRouter(checkRateLimit: RateLimitFn): expres
         news: NEWS_V2_CATEGORIES.map((c) => ({
           id: c.id,
           label: c.label,
-          count: NEWS_V2_TEMPLATES.filter((t) => t.referenceId === `v2-${c.id}`).length,
+          count: allNews.filter((t) => t.referenceId === `v2-${c.id}` || t.referenceId === `v3-${c.id}`).length,
         })),
         poster: POSTER_V2_CATEGORIES.map((c) => ({
           id: c.id,
           label: c.label,
-          count: POSTER_V2_TEMPLATES.filter((t) => t.tags.includes(c.id)).length,
+          count: allPosters.filter((t) => t.tags.includes(c.id)).length,
         })),
       },
     };

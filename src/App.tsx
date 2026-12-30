@@ -102,6 +102,11 @@ const NewsCardStudioPage = lazyWithRetry(() =>
     default: m.NewsCardStudioPage,
   }))
 );
+const CaptionStudioPage = lazyWithRetry(() =>
+  import('./pages/CaptionStudio/CaptionStudioPage.tsx').then((m) => ({
+    default: m.CaptionStudioPage,
+  }))
+);
 const TaskCenter = React.lazy(() =>
   import('./pages/Tasks/TaskCenter.tsx').then((m) => ({ default: m.TaskCenter }))
 );
@@ -328,6 +333,18 @@ const FaizaShell: React.FC = () => {
       window.removeEventListener('faiza:open-motion-studio', onOpenMotionStudio);
     };
   }, [setActivePage]);
+
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth < 1440 &&
+      (activePage === 'poster-studio' ||
+        activePage === 'news-card-studio' ||
+        activePage === 'motion-studio')
+    ) {
+      setSidebarOpen(false);
+    }
+  }, [activePage]);
 
   if (authLoading) {
     return (
@@ -611,6 +628,7 @@ const FaizaShell: React.FC = () => {
             {activePage === 'retro-sms' && <RetroSmsStudioPage />}
             {activePage === 'poster-studio' && <PosterStudioPage />}
             {activePage === 'news-card-studio' && <NewsCardStudioPage />}
+            {activePage === 'caption-studio' && <CaptionStudioPage />}
             {activePage === 'logo-studio' && <LogoStudioPage />}
             {activePage === 'voice-studio' && <VoiceStudioPage />}
             {activePage === 'motion-studio' && <MotionStudioPage />}

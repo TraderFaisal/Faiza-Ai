@@ -6,11 +6,12 @@ import {
   MicOff,
   Paperclip,
   Send,
-  Smile,
+  Sparkles,
   Square,
   Wand2,
   X,
 } from 'lucide-react';
+import { SemanticVectorIcon } from '../Icons/PremiumIcons.tsx';
 import { SAVAGE_QUICK_ACTIONS } from '../../constants/savageConfig.ts';
 import { getThemeColorMeta } from '../../constants/themes.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
@@ -26,7 +27,14 @@ interface ChatComposerProps {
   setDraftText: React.Dispatch<React.SetStateAction<string>>;
 }
 
-const QUICK_EMOJIS = ['😊', '✨', '💜', '🌙', '☕', '🎯', '🚀', '🌸', '🙏', '🔥'];
+const QUICK_TONE_CHIPS = [
+  { id: 'warm', token: '😊', label: 'Warm', insert: ' (warm & friendly tone)' },
+  { id: 'brief', token: '⚡', label: 'Brief', insert: ' (keep it concise)' },
+  { id: 'deep', token: '🧠', label: 'Deep', insert: ' (explain deeply)' },
+  { id: 'bold', token: '🔥', label: 'Bold', insert: ' (bold & punchy)' },
+  { id: 'calm', token: '🌙', label: 'Calm', insert: ' (calm & poetic)' },
+  { id: 'goal', token: '🎯', label: 'Action', insert: ' (action steps only)' },
+];
 
 export const ChatComposer: React.FC<ChatComposerProps> = ({
   editingMessage,
@@ -266,7 +274,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               }}
               className="min-h-[34px] px-2.5 py-1 rounded-lg border border-fuchsia-500/35 bg-[#120720] hover:border-rose-400/70 hover:bg-[#1B0930] text-[11px] font-semibold text-fuchsia-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors disabled:opacity-45"
             >
-              <span aria-hidden="true">{act.emoji}</span>
+              <SemanticVectorIcon token={act.emoji} className="w-3.5 h-3.5" />
               <span>{act.chatChipLabel}</span>
             </button>
           ))}
@@ -321,26 +329,27 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   setShowTemplates(false);
                   setShowEmoji((v) => !v);
                 }}
-                aria-label="Insert emoji"
-                title="Emoji"
+                aria-label="Insert tone modifier"
+                title="Quick Tone"
                 className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-[#A2A8BC] hover:text-slate-900 dark:hover:text-[#F4F6FF] hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors"
               >
-                <Smile className="w-4 h-4" />
+                <Sparkles className="w-4 h-4" />
               </button>
               {showEmoji && (
-                <div className="absolute bottom-11 left-0 z-20 p-2 rounded-xl bg-white dark:bg-[#101421] border border-slate-200 dark:border-white/15 shadow-lg flex items-center gap-1">
-                  {QUICK_EMOJIS.map((em) => (
+                <div className="absolute bottom-11 left-0 z-20 p-1.5 rounded-xl bg-white dark:bg-[#101421] border border-slate-200 dark:border-white/15 shadow-lg flex flex-wrap items-center gap-1 w-60">
+                  {QUICK_TONE_CHIPS.map((chip) => (
                     <button
-                      key={em}
+                      key={chip.id}
                       type="button"
                       onClick={() => {
-                        setDraftText((prev) => prev + em);
+                        setDraftText((prev) => `${prev}${chip.insert}`);
                         setShowEmoji(false);
                         textareaRef.current?.focus();
                       }}
-                      className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-base flex items-center justify-center"
+                      className="px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-[11px] font-medium text-slate-700 dark:text-[#E2E8F5] inline-flex items-center gap-1.5 transition-colors"
                     >
-                      {em}
+                      <SemanticVectorIcon token={chip.token} className="w-3.5 h-3.5" />
+                      <span>{chip.label}</span>
                     </button>
                   ))}
                 </div>

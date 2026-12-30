@@ -33,6 +33,12 @@ interface SummaryProps {
     toIso?: string;
     language: AutoReplyLanguage;
   }) => Promise<NotificationSummary | null>;
+  onQuickTestSummarize?: (payload: {
+    appName: string;
+    sender: string;
+    messageText: string;
+    language: AutoReplyLanguage;
+  }) => Promise<void>;
   onSpeakSummary: (s: NotificationSummary) => void;
   onClearSummaries: () => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
@@ -51,6 +57,7 @@ export const SummaryStudioTab: React.FC<SummaryProps> = ({
   summaries,
   settings,
   onGenerateSummary,
+  onQuickTestSummarize,
   onSpeakSummary,
   onClearSummaries,
   onNotify,
@@ -60,6 +67,10 @@ export const SummaryStudioTab: React.FC<SummaryProps> = ({
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [busy, setBusy] = useState(false);
+  const [testApp, setTestApp] = useState('WhatsApp');
+  const [testSender, setTestSender] = useState('Client Office');
+  const [testMsg, setTestMsg] = useState('');
+  const [testing, setTesting] = useState(false);
   const active = summaries[0] || null;
 
   const generate = async () => {
@@ -71,8 +82,28 @@ export const SummaryStudioTab: React.FC<SummaryProps> = ({
         fromIso: win === 'custom' && fromDate ? new Date(fromDate).toISOString() : undefined,
         toIso: win === 'custom' && toDate ? new Date(toDate).toISOString() : undefined,
       });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to generate notification summary.', 'err');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleQuickTest = async () => {
+    if (!onQuickTestSummarize || !testMsg.trim()) return;
+    setTesting(true);
+    try {
+      await onQuickTestSummarize({
+        appName: testApp.trim() || 'WhatsApp',
+        sender: testSender.trim() || 'Test Contact',
+        messageText: testMsg.trim(),
+        language: lang,
+      });
+      setTestMsg('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Quick test summarize failed.', 'err');
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -194,6 +225,58 @@ export const SummaryStudioTab: React.FC<SummaryProps> = ({
             <span>{busy ? 'Summarizing...' : active ? 'Refresh Summary' : 'Generate Summary'}</span>
           </button>
         </div>
+
+        {onQuickTestSummarize && (
+          <div className="pt-4 border-t border-white/[0.08] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#C6D0DE]">
+                Test Alert AI with a sample notification
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTestApp('WhatsApp');
+                  setTestSender('Rahim (Client)');
+                  setTestMsg('আগামীকাল সকাল ১১টায় জরুরি প্রজেক্ট মিটিং আছে, ইনভয়েস ও রিপোর্ট নিয়ে রেডি থাকবেন।');
+                }}
+                className="text-[11px] text-[#00D9FF] hover:underline cursor-pointer"
+              >
+                Fill Bangla Sample
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                value={testApp}
+                onChange={(e) => setTestApp(e.target.value)}
+                placeholder="App (e.g. WhatsApp)"
+                className="sm:col-span-3 rounded-xl border border-white/[0.09] bg-[#05070B] px-3 py-2 text-xs text-[#F4F7FC]"
+              />
+              <input
+                type="text"
+                value={testSender}
+                onChange={(e) => setTestSender(e.target.value)}
+                placeholder="Sender name"
+                className="sm:col-span-3 rounded-xl border border-white/[0.09] bg-[#05070B] px-3 py-2 text-xs text-[#F4F7FC]"
+              />
+              <input
+                type="text"
+                value={testMsg}
+                onChange={(e) => setTestMsg(e.target.value)}
+                placeholder="Paste notification text to classify & summarize..."
+                className="sm:col-span-4 rounded-xl border border-white/[0.09] bg-[#05070B] px-3 py-2 text-xs text-[#F4F7FC]"
+              />
+              <button
+                type="button"
+                disabled={testing || !testMsg.trim()}
+                onClick={() => void handleQuickTest()}
+                className="sm:col-span-2 rounded-xl border border-[#00D9FF]/45 bg-[#00D9FF]/15 px-3 py-2 text-xs font-semibold text-[#00D9FF] hover:bg-[#00D9FF]/25 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              >
+                {testing ? 'Testing...' : 'Test Summary'}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {active ? (

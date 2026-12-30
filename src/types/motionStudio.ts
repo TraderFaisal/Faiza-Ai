@@ -238,6 +238,12 @@ export interface MotionProject {
 
 export interface MotionCapabilities {
   ffmpegAvailable: boolean;
+  ffprobeAvailable?: boolean;
+  captionsReady?: boolean;
+  ffmpegVersion?: string | null;
+  ffprobeVersion?: string | null;
+  ffmpegSource?: string;
+  ffprobeSource?: string;
   mp4TranscodeSupported: boolean;
   gifExportSupported?: boolean;
   bengaliFontAvailable: boolean;

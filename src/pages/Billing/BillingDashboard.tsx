@@ -23,6 +23,7 @@ import {
   getPlanPresetByCode,
   getRemainingDaysLabel,
 } from '../../services/licensing/planAccess.ts';
+import { GoldCrownSvg, GoldDiamondSvg } from '../../components/Billing/GoldTierBadge.tsx';
 import type {
   LicenseRecord,
   NotificationItem,
@@ -309,32 +310,36 @@ export const BillingDashboard: React.FC = () => {
 
   return (
     <div className="flex-1 min-h-0 faiza-mobile-scroll pb-[max(5.5rem,env(safe-area-inset-bottom))] relative bg-[#050711] text-[#EAF0FA]">
-      {/* Colorful Neon Ambient Glow Field */}
+      {/* Luxury Golden & Atmospheric Ambient Glow Field */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden opacity-85"
+        className="pointer-events-none fixed inset-0 overflow-hidden opacity-90"
       >
-        <div className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-[#FF2E93]/18 blur-[120px]" />
-        <div className="absolute top-1/4 right-0 w-[420px] h-[420px] rounded-full bg-[#00F5D4]/14 blur-[130px]" />
-        <div className="absolute bottom-0 left-1/3 w-[440px] h-[360px] rounded-full bg-[#8B5CF6]/18 blur-[140px]" />
+        <div className="absolute -top-24 -left-24 w-[460px] h-[460px] rounded-full bg-amber-500/16 blur-[140px]" />
+        <div className="absolute top-1/4 right-0 w-[440px] h-[440px] rounded-full bg-yellow-400/12 blur-[140px]" />
+        <div className="absolute bottom-0 left-1/3 w-[460px] h-[360px] rounded-full bg-amber-600/14 blur-[150px]" />
       </div>
 
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-8">
-        {/* Neon Header Banner */}
-        <div className="rounded-2xl p-6 sm:p-7 border border-[#77DDF7]/35 bg-gradient-to-r from-[#0C1225]/95 via-[#160D2B]/90 to-[#0B1726]/95 shadow-[0_0_40px_rgba(119,221,247,0.16)] flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight bg-gradient-to-r from-[#00F5D4] via-[#77DDF7] to-[#FF4FA3] bg-clip-text text-transparent">
+        {/* Luxury Golden Header Banner */}
+        <div className="faiza-plan-gold-popular rounded-2xl p-6 sm:p-8 flex flex-wrap items-center justify-between gap-4">
+          <div className="relative z-10 space-y-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-yellow-300/45 bg-amber-500/12 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-yellow-200">
+              <GoldCrownSvg className="w-3.5 h-3.5" />
+              <span>FAIZA Royal Access · Every Studio, Caption &amp; AI Module</span>
+            </div>
+            <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight faiza-plan-gold-text">
               Plans, Passes &amp; License Studio
             </h1>
-            <p className="text-sm text-[#B7C4DE] max-w-2xl">
-              Choose flexible 1-day, 7-day, 15-day, 30-day, 2-month, 6-month, 1-year, or lifetime plans. Pay via bKash, Nagad, Binance Pay, USDT (TRC-20), or redeem a license key.
+            <p className="text-sm text-amber-50/80 max-w-2xl leading-relaxed">
+              Unlock 250 News + 272 Poster V3 PRO templates, ALL ৳5 Golden Premium Captions, 100 Motion Studio V2 presets, Alerts AI, Logo Studio, Multi-Agent Hub &amp; Deep Research. Pay via bKash, Nagad, Binance Pay, USDT (TRC-20), or redeem a license key.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void Promise.all([loadDashboard(), refreshEntitlement()])}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border border-[#00F5D4]/50 bg-[#071820]/80 text-[#77DDF7] shadow-[0_0_18px_rgba(0,245,212,0.22)] hover:border-[#00F5D4] hover:text-white transition-all whitespace-nowrap shrink-0"
+            className="relative z-10 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border border-yellow-300/50 bg-black/50 text-yellow-200 shadow-[0_0_20px_rgba(250,204,21,0.2)] hover:border-yellow-200 hover:text-white transition-all whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh Status</span>
@@ -660,15 +665,18 @@ export const BillingDashboard: React.FC = () => {
           </div>
         </section>
 
-        {/* Section 4: Flexible Duration & Lifetime Plans */}
+        {/* Section 4: Golden Glowing Creator Plans & Duration Passes */}
         <section className="space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-semibold text-white">
-                Creator Plans &amp; Duration Passes
-              </h2>
-              <p className="text-xs text-[#9AA8C7]">
-                Try starter features for free, or unlock News Card, Poster, Logo &amp; Photo Studios for 1 day to 1 year (or Lifetime).
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <GoldCrownSvg className="w-5 h-5" />
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight faiza-plan-gold-text">
+                  Creator Plans &amp; VIP Duration Passes
+                </h2>
+              </div>
+              <p className="text-xs text-amber-100/75 max-w-2xl">
+                Higher plans slash your daily cost by up to 85% and unlock all 250 News + 272 Poster templates, including every glowing V3 PAID &amp; PRO edition.
               </p>
             </div>
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
@@ -677,17 +685,17 @@ export const BillingDashboard: React.FC = () => {
                   { id: 'ALL', label: 'All Plans' },
                   { id: 'PASS', label: '1–15 Day Pass' },
                   { id: 'SUBSCRIPTION', label: '1–12 Months' },
-                  { id: 'LIFETIME', label: 'Lifetime' },
+                  { id: 'LIFETIME', label: 'Lifetime VIP' },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setPlanTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition-all ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${
                     planTab === tab.id
-                      ? 'border-[#00F5D4]/60 bg-[#00F5D4]/15 text-[#00F5D4]'
-                      : 'border-white/10 bg-white/[0.03] text-[#9AA8C7] hover:text-white hover:border-white/25'
+                      ? 'faiza-plan-gold-ribbon'
+                      : 'border-amber-400/20 bg-white/[0.03] text-amber-100/75 hover:text-yellow-100 hover:border-amber-300/50'
                   }`}
                 >
                   {tab.label}
@@ -696,7 +704,7 @@ export const BillingDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
             {plans
               .filter((plan) => {
                 if (planTab === 'ALL') return true;
@@ -721,107 +729,201 @@ export const BillingDashboard: React.FC = () => {
                     ? plan.limits.durationDays
                     : preset?.durationDays ?? null;
                 const priceBdt = plan.limits?.priceBdt ?? preset?.priceBdt;
+                const isFree = plan.priceCents <= 0;
                 const isPopular = plan.code === 'PLAN_30D';
+                const isHalfYear = plan.code === 'PLAN_180D';
                 const isBestValue = plan.code === 'PLAN_365D';
                 const isPro = plan.code === 'PRO';
-                const isPlus = plan.code === 'PLUS';
-                const durationTag =
-                  plan.priceCents <= 0
-                    ? 'free starter'
-                    : durationDays
-                      ? `${durationDays} day${durationDays > 1 ? 's' : ''} access`
-                      : 'one-time · lifetime';
-                const cardTheme =
-                  isPro || isBestValue
-                    ? 'border-[#FF2E93]/60 bg-gradient-to-b from-[#1A0D2E] via-[#0F1124] to-[#080B18] shadow-[0_0_28px_rgba(255,46,147,0.18)]'
-                    : isPopular || isPlus
-                      ? 'border-[#00F5D4]/60 bg-gradient-to-b from-[#081D26] via-[#0C1324] to-[#080B18] shadow-[0_0_26px_rgba(0,245,212,0.16)]'
-                      : 'border-white/15 bg-[#0C1220]';
+                const isPlus = plan.code === 'PLUS' || plan.code === 'PLAN_60D';
+                const isRoyal = isPro || isBestValue || isHalfYear;
+                const isGoldPopular = isPopular || isPlus;
+
+                const dailyRate =
+                  !isFree && durationDays && typeof priceBdt === 'number' && priceBdt > 0
+                    ? (priceBdt / durationDays)
+                    : null;
+                const dailySavingsPct =
+                  dailyRate !== null && durationDays && durationDays > 1
+                    ? Math.max(0, Math.min(92, Math.round((1 - dailyRate / 29) * 100)))
+                    : 0;
+
+                const durationTag = isFree
+                  ? 'free starter'
+                  : durationDays
+                    ? `${durationDays} day${durationDays > 1 ? 's' : ''} full access`
+                    : 'one-time payment · forever yours';
+
+                const cardTheme = isFree
+                  ? 'border border-white/10 bg-[#0B101D]/90'
+                  : isRoyal
+                    ? 'faiza-plan-gold-royal border'
+                    : isGoldPopular
+                      ? 'faiza-plan-gold-popular border'
+                      : 'faiza-plan-gold-card border';
+
+                const ribbonLabel = isBestValue
+                  ? 'BEST VALUE · SAVE BIG'
+                  : isPro
+                    ? 'LIFETIME VIP'
+                    : isHalfYear
+                      ? 'TOP CREATOR PICK'
+                      : isPopular
+                        ? 'MOST POPULAR'
+                        : null;
+
+                const newsCap = plan.limits?.newsCardMaxTemplates ?? preset?.limits.newsCardMaxTemplates ?? 6;
+                const posterCap = plan.limits?.posterMaxTemplates ?? preset?.limits.posterMaxTemplates ?? 8;
+                const logoCap = plan.limits?.logoDailyGenerations ?? preset?.limits.logoDailyGenerations ?? 1;
 
                 return (
                   <div
                     key={plan.id}
-                    className={`rounded-2xl p-5 flex flex-col justify-between gap-4 border transition-all ${cardTheme}`}
+                    className={`rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 ${cardTheme}`}
                   >
-                    <div className="space-y-3.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="font-mono text-[11px] font-bold tracking-wider uppercase"
-                          style={{
-                            color:
-                              isPro || isBestValue
-                                ? '#FF6EC7'
-                                : isPopular || isPlus
-                                  ? '#00F5D4'
-                                  : plan.color || '#77DDF7',
-                          }}
-                        >
-                          {plan.badge || plan.code}
-                        </span>
+                    <div className="relative z-10 space-y-3.5">
+                      <div className="flex items-center justify-between gap-2 min-h-[24px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isRoyal ? (
+                            <GoldCrownSvg className="w-4 h-4 shrink-0" />
+                          ) : !isFree ? (
+                            <GoldDiamondSvg className="w-3.5 h-3.5 shrink-0" />
+                          ) : null}
+                          <span
+                            className={`font-mono text-[11px] font-extrabold tracking-wider uppercase truncate ${
+                              isFree ? 'text-slate-400' : isRoyal ? 'text-yellow-200' : 'text-amber-300'
+                            }`}
+                          >
+                            {plan.badge || plan.code}
+                          </span>
+                        </div>
+
                         {isCurrent ? (
-                          <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-[#00F5D4]/15 text-[#00F5D4] font-semibold">
+                          <span className="font-mono text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-bold shrink-0">
                             CURRENT
                           </span>
+                        ) : ribbonLabel ? (
+                          <span className="faiza-plan-gold-ribbon font-mono text-[9.5px] px-2.5 py-0.5 rounded-full font-black tracking-wide whitespace-nowrap shrink-0">
+                            {ribbonLabel}
+                          </span>
                         ) : preset?.durationLabelBn ? (
-                          <span className="text-[11px] text-[#9AA8C7]">{preset.durationLabelBn}</span>
+                          <span className="text-[11px] text-amber-100/70 shrink-0">{preset.durationLabelBn}</span>
                         ) : null}
                       </div>
 
                       <div>
-                        <h3 className="font-display text-lg font-semibold text-white">{plan.name}</h3>
-                        <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
-                          <span className="font-display text-3xl font-bold tabular-nums text-white">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className={`font-display text-lg font-extrabold ${isRoyal ? 'text-yellow-50' : 'text-white'}`}>
+                            {plan.name}
+                          </h3>
+                          {dailySavingsPct >= 25 && (
+                            <span className="text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-md bg-emerald-500/18 border border-emerald-400/40 text-emerald-300 shrink-0">
+                              -{dailySavingsPct}%
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2 flex items-baseline gap-2.5 flex-wrap">
+                          <span
+                            className={`font-display text-3xl sm:text-[2.15rem] font-black tabular-nums leading-none ${
+                              isFree ? 'text-slate-200' : 'faiza-plan-gold-text'
+                            }`}
+                          >
                             {formatPlanPriceBdt(priceBdt, plan.priceCents)}
                           </span>
-                          {plan.priceCents > 0 && (
-                            <span className="font-mono text-xs text-[#77DDF7]">
+                          {!isFree && (
+                            <span className="font-mono text-xs text-amber-200/75">
                               (~{formatMoney(plan.priceCents, plan.currency)})
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-[11px] font-mono text-[#9AA8C7]">{durationTag}</p>
-                        <p className="mt-2 text-xs text-[#9AA8C7] leading-relaxed">{plan.description}</p>
+
+                        <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap">
+                          <p className={`text-[11px] font-mono ${isFree ? 'text-slate-400' : 'text-amber-100/80'}`}>
+                            {durationTag}
+                          </p>
+                          {dailyRate !== null && (
+                            <span className="font-mono text-[11px] font-bold text-yellow-200 tabular-nums">
+                              ≈ ৳{dailyRate < 10 ? dailyRate.toFixed(1) : Math.round(dailyRate)}/day
+                            </span>
+                          )}
+                        </div>
+
+                        <p className={`mt-2 text-xs leading-relaxed ${isFree ? 'text-slate-400' : 'text-amber-50/75'}`}>
+                          {plan.description}
+                        </p>
                       </div>
 
                       {/* Compact per-studio access chips */}
-                      <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-mono">
-                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1 text-center">
-                          <span className="block text-[#8E9BB2]">News</span>
-                          <span className="font-bold text-white">
-                            {(plan.limits?.newsCardMaxTemplates ?? preset?.limits.newsCardMaxTemplates ?? 6) >= 999
-                              ? 'All'
-                              : `${plan.limits?.newsCardMaxTemplates ?? preset?.limits.newsCardMaxTemplates ?? 6}`}
+                      <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-[10px] font-mono">
+                        <div
+                          className={`rounded-lg px-2 py-1.5 text-center border ${
+                            isRoyal
+                              ? 'bg-amber-400/12 border-yellow-300/35'
+                              : isFree
+                                ? 'bg-white/[0.03] border-white/10'
+                                : 'bg-amber-500/[0.07] border-amber-400/25'
+                          }`}
+                        >
+                          <span className={`block ${isFree ? 'text-slate-400' : 'text-amber-200/75'}`}>News</span>
+                          <span className={`font-extrabold ${isRoyal ? 'text-yellow-100' : 'text-white'}`}>
+                            {newsCap >= 999 ? 'All 250' : newsCap}
                           </span>
                         </div>
-                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1 text-center">
-                          <span className="block text-[#8E9BB2]">Poster</span>
-                          <span className="font-bold text-white">
-                            {(plan.limits?.posterMaxTemplates ?? preset?.limits.posterMaxTemplates ?? 8) >= 999
-                              ? 'All'
-                              : `${plan.limits?.posterMaxTemplates ?? preset?.limits.posterMaxTemplates ?? 8}`}
+                        <div
+                          className={`rounded-lg px-2 py-1.5 text-center border ${
+                            isRoyal
+                              ? 'bg-amber-400/12 border-yellow-300/35'
+                              : isFree
+                                ? 'bg-white/[0.03] border-white/10'
+                                : 'bg-amber-500/[0.07] border-amber-400/25'
+                          }`}
+                        >
+                          <span className={`block ${isFree ? 'text-slate-400' : 'text-amber-200/75'}`}>Poster</span>
+                          <span className={`font-extrabold ${isRoyal ? 'text-yellow-100' : 'text-white'}`}>
+                            {posterCap >= 999 ? 'All 272' : posterCap}
                           </span>
                         </div>
-                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-2 py-1 text-center">
-                          <span className="block text-[#8E9BB2]">Logo/d</span>
-                          <span className="font-bold text-white">
-                            {plan.limits?.logoDailyGenerations ?? preset?.limits.logoDailyGenerations ?? 1}
+                        <div
+                          className={`rounded-lg px-2 py-1.5 text-center border ${
+                            isRoyal
+                              ? 'bg-amber-400/12 border-yellow-300/35'
+                              : isFree
+                                ? 'bg-white/[0.03] border-white/10'
+                                : 'bg-amber-500/[0.07] border-amber-400/25'
+                          }`}
+                        >
+                          <span className={`block ${isFree ? 'text-slate-400' : 'text-amber-200/75'}`}>Logo/d</span>
+                          <span className={`font-extrabold ${isRoyal ? 'text-yellow-100' : 'text-white'}`}>
+                            {logoCap}
                           </span>
                         </div>
                       </div>
 
-                      <ul className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className={isFree ? 'border-t border-white/10' : 'faiza-plan-gold-divider'} />
+
+                      <ul className="space-y-1.5">
                         {plan.features.map((feat) => (
                           <li key={feat.id} className="flex items-start gap-2 text-xs">
                             <Check
                               className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
                                 feat.enabled
-                                  ? isPro || isBestValue
-                                    ? 'text-[#FF6EC7]'
-                                    : 'text-[#00F5D4]'
-                                  : 'text-slate-500 opacity-40'
+                                  ? isFree
+                                    ? 'text-emerald-400'
+                                    : isRoyal
+                                      ? 'text-yellow-300'
+                                      : 'text-amber-300'
+                                  : 'text-slate-600 opacity-50'
                               }`}
                             />
-                            <span className={feat.enabled ? 'text-[#DCE6FA]' : 'text-slate-500 line-through'}>
+                            <span
+                              className={
+                                feat.enabled
+                                  ? isFree
+                                    ? 'text-slate-200'
+                                    : 'text-amber-50/95'
+                                  : 'text-slate-500 line-through'
+                              }
+                            >
                               {feat.label}
                             </span>
                           </li>
@@ -829,85 +931,213 @@ export const BillingDashboard: React.FC = () => {
                       </ul>
                     </div>
 
-                    {plan.priceCents > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => openCheckoutWithMethod(paymentMethods[0]?.code, plan)}
-                        disabled={isCurrent}
-                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold transition-all ${
-                          isCurrent
-                            ? 'border border-white/15 text-slate-400 cursor-default'
-                            : isPro || isBestValue
-                              ? 'bg-gradient-to-r from-[#FF2E93] via-[#B78CFF] to-[#00F5D4] text-[#050711] shadow-[0_0_20px_rgba(255,46,147,0.3)] hover:opacity-95'
-                              : 'bg-gradient-to-r from-[#00F5D4] to-[#77DDF7] text-[#050711] shadow-[0_0_18px_rgba(0,245,212,0.28)] hover:opacity-95'
-                        }`}
-                      >
-                        {isCurrent
-                          ? 'Current Active Plan'
-                          : durationDays
-                            ? `Get ${preset?.durationLabel || `${durationDays} Days`} · ${formatPlanPriceBdt(priceBdt, plan.priceCents)}`
-                            : `Buy Lifetime · ${formatPlanPriceBdt(priceBdt, plan.priceCents)}`}
-                      </button>
-                    ) : (
-                      <div className="py-2.5 px-4 rounded-xl text-center text-xs font-mono text-[#8E9BB2] border border-white/10">
-                        Starter Free Tier
-                      </div>
-                    )}
+                    <div className="relative z-10 pt-1">
+                      {!isFree ? (
+                        <button
+                          type="button"
+                          onClick={() => openCheckoutWithMethod(paymentMethods[0]?.code, plan)}
+                          disabled={isCurrent}
+                          className={`w-full py-3 px-4 rounded-xl text-xs font-extrabold tracking-wide transition-all flex items-center justify-center gap-2 ${
+                            isCurrent
+                              ? 'border border-yellow-300/30 bg-amber-500/10 text-yellow-200/80 cursor-default'
+                              : isRoyal || isGoldPopular
+                                ? 'faiza-gold-cta'
+                                : 'border border-amber-300/55 bg-gradient-to-r from-amber-500/20 via-yellow-400/20 to-amber-500/20 text-yellow-100 hover:border-yellow-200 hover:bg-amber-400/30'
+                          }`}
+                        >
+                          {!isCurrent && (isRoyal ? <GoldCrownSvg className="w-3.5 h-3.5" /> : <GoldDiamondSvg className="w-3.5 h-3.5" />)}
+                          <span>
+                            {isCurrent
+                              ? 'Current Active Plan'
+                              : durationDays
+                                ? `Unlock ${preset?.durationLabel || `${durationDays} Days`} · ${formatPlanPriceBdt(priceBdt, plan.priceCents)}`
+                                : `Claim Lifetime VIP · ${formatPlanPriceBdt(priceBdt, plan.priceCents)}`}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="py-2.5 px-4 rounded-xl text-center text-xs font-mono text-slate-400 border border-white/10">
+                          Starter Free Tier
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })}
           </div>
 
-          {/* Studio Access Comparison Matrix */}
-          <div className="rounded-2xl border border-white/10 bg-[#0A1020]/90 overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left text-xs">
-              <thead>
-                <tr className="border-b border-white/10 text-[#9AA8C7] font-mono text-[11px]">
-                  <th className="py-3 px-4">Studio / Feature</th>
-                  <th className="py-3 px-3">Free</th>
-                  <th className="py-3 px-3">1–15 Day Pass</th>
-                  <th className="py-3 px-3">30d–2m Plan</th>
-                  <th className="py-3 px-3 text-[#00F5D4]">6m–1y / Life</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10 text-[#DCE6FA]">
-                <tr>
-                  <td className="py-2.5 px-4 font-medium">News Card Studio Templates</td>
-                  <td className="py-2.5 px-3 text-[#8E9BB2]">6 starter</td>
-                  <td className="py-2.5 px-3">40 – 80</td>
-                  <td className="py-2.5 px-3">All 100</td>
-                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">All 100</td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 font-medium">Poster Studio Templates</td>
-                  <td className="py-2.5 px-3 text-[#8E9BB2]">8 starter</td>
-                  <td className="py-2.5 px-3">40 – 80</td>
-                  <td className="py-2.5 px-3">All</td>
-                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">All</td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 font-medium">Logo Studio AI / Day</td>
-                  <td className="py-2.5 px-3 text-[#8E9BB2]">1 / day (1x var)</td>
-                  <td className="py-2.5 px-3">5 – 15 / day</td>
-                  <td className="py-2.5 px-3">25 – 35 / day</td>
-                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">50 – 100 / day</td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 font-medium">AI Design Plan &amp; Photo Tools</td>
-                  <td className="py-2.5 px-3 text-[#8E9BB2]">Locked</td>
-                  <td className="py-2.5 px-3">Unlocked</td>
-                  <td className="py-2.5 px-3">Unlocked</td>
-                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">Priority</td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 font-medium">HD / SVG &amp; Watermark-Free</td>
-                  <td className="py-2.5 px-3 text-[#8E9BB2]">1x PNG only</td>
-                  <td className="py-2.5 px-3">HD (SVG 15d+)</td>
-                  <td className="py-2.5 px-3">HD / 2K / SVG</td>
-                  <td className="py-2.5 px-3 text-[#00F5D4] font-semibold">Full HD/2K/SVG</td>
-                </tr>
-              </tbody>
-            </table>
+          {/* Full-App Plan-Wise Feature Comparison Matrix */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-extrabold faiza-plan-gold-text flex items-center gap-2">
+                <GoldCrownSvg className="w-4 h-4" />
+                Complete FAIZA AI Feature Matrix (All Modules)
+              </h3>
+              <span className="text-[11px] font-mono text-amber-200/75">
+                Every single feature mapped plan-wise
+              </span>
+            </div>
+            <div className="rounded-2xl border border-amber-400/30 bg-[#0A0E19]/95 overflow-x-auto shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
+              <table className="w-full min-w-[680px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-amber-400/20 text-amber-100/80 font-mono text-[11px]">
+                    <th className="py-3.5 px-4">FAIZA AI Feature / Module</th>
+                    <th className="py-3.5 px-3">Free (৳0)</th>
+                    <th className="py-3.5 px-3">1-Day (৳29)</th>
+                    <th className="py-3.5 px-3">7d–15d Pass</th>
+                    <th className="py-3.5 px-3">30d–2m Plan</th>
+                    <th className="py-3.5 px-4 bg-amber-400/12 text-yellow-200 font-extrabold">
+                      6m–1y / Lifetime VIP
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10 text-slate-100">
+                  <tr>
+                    <td className="py-3 px-4 font-medium">AI Chat &amp; Model Tier</td>
+                    <td className="py-3 px-3 text-slate-400">FAST · 40/d</td>
+                    <td className="py-3 px-3">SMART · 120/d</td>
+                    <td className="py-3 px-3">SMART · 220–320/d</td>
+                    <td className="py-3 px-3">SMART/DEEP · 500–750</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">DEEP · 1,500–Unlimited</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Live Voice &amp; Voice Studio</td>
+                    <td className="py-3 px-3 text-slate-400">10m/d Basic</td>
+                    <td className="py-3 px-3">30m/d Basic</td>
+                    <td className="py-3 px-3">Live · 60–100m/d</td>
+                    <td className="py-3 px-3">Live · 180–260m/d</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Live · 480m–Unlimited</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">News Card Studio (250 Templates)</td>
+                    <td className="py-3 px-3 text-slate-400">6 starter</td>
+                    <td className="py-3 px-3">40 + AI Plan</td>
+                    <td className="py-3 px-3">60 – 80 + AI</td>
+                    <td className="py-3 px-3 text-emerald-300 font-semibold">All 250 + V3 PRO</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">All 250 + V3 PRO</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Poster Studio (272 Templates)</td>
+                    <td className="py-3 px-3 text-slate-400">8 starter</td>
+                    <td className="py-3 px-3">40 + AI Design</td>
+                    <td className="py-3 px-3">60 – 80 + AI</td>
+                    <td className="py-3 px-3 text-emerald-300 font-semibold">All 272 + V3 PRO</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">All 272 + V3 PRO</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium text-yellow-100">Caption Studio (2,565+ Library)</td>
+                    <td className="py-3 px-3 text-slate-400">Free · ৳5/Gold</td>
+                    <td className="py-3 px-3">20 AI/d · ৳5/Gold</td>
+                    <td className="py-3 px-3 text-yellow-200 font-semibold">All Gold + 40–70 AI</td>
+                    <td className="py-3 px-3 text-yellow-200 font-semibold">All Gold + 120–200 AI</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">All Gold + Unlimited AI</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Motion Studio V2 (100 Presets + Captions)</td>
+                    <td className="py-3 px-3 text-slate-400">10 starter</td>
+                    <td className="py-3 px-3">25 + FFmpeg</td>
+                    <td className="py-3 px-3">45 – 70 + FX</td>
+                    <td className="py-3 px-3 text-emerald-300 font-semibold">All 100 presets</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">All 100 + Priority</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Logo Studio (AI &amp; Vector)</td>
+                    <td className="py-3 px-3 text-slate-400">2 tpl · 1 AI/d</td>
+                    <td className="py-3 px-3">6 tpl · 5 AI/d</td>
+                    <td className="py-3 px-3">12–20 · Multi-ref</td>
+                    <td className="py-3 px-3">All · 25–35 AI/d</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">All · 50–100 AI/d</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Photo Link Studio &amp; Design Lab</td>
+                    <td className="py-3 px-3 text-slate-400">Preview only</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Unlocked · Priority</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Alerts AI (Notification Intelligence)</td>
+                    <td className="py-3 px-3 text-slate-400">Local demo</td>
+                    <td className="py-3 px-3 text-emerald-300">Full AI Summary</td>
+                    <td className="py-3 px-3 text-emerald-300">Summary &amp; Rules</td>
+                    <td className="py-3 px-3 text-emerald-300">Smart Auto-Reply</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Full Suite · Priority</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Multi-Agent Hub, AI Browser &amp; Ultron</td>
+                    <td className="py-3 px-3 text-slate-400">Locked</td>
+                    <td className="py-3 px-3 text-slate-400">Locked</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Full VIP Access</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Itachi Deep Research Studio</td>
+                    <td className="py-3 px-3 text-slate-400">Locked</td>
+                    <td className="py-3 px-3 text-slate-400">Locked</td>
+                    <td className="py-3 px-3 text-emerald-300">Standard</td>
+                    <td className="py-3 px-3 text-emerald-300">Deep Mode</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Priority Deep Research</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Device Control, Vision &amp; YouTube</td>
+                    <td className="py-3 px-3 text-slate-400">Basic</td>
+                    <td className="py-3 px-3 text-emerald-300">YouTube + Tools</td>
+                    <td className="py-3 px-3 text-emerald-300">Full Control</td>
+                    <td className="py-3 px-3 text-emerald-300">Full Control</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Full Control · VIP</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Memory Brain &amp; Reminders</td>
+                    <td className="py-3 px-3 text-slate-400">25 items</td>
+                    <td className="py-3 px-3">60 items</td>
+                    <td className="py-3 px-3">120 – 180 items</td>
+                    <td className="py-3 px-3">350 – 600 items</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">1,500 – Unlimited</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Custom Personality &amp; Companion</td>
+                    <td className="py-3 px-3 text-slate-400">Default only</td>
+                    <td className="py-3 px-3 text-slate-400">Default only</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-3 text-emerald-300">Unlocked</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Full Studio</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">HD / 2K / SVG &amp; Watermark-Free</td>
+                    <td className="py-3 px-3 text-slate-400">1x PNG only</td>
+                    <td className="py-3 px-3">HD PNG (No WM)</td>
+                    <td className="py-3 px-3">HD (SVG 15d+)</td>
+                    <td className="py-3 px-3 text-emerald-300">HD / 2K / SVG</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Full HD / 2K / SVG</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Business, Doctor, Islamic &amp; Tools Center</td>
+                    <td className="py-3 px-3 text-emerald-300">Included</td>
+                    <td className="py-3 px-3 text-emerald-300">Included</td>
+                    <td className="py-3 px-3 text-emerald-300">Included</td>
+                    <td className="py-3 px-3 text-emerald-300">Included</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">Included · Priority</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Nokia Games, Skydive, Retro SMS &amp; Savage</td>
+                    <td className="py-3 px-3 text-emerald-300">Free</td>
+                    <td className="py-3 px-3 text-emerald-300">Free</td>
+                    <td className="py-3 px-3 text-emerald-300">Free</td>
+                    <td className="py-3 px-3 text-emerald-300">Free</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-emerald-300 font-semibold">Free</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-4 font-medium">Self-Service Device Reset &amp; Early Labs</td>
+                    <td className="py-3 px-3 text-slate-300">1× / 15 days</td>
+                    <td className="py-3 px-3 text-slate-300">1× / 15 days</td>
+                    <td className="py-3 px-3 text-slate-300">1× / 15 days</td>
+                    <td className="py-3 px-3 text-slate-300">1× / 15 days</td>
+                    <td className="py-3 px-4 bg-amber-400/[0.06] text-yellow-200 font-extrabold">1× / 15d + Early Labs</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -1331,7 +1561,7 @@ export const BillingDashboard: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submittingCheckout}
-                  className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-[#FF2E93] via-[#B78CFF] to-[#00F5D4] text-[#050711] shadow-[0_0_24px_rgba(0,245,212,0.3)] disabled:opacity-50"
+                  className="faiza-gold-cta px-5 py-2.5 rounded-xl text-xs font-extrabold disabled:opacity-50"
                 >
                   {submittingCheckout ? 'Submitting...' : 'Submit Payment Order'}
                 </button>

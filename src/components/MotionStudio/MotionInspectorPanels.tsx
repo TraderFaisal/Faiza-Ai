@@ -46,6 +46,8 @@ interface MotionInspectorPanelsProps {
   aiCaptionBusy: boolean;
   aiCaptionStatus: string;
   aiCaptionPct: number;
+  aiCaptionError?: string | null;
+  onClearCaptionError?: () => void;
   translating: boolean;
   detectingSilence: boolean;
   detectingScenes: boolean;
@@ -80,6 +82,8 @@ export const MotionInspectorPanels: React.FC<MotionInspectorPanelsProps> = ({
   aiCaptionBusy,
   aiCaptionStatus,
   aiCaptionPct,
+  aiCaptionError,
+  onClearCaptionError,
   translating,
   detectingSilence,
   detectingScenes,
@@ -267,6 +271,23 @@ export const MotionInspectorPanels: React.FC<MotionInspectorPanelsProps> = ({
                       style={{ width: `${aiCaptionPct}%` }}
                     />
                   </div>
+                </div>
+              )}
+              {aiCaptionError && !aiCaptionBusy && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-500/40 bg-rose-500/12 p-2.5 text-[11px] text-rose-200 flex items-start justify-between gap-2 leading-snug"
+                >
+                  <span className="break-words">{aiCaptionError}</span>
+                  {onClearCaptionError && (
+                    <button
+                      type="button"
+                      onClick={onClearCaptionError}
+                      className="text-rose-300 hover:text-white underline shrink-0 text-[10px]"
+                    >
+                      Dismiss
+                    </button>
+                  )}
                 </div>
               )}
 

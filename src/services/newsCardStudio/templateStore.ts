@@ -18,6 +18,7 @@ import {
 import { validateTemplateFidelity } from './fidelityValidator.ts';
 import { V3_VERSION } from './uniqueTemplateGenerator.ts';
 import { NEWS_V2_TEMPLATES } from './newsV2Catalog.ts';
+import { NEWS_V3_TEMPLATES } from './newsV3Data.ts';
 
 const CUSTOM_TEMPLATES_KEY = 'faiza_ncst_custom_templates_v1';
 const TEMPLATE_OVERRIDES_KEY = 'faiza_ncst_overrides_v1';
@@ -54,7 +55,11 @@ export function loadMergedTemplates(
   fidelityMode: FidelityMode = 'ADAPTIVE',
   forceRegenerate = false
 ): NewsCardTemplateRecord[] {
-  const builtIns = [...buildAll100Templates(fidelityMode, forceRegenerate), ...NEWS_V2_TEMPLATES];
+  const builtIns = [
+    ...buildAll100Templates(fidelityMode, forceRegenerate),
+    ...NEWS_V2_TEMPLATES,
+    ...NEWS_V3_TEMPLATES,
+  ];
   const favorites = new Set(safeReadJson<string[]>(FAVORITES_KEY, []));
   const overrides = safeReadJson<Record<string, TemplateOverride>>(TEMPLATE_OVERRIDES_KEY, {});
   const customs = safeReadJson<NewsCardTemplateRecord[]>(CUSTOM_TEMPLATES_KEY, []);
@@ -63,9 +68,9 @@ export function loadMergedTemplates(
     const ov = overrides[tpl.id];
     const hasDocOverride = Boolean(ov?.document);
     const doc = hasDocOverride ? ov!.document! : tpl.document;
-    const isV2 = tpl.tags.includes('news-v2');
+    const isModernPack = tpl.tags.includes('news-v2') || tpl.tags.includes('signature-v3');
     const profile = getReferenceProfileByCode(tpl.refCode);
-    const fidelity = hasDocOverride && !isV2 ? validateTemplateFidelity(doc, profile, fidelityMode) : tpl.fidelity;
+    const fidelity = hasDocOverride && !isModernPack ? validateTemplateFidelity(doc, profile, fidelityMode) : tpl.fidelity;
     return {
       ...tpl,
       name: ov?.name || tpl.name,

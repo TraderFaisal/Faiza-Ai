@@ -51,6 +51,7 @@ import { ChatComposer } from '../../Chat/ChatComposer.tsx';
 import { ChatStream } from '../../Chat/ChatStream.tsx';
 import { ThemeStudioPopover } from '../ThemeStudioPopover.tsx';
 import { NokiaPhoneIcon } from '../../Nokia/NokiaPhoneIcon.tsx';
+import { SemanticVectorIcon } from '../../Icons/PremiumIcons.tsx';
 
 interface LayoutProps {
   compactPreview?: boolean;
@@ -281,7 +282,7 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
         return messages[i].content;
       }
     }
-    return `Hello ${firstName}! 💜 How can I help you today?`;
+    return `Hello ${firstName}! How can I help you today?`;
   }, [firstName, messages, streamingText]);
 
   const recentPreviewMessages = useMemo(() => {
@@ -1121,8 +1122,9 @@ export const CinematicJarvisLayout: React.FC<LayoutProps> = ({ compactPreview = 
                       className="w-3 h-3 shrink-0"
                       style={{ color: activeTheme.secondaryHex, fill: activeTheme.secondaryHex }}
                     />
-                    <span>
-                      {moodMeta.label} {moodMeta.emoji}
+                    <span className="inline-flex items-center gap-1">
+                      <span>{moodMeta.label}</span>
+                      <SemanticVectorIcon token={moodMeta.emoji} className="w-3 h-3" />
                     </span>
                     {moodMeta.intensityLabel && (
                       <span className="font-mono text-[10px] font-normal text-[#9EB0D1]">

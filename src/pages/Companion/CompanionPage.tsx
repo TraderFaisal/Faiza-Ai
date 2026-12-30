@@ -7,6 +7,7 @@ import {
   Compass,
   Feather,
   Flame,
+  Flower2,
   Heart,
   Laugh,
   MessageCircle,
@@ -635,11 +636,18 @@ export const CompanionPage: React.FC = () => {
         >
           <div className="w-full flex items-center justify-between gap-2 text-xs">
             <span
-              className={`font-mono text-[11px] tracking-[0.18em] ${
+              className={`inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.18em] ${
                 effectiveStageMode === 'girlfriend' ? 'text-pink-300' : 'text-[#67DFFF]'
               }`}
             >
-              {effectiveStageMode === 'girlfriend' ? 'GIRLFRIEND MODE 🌹' : 'COMPANION MODE'}
+              {effectiveStageMode === 'girlfriend' ? (
+                <>
+                  <Flower2 className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+                  <span>GIRLFRIEND MODE</span>
+                </>
+              ) : (
+                'COMPANION MODE'
+              )}
             </span>
             <button
               type="button"

@@ -1,4 +1,5 @@
 import React from 'react';
+import { SemanticVectorIcon } from '../Icons/PremiumIcons.tsx';
 import type {
   GirlfriendRoomThemeId,
   GirlfriendWardrobeTheme,
@@ -242,12 +243,12 @@ export const FaizaVirtualRoom: React.FC<FaizaVirtualRoomProps> = ({
           title="Tap to switch virtual room"
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/45 border border-white/15 text-[10px] text-pink-100/95 hover:border-pink-400/50 transition-colors"
         >
-          <span>{roomMeta.emoji}</span>
+          <SemanticVectorIcon token={roomMeta.emoji} className="w-3 h-3" />
           <span>{roomMeta.label}</span>
           <span className="text-purple-200/70">· {timeOfDay}</span>
         </button>
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/45 border border-white/10 text-[10px] text-pink-200/90">
-          <span>{wardrobe.emoji}</span>
+          <SemanticVectorIcon token={wardrobe.emoji} className="w-3 h-3" />
           <span>{wardrobe.label}</span>
         </span>
       </div>

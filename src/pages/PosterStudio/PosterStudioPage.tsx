@@ -2,6 +2,8 @@ import React, { startTransition, useCallback, useEffect, useMemo, useRef, useSta
 import {
   ALargeSmall,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Download,
   FilePlus2,
   FolderOpen,
@@ -108,8 +110,16 @@ import type { DesignReferenceItem } from '../../types/visualDesign.ts';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
 import { TemplateUnlockModal } from '../../components/Billing/TemplateUnlockModal.tsx';
+import { GoldTierBadge } from '../../components/Billing/GoldTierBadge.tsx';
 import { useTemplatePurchases } from '../../hooks/useTemplatePurchases.ts';
 import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
+import {
+  clearPendingCaptionHandoff,
+  consumePendingCaptionHandoff,
+  POSTER_STUDIO_HANDOFF_TARGETS,
+  subscribeCaptionHandoff,
+} from '../../services/captionStudio/studioHandoff.ts';
+import type { CaptionStudioHandoff } from '../../types/captionStudio.ts';
 import {
   resolveTemplatePricing,
   type TemplatePricingInfo,
@@ -145,6 +155,7 @@ export const PosterStudioPage: React.FC = () => {
   const [leftTab, setLeftTab] = useState<LeftDockTab>('templates');
   const [rightTab, setRightTab] = useState<RightDockTab>('properties');
   const [mobileSheet, setMobileSheet] = useState<null | 'left' | 'right'>(null);
+  const [topChromeHidden, setTopChromeHidden] = useState(false);
 
   const [zoom, setZoom] = useState(0.5);
   const [snapToGrid, setSnapToGrid] = useState(true);
@@ -284,9 +295,11 @@ export const PosterStudioPage: React.FC = () => {
   }, [doc.height, doc.width]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => fitToViewport(doc.width, doc.height), 40);
+    const id = window.setTimeout(() => fitToViewport(doc.width, doc.height), 50);
     return () => window.clearTimeout(id);
-  }, [doc.width, doc.height, fitToViewport]);
+  }, [doc.width, doc.height, topChromeHidden, fitToViewport]);
+
+  const quickStripTemplates = useMemo(() => POSTER_TEMPLATES.slice(0, 14), []);
 
   // Keep canvas fitted across viewport resize, tablet rotation, and dock toggles
   useEffect(() => {
@@ -348,6 +361,62 @@ export const PosterStudioPage: React.FC = () => {
       recordHistory ? pushHistory(h, stamped) : { ...h, present: stamped }
     );
   }, []);
+
+  const appliedCaptionHandoffRef = useRef<Set<string>>(new Set());
+
+  const applyCaptionHandoff = useCallback(
+    (handoff: CaptionStudioHandoff) => {
+      if (!handoff || !POSTER_STUDIO_HANDOFF_TARGETS.includes(handoff.target)) return;
+      if (appliedCaptionHandoffRef.current.has(handoff.id)) return;
+      appliedCaptionHandoffRef.current.add(handoff.id);
+      clearPendingCaptionHandoff();
+
+      const hasBangla = /[\u0980-\u09FF]/.test(handoff.text);
+      const role: PosterTextRole = handoff.text.length <= 68 ? 'heading' : 'quote';
+      const insertedId = generatePosterId('text');
+
+      setHistory((h) => {
+        const layer = createTextLayer(h.present, role, handoff.text);
+        layer.id = insertedId;
+        layer.name = `Caption • ${handoff.categoryLabel}`;
+        layer.fontFamily = hasBangla ? 'Hind Siliguri' : 'Poppins';
+        layer.fontSize =
+          handoff.text.length <= 45
+            ? Math.min(68, Math.round(h.present.width * 0.062))
+            : handoff.text.length <= 120
+              ? Math.min(48, Math.round(h.present.width * 0.044))
+              : Math.min(36, Math.round(h.present.width * 0.034));
+        layer.textAlign = 'center';
+        layer.width = Math.round(Math.min(h.present.width * 0.82, 860));
+        layer.height = Math.round(
+          Math.max(120, Math.min(h.present.height * 0.45, Math.ceil(handoff.text.length / 24) * layer.fontSize * 1.45))
+        );
+        layer.x = Math.round((h.present.width - layer.width) / 2);
+        layer.y = Math.round((h.present.height - layer.height) / 2);
+        const next: PosterDocument = {
+          ...h.present,
+          updatedAt: new Date().toISOString(),
+          layers: [...h.present.layers, layer],
+        };
+        return pushHistory(h, next);
+      });
+
+      setSelectedIds([insertedId]);
+      setRightTab('properties');
+      showNotice(`Inserted ${handoff.language} caption from ${handoff.categoryLabel}`);
+    },
+    [showNotice]
+  );
+
+  useEffect(() => {
+    const pending = consumePendingCaptionHandoff(POSTER_STUDIO_HANDOFF_TARGETS);
+    if (pending) {
+      applyCaptionHandoff(pending);
+    }
+    return subscribeCaptionHandoff((handoff) => {
+      applyCaptionHandoff(handoff);
+    });
+  }, [applyCaptionHandoff]);
 
   const pushHistorySnapshot = useCallback((snapshot: PosterDocument) => {
     setHistory((h) => ({
@@ -952,16 +1021,17 @@ export const PosterStudioPage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full w-full min-h-0 bg-[#070911] text-slate-100 overflow-hidden">
-      {/* Top Studio Toolbar */}
-      <div className="h-12 shrink-0 border-b border-white/10 bg-[#0B0F1A] px-2.5 sm:px-4 flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className="flex flex-col flex-1 h-full w-full min-h-0 bg-[#070911] text-slate-100 overflow-hidden">
+      {/* Top Studio Toolbar (collapsible via Less/More for full poster view) */}
+      {!topChromeHidden ? (
+      <div className="h-12 shrink-0 border-b border-white/10 bg-[#0B0F1A] px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2 z-20 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
           <input
             type="text"
             value={doc.title}
             onChange={(e) => commitDocument({ ...doc, title: e.target.value }, false)}
             aria-label="Poster project title"
-            className="h-8 w-28 sm:w-52 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs font-semibold text-white truncate focus:outline-none focus:border-rose-500"
+            className="h-8 w-24 sm:w-44 lg:w-52 px-2 sm:px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs font-semibold text-white truncate focus:outline-none focus:border-rose-500"
           />
 
           <div className="flex items-center gap-0.5 border-l border-white/10 pl-1.5 shrink-0">
@@ -1194,17 +1264,52 @@ export const PosterStudioPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setTopChromeHidden(true)}
+            title="Hide top bar for full poster view"
+            aria-label="Less"
+            className="h-8 px-2 rounded-lg border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-[11px] font-bold text-amber-200 flex items-center gap-1 whitespace-nowrap"
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Less</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setRightTab('export');
               if (window.innerWidth < 1024) setMobileSheet('right');
             }}
-            className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+            className="h-8 px-2.5 sm:px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Export
+            <span>Export</span>
           </button>
         </div>
       </div>
+      ) : (
+        <div className="shrink-0 h-8 px-2.5 bg-[#0B0F1A]/95 border-b border-white/10 flex items-center justify-between gap-2 z-20">
+          <span className="text-[11px] font-semibold text-slate-300 truncate">
+            Full Poster Preview · {doc.width}×{doc.height}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => fitToViewport()}
+              className="h-6 px-2 rounded-md bg-white/10 text-[10px] font-medium text-slate-200"
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              onClick={() => setTopChromeHidden(false)}
+              className="h-6 px-2.5 rounded-md bg-amber-500/20 border border-amber-400/45 text-amber-200 text-[10px] font-bold flex items-center gap-1 whitespace-nowrap"
+            >
+              <ChevronDown className="w-3 h-3" />
+              More
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main 3-Pane Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
@@ -1231,13 +1336,14 @@ export const PosterStudioPage: React.FC = () => {
         </aside>
 
         {/* Desktop Left Panel Drawer */}
-        <aside className="hidden lg:flex w-80 shrink-0 flex-col border-r border-white/10 bg-[#0D111C] min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex w-68 xl:w-80 shrink-0 flex-col border-r border-white/10 bg-[#0D111C] min-h-0 overflow-hidden">
           {renderLeftPanelContent()}
         </aside>
 
         {/* Center Interactive Canvas */}
         <div ref={canvasHostRef} className="flex-1 min-w-0 min-h-0 relative flex flex-col">
           {/* Compact Quick Format Resize & Canvas Aids Strip (mobile + desktop) */}
+          {!topChromeHidden && (
           <div className="shrink-0 h-9 px-2.5 border-b border-white/10 bg-[#0A0E18]/90 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar z-10">
             <div className="flex items-center gap-1 shrink-0">
               <span className="text-[10px] font-mono text-slate-400 mr-1">
@@ -1298,6 +1404,90 @@ export const PosterStudioPage: React.FC = () => {
               </button>
             </div>
           </div>
+          )}
+
+          {/* Mobile / Tablet Live Quick Template Strip (templates immediately visible!) */}
+          {!topChromeHidden && (
+            <div className="lg:hidden shrink-0 border-b border-white/10 bg-[#0B0F1A]/95 px-2 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar z-10">
+              <button
+                type="button"
+                onClick={() => {
+                  setLeftTab('templates');
+                  setMobileSheet('left');
+                }}
+                className="shrink-0 h-[76px] w-[72px] rounded-xl border border-amber-400/45 bg-gradient-to-b from-amber-500/20 to-amber-500/5 px-1.5 flex flex-col items-center justify-center gap-1 text-amber-200"
+              >
+                <LayoutTemplate className="w-4 h-4" />
+                <span className="text-[10px] font-bold leading-tight text-center">
+                  All {POSTER_TEMPLATES.length + customTemplates.length}
+                </span>
+              </button>
+              {quickStripTemplates.map((tpl, idx) => {
+                const pr = resolveTemplatePricing({
+                  studio: 'poster',
+                  templateId: tpl.id,
+                  globalIndex: idx,
+                  tags: tpl.tags,
+                });
+                const owned = tplPurchases.isOwned('poster', tpl.id);
+                const unlocked = isPosterTplUnlocked(idx, tpl);
+                const active = doc.sourceTemplateId === tpl.id;
+                const sc = Math.min(68 / Math.max(1, tpl.width), 74 / Math.max(1, tpl.height));
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      if (!unlocked) {
+                        openSingleTemplateUnlock(tpl, idx);
+                        return;
+                      }
+                      handleSelectTemplate(tpl);
+                    }}
+                    className={`relative shrink-0 w-[68px] h-[76px] rounded-xl overflow-hidden border bg-black/50 transition ${
+                      active
+                        ? 'border-rose-400 ring-2 ring-rose-500/50'
+                        : !pr.isFree
+                          ? 'border-amber-400/45'
+                          : 'border-white/15'
+                    }`}
+                    title={tpl.name}
+                  >
+                    <div className="w-full h-full flex items-center justify-center overflow-hidden">
+                      <div
+                        style={{
+                          width: `${tpl.width}px`,
+                          height: `${tpl.height}px`,
+                          transform: `scale(${sc})`,
+                          transformOrigin: 'center center',
+                          pointerEvents: 'none',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <PosterRenderSurface
+                          width={tpl.width}
+                          height={tpl.height}
+                          background={tpl.background}
+                          layers={tpl.layers}
+                          customFonts={customFonts}
+                          exportMode
+                          thumbnailMode
+                        />
+                      </div>
+                    </div>
+                    <div className="absolute top-1 left-1 pointer-events-none z-10">
+                      <GoldTierBadge
+                        variant={owned ? 'owned' : pr.isFree ? 'free' : pr.isPro ? 'pro' : 'paid'}
+                        label={owned ? 'OWN' : pr.isFree ? 'FREE' : pr.isPro ? 'PRO' : 'PAID'}
+                        showPrice={false}
+                        size="xs"
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <PosterCanvas
             document={doc}
@@ -1350,7 +1540,7 @@ export const PosterStudioPage: React.FC = () => {
         </div>
 
         {/* Desktop Right Inspector */}
-        <aside className="hidden lg:flex w-76 shrink-0 flex-col border-l border-white/10 bg-[#0D111C] min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex w-64 xl:w-76 shrink-0 flex-col border-l border-white/10 bg-[#0D111C] min-h-0 overflow-hidden">
           <div className="grid grid-cols-3 border-b border-white/10 shrink-0">
             {(
               [
@@ -1386,7 +1576,7 @@ export const PosterStudioPage: React.FC = () => {
               onClick={() => setMobileSheet(null)}
               className="lg:hidden absolute inset-0 bg-black/50 z-30"
             />
-            <div className="lg:hidden absolute inset-x-0 bottom-0 top-10 bg-[#0D111C] border-t border-white/15 z-40 flex flex-col shadow-2xl rounded-t-2xl overflow-hidden">
+            <div className="lg:hidden absolute inset-x-0 bottom-0 top-2 bg-[#0D111C] border-t border-white/15 z-40 flex flex-col shadow-2xl rounded-t-2xl overflow-hidden">
             <div className="h-11 px-3 border-b border-white/10 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1.5 overflow-x-auto">
                 {mobileSheet === 'left'

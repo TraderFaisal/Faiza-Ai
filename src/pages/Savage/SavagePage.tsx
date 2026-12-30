@@ -16,6 +16,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import { SemanticVectorIcon } from '../../components/Icons/PremiumIcons.tsx';
 import { FaizaSavageHologram } from '../../components/Avatar/FaizaSavageHologram.tsx';
 import { ChatComposer } from '../../components/Chat/ChatComposer.tsx';
 import { ChatStream } from '../../components/Chat/ChatStream.tsx';
@@ -257,8 +258,8 @@ export const SavagePage: React.FC = () => {
     return (
       <div className="flex-1 flex items-center justify-center p-6 bg-gradient-to-b from-[#05030A] via-[#0E0519] to-[#05030A]">
         <div className="max-w-md w-full rounded-2xl border border-fuchsia-500/35 bg-[#0B0614]/90 p-6 space-y-4 text-center shadow-[0_0_32px_rgba(217,70,239,0.18)]">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-fuchsia-500/15 border border-fuchsia-400/40 flex items-center justify-center text-2xl">
-            🔥
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-fuchsia-500/15 border border-fuchsia-400/40 flex items-center justify-center">
+            <Flame className="w-6 h-6 text-rose-400" />
           </div>
           <h2 className="font-display text-lg font-bold text-white">
             {savageGloballyEnabled ? 'Savage Mode Is Paused' : 'Savage Engine Paused by Admin'}
@@ -344,7 +345,7 @@ export const SavagePage: React.FC = () => {
                 }`}
               />
               <span className="font-mono text-[11px] font-bold tracking-[0.16em] text-rose-300 uppercase truncate">
-                {isSavageModeActive ? 'SAVAGE MODE ON 😈' : 'SAVAGE MODE STANDBY'}
+                {isSavageModeActive ? 'SAVAGE MODE ON' : 'SAVAGE MODE STANDBY'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -489,8 +490,8 @@ export const SavagePage: React.FC = () => {
                 onClick={() => void handleQuickAction(action.id, action.prompt, action.expression)}
                 className="min-h-[48px] px-3.5 py-2.5 rounded-xl border border-fuchsia-500/30 bg-[#0D0618]/90 hover:border-rose-400/70 hover:bg-[#190929] active:scale-[0.985] disabled:opacity-50 text-left flex items-center gap-3 transition-all"
               >
-                <span className="text-lg leading-none shrink-0" aria-hidden="true">
-                  {action.emoji}
+                <span className="w-8 h-8 rounded-lg bg-fuchsia-500/12 border border-fuchsia-400/25 flex items-center justify-center shrink-0">
+                  <SemanticVectorIcon token={action.emoji} className="w-4 h-4" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-display text-xs font-bold tracking-wide text-white truncate">
@@ -942,7 +943,7 @@ export const SavagePage: React.FC = () => {
         <div className="shrink-0 px-3.5 sm:px-6 py-3 border-b border-fuchsia-500/20 bg-[#0A0515]/90 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="font-display text-sm sm:text-base font-bold text-white flex items-center gap-2 truncate">
-              <span aria-hidden="true">🔥</span>
+              <Flame className="w-4 h-4 text-rose-400 shrink-0" />
               <span className="truncate">FAIZA SAVAGE MODE</span>
             </h1>
             <p className="text-xs text-fuchsia-200/80 truncate">
@@ -980,7 +981,7 @@ export const SavagePage: React.FC = () => {
               onClick={() => void handleQuickAction(act.id, act.prompt, act.expression)}
               className="min-h-[36px] px-2.5 py-1 rounded-lg border border-fuchsia-500/35 bg-[#140722] text-[11px] font-semibold text-fuchsia-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1 disabled:opacity-50"
             >
-              <span>{act.emoji}</span>
+              <SemanticVectorIcon token={act.emoji} className="w-3.5 h-3.5" />
               <span>{act.label}</span>
             </button>
           ))}

@@ -4,9 +4,11 @@ import {
   Download,
   Film,
   Loader2,
+  Lock,
   Share2,
   X,
 } from 'lucide-react';
+import { GoldCrownSvg } from '../Billing/GoldTierBadge.tsx';
 import type {
   MotionCapabilities,
   MotionExportFormat,
@@ -30,6 +32,11 @@ interface MotionExportModalProps {
   capabilities: MotionCapabilities | null;
   previewVideoRef?: React.RefObject<HTMLVideoElement | null>;
   currentTimeSec?: number;
+  canHdExport?: boolean;
+  can4kExport?: boolean;
+  can60Fps?: boolean;
+  currentPlanCode?: string;
+  onRequestUpgrade?: (featureTitle: string, reason: string, recommendedCode?: string) => void;
 }
 
 export const MotionExportModal: React.FC<MotionExportModalProps> = ({
@@ -41,8 +48,13 @@ export const MotionExportModal: React.FC<MotionExportModalProps> = ({
   capabilities,
   previewVideoRef,
   currentTimeSec = 0,
+  canHdExport = true,
+  can4kExport = true,
+  can60Fps = true,
+  currentPlanCode = 'FREE',
+  onRequestUpgrade,
 }) => {
-  const [resolution, setResolution] = useState<MotionExportResolution>('1080p');
+  const [resolution, setResolution] = useState<MotionExportResolution>(canHdExport ? '1080p' : '720p');
   const [format, setFormat] = useState<MotionExportFormat>(
     capabilities?.mp4TranscodeSupported === false ? 'webm' : 'mp4'
   );
@@ -56,6 +68,20 @@ export const MotionExportModal: React.FC<MotionExportModalProps> = ({
 
   const mp4Ready = capabilities?.mp4TranscodeSupported ?? true;
   const gifReady = capabilities?.gifExportSupported ?? mp4Ready;
+
+  useEffect(() => {
+    if (!canHdExport && resolution !== '720p') {
+      setResolution('720p');
+    } else if (!can4kExport && (resolution === '1440p' || resolution === '4k')) {
+      setResolution('1080p');
+    }
+  }, [canHdExport, can4kExport, resolution]);
+
+  useEffect(() => {
+    if (!can60Fps && fps === 60) {
+      setFps(30);
+    }
+  }, [can60Fps, fps]);
 
   useEffect(() => {
     if (capabilities?.mp4TranscodeSupported === false && (format === 'mp4' || format === 'gif')) {
@@ -160,15 +186,15 @@ export const MotionExportModal: React.FC<MotionExportModalProps> = ({
       }}
     >
       <div className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#090D14] shadow-2xl overflow-hidden text-white">
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-yellow-300/20 bg-gradient-to-r from-[#141008] to-[#0A0F1A] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-400/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
-              <Film className="w-4 h-4 text-emerald-300" />
+            <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-yellow-300/35 flex items-center justify-center shrink-0">
+              <Film className="w-4 h-4 text-yellow-200" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base font-bold truncate">Export Center</h2>
-              <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-                {project.aspectRatio} · {Math.round(project.durationSec * 10) / 10}s video
+              <p className="text-[11px] text-[#9AA8C7] font-mono tabular-nums">
+                {project.aspectRatio} · {Math.round(project.durationSec * 10) / 10}s · {currentPlanCode}
               </p>
             </div>
           </div>
@@ -185,23 +211,48 @@ export const MotionExportModal: React.FC<MotionExportModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-5 sm:p-6 space-y-5">
           {/* Resolution */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-300">Resolution</label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-300">Resolution</label>
+              <span className="text-[10px] font-mono text-yellow-200/80">
+                Max: {can4kExport ? '4K UHD' : canHdExport ? '1080p HD' : '720p Free'}
+              </span>
+            </div>
             <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-              {(['720p', '1080p', '1440p', '4k'] as MotionExportResolution[]).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  disabled={exporting}
-                  onClick={() => setResolution(r)}
-                  className={`py-2.5 min-h-[42px] rounded-xl border text-[11px] sm:text-xs font-semibold uppercase transition cursor-pointer ${
-                    resolution === r
-                      ? 'border-emerald-400 bg-emerald-400/15 text-emerald-200'
-                      : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                  }`}
-                >
-                  {r === '4k' ? '4K' : r.toUpperCase()}
-                </button>
-              ))}
+              {(['720p', '1080p', '1440p', '4k'] as MotionExportResolution[]).map((r) => {
+                const locked =
+                  (r === '1080p' && !canHdExport) ||
+                  ((r === '1440p' || r === '4k') && !can4kExport);
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => {
+                      if (locked) {
+                        onRequestUpgrade?.(
+                          `${r.toUpperCase()} Video Export`,
+                          r === '1080p'
+                            ? 'Full HD 1080p export unlocks on 1-Day Creator Pass or higher.'
+                            : `${r.toUpperCase()} ultra-HD export unlocks on 15-Day Pass, Monthly plans, or higher.`,
+                          r === '1080p' ? 'PASS_1D' : 'PASS_15D'
+                        );
+                        return;
+                      }
+                      setResolution(r);
+                    }}
+                    className={`relative py-2.5 min-h-[42px] rounded-xl border text-[11px] sm:text-xs font-semibold uppercase transition cursor-pointer flex items-center justify-center gap-1 ${
+                      resolution === r && !locked
+                        ? 'border-yellow-300 bg-amber-400/15 text-yellow-100'
+                        : locked
+                          ? 'border-yellow-300/20 bg-[#120F09] text-amber-200/70 hover:border-yellow-300/50'
+                          : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {locked && <Lock className="w-3 h-3 text-yellow-300 shrink-0" />}
+                    <span>{r === '4k' ? '4K' : r.toUpperCase()}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -242,21 +293,37 @@ export const MotionExportModal: React.FC<MotionExportModalProps> = ({
             <div className="space-y-2">
               <label className="text-xs font-semibold text-slate-300">Frame Rate</label>
               <div className="grid grid-cols-3 gap-1.5">
-                {([24, 30, 60] as Array<24 | 30 | 60>).map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    disabled={exporting}
-                    onClick={() => setFps(n)}
-                    className={`py-2.5 rounded-xl border text-xs font-mono tabular-nums font-semibold transition cursor-pointer ${
-                      fps === n
-                        ? 'border-violet-400 bg-violet-400/15 text-violet-200'
-                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
+                {([24, 30, 60] as Array<24 | 30 | 60>).map((n) => {
+                  const locked = n === 60 && !can60Fps;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={exporting}
+                      onClick={() => {
+                        if (locked) {
+                          onRequestUpgrade?.(
+                            '60 FPS Smooth Export',
+                            'Smooth 60 FPS video export unlocks on 1-Day Creator Pass or higher.',
+                            'PASS_1D'
+                          );
+                          return;
+                        }
+                        setFps(n);
+                      }}
+                      className={`py-2.5 rounded-xl border text-xs font-mono tabular-nums font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1 ${
+                        fps === n && !locked
+                          ? 'border-yellow-300 bg-amber-400/15 text-yellow-100'
+                          : locked
+                            ? 'border-yellow-300/20 bg-[#120F09] text-amber-200/70 hover:border-yellow-300/50'
+                            : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {locked && <GoldCrownSvg className="w-3 h-3" />}
+                      <span>{n}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -354,10 +421,10 @@ export const MotionExportModal: React.FC<MotionExportModalProps> = ({
             <button
               type="button"
               onClick={handleStartExport}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#00F5A0] to-[#00D9FF] text-xs font-bold text-[#05070B] hover:brightness-110 transition cursor-pointer"
+              className="faiza-plan-gold-ribbon inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold hover:brightness-105 transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              {result ? 'Export Again' : `Export ${format.toUpperCase()}`}
+              <span>{result ? 'Export Again' : `Export ${format.toUpperCase()}`}</span>
             </button>
           )}
         </div>

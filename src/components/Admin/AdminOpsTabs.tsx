@@ -578,7 +578,7 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
           <div>
             <h3 className="text-sm font-semibold text-white">Single-Template Manual Payment Orders</h3>
             <p className="text-[11px] text-[#8E9BB2]">
-              Low-cost Poster &amp; News template unlocks submitted with bKash/Nagad/Rocket TrxID.
+              Low-cost Poster, News &amp; ৳5 Golden Caption unlocks submitted with bKash/Nagad/Rocket TrxID.
             </p>
           </div>
           <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold">
@@ -590,7 +590,7 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
             <tr className="border-b border-white/10 text-[#8E9BB2] font-mono text-[11px]">
               <th className="py-2.5 px-4">Ref / TrxID</th>
               <th className="py-2.5 px-3">User</th>
-              <th className="py-2.5 px-3">Template</th>
+              <th className="py-2.5 px-3">Item / Studio</th>
               <th className="py-2.5 px-3">Method / Sender</th>
               <th className="py-2.5 px-3">Amount</th>
               <th className="py-2.5 px-3">Status</th>
@@ -601,7 +601,7 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
             {tplOrders.length === 0 ? (
               <tr>
                 <td colSpan={7} className="py-5 text-center text-[#8E9BB2]">
-                  No single-template orders yet.
+                  No single-template or caption orders yet.
                 </td>
               </tr>
             ) : (
@@ -614,8 +614,12 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
                   <td className="py-2.5 px-3 font-sans">{o.userEmail || `User #${o.userId}`}</td>
                   <td className="py-2.5 px-3 font-sans">
                     <span className="text-white">{o.templateName}</span>
-                    <span className="block text-[10px] text-[#8E9BB2] uppercase">
-                      {o.studio} · {o.planTier}
+                    <span
+                      className={`block text-[10px] uppercase font-semibold ${
+                        o.studio === 'caption' ? 'text-yellow-300' : 'text-[#8E9BB2]'
+                      }`}
+                    >
+                      {o.studio === 'caption' ? 'Golden Caption' : o.studio} · {o.planTier}
                     </span>
                   </td>
                   <td className="py-2.5 px-3 text-[11px]">

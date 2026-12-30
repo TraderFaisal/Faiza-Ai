@@ -13,6 +13,7 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
+import { SemanticVectorIcon } from '../Icons/PremiumIcons.tsx';
 import type {
   GirlfriendAffectionActionId,
   GirlfriendEmotionHistoryEntry,
@@ -291,10 +292,15 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-[11px] font-mono tracking-[0.15em] text-pink-200 uppercase truncate">
-            Girlfriend Ultra 💗
+            Girlfriend Ultra
           </h2>
-          <p className="text-[10px] text-purple-200/80 truncate">
-            {dayMeta.emoji} {dayMeta.label} · {activeEmoDef.emoji} {activeEmoDef.label} ({activeIntensity}%)
+          <p className="text-[10px] text-purple-200/80 truncate inline-flex items-center gap-1 max-w-full">
+            <SemanticVectorIcon token={dayMeta.emoji} className="w-3 h-3" />
+            <span>{dayMeta.label} ·</span>
+            <SemanticVectorIcon token={activeEmoDef.emoji} className="w-3 h-3" />
+            <span>
+              {activeEmoDef.label} ({activeIntensity}%)
+            </span>
           </p>
         </div>
         <button
@@ -371,7 +377,7 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                   onClick={() => onAffectionAction(act.id, sendActionsToChat)}
                   className="px-2 py-1 rounded-lg border border-pink-400/25 bg-[#0A0611] text-[10px] text-pink-100 hover:border-pink-400/60 hover:bg-pink-500/15 transition-colors inline-flex items-center gap-1"
                 >
-                  <span aria-hidden="true">{act.emoji}</span>
+                  <SemanticVectorIcon token={act.emoji} className="w-3 h-3" />
                   <span>{act.label}</span>
                 </button>
               ))}
@@ -423,7 +429,7 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                       : 'border-white/10 bg-[#08050D] text-[#C4BDD4] hover:border-pink-400/45 hover:text-pink-100'
                   }`}
                 >
-                  <span aria-hidden="true">{item.emoji}</span>
+                  <SemanticVectorIcon token={item.emoji} className="w-3 h-3" />
                   <span>{item.label}</span>
                 </button>
               );
@@ -458,7 +464,7 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                       title={`${def.label} (${h.intensity}%) — ${h.reason}`}
                       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#09050F] border border-white/10 text-[10px] text-pink-100 shrink-0"
                     >
-                      <span>{def.emoji}</span>
+                      <SemanticVectorIcon token={def.emoji} className="w-3 h-3" />
                       <span className="font-mono text-[9px] text-pink-300">{h.intensity}%</span>
                     </span>
                   );
@@ -505,8 +511,9 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                     : 'border-white/10 bg-[#09050F] text-[#B8B0CA] hover:border-pink-400/40'
                 }`}
               >
-                <p className="text-[11px] font-semibold">
-                  {r.emoji} {r.label}
+                <p className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+                  <SemanticVectorIcon token={r.emoji} className="w-3 h-3" />
+                  <span>{r.label}</span>
                 </p>
                 <p className="text-[9px] text-[#9A90B0] truncate">{r.desc}</p>
               </button>
@@ -553,8 +560,9 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                       : 'border-white/10 bg-[#09050F] text-[#B8B0CA]'
                   }`}
                 >
-                  <p className="text-[11px] font-semibold">
-                    {w.emoji} {w.label}
+                  <p className="text-[11px] font-semibold inline-flex items-center gap-1.5">
+                    <SemanticVectorIcon token={w.emoji} className="w-3 h-3" />
+                    <span>{w.label}</span>
                   </p>
                   <p className="text-[9px] text-[#9A90B0] truncate">{w.desc}</p>
                 </button>
@@ -711,7 +719,9 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                     className="p-2 rounded-xl border border-white/10 bg-[#09050F] hover:border-pink-400/50 text-left flex items-center justify-between gap-2 transition-colors"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-base shrink-0">{g.emoji}</span>
+                      <span className="w-7 h-7 rounded-lg bg-pink-500/12 border border-pink-400/25 flex items-center justify-center shrink-0">
+                        <SemanticVectorIcon token={g.emoji} className="w-3.5 h-3.5" />
+                      </span>
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-pink-50 truncate">{g.title}</p>
                         <p className="text-[10px] text-[#9A90B0] truncate">{g.description}</p>
@@ -732,8 +742,9 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
           ) : (
             <div className="space-y-2 rounded-xl border border-pink-400/35 bg-[#09050F] p-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-pink-100 truncate">
-                  {activeGameMeta.emoji} {activeGameMeta.title}
+                <span className="text-xs font-semibold text-pink-100 truncate inline-flex items-center gap-1.5">
+                  <SemanticVectorIcon token={activeGameMeta.emoji} className="w-3.5 h-3.5" />
+                  <span>{activeGameMeta.title}</span>
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   <span className="text-[10px] font-mono text-pink-300 mr-1">Score: {score}</span>
@@ -791,16 +802,16 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                             'guess_number',
                             difficulty === 'hard' ? 30 : difficulty === 'medium' ? 20 : 10,
                             'CELEBRATING',
-                            `YAY!! একদম ঠিক ${secretNum}! 🎉 আমি নতুন নম্বর ভাবছি!`
+                            `YAY!! একদম ঠিক ${secretNum}! আমি নতুন নম্বর ভাবছি!`
                           );
                           setSecretNum(1 + Math.floor(Math.random() * GUESS_NUMBER_MAX[difficulty]));
                           setNumAttempts(0);
                           setNumGuessInput('');
                         } else if (val < secretNum) {
-                          setReaction('আরেকটু বড় ভাবো! 🤭 (Higher!)');
+                          setReaction('আরেকটু বড় ভাবো! (Higher!)');
                           onMiniGameReaction('TEASING', 'Guess too low');
                         } else {
-                          setReaction('একটু ছোট হবে! 😜 (Lower!)');
+                          setReaction('একটু ছোট হবে! (Lower!)');
                           onMiniGameReaction('PLAYFUL', 'Guess too high');
                         }
                       }}
@@ -827,7 +838,13 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                       }}
                       className="py-2 rounded-lg border border-pink-400/35 bg-[#140B1F] text-xs capitalize text-pink-100 hover:bg-pink-500/20"
                     >
-                      {pick === 'rock' ? '✊ Rock' : pick === 'paper' ? '✋ Paper' : '✌️ Scissors'}
+                      <span className="inline-flex items-center justify-center gap-1.5">
+                        <SemanticVectorIcon
+                          token={pick === 'rock' ? '✊' : pick === 'paper' ? '✋' : '✌️'}
+                          className="w-3.5 h-3.5"
+                        />
+                        <span>{pick}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -885,7 +902,7 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                         const reply = getNextComplimentLine(round);
                         setRound((r) => r + 1);
                         setTextGameInput('');
-                        finishRoundScore('compliment_battle', 10, reply.emotion, `😳 ${reply.faizaCompliment}`);
+                        finishRoundScore('compliment_battle', 10, reply.emotion, reply.faizaCompliment);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-pink-500/30 border border-pink-400/60 text-xs text-pink-50"
                     >
@@ -915,10 +932,10 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                         setStoryLines((prev) => [
                           ...prev,
                           `You: ${textGameInput.trim()}`,
-                          `FAIZA: আর ঠিক তখনই আকাশে একটা গোলাপি তারা জ্বলে উঠলো... ✨`,
+                          `FAIZA: আর ঠিক তখনই আকাশে একটা গোলাপি তারা জ্বলে উঠলো...`,
                         ]);
                         setTextGameInput('');
-                        finishRoundScore('story_building', 10, 'DREAMY', 'ওহহো গল্পটা দারুণ জমে উঠেছে! 📖✨');
+                        finishRoundScore('story_building', 10, 'DREAMY', 'ওহহো গল্পটা দারুণ জমে উঠেছে!');
                       }}
                       className="px-3 py-1.5 rounded-lg bg-pink-500/30 border border-pink-400/60 text-xs text-pink-50"
                     >
@@ -950,17 +967,17 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                                   correct ? 20 : 0,
                                   correct ? 'PROUD' : 'GIGGLING',
                                   correct
-                                    ? 'ওয়াও এত sharp memory! 🥹💗'
-                                    : `হাহা sequence ছিল ${memorySeq.join(' ')}! আরেকবার!`
+                                    ? 'ওয়াও এত sharp memory!'
+                                    : `হাহা sequence ছিল ${memorySeq.length} steps! আরেকবার!`
                                 );
                                 setMemorySeq(generateMemorySequence(difficulty));
                                 setMemoryInput([]);
                                 setMemoryShow(true);
                               }
                             }}
-                            className="py-1.5 rounded-lg bg-[#140B1F] border border-white/15 hover:border-pink-400 text-base"
+                            className="py-1.5 rounded-lg bg-[#140B1F] border border-white/15 hover:border-pink-400 flex items-center justify-center"
                           >
-                            {em}
+                            <SemanticVectorIcon token={em} className="w-4 h-4" />
                           </button>
                         ))}
                       </div>
@@ -1032,7 +1049,10 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
             }}
             className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-pink-500/25 to-purple-500/25 border border-pink-400/45 text-xs font-medium text-pink-100 hover:opacity-95"
           >
-            ✨ Trigger Cute Check-In ({settings.proactiveLevel})
+            <span className="inline-flex items-center justify-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Trigger Cute Check-In ({settings.proactiveLevel})</span>
+            </span>
           </button>
           {proactiveNotice && (
             <p className="text-[11px] rounded-lg border border-purple-400/35 bg-[#09050F] px-2.5 py-1.5 text-pink-100">
@@ -1053,7 +1073,9 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                     onClick={() => onTriggerRitual(ritual.id, sendActionsToChat)}
                     className="flex items-center gap-2 min-w-0 text-left disabled:opacity-45"
                   >
-                    <span className="text-sm shrink-0">{ritual.emoji}</span>
+                    <span className="w-6 h-6 rounded-md bg-pink-500/10 border border-pink-400/20 flex items-center justify-center shrink-0">
+                      <SemanticVectorIcon token={ritual.emoji} className="w-3.5 h-3.5" />
+                    </span>
                     <div className="min-w-0">
                       <p className="text-[11px] font-semibold text-pink-50 truncate">{ritual.label}</p>
                       <p className="text-[10px] text-[#9A90B0] truncate">{ritual.description}</p>
@@ -1151,8 +1173,9 @@ export const GirlfriendUltraPanel: React.FC<GirlfriendUltraPanelProps> = ({
                   }`}
                   title={p.tagline}
                 >
-                  <span className="block truncate font-medium">
-                    {p.emoji} {p.label}
+                  <span className="flex items-center gap-1 truncate font-medium">
+                    <SemanticVectorIcon token={p.emoji} className="w-3 h-3" />
+                    <span className="truncate">{p.label}</span>
                   </span>
                 </button>
               ))}

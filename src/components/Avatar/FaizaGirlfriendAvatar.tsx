@@ -10,6 +10,7 @@ import type {
 } from '../../types/faiza.ts';
 import { getGirlfriendUltraEmotion } from '../../services/girlfriend/emotionController.ts';
 import { GIRLFRIEND_OUTFIT_STYLES } from '../../services/girlfriend/girlfriendEngine.ts';
+import { SemanticVectorIcon } from '../Icons/PremiumIcons.tsx';
 
 /**
  * Official Cute Girlfriend Mode Avatar PNG asset.
@@ -865,11 +866,11 @@ export const FaizaGirlfriendAvatar: React.FC<FaizaGirlfriendAvatarProps> = ({
           {showFloatingMoodBadge && (
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute right-[6%] top-[6%] text-base drop-shadow-[0_0_10px_rgba(244,114,182,0.75)] ${
+              className={`pointer-events-none absolute right-[6%] top-[6%] w-7 h-7 rounded-full bg-[#120818]/80 border border-pink-400/45 flex items-center justify-center shadow-[0_0_12px_rgba(244,114,182,0.55)] ${
                 allowMotion ? 'animate-faiza-gf-idle' : ''
               }`}
             >
-              {displayEmoji}
+              <SemanticVectorIcon token={displayEmoji} className="w-3.5 h-3.5" />
             </span>
           )}
 
@@ -934,7 +935,7 @@ export const FaizaGirlfriendAvatar: React.FC<FaizaGirlfriendAvatarProps> = ({
               boxShadow: `0 0 12px ${displayGlowRgba}`,
             }}
           >
-            <span aria-hidden="true">{displayEmoji}</span>
+            <SemanticVectorIcon token={displayEmoji} className="w-3.5 h-3.5" />
             <span>{displayLabel}</span>
             {typeof displayIntensity === 'number' && (
               <span className="font-mono text-[9px] text-pink-200/80">{displayIntensity}%</span>

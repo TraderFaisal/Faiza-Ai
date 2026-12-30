@@ -16,6 +16,7 @@ import {
   resolveConfinedPath,
   safeUnlinkAbsolute,
 } from './storagePaths.ts';
+import { getResolvedBinaryPath, runMediaBinary } from '../media/ffmpegBinaries.ts';
 
 export interface MediaProbeResult {
   durationSec: number;
@@ -42,73 +43,13 @@ function runBinary(
   args: string[],
   options: { timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<{ stdout: string; stderr: string }> {
-  const timeoutMs = options.timeoutMs ?? 120_000;
-  return new Promise((resolve, reject) => {
-    if (options.signal?.aborted) {
-      return reject(new Error('Processing cancelled by user.'));
-    }
-
-    const child = spawn(binary, args, {
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    let settled = false;
-
-    const cleanup = () => {
-      if (timer) clearTimeout(timer);
-      if (options.signal) options.signal.removeEventListener('abort', onAbort);
-    };
-
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGKILL');
-      cleanup();
-      reject(new Error('Processing cancelled by user.'));
-    };
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGKILL');
-      cleanup();
-      reject(new Error(`${binary} timed out after ${Math.round(timeoutMs / 1000)}s.`));
-    }, timeoutMs);
-
-    if (options.signal) {
-      options.signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error(`Failed to execute ${binary}: ${err.message}`));
-    });
-
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
-      const stderr = Buffer.concat(stderrChunks).toString('utf8');
-      if (code !== 0) {
-        return reject(
-          new Error(`${binary} exited with code ${code}: ${stderr.slice(-450).trim() || 'Unknown error'}`)
-        );
-      }
-      resolve({ stdout, stderr });
-    });
-  });
+  return runMediaBinary(binary, args, options);
 }
 
 export async function probeMediaFile(filePath: string, signal?: AbortSignal): Promise<MediaProbeResult> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Media file not found on server for analysis: ${filePath}`);
+  }
   const { stdout } = await runBinary(
     'ffprobe',
     ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
@@ -337,7 +278,10 @@ export async function extractNormalizedAudio(
     if (stat.size <= 0) {
       throw new Error('Extracted audio file is empty.');
     }
-    const probe = await probeMediaFile(outputPath, signal).catch(() => ({ durationSec: 0 }));
+    const probe = await probeMediaFile(outputPath, signal).catch((err) => {
+      console.warn('[MediaProcessor] Extracted audio probe warning:', err instanceof Error ? err.message : err);
+      return { durationSec: 0 };
+    });
     return {
       storageKey,
       filePath: outputPath,
@@ -360,15 +304,23 @@ export async function computeWaveformPeaks(
   signal?: AbortSignal
 ): Promise<number[]> {
   const targetBars = Math.max(24, Math.min(300, Math.floor(bars)));
+  const fallback = Array.from({ length: targetBars }, () => 0.12);
+  let ffmpegPath: string;
+  try {
+    ffmpegPath = await getResolvedBinaryPath('ffmpeg');
+  } catch (err) {
+    console.warn('[MediaProcessor] Skipping waveform peaks:', err instanceof Error ? err.message : err);
+    return fallback;
+  }
+
   return new Promise((resolve) => {
-    const fallback = Array.from({ length: targetBars }, () => 0.12);
     if (signal?.aborted) {
       resolve(fallback);
       return;
     }
 
     const child = spawn(
-      'ffmpeg',
+      ffmpegPath,
       ['-v', 'error', '-i', inputPath, '-vn', '-ac', '1', '-ar', '4000', '-f', 's16le', 'pipe:1'],
       { shell: false, stdio: ['ignore', 'pipe', 'ignore'] }
     );

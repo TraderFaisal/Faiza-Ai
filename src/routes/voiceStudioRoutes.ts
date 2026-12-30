@@ -42,6 +42,7 @@ import {
   resolveOutputDimensions,
 } from '../services/voiceStudio/mediaProcessor.ts';
 import { listAvailableSttProviders } from '../services/voiceStudio/sttProviders.ts';
+import { getMediaEngineDiagnostics } from '../services/media/ffmpegBinaries.ts';
 import {
   buildAssSubtitleFile,
   buildChaptersExport,
@@ -212,10 +213,24 @@ export function createVoiceStudioRouter(checkRateLimit: RateLimitFn) {
 
   // Provider capabilities & system info (no keys exposed)
   router.get('/voice-studio/providers', requireAuth, async (_req: AuthRequest, res: Response) => {
+    const mediaEngine = await getMediaEngineDiagnostics(false);
     res.json({
       providers: listAvailableSttProviders(),
       bengaliFontAvailable: hasBengaliSystemFont(),
       maxFileBytes: VOICE_STUDIO_MAX_FILE_BYTES,
+      mediaEngine: {
+        ready: mediaEngine.ready,
+        ffmpeg: {
+          available: mediaEngine.ffmpeg.available,
+          source: mediaEngine.ffmpeg.source,
+          version: mediaEngine.ffmpeg.version,
+        },
+        ffprobe: {
+          available: mediaEngine.ffprobe.available,
+          source: mediaEngine.ffprobe.source,
+          version: mediaEngine.ffprobe.version,
+        },
+      },
     });
   });
 
@@ -332,8 +347,13 @@ export function createVoiceStudioRouter(checkRateLimit: RateLimitFn) {
         });
       } catch (err) {
         safeUnlink(VOICE_STUDIO_UPLOADS_DIR, storageKey);
-        res.status(400).json({
-          error: err instanceof Error ? err.message : 'Unable to process uploaded media file.',
+        const message = err instanceof Error ? err.message : 'Unable to process uploaded media file.';
+        const isBinaryUnavailable = /Failed to execute (ffprobe|ffmpeg)|binary not found|ENOENT/i.test(message);
+        console.error('[VoiceStudio] Upload analysis error:', message);
+        res.status(isBinaryUnavailable ? 503 : 400).json({
+          error: isBinaryUnavailable
+            ? `${message} Ensure ffmpeg-static/ffprobe-static are installed or set FFMPEG_PATH/FFPROBE_PATH.`
+            : message,
         });
       }
     }

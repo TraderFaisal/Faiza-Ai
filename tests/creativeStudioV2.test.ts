@@ -15,6 +15,8 @@ import {
   POSTER_V2_CATEGORIES,
   POSTER_V2_TEMPLATES,
 } from '../src/services/posterStudio/posterV2Catalog.ts';
+import { NEWS_V3_TEMPLATES } from '../src/services/newsCardStudio/newsV3Data.ts';
+import { POSTER_V3_TEMPLATES } from '../src/services/posterStudio/posterV3Data.ts';
 import { POSTER_TEMPLATES } from '../src/services/posterStudio/templateCatalog.ts';
 import { resolveCanvasDimensions } from '../src/services/motionStudio/presets.ts';
 
@@ -89,10 +91,10 @@ test('News Brand Identity Profile applies cleanly to News V2 documents', () => {
   assert.ok(footerLayer.segments[0].text.includes('dailybengal.example'));
 });
 
-test('Poster Studio V2 has 100 unique templates merged cleanly with existing 122 templates (222 total)', () => {
+test('Poster Studio V2 has 100 unique templates merged cleanly with classic 122 + V3 50 (272 total)', () => {
   assert.equal(POSTER_V2_CATEGORIES.length, 10);
   assert.equal(POSTER_V2_TEMPLATES.length, 100);
-  assert.equal(POSTER_TEMPLATES.length, 222);
+  assert.equal(POSTER_TEMPLATES.length, 272);
 
   const ids = new Set(POSTER_V2_TEMPLATES.map((t) => t.id));
   const names = new Set(POSTER_V2_TEMPLATES.map((t) => t.name));
@@ -100,7 +102,7 @@ test('Poster Studio V2 has 100 unique templates merged cleanly with existing 122
   assert.equal(names.size, 100, 'All Poster V2 template names must be unique');
 
   const mergedIds = new Set(POSTER_TEMPLATES.map((t) => t.id));
-  assert.equal(mergedIds.size, 222, 'No ID collisions between existing 122 and V2 100 poster templates');
+  assert.equal(mergedIds.size, 272, 'No ID collisions between classic 122, V2 100, and V3 50 poster templates');
 
   for (const cat of POSTER_V2_CATEGORIES) {
     const count = POSTER_V2_TEMPLATES.filter((t) => t.tags.includes(cat.id)).length;
@@ -125,3 +127,33 @@ test('Unified V2 catalog contains exactly 300 unique IDs and supports 1440p expo
   assert.equal(d1440.height, 1440);
   assert.equal(d1440.width, 2560);
 });
+
+test('V3 Signature Collection adds exactly 50 unique News + 50 unique Poster templates tagged paid & pro', () => {
+  assert.equal(NEWS_V3_TEMPLATES.length, 50);
+  assert.equal(POSTER_V3_TEMPLATES.length, 50);
+
+  const newsIds = new Set(NEWS_V3_TEMPLATES.map((t) => t.id));
+  const newsNames = new Set(NEWS_V3_TEMPLATES.map((t) => t.name));
+  assert.equal(newsIds.size, 50);
+  assert.equal(newsNames.size, 50);
+
+  const posterIds = new Set(POSTER_V3_TEMPLATES.map((t) => t.id));
+  const posterNames = new Set(POSTER_V3_TEMPLATES.map((t) => t.name));
+  assert.equal(posterIds.size, 50);
+  assert.equal(posterNames.size, 50);
+
+  for (const t of NEWS_V3_TEMPLATES) {
+    assert.ok(t.tags.includes('signature-v3'));
+    assert.ok(t.tags.includes('paid'));
+    assert.ok(!t.tags.includes('free'));
+    assert.ok(t.document.layers.length >= 6);
+  }
+
+  for (const t of POSTER_V3_TEMPLATES) {
+    assert.ok(t.tags.includes('signature-v3'));
+    assert.ok(t.tags.includes('paid'));
+    assert.ok(!t.tags.includes('free'));
+    assert.ok(t.layers.length >= 5);
+  }
+});
+

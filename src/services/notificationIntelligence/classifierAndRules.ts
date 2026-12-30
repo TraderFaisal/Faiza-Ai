@@ -645,11 +645,19 @@ export function buildLocalNotificationSummary(
   const importantMessages = records
     .filter((r) => r.category === 'important' || r.isPriorityPinned)
     .slice(0, 5)
-    .map((r) => `${r.sender} (${r.appName}): ${r.messagePreview.slice(0, 90)}`);
+    .map((r) => `${r.sender} (${r.appName}): ${r.messagePreview.slice(0, 100)}`);
   const businessMessages = records
     .filter((r) => r.category === 'business')
     .slice(0, 5)
-    .map((r) => `${r.sender} (${r.appName}): ${r.messagePreview.slice(0, 90)}`);
+    .map((r) => `${r.sender} (${r.appName}): ${r.messagePreview.slice(0, 100)}`);
+  const personalOrGeneral = records
+    .filter((r) => r.category === 'personal' || r.category === 'normal' || r.category === 'uncertain')
+    .slice(0, 5)
+    .map((r) => `${r.sender} (${r.appName}): ${r.messagePreview.slice(0, 100)}`);
+  const financialAlerts = records
+    .filter((r) => r.category === 'financial' || r.category === 'security')
+    .slice(0, 4)
+    .map((r) => `[${r.category.toUpperCase()}] ${r.sender} (${r.appName}): ${r.messagePreview.slice(0, 90)}`);
   const pendingReplies = records
     .filter((r) => r.replyStatus === 'awaiting_approval' || (r.analysis?.replyNecessary && r.replyStatus === 'none'))
     .slice(0, 5)
@@ -657,7 +665,12 @@ export function buildLocalNotificationSummary(
   const urgentAlerts = records
     .filter((r) => r.category === 'urgent' || r.priority === 'urgent')
     .slice(0, 5)
-    .map((r) => `${r.appName} — ${r.sender}: ${r.messagePreview.slice(0, 90)}`);
+    .map((r) => `${r.appName} — ${r.sender}: ${r.messagePreview.slice(0, 100)}`);
+
+  const effectiveImportant =
+    importantMessages.length > 0
+      ? importantMessages
+      : [...financialAlerts, ...personalOrGeneral].slice(0, 5);
 
   const fpCounts = new Map<string, number>();
   for (const r of records) {
@@ -672,13 +685,27 @@ export function buildLocalNotificationSummary(
   }
 
   const unreadCount = records.filter((r) => !r.isRead).length;
+  const promoCount = records.filter((r) => r.category === 'promotional' || r.category === 'spam_like').length;
   const suggestedActions: string[] = [];
   if (urgentAlerts.length > 0) suggestedActions.push(`Review ${urgentAlerts.length} urgent alert(s) first.`);
+  if (financialAlerts.length > 0) suggestedActions.push(`Check ${financialAlerts.length} security/financial alert(s) privately.`);
   if (pendingReplies.length > 0) suggestedActions.push(`Draft or send replies to ${pendingReplies.length} waiting conversation(s).`);
+  if (promoCount > 0) suggestedActions.push(`Consider muting ${promoCount} promotional/spam notification(s).`);
   if (repeatedNotifications.length > 0) suggestedActions.push('Consider muting or deduplicating repeated app alerts.');
-  if (records.length === 0) suggestedActions.push('No notifications arrived in this time window.');
+  if (records.length === 0) suggestedActions.push('No notifications arrived in this time window. Add a sample alert or pick a wider window.');
 
   let headline = `${records.length} notification(s) reviewed (${unreadCount} unread).`;
+  if (records.length > 0) {
+    const topParts: string[] = [];
+    if (urgentAlerts.length) topParts.push(`${urgentAlerts.length} urgent`);
+    if (businessMessages.length) topParts.push(`${businessMessages.length} business`);
+    if (financialAlerts.length) topParts.push(`${financialAlerts.length} secure/financial`);
+    if (personalOrGeneral.length) topParts.push(`${personalOrGeneral.length} personal/general`);
+    if (promoCount) topParts.push(`${promoCount} promo`);
+    if (topParts.length > 0) {
+      headline = `${records.length} notification(s) (${unreadCount} unread): ${topParts.join(', ')}.`;
+    }
+  }
   if (language === 'bangla') {
     headline = `এই সময়ে মোট ${records.length}টি নোটিফিকেশন পাওয়া গেছে (${unreadCount}টি অপঠিত)।`;
   } else if (language === 'banglish') {
@@ -692,7 +719,7 @@ export function buildLocalNotificationSummary(
     toIso,
     language,
     headline,
-    importantMessages,
+    importantMessages: effectiveImportant,
     unreadCount,
     businessMessages,
     pendingReplies,

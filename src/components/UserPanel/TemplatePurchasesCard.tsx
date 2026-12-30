@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Check, Copy, Image, Newspaper, ShoppingBag } from 'lucide-react';
+import { Check, Copy, Image, Newspaper, ShoppingBag, Sparkles } from 'lucide-react';
 import { GoldTierBadge } from '../Billing/GoldTierBadge.tsx';
 import type { TemplatePurchaseRecord } from '../../services/creativeCatalog/templatePurchaseClient.ts';
 
 interface TemplatePurchasesCardProps {
   purchases: TemplatePurchaseRecord[];
-  onOpenStudio: (studio: 'poster' | 'news') => void;
+  onOpenStudio: (studio: 'poster' | 'news' | 'caption') => void;
 }
 
 export const TemplatePurchasesCard: React.FC<TemplatePurchasesCardProps> = ({
@@ -37,24 +37,32 @@ export const TemplatePurchasesCard: React.FC<TemplatePurchasesCardProps> = ({
       {purchases.length === 0 ? (
         <div className="p-3 rounded-xl bg-white dark:bg-[#070911] border border-slate-200 dark:border-white/10 space-y-2">
           <p className="text-[11px] text-slate-500 dark:text-[#8E9BB2]">
-            No single-template purchases yet. Unlock individual Poster or News designs starting at ৳9.
+            No single-item purchases yet. Unlock individual Captions (৳5) or Poster/News templates starting at ৳9.
           </p>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenStudio('caption')}
+              className="h-8 rounded-lg border border-yellow-300/40 bg-yellow-500/12 hover:bg-yellow-500/20 text-[10.5px] font-semibold text-yellow-200 inline-flex items-center justify-center gap-1"
+            >
+              <Sparkles className="w-3 h-3" />
+              Captions
+            </button>
             <button
               type="button"
               onClick={() => onOpenStudio('poster')}
-              className="flex-1 h-8 rounded-lg border border-amber-300/35 bg-amber-500/10 hover:bg-amber-500/20 text-[11px] font-semibold text-amber-200 inline-flex items-center justify-center gap-1"
+              className="h-8 rounded-lg border border-amber-300/35 bg-amber-500/10 hover:bg-amber-500/20 text-[10.5px] font-semibold text-amber-200 inline-flex items-center justify-center gap-1"
             >
-              <Image className="w-3.5 h-3.5" />
-              Poster Studio
+              <Image className="w-3 h-3" />
+              Posters
             </button>
             <button
               type="button"
               onClick={() => onOpenStudio('news')}
-              className="flex-1 h-8 rounded-lg border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-semibold text-emerald-200 inline-flex items-center justify-center gap-1"
+              className="h-8 rounded-lg border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-[10.5px] font-semibold text-emerald-200 inline-flex items-center justify-center gap-1"
             >
-              <Newspaper className="w-3.5 h-3.5" />
-              News Studio
+              <Newspaper className="w-3 h-3" />
+              News
             </button>
           </div>
         </div>
@@ -71,7 +79,12 @@ export const TemplatePurchasesCard: React.FC<TemplatePurchasesCardProps> = ({
                     {p.templateName}
                   </p>
                   <p className="text-[10px] text-slate-500 dark:text-[#8E9BB2]">
-                    {p.studio === 'poster' ? 'Poster Studio' : 'News Studio'} · ৳{p.amountBdt} · {p.paymentMethod}
+                    {p.studio === 'poster'
+                      ? 'Poster Studio'
+                      : p.studio === 'caption'
+                        ? 'Caption Writer Studio'
+                        : 'News Studio'}{' '}
+                    · ৳{p.amountBdt} · {p.paymentMethod}
                   </p>
                 </div>
                 {p.status === 'APPROVED' ? (

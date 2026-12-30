@@ -1,6 +1,8 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Eye,
@@ -101,7 +103,7 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<NewsCardCategory | 'ALL'>('ALL');
   const [variantFilter, setVariantFilter] = useState<TemplateVariantCode | 'ALL'>('ALL');
   const [directionFilter, setDirectionFilter] = useState<DesignDirectionKey | 'ALL'>('ALL');
-  const [scopeTab, setScopeTab] = useState<'ALL' | 'V2' | 'FREE' | 'OWNED' | 'FAV' | 'RECENT'>('ALL');
+  const [scopeTab, setScopeTab] = useState<'ALL' | 'V2' | 'FREE' | 'PRO' | 'OWNED' | 'FAV' | 'RECENT'>('ALL');
   const [v2CatFilter, setV2CatFilter] = useState<string>('ALL');
   const [tierFilter, setTierFilter] = useState<'ALL' | TemplatePlanTier>('ALL');
   const [sortBy, setSortBy] = useState<'DEFAULT' | 'PRICE_LOW' | 'NAME' | 'NEWEST'>('DEFAULT');
@@ -111,6 +113,9 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [regenMsg, setRegenMsg] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
 
   const refCodes = useMemo(() => getAllRefCodes(), []);
 
@@ -160,6 +165,7 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
       if (scopeTab === 'FAV' && !tpl.isFavorite) return false;
       if (scopeTab === 'RECENT' && !recentSet.has(tpl.id)) return false;
       if (scopeTab === 'FREE' && !pricing.isFree) return false;
+      if (scopeTab === 'PRO' && pricing.isFree) return false;
       if (!q) return true;
       const haystack = [
         tpl.id,
@@ -226,6 +232,12 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
   };
 
   const builtInCount = useMemo(() => templates.filter((t) => t.isBuiltIn).length, [templates]);
+  const freeCount = useMemo(
+    () => templates.filter((t) => getPricing(t).isFree).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [templates, indexMap]
+  );
+  const proCount = Math.max(0, templates.length - freeCount);
   const favoriteCount = useMemo(() => templates.filter((t) => t.isFavorite).length, [templates]);
   const unlockedCount = useMemo(
     () => templates.filter((t) => checkUnlocked(t)).length,
@@ -235,17 +247,19 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
   const remaining = Math.max(0, filtered.length - pagedTemplates.length);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#080d14] text-slate-100">
-      {/* Header Stats & Search */}
-      <div className="p-3 border-b border-white/10 space-y-2.5 shrink-0">
-        <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-col flex-1 h-full min-h-0 bg-[#080d14] text-slate-100">
+      {/* Header Stats & Collapsible Controls */}
+      <div className="p-2.5 sm:p-3 border-b border-white/10 space-y-2 shrink-0 bg-[#080d14]">
+        <div className="flex items-center justify-between gap-1.5">
           <div className="min-w-0">
             <div className="text-xs font-bold text-white flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-[#22FF88] shrink-0" />
               <span className="truncate">News Templates V3</span>
             </div>
-            <p className="text-[10px] text-slate-400">
-              Showing {pagedTemplates.length}/{filtered.length} · {unlockedCount}/{builtInCount} unlocked
+            <p className="text-[10px] text-slate-400 tabular-nums truncate">
+              {pagedTemplates.length}/{filtered.length} ·{' '}
+              <span className="text-emerald-300">{freeCount} Free</span> ·{' '}
+              <span className="text-amber-300">{proCount} Pro</span> · {unlockedCount}/{builtInCount} open
             </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -254,37 +268,32 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
               onClick={() => setViewMode((m) => (m === 'LARGE' ? 'GRID' : 'LARGE'))}
               title={viewMode === 'LARGE' ? 'Switch to compact 2-column grid' : 'Switch to large readable preview'}
               aria-label="Toggle template view size"
-              className="h-8 px-2 rounded-lg border border-white/15 bg-white/[0.05] hover:bg-white/10 text-slate-200 text-[10px] font-semibold flex items-center gap-1"
+              className="h-7 px-2 rounded-lg border border-white/15 bg-white/[0.05] hover:bg-white/10 text-slate-200 text-[10px] font-semibold flex items-center gap-1"
             >
-              {viewMode === 'LARGE' ? <LayoutGrid className="w-3.5 h-3.5" /> : <Rows2 className="w-3.5 h-3.5" />}
-              {viewMode === 'LARGE' ? 'Grid' : 'Large'}
+              {viewMode === 'LARGE' ? <LayoutGrid className="w-3 h-3" /> : <Rows2 className="w-3 h-3" />}
+              <span className="hidden sm:inline">{viewMode === 'LARGE' ? 'Grid' : 'Large'}</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                const summary = onRegenerateUnique();
-                setRegenMsg(
-                  `V3: ${summary.uniquePassing}/${summary.builtInCount} unique (${summary.averageUniqueness}% avg diff) · kept ${summary.preservedFavorites} fav.`
-                );
-                window.setTimeout(() => setRegenMsg(null), 5000);
-              }}
-              title="Regenerate 100 unique V3 designs while preserving favorites and user edits"
-              className="h-8 px-2 rounded-lg border border-[#22FF88]/40 bg-[#22FF88]/10 hover:bg-[#22FF88]/20 text-[#22FF88] text-[10px] font-bold flex items-center gap-1 whitespace-nowrap"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              className="h-7 px-2 rounded-lg border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap"
             >
-              <RefreshCw className="w-3 h-3" />
-              Regen
+              {filtersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>{filtersOpen ? 'Less' : 'More'}</span>
             </button>
           </div>
         </div>
 
-        {/* Scope Tabs */}
-        <div className="grid grid-cols-6 gap-1 rounded-xl bg-white/[0.03] p-1 border border-white/10">
+        {/* Scope Tabs (always quick-accessible) */}
+        <div className="grid grid-cols-7 gap-0.5 rounded-xl bg-white/[0.03] p-1 border border-white/10">
           {(
             [
               { id: 'ALL', label: 'All' },
               { id: 'V2', label: 'V2' },
               { id: 'FREE', label: 'Free' },
-              { id: 'OWNED', label: 'Owned' },
+              { id: 'PRO', label: 'Pro' },
+              { id: 'OWNED', label: 'Own' },
               { id: 'FAV', label: 'Fav' },
               { id: 'RECENT', label: 'Rec' },
             ] as const
@@ -296,13 +305,15 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
               title={t.id === 'FAV' ? `Favorites (${favoriteCount})` : t.label}
               className={`h-7 rounded-lg text-[9.5px] font-semibold transition-colors flex items-center justify-center gap-0.5 whitespace-nowrap ${
                 scopeTab === t.id
-                  ? t.id === 'V2'
-                    ? 'bg-cyan-400 text-slate-950 font-bold'
-                    : 'bg-[#22FF88] text-slate-950 font-bold'
+                  ? t.id === 'PRO'
+                    ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-slate-950 font-bold'
+                    : t.id === 'V2'
+                      ? 'bg-cyan-400 text-slate-950 font-bold'
+                      : 'bg-[#22FF88] text-slate-950 font-bold'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              {t.id === 'RECENT' && <Clock className="w-2.5 h-2.5 shrink-0" />}
+              {t.id === 'RECENT' && <Clock className="w-2.5 h-2.5 shrink-0 hidden sm:inline" />}
               {t.label}
             </button>
           ))}
@@ -314,161 +325,182 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
           </div>
         )}
 
-        {/* Search Input */}
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search ID, REF04, cinematic, graphic..."
-            className="w-full h-9 pl-8 pr-8 rounded-lg bg-[#0d141d] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#22FF88]"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Category + Direction + Variant Selects */}
-        <div className="grid grid-cols-3 gap-1.5">
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as NewsCardCategory | 'ALL')}
-            aria-label="Filter by category"
-            className="h-8 px-1.5 rounded-lg bg-[#0d141d] border border-white/15 text-[10px] text-slate-200 focus:outline-none focus:border-[#22FF88]"
-          >
-            <option value="ALL">Category</option>
-            {NEWS_CARD_CATEGORIES.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={directionFilter}
-            onChange={(e) => setDirectionFilter(e.target.value as DesignDirectionKey | 'ALL')}
-            aria-label="Filter by design direction"
-            className="h-8 px-1.5 rounded-lg bg-[#0d141d] border border-white/15 text-[10px] text-slate-200 focus:outline-none focus:border-[#22FF88]"
-          >
-            {DIRECTION_OPTIONS.map((d) => (
-              <option key={d.value} value={d.value}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={variantFilter}
-            onChange={(e) => setVariantFilter(e.target.value as TemplateVariantCode | 'ALL')}
-            aria-label="Filter by variant"
-            className="h-8 px-1.5 rounded-lg bg-[#0d141d] border border-white/15 text-[10px] text-slate-200 focus:outline-none focus:border-[#22FF88]"
-          >
-            {VARIANT_OPTIONS.map((v) => (
-              <option key={v} value={v}>
-                {v === 'ALL' ? 'T01-T05' : v}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Plan Tier + Sort */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <select
-            value={tierFilter}
-            onChange={(e) => setTierFilter(e.target.value as 'ALL' | TemplatePlanTier)}
-            aria-label="Filter by plan tier"
-            className="h-7 px-2 rounded-lg bg-[#0d141d] border border-white/10 text-[10px] text-slate-200"
-          >
-            <option value="ALL">All Plans &amp; Prices</option>
-            <option value="FREE">Free Starter (৳0)</option>
-            <option value="PASS_1D">1-Day Pass (৳9)</option>
-            <option value="PASS_7D">7-Day Plan (৳15)</option>
-            <option value="PASS_15D">15-Day Pro (৳19)</option>
-            <option value="PLAN_30D">30-Day Pro (৳29)</option>
-          </select>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'DEFAULT' | 'PRICE_LOW' | 'NAME' | 'NEWEST')}
-            aria-label="Sort templates"
-            className="h-7 px-2 rounded-lg bg-[#0d141d] border border-white/10 text-[10px] text-slate-200"
-          >
-            <option value="DEFAULT">Sort: Default</option>
-            <option value="PRICE_LOW">Sort: Price Low → High</option>
-            <option value="NEWEST">Sort: V2 Newest</option>
-            <option value="NAME">Sort: Name A–Z</option>
-          </select>
-        </div>
-
-        {/* V2 10 Category Filter Strip */}
-        {scopeTab === 'V2' && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => setV2CatFilter('ALL')}
-              className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
-                v2CatFilter === 'ALL'
-                  ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
-                  : 'border-white/10 bg-white/[0.03] text-slate-300'
-              }`}
-            >
-              All 100
-            </button>
-            {NEWS_V2_CATEGORIES.map((cat) => (
+        {filtersOpen && (
+          <div className="space-y-2 pt-0.5">
+            {/* Search Input + Regen */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search ID, REF04, cinematic..."
+                  className="w-full h-9 pl-8 pr-7 rounded-lg bg-[#0d141d] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#22FF88]"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
               <button
-                key={cat.id}
                 type="button"
-                onClick={() => setV2CatFilter(cat.id)}
-                className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
-                  v2CatFilter === cat.id
-                    ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
-                    : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
-                }`}
+                onClick={() => {
+                  const summary = onRegenerateUnique();
+                  setRegenMsg(
+                    `V3: ${summary.uniquePassing}/${summary.builtInCount} unique (${summary.averageUniqueness}% avg diff) · kept ${summary.preservedFavorites} fav.`
+                  );
+                  window.setTimeout(() => setRegenMsg(null), 5000);
+                }}
+                title="Regenerate 100 unique V3 designs while preserving favorites and user edits"
+                className="h-9 px-2.5 rounded-lg border border-[#22FF88]/40 bg-[#22FF88]/10 hover:bg-[#22FF88]/20 text-[#22FF88] text-[10px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                {cat.shortLabel}
+                <RefreshCw className="w-3 h-3" />
+                Regen
               </button>
-            ))}
-          </div>
-        )}
+            </div>
 
-        {/* Swipeable Scrollable Reference Filter Strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setRefFilter('ALL')}
-            className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              refFilter === 'ALL'
-                ? 'border-[#22FF88] bg-[#22FF88]/15 text-[#22FF88]'
-                : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'
-            }`}
-          >
-            All (20)
-          </button>
-          {refCodes.map((code) => {
-            const active = refFilter === code;
-            return (
+            {/* Category + Direction + Variant Selects */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as NewsCardCategory | 'ALL')}
+                aria-label="Filter by category"
+                className="h-8 px-1.5 rounded-lg bg-[#0d141d] border border-white/15 text-[10px] text-slate-200 focus:outline-none focus:border-[#22FF88]"
+              >
+                <option value="ALL">Category</option>
+                {NEWS_CARD_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={directionFilter}
+                onChange={(e) => setDirectionFilter(e.target.value as DesignDirectionKey | 'ALL')}
+                aria-label="Filter by design direction"
+                className="h-8 px-1.5 rounded-lg bg-[#0d141d] border border-white/15 text-[10px] text-slate-200 focus:outline-none focus:border-[#22FF88]"
+              >
+                {DIRECTION_OPTIONS.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={variantFilter}
+                onChange={(e) => setVariantFilter(e.target.value as TemplateVariantCode | 'ALL')}
+                aria-label="Filter by variant"
+                className="h-8 px-1.5 rounded-lg bg-[#0d141d] border border-white/15 text-[10px] text-slate-200 focus:outline-none focus:border-[#22FF88]"
+              >
+                {VARIANT_OPTIONS.map((v) => (
+                  <option key={v} value={v}>
+                    {v === 'ALL' ? 'T01-T05' : v}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Plan Tier + Sort */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={tierFilter}
+                onChange={(e) => setTierFilter(e.target.value as 'ALL' | TemplatePlanTier)}
+                aria-label="Filter by plan tier"
+                className="h-7 px-2 rounded-lg bg-[#0d141d] border border-white/10 text-[10px] text-slate-200"
+              >
+                <option value="ALL">All Plans &amp; Prices</option>
+                <option value="FREE">Free Starter (৳0)</option>
+                <option value="PASS_1D">1-Day Pass (৳9)</option>
+                <option value="PASS_7D">7-Day Plan (৳15)</option>
+                <option value="PASS_15D">15-Day Pro (৳19)</option>
+                <option value="PLAN_30D">30-Day Pro (৳29)</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'DEFAULT' | 'PRICE_LOW' | 'NAME' | 'NEWEST')}
+                aria-label="Sort templates"
+                className="h-7 px-2 rounded-lg bg-[#0d141d] border border-white/10 text-[10px] text-slate-200"
+              >
+                <option value="DEFAULT">Sort: Default</option>
+                <option value="PRICE_LOW">Sort: Price Low → High</option>
+                <option value="NEWEST">Sort: V2 Newest</option>
+                <option value="NAME">Sort: Name A–Z</option>
+              </select>
+            </div>
+
+            {/* V2 10 Category Filter Strip */}
+            {scopeTab === 'V2' && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setV2CatFilter('ALL')}
+                  className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                    v2CatFilter === 'ALL'
+                      ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
+                      : 'border-white/10 bg-white/[0.03] text-slate-300'
+                  }`}
+                >
+                  All 100
+                </button>
+                {NEWS_V2_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setV2CatFilter(cat.id)}
+                    className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                      v2CatFilter === cat.id
+                        ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
+                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {cat.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Swipeable Scrollable Reference Filter Strip */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
               <button
-                key={code}
                 type="button"
-                onClick={() => setRefFilter(code)}
-                className={`h-7 px-2 rounded-md border text-[10px] font-mono font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  active
+                onClick={() => setRefFilter('ALL')}
+                className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  refFilter === 'ALL'
                     ? 'border-[#22FF88] bg-[#22FF88]/15 text-[#22FF88]'
                     : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'
                 }`}
               >
-                {code}
+                All (20)
               </button>
-            );
-          })}
-        </div>
+              {refCodes.map((code) => {
+                const active = refFilter === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setRefFilter(code)}
+                    className={`h-7 px-2 rounded-md border text-[10px] font-mono font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'border-[#22FF88] bg-[#22FF88]/15 text-[#22FF88]'
+                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    {code}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Paginated, Lazy-Rendered Scrollable Library */}
@@ -531,11 +563,19 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
                     </div>
                   </div>
 
-                  <div className={viewMode === 'LARGE' ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-2'}>
+                  <div
+                    className={
+                      viewMode === 'LARGE'
+                        ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3'
+                        : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2'
+                    }
+                  >
                     {items.map((tpl) => {
                       const isActive = activeTemplateId === tpl.id;
                       const showingRef = Boolean(showRefMap[tpl.id]);
                       const unlocked = checkUnlocked(tpl);
+                      const pr = getPricing(tpl);
+                      const isFreeTpl = pr.isFree;
                       const score = tpl.fidelity.overallScore;
                       const scoreTone =
                         score >= 85
@@ -547,11 +587,10 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
                       return (
                         <article
                           key={tpl.id}
-                          style={{ contentVisibility: 'auto' }}
                           className={`rounded-xl border overflow-hidden flex flex-col ${
                             isActive
                               ? 'border-[#22FF88] ring-2 ring-[#22FF88]/40 bg-[#0c131d] shadow-[0_0_18px_rgba(34,255,136,0.22)]'
-                              : !unlocked
+                              : !isFreeTpl
                                 ? 'faiza-gold-card'
                                 : 'faiza-gold-surface-card'
                           }`}
@@ -588,39 +627,49 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
                               )}
                             </button>
 
-                            {/* Top badges: Variant Direction + Glowing Gold PRO/PAID / Owned / Uniqueness */}
+                            {/* Top badges: Variant Code + Glowing Gold PRO/PAID / Owned / FREE */}
                             <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none z-10">
-                              <span className="px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-xs border border-white/15 text-[8.5px] font-mono font-bold text-white shadow-sm">
-                                {tpl.variantCode} · {DIRECTION_SHORT[tpl.designDirection] || 'Edit'}
+                              <span className="px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-xs border border-white/15 text-[8.5px] font-mono font-bold text-white shadow-sm shrink-0">
+                                {viewMode === 'GRID'
+                                  ? tpl.variantCode
+                                  : `${tpl.variantCode} · ${DIRECTION_SHORT[tpl.designDirection] || 'Edit'}`}
                               </span>
                               {isTemplateOwned?.(tpl) ? (
                                 <GoldTierBadge variant="owned" size="xs" />
                               ) : isTemplatePending?.(tpl) ? (
                                 <GoldTierBadge variant="pending" size="xs" />
+                              ) : isFreeTpl ? (
+                                <GoldTierBadge variant="free" size="xs" />
+                              ) : tpl.tags.includes('signature-v3') ? (
+                                <div className="flex items-center gap-1 flex-wrap justify-end">
+                                  <GoldTierBadge
+                                    variant="paid"
+                                    label="PAID"
+                                    showPrice={false}
+                                    size="xs"
+                                  />
+                                  <GoldTierBadge
+                                    variant="pro"
+                                    label="PRO"
+                                    priceBdt={!unlocked ? pr.singlePriceBdt : undefined}
+                                    showPrice={!unlocked}
+                                    size="xs"
+                                  />
+                                </div>
                               ) : !unlocked ? (
-                                (() => {
-                                  const pr = getPricing(tpl);
-                                  return (
-                                    <GoldTierBadge
-                                      variant={pr.isPro ? 'pro' : 'paid'}
-                                      label={pr.shortBadge}
-                                      priceBdt={pr.singlePriceBdt}
-                                      size="xs"
-                                    />
-                                  );
-                                })()
+                                <GoldTierBadge
+                                  variant={pr.isPro ? 'pro' : 'paid'}
+                                  label={pr.shortBadge}
+                                  priceBdt={pr.singlePriceBdt}
+                                  size="xs"
+                                />
                               ) : (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-md border text-[8.5px] font-mono font-bold ${
-                                    tpl.uniqueness
-                                      ? tpl.uniqueness.passed
-                                        ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/20'
-                                        : 'text-rose-200 border-rose-500/40 bg-rose-500/20'
-                                      : scoreTone
-                                  }`}
-                                >
-                                  {tpl.uniqueness ? `U${tpl.uniqueness.averageUniqueness}%` : `${score}%`}
-                                </span>
+                                <GoldTierBadge
+                                  variant={pr.isPro ? 'pro' : 'paid'}
+                                  label={pr.shortBadge}
+                                  showPrice={false}
+                                  size="xs"
+                                />
                               )}
                             </div>
 
@@ -663,9 +712,19 @@ const TemplateLibraryPanelBase: React.FC<TemplateLibraryPanelProps> = ({
                               <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-amber-500/90 text-[9px] font-semibold text-black">
                                 EDITED
                               </span>
-                            ) : unlocked && (indexMap.get(tpl.id) ?? 999) < freeTemplateCount ? (
-                              <GoldTierBadge variant="free" size="xs" className="absolute bottom-1.5 left-1.5" />
-                            ) : null}
+                            ) : (
+                              <span
+                                className={`absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded border text-[8.5px] font-mono font-bold ${
+                                  tpl.uniqueness
+                                    ? tpl.uniqueness.passed
+                                      ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/20'
+                                      : 'text-rose-200 border-rose-500/40 bg-rose-500/20'
+                                    : scoreTone
+                                }`}
+                              >
+                                {tpl.uniqueness ? `U${tpl.uniqueness.averageUniqueness}%` : `${score}%`}
+                              </span>
+                            )}
                           </div>
 
                           <div className="p-2.5 flex flex-col gap-1.5 flex-1">

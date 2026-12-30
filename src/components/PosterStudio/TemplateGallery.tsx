@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Heart, LayoutGrid, Rows2, Search, Trash2 } from 'lucide-react';
+import { Bookmark, ChevronDown, ChevronUp, Heart, LayoutGrid, Rows2, Search, Trash2 } from 'lucide-react';
 import type { PosterCategory, PosterFontDef, PosterTemplate } from '../../types/posterStudio.ts';
 import {
   getSubCategoriesForCategory,
@@ -16,7 +16,7 @@ import { GoldCrownSvg, GoldDiamondSvg, GoldTierBadge } from '../Billing/GoldTier
 import { PosterRenderSurface } from './PosterRenderSurface.tsx';
 
 const FAV_STORAGE_KEY = 'faiza_poster_favorites_v1';
-const PAGE_STEP = 10;
+const PAGE_STEP = 16;
 
 function loadFavorites(): string[] {
   try {
@@ -48,32 +48,56 @@ const TemplateMiniPreview: React.FC<{
   large?: boolean;
 }> = React.memo(({ template, customFonts, large = false }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [isVisible, setIsVisible] = useState(false);
+  const [boxWidth, setBoxWidth] = useState<number>(large ? 260 : 148);
+  const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
     const el = hostRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setIsVisible(true);
-      return;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 40) setBoxWidth(w);
+    };
+    measure();
+    const rafId = window.requestAnimationFrame(measure);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
     }
-    const io = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) setIsVisible(entry.isIntersecting);
-      },
-      { rootMargin: '120px 0px', threshold: 0.01 }
-    );
-    io.observe(el);
-    return () => io.disconnect();
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (entry && entry.isIntersecting) {
+            setIsVisible(true);
+            measure();
+          }
+        },
+        { rootMargin: '500px 0px', threshold: 0.01 }
+      );
+      io.observe(el);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      io?.disconnect();
+    };
   }, []);
 
-  const targetW = large ? 250 : 144;
-  const maxH = large ? 320 : 185;
-  const scale = targetW / template.width;
-  const targetH = Math.min(maxH, Math.round(template.height * scale));
-  const adjustedScale = Math.min(scale, targetH / template.height);
-  const renderedW = Math.round(template.width * adjustedScale);
-  const renderedH = Math.round(template.height * adjustedScale);
+  const safeW = Math.max(1, template.width);
+  const safeH = Math.max(1, template.height);
+  const targetW = Math.max(96, boxWidth - 4);
+  const maxH = large ? 380 : 210;
+  const rawScale = targetW / safeW;
+  const targetH = Math.min(maxH, Math.round(safeH * rawScale));
+  const adjustedScale = Math.min(rawScale, targetH / safeH);
+  const renderedW = Math.max(1, Math.round(safeW * adjustedScale));
+  const renderedH = Math.max(1, Math.round(safeH * adjustedScale));
 
   const placeholderBg =
     template.background.mode === 'gradient'
@@ -83,11 +107,10 @@ const TemplateMiniPreview: React.FC<{
   return (
     <div
       ref={hostRef}
-      className="w-full flex items-center justify-center bg-black/40 rounded-md overflow-hidden"
+      className="w-full flex items-center justify-center bg-black/45 rounded-md overflow-hidden"
       style={{
-        height: `${Math.max(large ? 170 : 118, targetH)}px`,
-        contentVisibility: 'auto',
-        contain: 'layout style paint',
+        minHeight: `${Math.max(large ? 160 : 112, targetH)}px`,
+        height: `${Math.max(large ? 160 : 112, targetH)}px`,
       }}
     >
       {isVisible ? (
@@ -97,21 +120,21 @@ const TemplateMiniPreview: React.FC<{
             height: `${renderedH}px`,
             position: 'relative',
             overflow: 'hidden',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
           }}
         >
           <div
             style={{
-              width: `${template.width}px`,
-              height: `${template.height}px`,
+              width: `${safeW}px`,
+              height: `${safeH}px`,
               transform: `scale(${adjustedScale})`,
               transformOrigin: 'top left',
               pointerEvents: 'none',
             }}
           >
             <PosterRenderSurface
-              width={template.width}
-              height={template.height}
+              width={safeW}
+              height={safeH}
               background={template.background}
               layers={template.layers}
               customFonts={customFonts}
@@ -122,7 +145,7 @@ const TemplateMiniPreview: React.FC<{
         </div>
       ) : (
         <div
-          className="w-full h-full rounded opacity-70 flex items-end p-2"
+          className="w-full h-full rounded opacity-80 flex items-end p-2"
           style={{ background: placeholderBg }}
         >
           <div className="w-1/2 h-2 rounded bg-white/15" />
@@ -150,13 +173,16 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
   const deferredQuery = useDeferredValue(query);
   const [category, setCategory] = useState<PosterCategory | 'All' | 'My Templates'>('All');
   const [subCategory, setSubCategory] = useState<string>('All');
-  const [scopeTab, setScopeTab] = useState<'ALL' | 'V2' | 'FREE' | 'OWNED' | 'FAV'>('ALL');
+  const [scopeTab, setScopeTab] = useState<'ALL' | 'V2' | 'FREE' | 'PRO' | 'OWNED' | 'FAV'>('ALL');
   const [v2CatFilter, setV2CatFilter] = useState<string>('ALL');
   const [tierFilter, setTierFilter] = useState<'ALL' | TemplatePlanTier>('ALL');
   const [sortBy, setSortBy] = useState<'DEFAULT' | 'PRICE_LOW' | 'NEWEST' | 'NAME'>('DEFAULT');
   const [viewMode, setViewMode] = useState<'GRID' | 'LARGE'>('GRID');
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
 
   const builtInIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -240,6 +266,7 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
       if (subCategory !== 'All' && tpl.subCategory !== subCategory) return false;
       if (scopeTab === 'FAV' && !favSet.has(tpl.id)) return false;
       if (scopeTab === 'FREE' && !pricing.isFree) return false;
+      if (scopeTab === 'PRO' && pricing.isFree) return false;
       if (!q) return true;
       return (
         tpl.name.toLowerCase().includes(q) ||
@@ -270,35 +297,47 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
   const shown = filtered.slice(0, visibleCount);
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="p-3 border-b border-white/10 space-y-2.5 shrink-0">
+    <div className="flex flex-col flex-1 h-full min-h-0">
+      <div className="p-2.5 sm:p-3 border-b border-white/10 space-y-2 shrink-0 bg-[#0D111C]">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200 truncate">
               Template Library
             </h3>
             <span className="text-[10px] text-slate-400 tabular-nums">
-              {shown.length}/{filtered.length} · <span className="text-emerald-300">{FREE_POSTER_STARTER_COUNT} Free</span> · <span className="text-amber-300">{paidCount} Paid</span>
+              {shown.length}/{filtered.length} · <span className="text-emerald-300">{FREE_POSTER_STARTER_COUNT} Free</span> · <span className="text-amber-300">{paidCount} Pro</span>
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setViewMode((m) => (m === 'GRID' ? 'LARGE' : 'GRID'))}
-            aria-label="Toggle template view size"
-            className="h-8 px-2 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1"
-          >
-            {viewMode === 'GRID' ? <Rows2 className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
-            {viewMode === 'GRID' ? 'Large' : 'Grid'}
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewMode((m) => (m === 'GRID' ? 'LARGE' : 'GRID'))}
+              aria-label="Toggle template view size"
+              className="h-7 px-2 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1"
+            >
+              {viewMode === 'GRID' ? <Rows2 className="w-3 h-3" /> : <LayoutGrid className="w-3 h-3" />}
+              <span className="hidden sm:inline">{viewMode === 'GRID' ? 'Large' : 'Grid'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              className="h-7 px-2 rounded-lg border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-[10px] font-bold text-amber-200 flex items-center gap-0.5 whitespace-nowrap"
+            >
+              {filtersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>{filtersOpen ? 'Less' : 'More'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Scope Chips */}
-        <div className="grid grid-cols-5 gap-1 rounded-lg bg-white/[0.03] p-1 border border-white/10">
+        <div className="grid grid-cols-6 gap-1 rounded-lg bg-white/[0.03] p-1 border border-white/10">
           {(
             [
               { id: 'ALL', label: 'All' },
               { id: 'V2', label: 'V2' },
               { id: 'FREE', label: 'Free' },
+              { id: 'PRO', label: 'Pro' },
               { id: 'OWNED', label: 'Owned' },
               { id: 'FAV', label: 'Fav' },
             ] as const
@@ -312,11 +351,13 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
               }}
               className={`h-7 rounded-md text-[10px] font-semibold transition-colors whitespace-nowrap ${
                 scopeTab === tab.id
-                  ? tab.id === 'V2'
-                    ? 'bg-cyan-500 text-slate-950 font-bold'
-                    : tab.id === 'FREE' || tab.id === 'OWNED'
-                      ? 'bg-emerald-500 text-slate-950 font-bold'
-                      : 'bg-rose-600 text-white'
+                  ? tab.id === 'PRO'
+                    ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-slate-950 font-bold'
+                    : tab.id === 'V2'
+                      ? 'bg-cyan-500 text-slate-950 font-bold'
+                      : tab.id === 'FREE' || tab.id === 'OWNED'
+                        ? 'bg-emerald-500 text-slate-950 font-bold'
+                        : 'bg-rose-600 text-white'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -325,127 +366,131 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
           ))}
         </div>
 
-        {/* Tier & Sort */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <select
-            value={tierFilter}
-            onChange={(e) => {
-              setTierFilter(e.target.value as 'ALL' | TemplatePlanTier);
-              setVisibleCount(PAGE_STEP);
-            }}
-            aria-label="Filter poster tier"
-            className="h-7 px-2 rounded-lg bg-[#141926] border border-white/10 text-[10px] text-slate-200"
-          >
-            <option value="ALL">All Plans &amp; Prices</option>
-            <option value="FREE">Free Starter (৳0)</option>
-            <option value="PASS_1D">1-Day Pass (৳9)</option>
-            <option value="PASS_7D">7-Day Plan (৳15)</option>
-            <option value="PASS_15D">15-Day Pro (৳19)</option>
-            <option value="PLAN_30D">30-Day Pro (৳29)</option>
-          </select>
-          <select
-            value={sortBy}
-            onChange={(e) => {
-              setSortBy(e.target.value as 'DEFAULT' | 'PRICE_LOW' | 'NEWEST' | 'NAME');
-              setVisibleCount(PAGE_STEP);
-            }}
-            aria-label="Sort poster templates"
-            className="h-7 px-2 rounded-lg bg-[#141926] border border-white/10 text-[10px] text-slate-200"
-          >
-            <option value="DEFAULT">Sort: Default</option>
-            <option value="PRICE_LOW">Sort: Price Low → High</option>
-            <option value="NEWEST">Sort: V2 Newest</option>
-            <option value="NAME">Sort: Name A–Z</option>
-          </select>
-        </div>
-
-        {scopeTab === 'V2' && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => {
-                setV2CatFilter('ALL');
-                setVisibleCount(PAGE_STEP);
-              }}
-              className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
-                v2CatFilter === 'ALL'
-                  ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
-                  : 'border-white/10 bg-white/[0.03] text-slate-300'
-              }`}
-            >
-              All 100
-            </button>
-            {POSTER_V2_CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => {
-                  setV2CatFilter(cat.id);
+        {filtersOpen && (
+          <div className="space-y-2 pt-0.5">
+            {/* Tier & Sort */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={tierFilter}
+                onChange={(e) => {
+                  setTierFilter(e.target.value as 'ALL' | TemplatePlanTier);
                   setVisibleCount(PAGE_STEP);
                 }}
-                className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
-                  v2CatFilter === cat.id
-                    ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
-                    : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
-                }`}
+                aria-label="Filter poster tier"
+                className="h-8 px-2 rounded-lg bg-[#141926] border border-white/10 text-[10px] text-slate-200"
               >
-                {cat.shortLabel}
-              </button>
-            ))}
+                <option value="ALL">All Plans &amp; Prices</option>
+                <option value="FREE">Free Starter (৳0)</option>
+                <option value="PASS_1D">1-Day Pass (৳9)</option>
+                <option value="PASS_7D">7-Day Plan (৳15)</option>
+                <option value="PASS_15D">15-Day Pro (৳19)</option>
+                <option value="PLAN_30D">30-Day Pro (৳29)</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value as 'DEFAULT' | 'PRICE_LOW' | 'NEWEST' | 'NAME');
+                  setVisibleCount(PAGE_STEP);
+                }}
+                aria-label="Sort poster templates"
+                className="h-8 px-2 rounded-lg bg-[#141926] border border-white/10 text-[10px] text-slate-200"
+              >
+                <option value="DEFAULT">Sort: Default</option>
+                <option value="PRICE_LOW">Sort: Price Low → High</option>
+                <option value="NEWEST">Sort: V2 Newest</option>
+                <option value="NAME">Sort: Name A–Z</option>
+              </select>
+            </div>
+
+            {scopeTab === 'V2' && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setV2CatFilter('ALL');
+                    setVisibleCount(PAGE_STEP);
+                  }}
+                  className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                    v2CatFilter === 'ALL'
+                      ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
+                      : 'border-white/10 bg-white/[0.03] text-slate-300'
+                  }`}
+                >
+                  All 100
+                </button>
+                {POSTER_V2_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setV2CatFilter(cat.id);
+                      setVisibleCount(PAGE_STEP);
+                    }}
+                    className={`h-7 px-2.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                      v2CatFilter === cat.id
+                        ? 'border-cyan-400 bg-cyan-400/15 text-cyan-200'
+                        : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {cat.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setVisibleCount(PAGE_STEP);
+                }}
+                placeholder="Search Islamic, Hadith, Quote..."
+                className="w-full h-9 pl-8 pr-3 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-rose-500/70"
+              />
+            </div>
+
+            <select
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value as PosterCategory | 'All' | 'My Templates');
+                setSubCategory('All');
+                setVisibleCount(PAGE_STEP);
+              }}
+              aria-label="Template category"
+              className="w-full h-9 px-2.5 rounded-lg bg-[#141926] border border-white/10 text-xs text-slate-100 focus:outline-none focus:border-rose-500/70"
+            >
+              {POSTER_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat === 'All'
+                    ? `All Categories (${POSTER_TEMPLATES.length + customTemplates.length})`
+                    : cat === 'My Templates'
+                      ? `My Templates (${customTemplates.length})`
+                      : cat}
+                </option>
+              ))}
+            </select>
+
+            {subCategories.length > 2 && (
+              <select
+                value={subCategory}
+                onChange={(e) => {
+                  setSubCategory(e.target.value);
+                  setVisibleCount(PAGE_STEP);
+                }}
+                aria-label="Template sub-category"
+                className="w-full h-8 px-2.5 rounded-lg bg-[#141926] border border-white/10 text-[11px] text-slate-300 focus:outline-none focus:border-rose-500/70"
+              >
+                {subCategories.map((sc) => (
+                  <option key={sc} value={sc}>
+                    {sc === 'All' ? 'All Sub-categories' : sc}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
-        )}
-
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setVisibleCount(PAGE_STEP);
-            }}
-            placeholder="Search Islamic, Hadith, Quote..."
-            className="w-full h-9 pl-8 pr-3 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-rose-500/70"
-          />
-        </div>
-
-        <select
-          value={category}
-          onChange={(e) => {
-            setCategory(e.target.value as PosterCategory | 'All' | 'My Templates');
-            setSubCategory('All');
-            setVisibleCount(PAGE_STEP);
-          }}
-          aria-label="Template category"
-          className="w-full h-9 px-2.5 rounded-lg bg-[#141926] border border-white/10 text-xs text-slate-100 focus:outline-none focus:border-rose-500/70"
-        >
-          {POSTER_CATEGORIES.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat === 'All'
-                ? `All Categories (${POSTER_TEMPLATES.length + customTemplates.length})`
-                : cat === 'My Templates'
-                  ? `My Templates (${customTemplates.length})`
-                  : cat}
-            </option>
-          ))}
-        </select>
-
-        {subCategories.length > 2 && (
-          <select
-            value={subCategory}
-            onChange={(e) => {
-              setSubCategory(e.target.value);
-              setVisibleCount(PAGE_STEP);
-            }}
-            aria-label="Template sub-category"
-            className="w-full h-8 px-2.5 rounded-lg bg-[#141926] border border-white/10 text-[11px] text-slate-300 focus:outline-none focus:border-rose-500/70"
-          >
-            {subCategories.map((sc) => (
-              <option key={sc} value={sc}>
-                {sc === 'All' ? 'All Sub-categories' : sc}
-              </option>
-            ))}
-          </select>
         )}
       </div>
 
@@ -463,7 +508,13 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
           </div>
         ) : (
           <>
-            <div className={viewMode === 'LARGE' ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-2.5'}>
+            <div
+              className={
+                viewMode === 'LARGE'
+                  ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3'
+                  : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5'
+              }
+            >
               {shown.map((tpl) => {
                 const isActive = tpl.id === activeTemplateId;
                 const unlocked = checkUnlocked(tpl);
@@ -476,7 +527,6 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
                 return (
                   <div
                     key={tpl.id}
-                    style={{ contentVisibility: 'auto', contain: 'layout style' }}
                     className={`group relative rounded-xl border overflow-hidden ${
                       isActive
                         ? 'border-rose-400 ring-2 ring-rose-500/45 bg-slate-900/95 shadow-[0_0_20px_rgba(244,63,94,0.28)]'
@@ -503,13 +553,29 @@ const TemplateGalleryBase: React.FC<TemplateGalleryProps> = ({
                           large={viewMode === 'LARGE'}
                         />
                         <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none" />
-                        <div className="absolute top-1.5 left-1.5 flex items-center gap-1 pointer-events-none z-10">
+                        <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center flex-wrap gap-1 pointer-events-none z-10">
                           {owned ? (
                             <GoldTierBadge variant="owned" size="xs" />
                           ) : pending ? (
                             <GoldTierBadge variant="pending" size="xs" />
                           ) : pricing.isFree ? (
                             <GoldTierBadge variant="free" size="xs" />
+                          ) : tpl.tags.includes('signature-v3') ? (
+                            <>
+                              <GoldTierBadge
+                                variant="paid"
+                                label="PAID"
+                                showPrice={false}
+                                size="xs"
+                              />
+                              <GoldTierBadge
+                                variant="pro"
+                                label="PRO"
+                                priceBdt={!unlocked ? pricing.singlePriceBdt : undefined}
+                                showPrice={!unlocked}
+                                size="xs"
+                              />
+                            </>
                           ) : !unlocked ? (
                             <GoldTierBadge
                               variant={pricing.isPro ? 'pro' : 'paid'}

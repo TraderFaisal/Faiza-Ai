@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { SemanticVectorIcon } from '../Icons/PremiumIcons.tsx';
 import {
   BREAK_REMINDERS,
   GAMING_MOODS,
@@ -80,7 +81,7 @@ export const StudyGamingHub: React.FC<StudyGamingHubProps> = ({
               saveStudyStats(updated);
               return updated;
             });
-            setCelebrationMsg(`YAY ${nickname}! 🎉 Focus session complete — time for a gentle break!`);
+            setCelebrationMsg(`YAY ${nickname}! Focus session complete — time for a gentle break!`);
             onEmotionReaction('CELEBRATORY', 'Completed Pomodoro focus session');
           } else {
             setCelebrationMsg(`Break done ${nickname}! Ready whenever you want to resume!`);
@@ -130,7 +131,7 @@ export const StudyGamingHub: React.FC<StudyGamingHubProps> = ({
     };
     persistStats(updated);
     if (target && !target.completed) {
-      setCelebrationMsg(`দারুণ ${nickname}! 🎉 "${target.title}" complete!`);
+      setCelebrationMsg(`দারুণ ${nickname}! "${target.title}" complete!`);
       onEmotionReaction('CELEBRATORY', 'Completed study goal');
     }
   };
@@ -363,7 +364,7 @@ export const StudyGamingHub: React.FC<StudyGamingHubProps> = ({
                     : 'border-white/10 bg-[#09050F] text-[#A59BC0]'
                 }`}
               >
-                <span>{m.emoji}</span>
+                <SemanticVectorIcon token={m.emoji} className="w-3.5 h-3.5" />
                 <span className="truncate font-medium">{m.label}</span>
               </button>
             ))}
@@ -406,7 +407,7 @@ export const StudyGamingHub: React.FC<StudyGamingHubProps> = ({
                   onClick={() => {
                     const correct = idx === currentQuiz.answerIndex;
                     setQuizFeedback(
-                      `${correct ? '🎉 Correct!' : '🤭 Close!'} ${currentQuiz.funFact}`
+                      `${correct ? 'Correct!' : 'Close!'} ${currentQuiz.funFact}`
                     );
                     onEmotionReaction(correct ? 'CELEBRATORY' : 'PLAYFUL', 'Gaming quiz');
                   }}

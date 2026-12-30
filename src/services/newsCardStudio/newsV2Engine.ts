@@ -442,7 +442,7 @@ function buildNewsDoc(spec: RawNewsV2Spec): PosterDocument {
     layers.push(
       makeShape(`${p}-bd`, 'Alert Frame', 'border-frame', 24, 24, w - 48, h - 48, 'transparent', 1, { strokeColor: spec.acc[0], strokeWidth: 8, borderRadius: 20 }),
       makeShape(`${p}-bg`, 'Alert Top Band', 'rect', 24, 24, w - 48, Math.round(h * 0.12), spec.acc[0], 2),
-      makeTxt(`${p}-kk`, 'Alert Header', 'custom', pad, Math.round(h * 0.052), w - pad * 2, 52, `⚠ ${spec.kicker}`, spec.font, Math.round(hlSize * 0.72), 800, '#ffffff', 'center', 3),
+      makeTxt(`${p}-kk`, 'Alert Header', 'custom', pad, Math.round(h * 0.052), w - pad * 2, 52, spec.kicker, spec.font, Math.round(hlSize * 0.72), 800, '#ffffff', 'center', 3),
       makeTxt(`${p}-hl`, 'Headline Main', 'heading', pad + 12, Math.round(h * 0.19), w - pad * 2 - 24, Math.round(h * 0.24), spec.headline, spec.font, Math.round(hlSize * 1.02), 800, spec.txt[0], 'center', 4, { segments: buildHlSegs(`${p}-hl`, spec.headline, spec.highlight, spec.acc[1], '#0b0f17') }),
       makePhoto(`${p}-im`, 'Notice Visual', pad + 24, Math.round(h * 0.45), w - pad * 2 - 48, Math.round(h * 0.3), 'Photo / Graphic', 3, 'rounded', 16),
       makeTxt(`${p}-sb`, 'Instruction Text', 'body', pad + 14, Math.round(h * 0.78), w - pad * 2 - 28, Math.round(h * 0.1), spec.sub, spec.font, subSize, 600, spec.txt[1], 'center', 4),

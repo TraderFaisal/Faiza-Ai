@@ -2,13 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Crown,
   Loader2,
+  Lock,
   Search,
   Sparkles,
   Wand2,
   Zap,
 } from 'lucide-react';
+import { GoldCrownSvg } from '../Billing/GoldTierBadge.tsx';
 import type {
   MotionAtmosphereConfig,
   MotionCameraConfig,
@@ -29,6 +30,11 @@ interface MotionV2PresetsPanelProps {
   atmosphere?: MotionAtmosphereConfig;
   camera?: MotionCameraConfig;
   easing?: MotionEasingName;
+  unlockedPresetLimit?: number;
+  canUseAiMotion?: boolean;
+  isAdmin?: boolean;
+  currentPlanCode?: string;
+  onRequestUpgrade?: (featureTitle: string, reason: string, recommendedCode?: string) => void;
   onApplyPreset: (preset: MotionV2Preset) => void;
   onUpdateAtmosphere: (patch: Partial<MotionAtmosphereConfig>) => void;
   onUpdateCamera: (patch: Partial<MotionCameraConfig>) => void;
@@ -43,6 +49,11 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
   atmosphere,
   camera,
   easing = 'easeInOut',
+  unlockedPresetLimit = MOTION_V2_PRESETS.length,
+  canUseAiMotion = true,
+  isAdmin = false,
+  currentPlanCode = 'FREE',
+  onRequestUpgrade,
   onApplyPreset,
   onUpdateAtmosphere,
   onUpdateCamera,
@@ -50,7 +61,7 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
 }) => {
   const [subView, setSubView] = useState<'presets' | 'engine'>('presets');
   const [category, setCategory] = useState<'all' | MotionV2PresetCategory>('all');
-  const [tier, setTier] = useState<'all' | 'free' | 'premium'>('all');
+  const [tier, setTier] = useState<'all' | 'unlocked' | 'locked' | 'free' | 'premium'>('all');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
 
@@ -58,11 +69,27 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
 
+  const effectiveLimit = isAdmin ? MOTION_V2_PRESETS.length : Math.max(0, unlockedPresetLimit);
+  const presetIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    MOTION_V2_PRESETS.forEach((p, idx) => map.set(p.id, idx));
+    return map;
+  }, []);
+
+  const isPresetLocked = (preset: MotionV2Preset) => {
+    if (isAdmin) return false;
+    const idx = presetIndexMap.get(preset.id) ?? 0;
+    return idx >= effectiveLimit;
+  };
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return MOTION_V2_PRESETS.filter((p) => {
       if (category !== 'all' && p.category !== category) return false;
-      if (tier !== 'all' && p.tier !== tier) return false;
+      const locked = !isAdmin && (presetIndexMap.get(p.id) ?? 0) >= effectiveLimit;
+      if (tier === 'unlocked' && locked) return false;
+      if (tier === 'locked' && !locked) return false;
+      if ((tier === 'free' || tier === 'premium') && p.tier !== tier) return false;
       if (q) {
         return (
           p.name.toLowerCase().includes(q) ||
@@ -73,7 +100,7 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
       }
       return true;
     });
-  }, [category, tier, query]);
+  }, [category, tier, query, isAdmin, effectiveLimit, presetIndexMap]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -81,6 +108,14 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
 
   const handleAiGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canUseAiMotion && !isAdmin) {
+      onRequestUpgrade?.(
+        'AI Text-to-Motion Generator',
+        'AI Motion Preset generation requires 1-Day Creator Pass or higher. Upgrade to generate custom animated motion templates instantly.',
+        'PASS_1D'
+      );
+      return;
+    }
     const text = aiPrompt.trim();
     if (!text || aiBusy) return;
     setAiBusy(true);
@@ -125,33 +160,76 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
         </button>
       </div>
 
+      {/* Plan Quota Summary */}
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-yellow-300/25 bg-[#120F09] px-3 py-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-yellow-100">
+          <GoldCrownSvg className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {Math.min(MOTION_V2_PRESETS.length, effectiveLimit)}/{MOTION_V2_PRESETS.length} unlocked
+          </span>
+          <span className="text-[10px] text-amber-200/70">· {isAdmin ? 'ADMIN' : currentPlanCode}</span>
+        </div>
+        {!isAdmin && effectiveLimit < MOTION_V2_PRESETS.length && onRequestUpgrade && (
+          <button
+            type="button"
+            onClick={() =>
+              onRequestUpgrade(
+                'Unlock All 100 Motion V2 Presets',
+                `Your ${currentPlanCode} plan includes ${effectiveLimit} V2 presets. Upgrade to unlock all 100 cinematic templates.`,
+                effectiveLimit < 25 ? 'PASS_1D' : effectiveLimit < 45 ? 'PASS_7D' : 'PLAN_30D'
+              )
+            }
+            className="text-[10px] font-bold text-yellow-200 hover:text-white underline underline-offset-2 whitespace-nowrap cursor-pointer"
+          >
+            Unlock All
+          </button>
+        )}
+      </div>
+
       {/* AI Motion Generator */}
       <form
         onSubmit={handleAiGenerate}
-        className="rounded-xl border border-violet-500/25 bg-gradient-to-br from-violet-950/40 via-slate-900/60 to-cyan-950/30 p-3 space-y-2"
+        className="rounded-xl border border-yellow-300/25 bg-gradient-to-br from-[#18120A] via-[#0B0F1A] to-[#0E0B1A] p-3 space-y-2"
       >
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[11px] font-bold text-violet-200">
-            <Wand2 className="h-3.5 w-3.5 text-violet-400" />
+          <span className="flex items-center gap-1.5 text-[11px] font-bold text-yellow-100">
+            <Wand2 className="h-3.5 w-3.5 text-yellow-300" />
             AI Motion Generator
           </span>
-          <span className="text-[10px] text-slate-400">Text → Motion</span>
+          {!canUseAiMotion && !isAdmin ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-yellow-300/40 bg-amber-400/15 px-2 py-0.5 text-[9.5px] font-bold text-yellow-200">
+              <Lock className="w-2.5 h-2.5" />
+              PRO
+            </span>
+          ) : (
+            <span className="text-[10px] text-[#8E9BB2]">Text to Motion</span>
+          )}
         </div>
         <div className="flex gap-1.5">
           <input
             type="text"
             value={aiPrompt}
             onChange={(e) => setAiPrompt(e.target.value)}
-            placeholder="e.g. Neon tech logo reveal with sparks…"
-            className="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-2 text-[11px] text-white placeholder-slate-500 outline-none focus:border-violet-400/60"
+            placeholder={
+              canUseAiMotion || isAdmin
+                ? 'e.g. Gold luxury logo reveal with sparks…'
+                : 'Upgrade to unlock AI Motion Generator…'
+            }
+            className="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/45 px-2.5 py-2 text-[11px] text-white placeholder-slate-500 outline-none focus:border-yellow-300/60"
           />
           <button
             type="submit"
-            disabled={aiBusy || !aiPrompt.trim()}
-            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-violet-500 to-cyan-500 px-3 py-2 text-[11px] font-bold text-slate-950 disabled:opacity-50"
+            disabled={aiBusy || ((canUseAiMotion || isAdmin) && !aiPrompt.trim())}
+            className="faiza-plan-gold-ribbon inline-flex items-center gap-1 rounded-lg px-3 py-2 text-[11px] font-bold disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            {aiBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            Go
+            {aiBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : !canUseAiMotion && !isAdmin ? (
+              <Lock className="h-3.5 w-3.5" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>{!canUseAiMotion && !isAdmin ? 'Unlock' : 'Go'}</span>
           </button>
         </div>
         {aiMessage && (
@@ -179,14 +257,16 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
             <select
               value={tier}
               onChange={(e) => {
-                setTier(e.target.value as 'all' | 'free' | 'premium');
+                setTier(e.target.value as 'all' | 'unlocked' | 'locked' | 'free' | 'premium');
                 setPage(1);
               }}
               aria-label="Filter preset tier"
-              className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-200 outline-none"
+              className="rounded-lg border border-white/10 bg-[#0A0F1A] px-2 py-1.5 text-[11px] text-slate-200 outline-none"
             >
               <option value="all">All</option>
-              <option value="free">Free</option>
+              <option value="unlocked">Unlocked</option>
+              <option value="locked">Locked</option>
+              <option value="free">Starter</option>
               <option value="premium">Pro</option>
             </select>
           </div>
@@ -235,15 +315,29 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               {visible.map((preset) => {
                 const isActive = activePresetId === preset.id;
+                const locked = isPresetLocked(preset);
+                const idx = (presetIndexMap.get(preset.id) ?? 0) + 1;
                 return (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => onApplyPreset(preset)}
-                    className={`group overflow-hidden rounded-xl border text-left transition ${
+                    onClick={() => {
+                      if (locked) {
+                        onRequestUpgrade?.(
+                          preset.name,
+                          `Preset #${idx} requires a higher Motion Studio plan (your ${currentPlanCode} plan unlocks the first ${effectiveLimit} presets).`,
+                          idx <= 25 ? 'PASS_1D' : idx <= 45 ? 'PASS_7D' : idx <= 70 ? 'PASS_15D' : 'PLAN_30D'
+                        );
+                        return;
+                      }
+                      onApplyPreset(preset);
+                    }}
+                    className={`group overflow-hidden rounded-xl border text-left transition cursor-pointer ${
                       isActive
-                        ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400/40'
-                        : 'border-white/10 bg-white/[0.025] hover:border-cyan-400/40 hover:bg-white/[0.05]'
+                        ? 'border-yellow-300 bg-amber-400/10 ring-1 ring-yellow-300/45'
+                        : locked
+                          ? 'border-yellow-300/20 bg-[#0D0B09] hover:border-yellow-300/55'
+                          : 'border-white/10 bg-white/[0.025] hover:border-yellow-300/40 hover:bg-white/[0.05]'
                     }`}
                   >
                     <div
@@ -253,7 +347,7 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
                       }}
                     >
                       <span
-                        className="absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase"
+                        className="absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase font-mono tabular-nums"
                         style={{
                           backgroundColor: `${preset.palette.accent}28`,
                           color: preset.palette.accent,
@@ -261,18 +355,27 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
                       >
                         {preset.durationSec}s
                       </span>
-                      {preset.tier === 'premium' && (
-                        <Crown className="absolute left-1.5 top-1.5 h-3 w-3 text-amber-400" />
-                      )}
+                      {locked ? (
+                        <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded-full border border-yellow-300/50 bg-black/75 px-1.5 py-0.5 text-[8.5px] font-bold text-yellow-200">
+                          <Lock className="h-2.5 w-2.5" />
+                          PRO
+                        </span>
+                      ) : preset.tier === 'premium' ? (
+                        <span className="absolute left-1.5 top-1.5">
+                          <GoldCrownSvg className="h-3.5 w-3.5" />
+                        </span>
+                      ) : null}
                       <span
-                        className="truncate text-center text-[11px] font-extrabold tracking-tight"
+                        className={`truncate text-center text-[11px] font-extrabold tracking-tight ${
+                          locked ? 'opacity-60' : ''
+                        }`}
                         style={{ color: preset.palette.textPrimary }}
                       >
                         {preset.typography.badge}
                       </span>
                       <span
                         className="absolute bottom-0 left-0 right-0 h-0.5 opacity-80"
-                        style={{ backgroundColor: preset.palette.accent }}
+                        style={{ backgroundColor: locked ? '#FACC15' : preset.palette.accent }}
                       />
                     </div>
                     <div className="p-2">
@@ -281,7 +384,7 @@ export const MotionV2PresetsPanel: React.FC<MotionV2PresetsPanelProps> = ({
                       </div>
                       <div className="mt-0.5 flex items-center justify-between text-[9px] text-slate-400">
                         <span className="truncate">{preset.camera.type.replace(/_/g, ' ')}</span>
-                        <span>{preset.aspectRatio}</span>
+                        <span className="font-mono tabular-nums">#{idx}</span>
                       </div>
                     </div>
                   </button>

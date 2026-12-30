@@ -14,6 +14,8 @@ import {
 } from '../services/creativeCatalog/templatePricing.ts';
 import { POSTER_TEMPLATES } from '../services/posterStudio/templateCatalog.ts';
 import { NEWS_V2_TEMPLATES } from '../services/newsCardStudio/newsV2Catalog.ts';
+import { NEWS_V3_TEMPLATES } from '../services/newsCardStudio/newsV3Data.ts';
+import { CAPTION_CATEGORY_MAP } from '../data/captionLibrary/categoriesMeta.ts';
 
 interface DbPurchaseRow {
   id: string;
@@ -60,6 +62,23 @@ function mapRow(r: DbPurchaseRow) {
  * Never trusts client-submitted amount or tier.
  */
 function lookupServerPricing(studio: TemplateStudioKind, templateId: string) {
+  if (studio === 'caption') {
+    const match = templateId.match(/^([a-z-]+)-(\d{3,4})$/i);
+    if (!match) return null;
+    const catId = match[1].toLowerCase();
+    const meta = (CAPTION_CATEGORY_MAP as Record<string, { label: string } | undefined>)[catId];
+    if (!meta) return null;
+    return {
+      name: `${meta.label} Premium Caption #${match[2]}`,
+      pricing: resolveTemplatePricing({
+        studio: 'caption',
+        templateId: `${catId}-${match[2]}`,
+        globalIndex: 999,
+        tags: ['premium', 'caption-gold'],
+      }),
+    };
+  }
+
   if (studio === 'poster') {
     const idx = POSTER_TEMPLATES.findIndex((t) => t.id === templateId);
     if (idx >= 0) {
@@ -77,7 +96,21 @@ function lookupServerPricing(studio: TemplateStudioKind, templateId: string) {
     return null;
   }
 
-  // News Studio: check V2 catalog directly, and classic NCST-REFxx templates deterministically
+  // News Studio: check V2 & V3 Signature catalogs directly, and classic NCST-REFxx templates deterministically
+  const v3Idx = NEWS_V3_TEMPLATES.findIndex((t) => t.id === templateId);
+  if (v3Idx >= 0) {
+    const tpl = NEWS_V3_TEMPLATES[v3Idx];
+    return {
+      name: tpl.name,
+      pricing: resolveTemplatePricing({
+        studio: 'news',
+        templateId: tpl.id,
+        globalIndex: 200 + v3Idx,
+        tags: tpl.tags,
+      }),
+    };
+  }
+
   const v2Idx = NEWS_V2_TEMPLATES.findIndex((t) => t.id === templateId);
   if (v2Idx >= 0) {
     const tpl = NEWS_V2_TEMPLATES[v2Idx];
@@ -167,7 +200,9 @@ export function createTemplatePurchaseRouter(
     try {
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const studio: TemplateStudioKind | null =
-        body.studio === 'poster' || body.studio === 'news' ? body.studio : null;
+        body.studio === 'poster' || body.studio === 'news' || body.studio === 'caption'
+          ? body.studio
+          : null;
       const templateId = typeof body.templateId === 'string' ? body.templateId.trim().slice(0, 120) : '';
       const rawName = typeof body.templateName === 'string' ? body.templateName.trim().slice(0, 160) : '';
       const senderNumber = typeof body.senderNumber === 'string' ? body.senderNumber.trim().slice(0, 40) : '';

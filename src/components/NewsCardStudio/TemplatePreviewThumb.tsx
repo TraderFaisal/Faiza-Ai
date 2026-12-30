@@ -6,16 +6,18 @@ interface TemplatePreviewThumbProps {
   document: PosterDocument;
   customFonts?: PosterFontDef[];
   className?: string;
-  /** Bypass IntersectionObserver lazy mount (e.g. inside Quick Preview Modal) */
+  /** Bypass lazy observer check (e.g. inside Quick Preview Modal) */
   eager?: boolean;
   /** Use full visual effects instead of lightweight thumbnailMode */
   highQuality?: boolean;
+  /** Optional minimum height in px (set 0 for compact horizontal strips) */
+  minHeight?: number;
 }
 
 /**
  * Renders a faithful, scaled-down live preview of the actual editable
- * PosterDocument layers using viewport-aware lazy mounting so mobile
- * devices never mount 100+ heavy GPU layers simultaneously.
+ * PosterDocument layers reliably across mobile, tablet, and desktop
+ * without content-visibility clipping or stuck zero-width placeholders.
  */
 const TemplatePreviewThumbBase: React.FC<TemplatePreviewThumbProps> = ({
   document: doc,
@@ -23,60 +25,54 @@ const TemplatePreviewThumbBase: React.FC<TemplatePreviewThumbProps> = ({
   className = '',
   eager = false,
   highQuality = false,
+  minHeight = 110,
 }) => {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const [boxWidth, setBoxWidth] = useState(0);
-  const [isVisible, setIsVisible] = useState(eager);
+  const [boxWidth, setBoxWidth] = useState(220);
+  const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
-    if (eager) {
-      setIsVisible(true);
-      return;
-    }
-    const el = boxRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setIsVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        setIsVisible(entry.isIntersecting);
-        if (entry.isIntersecting && el.clientWidth > 0) {
-          setBoxWidth(el.clientWidth);
-        }
-      },
-      { rootMargin: '120px 0px', threshold: 0.01 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [eager]);
-
-  useEffect(() => {
-    if (!isVisible) return;
     const el = boxRef.current;
     if (!el) return;
+
     const measure = () => {
-      if (el.clientWidth > 0) setBoxWidth(el.clientWidth);
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 40) setBoxWidth(w);
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    let timer: number | undefined;
-    const ro = new ResizeObserver(() => {
-      if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(measure, 120);
-    });
-    ro.observe(el);
+    const rafId = window.requestAnimationFrame(measure);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+
+    let io: IntersectionObserver | null = null;
+    if (!eager && typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (entry && entry.isIntersecting) {
+            setIsVisible(true);
+            measure();
+          }
+        },
+        { rootMargin: '500px 0px', threshold: 0.01 }
+      );
+      io.observe(el);
+    }
+
     return () => {
-      if (timer) window.clearTimeout(timer);
-      ro.disconnect();
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      io?.disconnect();
     };
-  }, [isVisible]);
+  }, [eager]);
 
   const safeW = Math.max(1, doc.width);
   const safeH = Math.max(1, doc.height);
-  const scale = (boxWidth || 180) / safeW;
+  const scale = Math.max(0.05, boxWidth / safeW);
 
   const placeholderBg =
     doc.background.mode === 'gradient'
@@ -88,12 +84,11 @@ const TemplatePreviewThumbBase: React.FC<TemplatePreviewThumbProps> = ({
       ref={boxRef}
       className={`relative w-full overflow-hidden bg-[#060a10] select-none pointer-events-none ${className}`}
       style={{
-        aspectRatio: `${safeW} / ${safeH}`,
-        contentVisibility: 'auto',
-        contain: 'layout style paint',
+        aspectRatio: minHeight > 0 ? `${safeW} / ${safeH}` : undefined,
+        minHeight: minHeight > 0 ? `${minHeight}px` : undefined,
       }}
     >
-      {isVisible && boxWidth > 0 ? (
+      {isVisible ? (
         <div
           style={{
             width: `${safeW}px`,

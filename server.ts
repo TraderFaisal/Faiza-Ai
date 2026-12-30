@@ -40,8 +40,13 @@ import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
 import { createAgenticRouter } from './src/routes/agenticRoutes.ts';
 import { createVoiceStudioRouter } from './src/routes/voiceStudioRoutes.ts';
 import { createMotionStudioRouter } from './src/routes/motionStudioRoutes.ts';
+import {
+  getMediaEngineDiagnostics,
+  verifyMediaBinariesAtStartup,
+} from './src/services/media/ffmpegBinaries.ts';
 import { createCreativeCatalogRouter } from './src/routes/creativeCatalogRoutes.ts';
 import { createTemplatePurchaseRouter } from './src/routes/templatePurchaseRoutes.ts';
+import { createCaptionStudioRouter } from './src/routes/captionStudioRoutes.ts';
 import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
 import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
 import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
@@ -910,12 +915,22 @@ async function startServer() {
 
     await refreshApiKeyCache().catch(() => undefined);
     const geminiOk = isGeminiConfigured();
+    const mediaEngine = await getMediaEngineDiagnostics(false).catch(() => null);
 
     res.json({
       aiCore: 'ACTIVE',
       geminiApi: geminiOk ? 'CONNECTED' : 'DISCONNECTED',
       database: dbConnected ? 'CONNECTED' : 'DISCONNECTED',
       voiceEngine: geminiOk ? 'READY' : 'ERROR',
+      mediaEngine: mediaEngine
+        ? {
+            ready: mediaEngine.ready,
+            ffmpeg: mediaEngine.ffmpeg.available,
+            ffmpegSource: mediaEngine.ffmpeg.source,
+            ffprobe: mediaEngine.ffprobe.available,
+            ffprobeSource: mediaEngine.ffprobe.source,
+          }
+        : { ready: false, ffmpeg: false, ffprobe: false },
       defaultModel: DEFAULT_CHAT_MODEL,
       timestamp: new Date().toISOString(),
     });
@@ -1017,6 +1032,7 @@ async function startServer() {
   app.use('/api', createMotionStudioRouter(checkRateLimit));
   app.use('/api', createCreativeCatalogRouter(checkRateLimit));
   app.use('/api', createTemplatePurchaseRouter(checkRateLimit));
+  app.use('/api', createCaptionStudioRouter(checkRateLimit));
   app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -5625,6 +5641,7 @@ ${transcriptSnippet || '(Call just started)'}`,
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FAIZA server active on http://0.0.0.0:${PORT}`);
+    void verifyMediaBinariesAtStartup();
   });
 }
 

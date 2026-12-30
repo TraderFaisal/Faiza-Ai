@@ -1569,7 +1569,13 @@ export const UserPanelPage: React.FC = () => {
             <TemplatePurchasesCard
               purchases={templatePurchases}
               onOpenStudio={(studio) =>
-                setActivePage(studio === 'poster' ? 'poster-studio' : 'news-card-studio')
+                setActivePage(
+                  studio === 'poster'
+                    ? 'poster-studio'
+                    : studio === 'caption'
+                      ? 'caption-studio'
+                      : 'news-card-studio'
+                )
               }
             />
 

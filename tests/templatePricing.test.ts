@@ -9,6 +9,8 @@ import {
   TEMPLATE_PLAN_TIER_META,
   TEMPLATE_TIER_ORDER,
 } from '../src/services/creativeCatalog/templatePricing.ts';
+import { NEWS_V3_TEMPLATES } from '../src/services/newsCardStudio/newsV3Data.ts';
+import { POSTER_V3_TEMPLATES } from '../src/services/posterStudio/posterV3Data.ts';
 
 test('starter free template counts match catalog expectations', () => {
   assert.equal(FREE_POSTER_STARTER_COUNT, 8);
@@ -147,4 +149,45 @@ test('tier metadata ordering, purchase keys, and BDT formatting are consistent',
   assert.equal(formatBdt(-5), 'FREE');
   assert.equal(formatBdt(9), '৳9');
   assert.equal(formatBdt(29), '৳29');
+});
+
+test('all 100 V3 Signature templates (50 News + 50 Poster) are strictly PAID/PRO and never FREE', () => {
+  for (let i = 0; i < NEWS_V3_TEMPLATES.length; i++) {
+    const t = NEWS_V3_TEMPLATES[i];
+    const info = resolveTemplatePricing({
+      studio: 'news',
+      templateId: t.id,
+      globalIndex: 0, // even at index 0, V3 must NEVER be free
+      tags: t.tags,
+    });
+    assert.equal(info.isFree, false, `${t.id} must not be free`);
+    assert.notEqual(info.tier, 'FREE');
+    assert.ok(info.singlePriceBdt >= 15, `${t.id} price must be >= 15`);
+  }
+
+  for (let i = 0; i < POSTER_V3_TEMPLATES.length; i++) {
+    const t = POSTER_V3_TEMPLATES[i];
+    const info = resolveTemplatePricing({
+      studio: 'poster',
+      templateId: t.id,
+      globalIndex: 0, // even at index 0, V3 must NEVER be free
+      tags: t.tags,
+    });
+    assert.equal(info.isFree, false, `${t.id} must not be free`);
+    assert.notEqual(info.tier, 'FREE');
+    assert.ok(info.singlePriceBdt >= 15, `${t.id} price must be >= 15`);
+  }
+});
+
+test('caption studio single unlocks are fixed at ৳5 PREMIUM', () => {
+  const cap = resolveTemplatePricing({
+    studio: 'caption',
+    templateId: 'romantic-love-002',
+    globalIndex: 0,
+  });
+  assert.equal(cap.isFree, false);
+  assert.equal(cap.isPro, true);
+  assert.equal(cap.shortBadge, 'PREMIUM');
+  assert.equal(cap.singlePriceBdt, 5);
+  assert.equal(cap.tier, 'PASS_7D');
 });

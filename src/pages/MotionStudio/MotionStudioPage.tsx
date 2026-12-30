@@ -23,6 +23,7 @@ import {
 } from '../../types/motionStudio.ts';
 import type { MotionV2Preset } from '../../types/creativeCatalog.ts';
 import {
+  buildWordTimings,
   createEmptyMotionProject,
   resolveCanvasDimensions,
 } from '../../services/motionStudio/presets.ts';
@@ -58,10 +59,39 @@ import {
 import { MotionInspectorPanels } from '../../components/MotionStudio/MotionInspectorPanels.tsx';
 import { MotionExportModal } from '../../components/MotionStudio/MotionExportModal.tsx';
 import { MotionV2PresetsPanel } from '../../components/MotionStudio/MotionV2PresetsPanel.tsx';
+import { useFaiza } from '../../contexts/FaizaContext.tsx';
+import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
+import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
+import { GoldCrownSvg } from '../../components/Billing/GoldTierBadge.tsx';
+import { MotionProEmblemSvg } from '../../components/Icons/PremiumIcons.tsx';
 
 const MAX_HISTORY = 40;
 
 export const MotionStudioPage: React.FC = () => {
+  const { entitlement, userProfile, setActivePage } = useFaiza();
+  const isAdmin = Boolean(userProfile?.isAdmin);
+  const studioAccess = getEffectiveStudioAccess(entitlement, isAdmin);
+  const currentPlanCode = isAdmin ? 'ADMIN' : studioAccess.planCode;
+  const unlockedPresetLimit = isAdmin ? 100 : studioAccess.motionV2Presets;
+  const canHdExport = isAdmin || studioAccess.hdExport;
+  const can4kExport = isAdmin || studioAccess.motionV2Presets >= 70;
+  const can60Fps = isAdmin || studioAccess.hdExport;
+  const canUseAiMotion = isAdmin || studioAccess.aiDesignAccess;
+
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    title: string;
+    reason: string;
+    recommendedCode: string;
+  }>({ open: false, title: '', reason: '', recommendedCode: 'PLAN_30D' });
+
+  const openUpgradeModal = useCallback(
+    (featureTitle: string, reason: string, recommendedCode = 'PLAN_30D') => {
+      setUpgradeModal({ open: true, title: featureTitle, reason, recommendedCode });
+    },
+    []
+  );
+
   const [recentProjects, setRecentProjects] = useState<MotionProject[]>(() => listMotionProjects());
   const [project, setProject] = useState<MotionProject | null>(null);
   const [inspectorTab, setInspectorTab] = useState<MotionInspectorTab>('captions');
@@ -82,6 +112,7 @@ export const MotionStudioPage: React.FC = () => {
   const [aiCaptionBusy, setAiCaptionBusy] = useState(false);
   const [aiCaptionStatus, setAiCaptionStatus] = useState('');
   const [aiCaptionPct, setAiCaptionPct] = useState(0);
+  const [aiCaptionError, setAiCaptionError] = useState<string | null>(null);
   const [translating, setTranslating] = useState(false);
   const [detectingSilence, setDetectingSilence] = useState(false);
   const [detectingScenes, setDetectingScenes] = useState(false);
@@ -381,87 +412,131 @@ export const MotionStudioPage: React.FC = () => {
     setVideoFile(file);
     setVideoUrl(nextUrl);
 
-    const probe = document.createElement('video');
-    probe.preload = 'metadata';
-    probe.src = nextUrl;
-    probe.onerror = () => {
-      showToast('Could not read video metadata. Please choose a valid MP4, MOV, or WEBM file.');
-    };
-    probe.onloadedmetadata = () => {
-      const rawDur = Number(probe.duration);
-      const duration = Number.isFinite(rawDur) && rawDur > 0 ? Math.max(1, Number(rawDur.toFixed(2))) : 15;
-      const isPortrait = probe.videoHeight > probe.videoWidth;
-      const baseTitle = file.name.replace(/\.[^/.]+$/, '').slice(0, 60) || 'Motion Video';
+    const baseTitle = file.name.replace(/\.[^/.]+$/, '').slice(0, 60) || 'Motion Video';
+    let applied = false;
 
-      // Capture quick poster thumbnail
-      probe.currentTime = Math.min(0.4, duration / 2);
-      probe.onseeked = () => {
-        let thumb: string | undefined;
-        try {
-          const tc = document.createElement('canvas');
-          tc.width = 320;
-          tc.height = 180;
-          const tctx = tc.getContext('2d');
-          if (tctx) {
-            tctx.drawImage(probe, 0, 0, tc.width, tc.height);
-            thumb = tc.toDataURL('image/jpeg', 0.72);
-          }
-        } catch {
-          // ignore
-        }
+    const applyLoadedVideo = (duration: number, isPortrait: boolean) => {
+      if (applied) return;
+      applied = true;
+      const safeDur = Number.isFinite(duration) && duration > 0 ? Math.max(1, Number(duration.toFixed(2))) : 15;
 
-        if (projectRef.current) {
-          updateProject((prev) => ({
-            ...prev,
-            mediaName: file.name,
-            mediaSizeBytes: file.size,
-            mediaType: file.type,
-            durationSec: duration,
-            thumbnailDataUrl: thumb || prev.thumbnailDataUrl,
-            clips: [
-              {
-                id: `clip_${Date.now()}`,
-                label: baseTitle,
-                sourceStartSec: 0,
-                sourceEndSec: duration,
-                timelineStartSec: 0,
-                volume: 1,
-                muted: false,
-                speed: 1,
-              },
-            ],
-          }));
-        } else {
-          const created = createEmptyMotionProject(baseTitle);
-          created.aspectRatio = isPortrait ? '9:16' : '16:9';
-          created.durationSec = duration;
-          created.mediaName = file.name;
-          created.mediaSizeBytes = file.size;
-          created.mediaType = file.type;
-          created.thumbnailDataUrl = thumb;
-          created.clips = [
+      if (projectRef.current) {
+        updateProject((prev) => ({
+          ...prev,
+          mediaName: file.name,
+          mediaSizeBytes: file.size,
+          mediaType: file.type,
+          durationSec: safeDur,
+          clips: [
             {
               id: `clip_${Date.now()}`,
               label: baseTitle,
               sourceStartSec: 0,
-              sourceEndSec: duration,
+              sourceEndSec: safeDur,
               timelineStartSec: 0,
               volume: 1,
               muted: false,
               speed: 1,
             },
-          ];
-          undoStackRef.current = [];
-          redoStackRef.current = [];
-          setProject(created);
-          setInspectorTab('captions');
-          setMobilePane('captions');
-        }
-        setCurrentTimeSec(0);
-        showToast(`Loaded ${file.name}`);
-      };
+          ],
+        }));
+      } else {
+        const created = createEmptyMotionProject(baseTitle);
+        created.aspectRatio = isPortrait ? '9:16' : '16:9';
+        created.durationSec = safeDur;
+        created.mediaName = file.name;
+        created.mediaSizeBytes = file.size;
+        created.mediaType = file.type;
+        created.clips = [
+          {
+            id: `clip_${Date.now()}`,
+            label: baseTitle,
+            sourceStartSec: 0,
+            sourceEndSec: safeDur,
+            timelineStartSec: 0,
+            volume: 1,
+            muted: false,
+            speed: 1,
+          },
+        ];
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        setProject(created);
+        setInspectorTab('captions');
+        setMobilePane('captions');
+      }
+      setCurrentTimeSec(0);
+      showToast(`Loaded ${file.name}`);
+    };
+
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.src = nextUrl;
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (!applied) applyLoadedVideo(15, false);
+    }, 2500);
+
+    probe.onerror = () => {
+      window.clearTimeout(fallbackTimer);
+      if (!applied) {
+        showToast('Could not read video metadata. Please choose a valid MP4, MOV, or WEBM file.');
+      }
+    };
+
+    probe.onloadedmetadata = () => {
+      window.clearTimeout(fallbackTimer);
+      const rawDur = Number(probe.duration);
+      const duration = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 15;
+      const isPortrait = probe.videoHeight > probe.videoWidth;
+      applyLoadedVideo(duration, isPortrait);
+
+      // Opportunistically capture poster thumbnail without blocking video import on mobile WebViews
+      try {
+        probe.currentTime = Math.min(0.4, duration / 2);
+        probe.onseeked = () => {
+          try {
+            const tc = document.createElement('canvas');
+            tc.width = 320;
+            tc.height = 180;
+            const tctx = tc.getContext('2d');
+            if (tctx) {
+              tctx.drawImage(probe, 0, 0, tc.width, tc.height);
+              const thumb = tc.toDataURL('image/jpeg', 0.72);
+              updateProject((prev) => ({ ...prev, thumbnailDataUrl: thumb || prev.thumbnailDataUrl }), false);
+            }
+          } catch {
+            // thumbnail is optional
+          }
+        };
+      } catch {
+        // thumbnail seek unsupported on this browser
+      }
     };
   };
+
+  const handleQuickAddCaption = useCallback(() => {
+    const curr = projectRef.current;
+    if (!curr) return;
+    const startSec = Number(Math.max(0, Math.min(curr.durationSec - 1, timeRef.current)).toFixed(2));
+    const endSec = Number(Math.min(curr.durationSec, startSec + 2.5).toFixed(2));
+    const text = 'New viral caption';
+    const item = {
+      id: `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      startSec,
+      endSec,
+      text,
+      words: buildWordTimings(text, startSec, endSec),
+    };
+    updateProject((prev) => ({
+      ...prev,
+      captions: [...prev.captions, item].sort((a, b) => a.startSec - b.startSec),
+    }));
+    setSelected({ kind: 'caption', id: item.id });
+    setInspectorTab('captions');
+  }, [updateProject]);
 
   const handleBgmSelected = (file: File | null) => {
     if (!file) return;
@@ -477,6 +552,7 @@ export const MotionStudioPage: React.FC = () => {
       return;
     }
     setAiCaptionBusy(true);
+    setAiCaptionError(null);
     setAiCaptionPct(4);
     setAiCaptionStatus('Preparing media for AI transcription…');
     try {
@@ -499,7 +575,9 @@ export const MotionStudioPage: React.FC = () => {
       }));
       showToast(`Generated ${res.captions.length} AI caption segments!`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Auto caption failed.');
+      const message = err instanceof Error ? err.message : 'Auto caption failed.';
+      setAiCaptionError(message);
+      showToast(message);
     } finally {
       setAiCaptionBusy(false);
     }
@@ -580,10 +658,18 @@ export const MotionStudioPage: React.FC = () => {
 
   if (!project) {
     return (
-      <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#05070B]">
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#05070D]">
         {hiddenInputs}
         <MotionHomeScreen
           recentProjects={recentProjects}
+          currentPlanCode={currentPlanCode}
+          unlockedPresetLimit={unlockedPresetLimit}
+          totalPresets={100}
+          canHdExport={canHdExport}
+          can4kExport={can4kExport}
+          canUseAiMotion={canUseAiMotion}
+          isAdmin={isAdmin}
+          onRequestUpgrade={openUpgradeModal}
           onImportVideo={() => videoInputRef.current?.click()}
           onStartBlank={(initialTab) => {
             undoStackRef.current = [];
@@ -627,8 +713,20 @@ export const MotionStudioPage: React.FC = () => {
             showToast('Project deleted.');
           }}
         />
+        <PlanUpgradeModal
+          open={upgradeModal.open}
+          onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+          onOpenBilling={() => {
+            setUpgradeModal((prev) => ({ ...prev, open: false }));
+            setActivePage('billing');
+          }}
+          featureTitle={upgradeModal.title}
+          reason={upgradeModal.reason}
+          currentPlanCode={currentPlanCode}
+          recommendedCode={upgradeModal.recommendedCode}
+        />
         {toast && (
-          <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 rounded-xl border border-emerald-400/35 bg-[#0B141D] px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-xl text-center sm:text-left">
+          <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 rounded-xl border border-yellow-300/35 bg-[#120F09] px-4 py-2.5 text-xs font-medium text-yellow-100 shadow-xl text-center sm:text-left">
             {toast}
           </div>
         )}
@@ -638,12 +736,12 @@ export const MotionStudioPage: React.FC = () => {
 
   const aspectClass =
     project.aspectRatio === '9:16'
-      ? 'aspect-[9/16] h-full w-auto max-w-full max-h-full'
+      ? 'aspect-[9/16] h-full w-auto max-w-full max-h-full min-w-0 min-h-0'
       : project.aspectRatio === '4:5'
-        ? 'aspect-[4/5] h-full w-auto max-w-full max-h-full'
+        ? 'aspect-[4/5] h-full w-auto max-w-full max-h-full min-w-0 min-h-0'
         : project.aspectRatio === '1:1'
-          ? 'aspect-square h-full w-auto max-w-full max-h-full'
-          : 'aspect-video w-full h-auto max-w-full max-h-full';
+          ? 'aspect-square h-full w-auto max-w-full max-h-full min-w-0 min-h-0'
+          : 'aspect-video w-full h-auto max-w-full max-h-full min-w-0 min-h-0';
 
   const canUndo = undoStackRef.current.length > 0;
   const canRedo = redoStackRef.current.length > 0;
@@ -679,7 +777,7 @@ export const MotionStudioPage: React.FC = () => {
       <audio ref={bgmElRef} src={bgmUrl || undefined} loop preload="metadata" crossOrigin="anonymous" className="hidden" />
 
       {/* Top Studio Bar */}
-      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2 border-b border-white/10 bg-[#070A10] shrink-0">
+      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2 border-b border-yellow-300/15 bg-gradient-to-r from-[#0B0E16] via-[#090C14] to-[#110F0A] shrink-0">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <button
             type="button"
@@ -695,12 +793,13 @@ export const MotionStudioPage: React.FC = () => {
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
+          <MotionProEmblemSvg className="w-5 h-5 shrink-0 hidden sm:block" />
           <input
             type="text"
             value={project.title}
             onChange={(e) => updateProject((prev) => ({ ...prev, title: e.target.value }), false)}
             aria-label="Project title"
-            className="min-w-0 w-full max-w-[140px] sm:max-w-[240px] bg-transparent font-display text-sm font-bold text-white border-b border-transparent focus:border-emerald-400 outline-none truncate py-1"
+            className="min-w-0 w-full max-w-[140px] sm:max-w-[230px] bg-transparent font-display text-sm font-bold text-white border-b border-transparent focus:border-yellow-300 outline-none truncate py-1"
           />
         </div>
 
@@ -751,13 +850,15 @@ export const MotionStudioPage: React.FC = () => {
             onClick={() => setV2DrawerOpen((v) => !v)}
             className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 sm:px-3 h-10 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
               v2DrawerOpen
-                ? 'border-violet-400 bg-violet-500/20 text-violet-200'
-                : 'border-violet-400/35 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'
+                ? 'border-yellow-300 bg-amber-400/20 text-yellow-100'
+                : 'border-yellow-300/35 bg-amber-400/10 text-yellow-200 hover:bg-amber-400/18'
             }`}
             title="Open Motion Studio V2 Presets & AI Generator"
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">V2 Presets</span>
+            <GoldCrownSvg className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline font-mono tabular-nums">
+              V2 ({unlockedPresetLimit}/100)
+            </span>
           </button>
           <button
             type="button"
@@ -767,7 +868,7 @@ export const MotionStudioPage: React.FC = () => {
               bgmElRef.current?.pause();
               setExportOpen(true);
             }}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#00F5A0] to-[#00D9FF] px-3 sm:px-3.5 h-10 text-xs font-bold text-[#05070B] hover:brightness-110 transition cursor-pointer whitespace-nowrap"
+            className="faiza-plan-gold-ribbon inline-flex items-center justify-center gap-1.5 rounded-xl px-3 sm:px-3.5 h-10 text-xs font-bold hover:brightness-105 transition cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>Export</span>
@@ -780,7 +881,7 @@ export const MotionStudioPage: React.FC = () => {
         {/* Left: Preview Canvas + Transport + (Desktop Docked Timeline) */}
         <div className="flex flex-col min-w-0 lg:flex-1 lg:min-h-0 shrink-0 lg:shrink">
           {/* Canvas Stage */}
-          <div className="h-[34dvh] min-h-[196px] max-h-[340px] sm:h-[38dvh] sm:max-h-[400px] lg:h-auto lg:max-h-none lg:flex-1 lg:min-h-[280px] flex items-center justify-center p-2.5 sm:p-4 lg:p-5 bg-[radial-gradient(circle_at_center,rgba(0,245,160,0.06),transparent_65%)] overflow-hidden relative">
+          <div className="h-[28dvh] min-h-[168px] max-h-[260px] sm:h-[36dvh] sm:max-h-[360px] lg:h-auto lg:max-h-none lg:flex-1 lg:min-h-[260px] flex items-center justify-center p-2 sm:p-4 lg:p-5 bg-[radial-gradient(circle_at_center,rgba(0,245,160,0.06),transparent_65%)] overflow-hidden relative">
             <div className={`relative rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-black ${aspectClass} flex items-center justify-center`}>
               <canvas ref={canvasRef} className="w-full h-full object-contain block" />
               {!videoUrl && (
@@ -877,6 +978,7 @@ export const MotionStudioPage: React.FC = () => {
               onUndo={handleUndo}
               onRedo={handleRedo}
               onDragStart={pushUndoSnapshot}
+              onAddCaption={handleQuickAddCaption}
               onMoveCaption={(id, ns) =>
                 updateProject(
                   (prev) => ({ ...prev, captions: moveCaption(prev.captions, id, ns, prev.durationSec) }),
@@ -954,6 +1056,7 @@ export const MotionStudioPage: React.FC = () => {
               onUndo={handleUndo}
               onRedo={handleRedo}
               onDragStart={pushUndoSnapshot}
+              onAddCaption={handleQuickAddCaption}
               onMoveCaption={(id, ns) =>
                 updateProject(
                   (prev) => ({ ...prev, captions: moveCaption(prev.captions, id, ns, prev.durationSec) }),
@@ -1000,6 +1103,8 @@ export const MotionStudioPage: React.FC = () => {
               aiCaptionBusy={aiCaptionBusy}
               aiCaptionStatus={aiCaptionStatus}
               aiCaptionPct={aiCaptionPct}
+              aiCaptionError={aiCaptionError}
+              onClearCaptionError={() => setAiCaptionError(null)}
               translating={translating}
               detectingSilence={detectingSilence}
               detectingScenes={detectingScenes}
@@ -1035,6 +1140,8 @@ export const MotionStudioPage: React.FC = () => {
             aiCaptionBusy={aiCaptionBusy}
             aiCaptionStatus={aiCaptionStatus}
             aiCaptionPct={aiCaptionPct}
+            aiCaptionError={aiCaptionError}
+            onClearCaptionError={() => setAiCaptionError(null)}
             translating={translating}
             detectingSilence={detectingSilence}
             detectingScenes={detectingScenes}
@@ -1063,11 +1170,16 @@ export const MotionStudioPage: React.FC = () => {
             if (e.target === e.currentTarget) setV2DrawerOpen(false);
           }}
         >
-          <aside className="flex h-full w-full max-w-sm flex-col border-l border-white/15 bg-[#070B12] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-              <div>
-                <h2 className="font-display text-sm font-bold text-white">Motion Studio V2.0</h2>
-                <p className="text-[10px] text-slate-400">100 presets, atmosphere & AI generator</p>
+          <aside className="flex h-full w-full max-w-sm flex-col border-l border-yellow-300/20 bg-[#070B12] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-yellow-300/15 bg-[#120F09] px-4 py-3">
+              <div className="flex items-center gap-2">
+                <MotionProEmblemSvg className="w-5 h-5 shrink-0" />
+                <div>
+                  <h2 className="font-display text-sm font-bold text-white">Motion Studio V2.0</h2>
+                  <p className="text-[10px] text-amber-200/80 font-mono tabular-nums">
+                    {unlockedPresetLimit}/100 presets · {currentPlanCode}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -1085,6 +1197,11 @@ export const MotionStudioPage: React.FC = () => {
                 atmosphere={project.atmosphere}
                 camera={project.camera}
                 easing={project.easing}
+                unlockedPresetLimit={unlockedPresetLimit}
+                canUseAiMotion={canUseAiMotion}
+                isAdmin={isAdmin}
+                currentPlanCode={currentPlanCode}
+                onRequestUpgrade={openUpgradeModal}
                 onApplyPreset={(preset: MotionV2Preset) => {
                   updateProject((prev) => {
                     const nextDur = Math.max(prev.durationSec, preset.durationSec);
@@ -1191,10 +1308,28 @@ export const MotionStudioPage: React.FC = () => {
         capabilities={capabilities}
         previewVideoRef={videoElRef}
         currentTimeSec={currentTimeSec}
+        canHdExport={canHdExport}
+        can4kExport={can4kExport}
+        can60Fps={can60Fps}
+        currentPlanCode={currentPlanCode}
+        onRequestUpgrade={openUpgradeModal}
+      />
+
+      <PlanUpgradeModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        onOpenBilling={() => {
+          setUpgradeModal((prev) => ({ ...prev, open: false }));
+          setActivePage('billing');
+        }}
+        featureTitle={upgradeModal.title}
+        reason={upgradeModal.reason}
+        currentPlanCode={currentPlanCode}
+        recommendedCode={upgradeModal.recommendedCode}
       />
 
       {toast && (
-        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 rounded-xl border border-emerald-400/35 bg-[#0B141D] px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-xl text-center sm:text-left">
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 rounded-xl border border-yellow-300/35 bg-[#120F09] px-4 py-2.5 text-xs font-medium text-yellow-100 shadow-xl text-center sm:text-left">
           {toast}
         </div>
       )}

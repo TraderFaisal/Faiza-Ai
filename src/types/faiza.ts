@@ -800,6 +800,7 @@ export type AppPage =
   | 'retro-sms'
   | 'poster-studio'
   | 'news-card-studio'
+  | 'caption-studio'
   | 'logo-studio'
   | 'voice-studio'
   | 'motion-studio'
@@ -866,6 +867,18 @@ export interface PlanLimits {
   watermarkFree?: boolean;
   /** Allow clean SVG vector export */
   svgExport?: boolean;
+  /** Unlock all ৳5 Golden Premium captions in Caption Writer Studio */
+  captionPremiumAccess?: boolean;
+  /** Daily AI Caption Writer generations */
+  captionAiDaily?: number;
+  /** Number of Motion Studio V2 presets unlocked */
+  motionV2Presets?: number;
+  /** Full Alerts AI (Notification Intelligence & Smart Summary) access */
+  alertAiAccess?: boolean;
+  /** Multi-Agent Hub, AI Browser & Deep Research access */
+  agenticAccess?: boolean;
+  /** Self-service device reset cooldown in days */
+  deviceResetDays?: number;
 }
 
 export interface PlanFeatureItem {

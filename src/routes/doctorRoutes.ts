@@ -515,8 +515,8 @@ export function createDoctorRouter(
     if (emergency.isEmergency && emergency.severity === 'CRITICAL') {
       const immediateNote =
         language === 'bn'
-          ? `⚠️ **সম্ভাব্য জরুরি অবস্থা:** অনুগ্রহ করে এখনই জরুরি সেবা (**999**) কল করুন অথবা নিকটস্থ হাসপাতালের জরুরি বিভাগে যান। AI উত্তরের জন্য অপেক্ষা করবেন না।\n\n`
-          : `⚠️ **Possible Medical Emergency:** Please call emergency services (**999** in Bangladesh) or go to the nearest hospital emergency department right now. Do not wait for an AI reply.\n\n`;
+          ? `**সম্ভাব্য জরুরি অবস্থা:** অনুগ্রহ করে এখনই জরুরি সেবা (**999**) কল করুন অথবা নিকটস্থ হাসপাতালের জরুরি বিভাগে যান। AI উত্তরের জন্য অপেক্ষা করবেন না।\n\n`
+          : `**Possible Medical Emergency:** Please call emergency services (**999** in Bangladesh) or go to the nearest hospital emergency department right now. Do not wait for an AI reply.\n\n`;
       fullReply += immediateNote;
       sseWrite(res, { type: 'delta', text: immediateNote });
     }

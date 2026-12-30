@@ -271,7 +271,7 @@ export const MOTION_GRAPHIC_PRESETS: Array<{
   { type: 'callout', label: 'Callout Box', defaultText: 'PRO TIP', defaultSubtext: 'Save this for later', accentColor: '#FFB547', secondaryColor: '#090D14', x: 50, y: 28, durationSec: 3 },
   { type: 'arrow', label: 'Animated Arrow', defaultText: 'LOOK HERE', accentColor: '#00F5A0', secondaryColor: '#00D9FF', x: 64, y: 48, durationSec: 2.5 },
   { type: 'highlight_box', label: 'Highlight Frame', defaultText: 'FOCUS', accentColor: '#00D9FF', secondaryColor: '#00F5A0', x: 50, y: 50, durationSec: 2.5 },
-  { type: 'sticker', label: 'Fire Sticker', defaultText: '🔥', accentColor: '#FFB547', secondaryColor: '#FF4655', x: 80, y: 25, durationSec: 2.5 },
+  { type: 'sticker', label: 'Fire Badge', defaultText: 'HOT', accentColor: '#FFB547', secondaryColor: '#FF4655', x: 80, y: 25, durationSec: 2.5 },
   { type: 'shape', label: 'Glow Shape', defaultText: '', accentColor: '#00F5A0', secondaryColor: '#9B72FF', x: 50, y: 50, durationSec: 3 },
   { type: 'logo', label: 'FAIZA Watermark', defaultText: 'FAIZA', accentColor: '#00F5A0', secondaryColor: '#00D9FF', x: 85, y: 12, durationSec: 6 },
   { type: 'intro', label: 'Intro Slate', defaultText: 'FAIZA MOTION', defaultSubtext: 'Present by Faisal Ahmed', accentColor: '#00F5A0', secondaryColor: '#9B72FF', x: 50, y: 50, durationSec: 2.5 },

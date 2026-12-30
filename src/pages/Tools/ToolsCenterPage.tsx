@@ -20,6 +20,7 @@ import {
   Mic,
   Monitor,
   Play,
+  Quote,
   Search,
   Shield,
   Sparkles,
@@ -383,6 +384,18 @@ export const ToolsCenterPage: React.FC = () => {
             text: 'Help me create something today — ask me whether I want to write, design an idea, or build a project.',
           });
         },
+      },
+      {
+        id: 'create-caption-studio',
+        category: 'CREATION',
+        name: 'Caption Writer Studio',
+        description:
+          '2,565+ curated Bangla, English & Banglish captions across 15 categories with AI Writer and one-click Poster & News Studio handoff.',
+        statusLabel: '2,565+ Ready',
+        statusTone: 'cyan',
+        actionLabel: 'Open Captions',
+        icon: Quote,
+        onExecute: () => setActivePage('caption-studio'),
       },
       {
         id: 'create-youtube',

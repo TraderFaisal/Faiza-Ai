@@ -2154,17 +2154,324 @@
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
 }
 
+/* Luxury Golden Glowing Plan Cards & Metallic Shine */
+@keyframes faiza-plan-shine-sweep {
+  0% {
+    transform: translateX(-165%) skewX(-22deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  42% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes faiza-plan-halo-pulse {
+  0%, 100% {
+    box-shadow:
+      0 14px 38px rgba(0, 0, 0, 0.56),
+      0 0 26px rgba(245, 190, 28, 0.24),
+      0 0 60px rgba(217, 119, 6, 0.14),
+      inset 0 1px 0 rgba(255, 244, 194, 0.42);
+  }
+  50% {
+    box-shadow:
+      0 18px 46px rgba(0, 0, 0, 0.62),
+      0 0 38px rgba(253, 224, 71, 0.42),
+      0 0 76px rgba(245, 158, 11, 0.24),
+      inset 0 1px 0 rgba(255, 250, 220, 0.65);
+  }
+}
+
+.faiza-plan-gold-card {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(130% 80% at 50% 0%, rgba(250, 204, 21, 0.12) 0%, transparent 55%),
+    linear-gradient(165deg, #17120a 0%, #0d111d 52%, #080b14 100%);
+  border-color: rgba(245, 197, 66, 0.42);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.48),
+    0 0 18px rgba(245, 185, 22, 0.12),
+    inset 0 1px 0 rgba(254, 240, 138, 0.22);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.faiza-plan-gold-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 244, 184, 0.14) 48%,
+    rgba(255, 255, 255, 0.24) 52%,
+    transparent 100%
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  animation: faiza-plan-shine-sweep 7.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.faiza-plan-gold-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(253, 224, 71, 0.8);
+  box-shadow:
+    0 16px 36px rgba(0, 0, 0, 0.56),
+    0 0 28px rgba(250, 204, 21, 0.28),
+    inset 0 1px 0 rgba(255, 248, 200, 0.42);
+}
+
+.faiza-plan-gold-popular {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(125% 85% at 50% 0%, rgba(251, 191, 36, 0.22) 0%, rgba(180, 110, 4, 0.08) 42%, transparent 68%),
+    linear-gradient(168deg, #211708 0%, #11131e 50%, #090c16 100%);
+  border-color: rgba(253, 224, 71, 0.72);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    0 0 24px rgba(245, 190, 28, 0.22),
+    inset 0 1px 0 rgba(255, 245, 198, 0.4);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.faiza-plan-gold-popular::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 52%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 232, 142, 0.16) 44%,
+    rgba(255, 255, 255, 0.34) 50%,
+    rgba(255, 224, 102, 0.12) 56%,
+    transparent 100%
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  animation: faiza-plan-shine-sweep 5.6s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.faiza-plan-gold-popular:hover {
+  transform: translateY(-5px);
+  border-color: rgba(255, 242, 166, 0.96);
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.6),
+    0 0 38px rgba(253, 224, 71, 0.38),
+    inset 0 1px 0 rgba(255, 251, 225, 0.58);
+}
+
+.faiza-plan-gold-royal {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(140% 90% at 50% -10%, rgba(253, 224, 71, 0.32) 0%, rgba(217, 119, 6, 0.16) 36%, transparent 66%),
+    radial-gradient(80% 60% at 100% 100%, rgba(245, 158, 11, 0.14) 0%, transparent 60%),
+    linear-gradient(162deg, #2a1d07 0%, #161209 38%, #0b0e18 100%);
+  border-color: rgba(254, 240, 138, 0.88);
+  animation: faiza-plan-halo-pulse 4.4s ease-in-out infinite;
+  transition: transform 0.24s ease, border-color 0.24s ease, filter 0.24s ease;
+}
+
+.faiza-plan-gold-royal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(255, 247, 198, 0.92), rgba(217, 119, 6, 0.35), rgba(253, 224, 71, 0.85));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.faiza-plan-gold-royal::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 58%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 232, 130, 0.14) 38%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(250, 204, 21, 0.18) 62%,
+    transparent 100%
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  animation: faiza-plan-shine-sweep 4.2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.faiza-plan-gold-royal:hover {
+  transform: translateY(-6px) scale(1.01);
+  filter: brightness(1.04);
+}
+
+.faiza-plan-gold-text {
+  background: linear-gradient(108deg, #fff6c9 0%, #fde047 36%, #f59e0b 68%, #fef08a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.faiza-plan-gold-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(253, 224, 71, 0.48) 50%, transparent 100%);
+}
+
+.faiza-plan-gold-ribbon {
+  background: linear-gradient(110deg, #b87c07 0%, #f5c542 32%, #fff3b0 52%, #e09f0d 76%, #a66a05 100%);
+  color: #241300;
+  border: 1px solid rgba(255, 248, 204, 0.85);
+  box-shadow: 0 2px 14px rgba(245, 190, 22, 0.42);
+}
+
+/* Caption Writer Studio — Premium Glowing & Golden Shining Cards */
+.faiza-caption-card {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(103, 223, 255, 0.08) 0%, transparent 62%),
+    linear-gradient(168deg, rgba(16, 23, 39, 0.96) 0%, rgba(9, 13, 24, 0.98) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.34),
+    0 0 18px rgba(56, 189, 248, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.2s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.faiza-caption-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.07) 50%,
+    transparent 100%
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.faiza-caption-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(103, 223, 255, 0.48);
+  box-shadow:
+    0 16px 34px rgba(0, 0, 0, 0.44),
+    0 0 26px rgba(56, 189, 248, 0.18),
+    inset 0 1px 0 rgba(224, 242, 254, 0.26);
+}
+
+.faiza-caption-card:hover::after {
+  animation: faiza-plan-shine-sweep 1.8s ease-out 1;
+}
+
+.faiza-caption-card-premium {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(135% 88% at 50% -8%, rgba(253, 224, 71, 0.28) 0%, rgba(217, 119, 6, 0.14) 40%, transparent 70%),
+    radial-gradient(90% 60% at 100% 100%, rgba(245, 158, 11, 0.16) 0%, transparent 62%),
+    linear-gradient(160deg, #2b1e07 0%, #171209 42%, #0c0e17 100%);
+  border: 1px solid rgba(253, 224, 71, 0.78);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.5),
+    0 0 26px rgba(245, 190, 28, 0.25),
+    0 0 54px rgba(217, 119, 6, 0.12),
+    inset 0 1px 0 rgba(255, 246, 200, 0.52);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.faiza-caption-card-premium::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 56%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 232, 130, 0.14) 40%,
+    rgba(255, 255, 255, 0.36) 50%,
+    rgba(250, 204, 21, 0.16) 60%,
+    transparent 100%
+  );
+  transform: translateX(-165%) skewX(-22deg);
+  animation: faiza-plan-shine-sweep 4.8s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.faiza-caption-card-premium:hover {
+  transform: translateY(-4px);
+  border-color: rgba(255, 248, 196, 0.96);
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.58),
+    0 0 38px rgba(253, 224, 71, 0.42),
+    0 0 68px rgba(245, 158, 11, 0.22),
+    inset 0 1px 0 rgba(255, 252, 230, 0.72);
+}
+
+.faiza-caption-category-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.faiza-caption-category-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.38), 0 0 24px rgba(250, 204, 21, 0.12);
+}
+
+.faiza-caption-teaser-line {
+  background: linear-gradient(90deg, rgba(254, 240, 138, 0.32) 0%, rgba(245, 158, 11, 0.18) 65%, rgba(255, 255, 255, 0.06) 100%);
+  filter: blur(4px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .faiza-gold-badge::after,
   .faiza-gold-pro,
-  .faiza-gold-cta::after {
+  .faiza-gold-cta::after,
+  .faiza-plan-gold-card::after,
+  .faiza-plan-gold-popular::after,
+  .faiza-plan-gold-royal,
+  .faiza-plan-gold-royal::after,
+  .faiza-caption-card:hover::after,
+  .faiza-caption-card-premium::after {
     animation: none !important;
   }
 }
 
 html[data-reduced-motion='true'] .faiza-gold-badge::after,
 html[data-reduced-motion='true'] .faiza-gold-pro,
-html[data-reduced-motion='true'] .faiza-gold-cta::after {
+html[data-reduced-motion='true'] .faiza-gold-cta::after,
+html[data-reduced-motion='true'] .faiza-plan-gold-card::after,
+html[data-reduced-motion='true'] .faiza-plan-gold-popular::after,
+html[data-reduced-motion='true'] .faiza-plan-gold-royal,
+html[data-reduced-motion='true'] .faiza-plan-gold-royal::after,
+html[data-reduced-motion='true'] .faiza-caption-card:hover::after,
+html[data-reduced-motion='true'] .faiza-caption-card-premium::after {
   animation: none !important;
 }
+
 
