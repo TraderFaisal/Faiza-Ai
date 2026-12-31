@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl, resolveWsUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type { FaizaPersonalityMode } from '../../types/faiza.ts';
 import type {
   AgentRoleDefinition,
@@ -43,7 +44,7 @@ export const multiAgentClient = {
       headers: await getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to load multi-agent catalog.');
-    return (await res.json()) as AgentCatalogResponse;
+    return safeParseJsonResponse<AgentCatalogResponse>(res, 'Multi-Agent catalog API');
   },
 
   async getUsage(): Promise<AgentUsageSummary> {
@@ -51,7 +52,7 @@ export const multiAgentClient = {
       headers: await getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to load multi-agent usage.');
-    const data = (await res.json()) as { summary: AgentUsageSummary };
+    const data = await safeParseJsonResponse<{ summary: AgentUsageSummary }>(res, 'Multi-Agent usage API');
     return data.summary;
   },
 
@@ -60,7 +61,7 @@ export const multiAgentClient = {
       headers: await getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to load run history.');
-    const data = (await res.json()) as { runs: MultiAgentRunSnapshot[] };
+    const data = await safeParseJsonResponse<{ runs: MultiAgentRunSnapshot[] }>(res, 'Multi-Agent runs API');
     return data.runs || [];
   },
 
@@ -69,7 +70,7 @@ export const multiAgentClient = {
       headers: await getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to load run details.');
-    const data = (await res.json()) as { run: MultiAgentRunSnapshot };
+    const data = await safeParseJsonResponse<{ run: MultiAgentRunSnapshot }>(res, 'Multi-Agent run API');
     return data.run;
   },
 

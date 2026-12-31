@@ -21,6 +21,7 @@ import {
   validateExternalProviderBaseUrl,
 } from '../multiAgent/providerHub.ts';
 import { getUserUltronDecryptedKey } from './store.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import {
   DEFAULT_ULTRON_GEMINI_MODEL,
   DEFAULT_ULTRON_GROQ_MODEL,
@@ -464,10 +465,10 @@ async function callOpenAiCompatibleWithStream(params: {
       };
     }
 
-    const data = (await res.json()) as {
+    const data = await safeParseJsonResponse<{
       choices?: Array<{ message?: { content?: string } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-    };
+    }>(res, `${params.provider} API`);
     const text = data.choices?.[0]?.message?.content?.trim() || '';
     const promptTokens =
       data.usage?.prompt_tokens ??

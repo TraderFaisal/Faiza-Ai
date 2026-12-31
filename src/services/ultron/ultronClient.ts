@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
 import type {
   UltronConcreteProviderId,
   UltronKeyStatusEntry,
@@ -31,10 +32,10 @@ export const ultronClient = {
       headers: await getAuthHeaders(),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || 'Failed to load Ultron Mode status.');
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || 'Failed to load Ultron Mode status.');
     }
-    return (await res.json()) as UltronStatusResponse;
+    return safeParseJsonResponse<UltronStatusResponse>(res, 'Ultron API');
   },
 
   async saveConfig(patch: Partial<UltronModeConfig>): Promise<UltronModeConfig> {

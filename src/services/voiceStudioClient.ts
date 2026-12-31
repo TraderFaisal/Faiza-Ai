@@ -1,6 +1,7 @@
 import { auth } from '../lib/firebase.ts';
 import { getDeviceHeaders } from './deviceClient.ts';
 import { isCapacitorNative, resolveApiUrl } from '../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
 import type {
   VoiceStudioAspectRatio,
   VoiceStudioAudioProcessingOptions,
@@ -38,15 +39,11 @@ async function getBearerHeaders(isJson = true): Promise<Record<string, string>> 
 async function parseApiResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // keep fallback message
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
-  return (await res.json()) as T;
+  return safeParseJsonResponse<T>(res, 'Voice Studio API');
 }
 
 export async function fetchVoiceStudioProviders(): Promise<{
@@ -511,12 +508,8 @@ export async function downloadVoiceStudioExport(
   const res = await fetch(resolveApiUrl(downloadUrl), { headers });
   if (!res.ok) {
     let msg = `Download failed (${res.status})`;
-    try {
-      const j = (await res.json()) as { error?: string };
-      if (j?.error) msg = j.error;
-    } catch {
-      // ignore
-    }
+    const j = await safeReadErrorPayload(res);
+    if (j?.error) msg = j.error;
     throw new Error(msg);
   }
 

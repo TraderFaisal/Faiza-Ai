@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
 import type { AutoReplyLanguage, AutoReplyQuotaEntry } from '../../types/autoReply.ts';
 import type {
   NotificationCategory,
@@ -42,12 +43,15 @@ export const notificationIntelClient = {
   }> {
     const headers = await getAuthHeaders();
     const res = await fetch(resolveApiUrl('/api/notification-intelligence/stats'), { headers });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as {
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{
       stats: NotificationStats;
       quota: QuotaSummaryPayload;
       settings: NotificationIntelligenceSettings;
-    };
+    }>(res, 'Notification Intelligence');
   },
 
   async getHistory(params?: {
@@ -75,8 +79,14 @@ export const notificationIntelClient = {
     const res = await fetch(resolveApiUrl(`/api/notification-intelligence/history?${qs.toString()}`), {
       headers,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { items: NotificationRecord[]; total: number; page: number; pageSize: number };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ items: NotificationRecord[]; total: number; page: number; pageSize: number }>(
+      res,
+      'Notification Intelligence'
+    );
   },
 
   async ingestNotification(payload: {
@@ -104,14 +114,14 @@ export const notificationIntelClient = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || `HTTP ${res.status}`);
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
     }
-    return (await res.json()) as {
+    return safeParseJsonResponse<{
       record: NotificationRecord;
       deduplicated: boolean;
       matchedRules: Array<{ ruleId: string; ruleName: string; actions: string[] }>;
-    };
+    }>(res, 'Notification Intelligence');
   },
 
   async updateNotification(
@@ -134,8 +144,11 @@ export const notificationIntelClient = {
       headers,
       body: JSON.stringify(patch),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { record: NotificationRecord };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ record: NotificationRecord }>(res, 'Notification Intelligence');
   },
 
   async deleteNotification(id: string): Promise<void> {
@@ -160,8 +173,14 @@ export const notificationIntelClient = {
     const headers = await getAuthHeaders();
     const qs = ids && ids.length > 0 ? `?ids=${encodeURIComponent(ids.join(','))}` : '';
     const res = await fetch(resolveApiUrl(`/api/notification-intelligence/export${qs}`), { headers });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { exportedAt: string; count: number; items: unknown[] };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ exportedAt: string; count: number; items: unknown[] }>(
+      res,
+      'Notification Intelligence'
+    );
   },
 
   async analyzeNotification(notificationId: string): Promise<{ record: NotificationRecord; usedFallback: boolean }> {
@@ -172,10 +191,13 @@ export const notificationIntelClient = {
       body: JSON.stringify({ notificationId }),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || `HTTP ${res.status}`);
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
     }
-    return (await res.json()) as { record: NotificationRecord; usedFallback: boolean };
+    return safeParseJsonResponse<{ record: NotificationRecord; usedFallback: boolean }>(
+      res,
+      'Notification Intelligence'
+    );
   },
 
   async generateReply(payload: {
@@ -199,7 +221,11 @@ export const notificationIntelClient = {
       headers,
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      return { ok: false, reason: err?.reason || err?.error || `HTTP ${res.status}` };
+    }
+    return safeParseJsonResponse<{
       ok: boolean;
       replyText?: string;
       provider?: string;
@@ -207,11 +233,7 @@ export const notificationIntelClient = {
       latencyMs?: number;
       reason?: string;
       record?: NotificationRecord;
-    };
-    if (!res.ok && data.ok === undefined) {
-      return { ok: false, reason: data.reason || `HTTP ${res.status}` };
-    }
-    return data;
+    }>(res, 'Notification Intelligence');
   },
 
   async generateSummary(payload: {
@@ -227,17 +249,20 @@ export const notificationIntelClient = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || `HTTP ${res.status}`);
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
     }
-    return (await res.json()) as { summary: NotificationSummary };
+    return safeParseJsonResponse<{ summary: NotificationSummary }>(res, 'Notification Intelligence');
   },
 
   async getSummaries(): Promise<{ summaries: NotificationSummary[] }> {
     const headers = await getAuthHeaders();
     const res = await fetch(resolveApiUrl('/api/notification-intelligence/summaries'), { headers });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { summaries: NotificationSummary[] };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ summaries: NotificationSummary[] }>(res, 'Notification Intelligence');
   },
 
   async clearSummaries(): Promise<void> {
@@ -246,14 +271,23 @@ export const notificationIntelClient = {
       method: 'DELETE',
       headers,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
   },
 
   async getRules(): Promise<{ rules: NotificationRule[]; logs: NotificationRuleLog[] }> {
     const headers = await getAuthHeaders();
     const res = await fetch(resolveApiUrl('/api/notification-intelligence/rules'), { headers });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { rules: NotificationRule[]; logs: NotificationRuleLog[] };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ rules: NotificationRule[]; logs: NotificationRuleLog[] }>(
+      res,
+      'Notification Intelligence'
+    );
   },
 
   async createRule(rule: Partial<NotificationRule>): Promise<{ rule: NotificationRule }> {
@@ -264,10 +298,10 @@ export const notificationIntelClient = {
       body: JSON.stringify(rule),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || `HTTP ${res.status}`);
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
     }
-    return (await res.json()) as { rule: NotificationRule };
+    return safeParseJsonResponse<{ rule: NotificationRule }>(res, 'Notification Intelligence');
   },
 
   async updateRule(id: string, patch: Partial<NotificationRule>): Promise<{ rule: NotificationRule }> {
@@ -278,10 +312,10 @@ export const notificationIntelClient = {
       body: JSON.stringify(patch),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || `HTTP ${res.status}`);
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
     }
-    return (await res.json()) as { rule: NotificationRule };
+    return safeParseJsonResponse<{ rule: NotificationRule }>(res, 'Notification Intelligence');
   },
 
   async deleteRule(id: string): Promise<void> {
@@ -309,14 +343,17 @@ export const notificationIntelClient = {
       headers,
       body: JSON.stringify(sample),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as {
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{
       matched: boolean;
       reasons: string[];
       actionsTriggered: string[];
       classifiedCategory: NotificationCategory;
       confidence: number;
-    };
+    }>(res, 'Notification Intelligence');
   },
 
   async saveSettings(
@@ -328,8 +365,14 @@ export const notificationIntelClient = {
       headers,
       body: JSON.stringify(patch),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { settings: NotificationIntelligenceSettings };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ settings: NotificationIntelligenceSettings }>(
+      res,
+      'Notification Intelligence'
+    );
   },
 
   async submitFeedback(notificationId: string, correctedCategory: NotificationCategory): Promise<{ record: NotificationRecord }> {
@@ -339,7 +382,10 @@ export const notificationIntelClient = {
       headers,
       body: JSON.stringify({ notificationId, correctedCategory }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { record: NotificationRecord };
+    if (!res.ok) {
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+    }
+    return safeParseJsonResponse<{ record: NotificationRecord }>(res, 'Notification Intelligence');
   },
 };

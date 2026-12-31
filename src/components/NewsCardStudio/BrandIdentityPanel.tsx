@@ -3,6 +3,7 @@ import { Building2, Check, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-r
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../../services/deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type { NewsBrandProfile } from '../../types/creativeCatalog.ts';
 import { saveNewsBrandProfile } from '../../services/newsCardStudio/newsV2Catalog.ts';
 
@@ -81,7 +82,10 @@ export const BrandIdentityPanel: React.FC<BrandIdentityPanelProps> = ({
           body: JSON.stringify({ profile: savedLocal }),
         });
         if (res.ok) {
-          const json = (await res.json()) as { persisted?: boolean };
+          const json = await safeParseJsonResponse<{ persisted?: boolean }>(
+            res,
+            'Brand profile API'
+          );
           setStatusMsg(
             json.persisted
               ? applyToCurrent

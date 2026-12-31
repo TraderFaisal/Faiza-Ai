@@ -1,4 +1,5 @@
 import { GoogleGenAI, type Content, type FunctionDeclaration, type Part } from '@google/genai';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   NormalizedAttachment,
   NormalizedMessage,
@@ -237,7 +238,7 @@ export async function executeOpenAiCompatibleAdapter(params: AdapterCallParams):
     }
 
     if (!streaming) {
-      const data = (await res.json()) as {
+      const data = await safeParseJsonResponse<{
         choices?: Array<{
           finish_reason?: string;
           message?: {
@@ -247,7 +248,7 @@ export async function executeOpenAiCompatibleAdapter(params: AdapterCallParams):
           };
         }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-      };
+      }>(res, params.descriptor.label || params.descriptor.id);
       const choice = data.choices?.[0];
       if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) {
         const refErr = new Error(
@@ -471,11 +472,11 @@ export async function executeAnthropicAdapter(params: AdapterCallParams): Promis
     }
 
     if (!streaming) {
-      const data = (await res.json()) as {
+      const data = await safeParseJsonResponse<{
         stop_reason?: string;
         content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
         usage?: { input_tokens?: number; output_tokens?: number };
-      };
+      }>(res, 'Anthropic');
       if (data.stop_reason === 'refusal') {
         const refErr = new Error('Anthropic safety refusal.') as Error & { isSafetyRejection?: boolean };
         refErr.isSafetyRejection = true;

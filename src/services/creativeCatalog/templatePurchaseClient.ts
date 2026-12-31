@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type { TemplateStudioKind } from './templatePricing.ts';
 
 export interface TemplatePurchaseRecord {
@@ -76,7 +77,10 @@ export async function fetchMyTemplatePurchases(): Promise<MyTemplatePurchasesRes
     if (res.status === 401) return { unlockedIds: [], pendingIds: [], purchases: [] };
     return readCachedTemplatePurchases();
   }
-  const data = (await res.json()) as MyTemplatePurchasesResponse;
+  const data = await safeParseJsonResponse<MyTemplatePurchasesResponse>(
+    res,
+    'Template Purchases API'
+  );
   writeCachedTemplatePurchases(data);
   return data;
 }
@@ -123,7 +127,10 @@ export async function fetchAdminTemplatePurchases(status = 'ALL'): Promise<Templ
   if (!res.ok) {
     throw new Error('Failed to load template purchase orders.');
   }
-  const data = (await res.json()) as { purchases?: TemplatePurchaseRecord[] };
+  const data = await safeParseJsonResponse<{ purchases?: TemplatePurchaseRecord[] }>(
+    res,
+    'Admin Template Purchases API'
+  );
   return Array.isArray(data.purchases) ? data.purchases : [];
 }
 

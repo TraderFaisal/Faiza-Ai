@@ -17,6 +17,7 @@ import {
   loadRuntimeSecretsMap,
 } from '../admin/runtimeSecretsVault.ts';
 import { runWithGeminiFailover } from '../gemini/serverClient.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type { ApiKeyHealthStatus, ApiKeyProvider } from '../../types/faiza.ts';
 import type {
   MultiAgentProviderId,
@@ -395,10 +396,10 @@ async function callOpenAiCompatibleChat(params: {
       throw err;
     }
 
-    const data = (await res.json()) as {
+    const data = await safeParseJsonResponse<{
       choices?: Array<{ message?: { content?: string } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-    };
+    }>(res, `${params.provider} API`);
     const text = data.choices?.[0]?.message?.content?.trim() || '';
     const promptTokens =
       data.usage?.prompt_tokens ?? estimateTokensFromText(params.systemInstruction + params.userPrompt);

@@ -1,6 +1,7 @@
 import { auth } from '../lib/firebase.ts';
 import { getDeviceHeaders } from './deviceClient.ts';
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
 import type {
   EduBanglaCheckResult,
   EduBanglaMode,
@@ -49,15 +50,11 @@ async function reqJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // ignore non-JSON errors
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
-  return (await res.json()) as T;
+  return safeParseJsonResponse<T>(res, `Education Hub API (${path})`);
 }
 
 async function reqBlob(path: string, body?: unknown): Promise<Blob> {
@@ -69,12 +66,8 @@ async function reqBlob(path: string, body?: unknown): Promise<Blob> {
   });
   if (!res.ok) {
     let msg = `Export failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // ignore
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
   return res.blob();

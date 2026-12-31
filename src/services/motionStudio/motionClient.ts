@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
 import {
   getVoiceStudioProject,
   translateProjectTranscript,
@@ -35,15 +36,11 @@ export async function fetchMotionCapabilities(): Promise<MotionCapabilities> {
   const res = await fetch(resolveApiUrl('/api/motion-studio/capabilities'), { headers });
   if (!res.ok) {
     let msg = `Capabilities check failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // keep default message
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
-  return (await res.json()) as MotionCapabilities;
+  return safeParseJsonResponse<MotionCapabilities>(res, 'Motion Studio API');
 }
 
 export async function transcodeBlobToMp4(params: {
@@ -274,12 +271,8 @@ export async function transcodeBlobToGif(params: {
   });
   if (!res.ok) {
     let msg = `GIF export failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // ignore
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
   return res.blob();
@@ -297,13 +290,12 @@ export async function generateAiMotionPreset(params: {
   });
   if (!res.ok) {
     let msg = `AI Motion generator failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // ignore
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
-  return (await res.json()) as { source: 'ai' | 'preset_match'; preset: MotionV2Preset; summary: string };
+  return safeParseJsonResponse<{ source: 'ai' | 'preset_match'; preset: MotionV2Preset; summary: string }>(
+    res,
+    'Motion Studio AI API'
+  );
 }

@@ -18,6 +18,7 @@ import {
   isRuntimeItemEnabledSync,
   loadRuntimeSecretsMap,
 } from '../admin/runtimeSecretsVault.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   VoiceStudioProviderInfo,
   VoiceStudioSttProviderId,
@@ -424,12 +425,12 @@ async function transcribeChunkWithWhisperCompat(params: {
     throw new Error(`Whisper STT failed (${response.status}): ${errText.slice(0, 240)}`);
   }
 
-  const json = (await response.json()) as {
+  const json = await safeParseJsonResponse<{
     language?: string;
     text?: string;
     words?: Array<{ word?: string; start?: number; end?: number }>;
     segments?: Array<{ start?: number; end?: number; text?: string; avg_logprob?: number }>;
-  };
+  }>(response, 'Whisper STT API');
 
   // Preserve ONLY genuine word timings returned by Whisper
   const realWords: VoiceStudioWordTiming[] = Array.isArray(json.words)
@@ -533,7 +534,7 @@ async function transcribeChunkWithGoogleStt(params: {
     throw new Error(`Google Cloud STT failed (${response.status}): ${errText.slice(0, 240)}`);
   }
 
-  const json = (await response.json()) as {
+  const json = await safeParseJsonResponse<{
     results?: Array<{
       languageCode?: string;
       alternatives?: Array<{
@@ -548,7 +549,7 @@ async function transcribeChunkWithGoogleStt(params: {
         }>;
       }>;
     }>;
-  };
+  }>(response, 'Google Cloud STT API');
 
   const parseProtoSec = (t?: string) => (t ? Number(String(t).replace('s', '')) || 0 : 0);
   const segments: RawTranscriptSegment[] = [];

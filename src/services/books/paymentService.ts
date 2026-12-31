@@ -1,5 +1,6 @@
 import { decryptApiKey } from '../gemini/apiKeyManager.ts';
 import type { BookGatewayId } from '../../types/books.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 
 export interface GatewayCredentials {
   storeId?: string;
@@ -115,12 +116,12 @@ export async function initSslCommerzSession(params: {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
   });
-  const data = (await resp.json()) as {
+  const data = await safeParseJsonResponse<{
     status?: string;
     GatewayPageURL?: string;
     sessionkey?: string;
     failedreason?: string;
-  };
+  }>(resp, 'SSLCommerz checkout API');
   if (data.status !== 'SUCCESS' || !data.GatewayPageURL) {
     throw new Error(data.failedreason || 'SSLCommerz could not start checkout session.');
   }
@@ -149,7 +150,7 @@ export async function verifySslCommerzPayment(params: {
   )}&store_passwd=${encodeURIComponent(params.creds.storePassword)}&format=json`;
 
   const resp = await fetch(url);
-  const raw = (await resp.json()) as Record<string, unknown>;
+  const raw = await safeParseJsonResponse<Record<string, unknown>>(resp, 'SSLCommerz validator API');
   const status = String(raw.status || '').toUpperCase();
   const tranId = String(raw.tran_id || '');
   const currency = String(raw.currency || '').toUpperCase();
@@ -190,7 +191,10 @@ async function getBkashToken(mode: 'sandbox' | 'production', creds: GatewayCrede
       app_secret: creds.appSecret,
     }),
   });
-  const data = (await resp.json()) as { id_token?: string; statusMessage?: string };
+  const data = await safeParseJsonResponse<{ id_token?: string; statusMessage?: string }>(
+    resp,
+    'bKash token API'
+  );
   if (!data.id_token) {
     throw new Error(data.statusMessage || 'bKash token grant failed.');
   }
@@ -232,11 +236,11 @@ export async function initBkashCheckout(params: {
       merchantInvoiceNumber: params.orderRef,
     }),
   });
-  const data = (await resp.json()) as {
+  const data = await safeParseJsonResponse<{
     bkashURL?: string;
     paymentID?: string;
     statusMessage?: string;
-  };
+  }>(resp, 'bKash checkout API');
   if (!data.bkashURL || !data.paymentID) {
     throw new Error(data.statusMessage || 'bKash payment session failed.');
   }
@@ -267,7 +271,7 @@ export async function executeBkashPayment(params: {
     },
     body: JSON.stringify({ paymentID: params.paymentId }),
   });
-  const raw = (await resp.json()) as Record<string, unknown>;
+  const raw = await safeParseJsonResponse<Record<string, unknown>>(resp, 'bKash execute API');
   const txStatus = String(raw.transactionStatus || '');
   const amount = Number(raw.amount ?? 0);
   const invoice = String(raw.merchantInvoiceNumber || '');

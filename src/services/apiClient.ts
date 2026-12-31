@@ -1,6 +1,7 @@
 import { auth, getGmailAccessToken } from '../lib/firebase.ts';
 import { getDeviceHeaders, syncDeviceRegistration } from './deviceClient.ts';
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
 import type {
   AccountStatus,
   ActionLogEntry,
@@ -148,16 +149,12 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, requireSess
   if (!res.ok) {
     let errMsg = `Request failed (${res.status})`;
     let errCode: string | undefined;
-    try {
-      const data = await res.json();
-      if (data?.error) errMsg = data.error;
-      if (data?.code) errCode = data.code;
-    } catch {
-      // ignore json parse error
-    }
+    const data = await safeReadErrorPayload(res);
+    if (data?.error) errMsg = data.error;
+    if (data?.code) errCode = data.code;
     throw new ApiError(errMsg, res.status, errCode);
   }
-  return res.json() as Promise<T>;
+  return safeParseJsonResponse<T>(res, `API (${url})`);
 }
 
 export const apiClient = {
@@ -359,12 +356,8 @@ export const apiClient = {
 
     if (!res.ok) {
       let message = `Voice stream failed (${res.status})`;
-      try {
-        const errJson = (await res.json()) as { error?: string };
-        if (errJson?.error) message = errJson.error;
-      } catch {
-        // ignore parse failure
-      }
+      const errJson = await safeReadErrorPayload(res);
+      if (errJson?.error) message = errJson.error;
       throw new ApiError(message, res.status);
     }
 
@@ -1203,12 +1196,8 @@ export const apiClient = {
 
     if (!response.ok || !response.body) {
       let errMsg = `Stream error (${response.status})`;
-      try {
-        const data = await response.json();
-        if (data?.error) errMsg = data.error;
-      } catch {
-        // ignore
-      }
+      const data = await safeReadErrorPayload(response);
+      if (data?.error) errMsg = data.error;
       params.onError(errMsg);
       return;
     }

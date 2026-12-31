@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { booksClient } from '../../../services/booksClient.ts';
 import { booksV2Client } from '../../../services/booksV2Client.ts';
+import { safeReadErrorPayload } from '../../../utils/safeJson.ts';
 import {
   getOfflineBook,
   getOrCreateReaderDeviceId,
@@ -113,12 +114,8 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
           const res = await fetch(booksV2Client.getPreviewPdfUrl(book.id));
           if (!res.ok) {
             let msg = 'Preview is unavailable for this book.';
-            try {
-              const j = (await res.json()) as { error?: string };
-              if (j?.error) msg = j.error;
-            } catch {
-              // ignore
-            }
+            const j = await safeReadErrorPayload(res);
+            if (j?.error) msg = j.error;
             throw new Error(msg);
           }
           const totalHeader = Number(res.headers.get('X-Preview-Total-Pages') || 0);

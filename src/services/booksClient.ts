@@ -1,6 +1,7 @@
 import { auth } from '../lib/firebase.ts';
 import { getDeviceHeaders } from './deviceClient.ts';
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
 import type {
   BookAdminUserSummary,
   BookAnalyticsOverview,
@@ -42,15 +43,11 @@ async function reqJson<T>(path: string, init: RequestInit = {}, requireLogin = t
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json?.error) msg = json.error;
-    } catch {
-      // ignore non-JSON
-    }
+    const json = await safeReadErrorPayload(res);
+    if (json?.error) msg = json.error;
     throw new Error(msg);
   }
-  return (await res.json()) as T;
+  return safeParseJsonResponse<T>(res, `Books API (${path})`);
 }
 
 async function uploadWithProgress<T>(

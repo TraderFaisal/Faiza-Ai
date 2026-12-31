@@ -1,4 +1,5 @@
 import { clearGmailAccessToken, getGmailAccessToken } from '../lib/firebase.ts';
+import { safeParseJsonResponse } from '../utils/safeJson.ts';
 import type {
   GmailComposeDraft,
   GmailMessageDetail,
@@ -94,7 +95,7 @@ async function gmailFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (res.status === 204) return {} as T;
-  return res.json() as Promise<T>;
+  return safeParseJsonResponse<T>(res, 'Gmail API');
 }
 
 // Clean header values against CRLF header injection

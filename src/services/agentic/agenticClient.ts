@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
 import type {
   AgenticBudgetConfig,
   AgenticStatusResponse,
@@ -34,21 +35,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   });
-  const text = await res.text();
-  let payload: unknown = null;
-  try {
-    payload = text ? JSON.parse(text) : null;
-  } catch {
-    payload = null;
-  }
   if (!res.ok) {
-    const errMsg =
-      payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error?: unknown }).error === 'string'
-        ? (payload as { error: string }).error
-        : `Request failed (HTTP ${res.status})`;
-    throw new Error(errMsg);
+    const payload = await safeReadErrorPayload(res);
+    throw new Error(payload?.error || `Request failed (HTTP ${res.status})`);
   }
-  return payload as T;
+  return safeParseJsonResponse<T>(res, `Agentic API (${path})`);
 }
 
 export interface DeepSeekConnectivityResult {

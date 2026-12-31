@@ -1,4 +1,5 @@
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
+import { safeParseJsonResponse } from '../utils/safeJson.ts';
 
 const DEVICE_ID_PREFIX = 'faiza_dev_id:';
 const DEVICE_PROOF_PREFIX = 'faiza_dev_proof:';
@@ -89,12 +90,13 @@ export async function syncDeviceRegistration(authToken: string, uid: string): Pr
   });
 
   if (!res.ok) return null;
-  const data = (await res.json()) as {
+  const data = await safeParseJsonResponse<{
     deviceId: string;
     deviceToken: string;
     deviceName: string;
     devicePlatform: string;
-  };
+  }>(res, 'Device registration API').catch(() => null);
+  if (!data?.deviceId || !data?.deviceToken) return null;
 
   try {
     window.localStorage.setItem(`${DEVICE_ID_PREFIX}${uid}`, data.deviceId);

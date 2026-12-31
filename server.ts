@@ -4788,6 +4788,35 @@ ${transcriptSnippet || '(Call just started)'}`,
     res.send(html);
   });
 
+  // Ensure unmatched /api/* routes return JSON 404 instead of falling through to Vite/SPA index.html
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+      code: 'API_NOT_FOUND',
+    });
+  });
+
+  // Ensure Express middleware errors (JSON syntax, payload too large, multer uploads, etc.) return JSON
+  app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    const maybeErr = err as { status?: unknown; statusCode?: unknown; message?: unknown };
+    const rawStatus =
+      typeof maybeErr?.status === 'number'
+        ? maybeErr.status
+        : typeof maybeErr?.statusCode === 'number'
+          ? maybeErr.statusCode
+          : 500;
+    const status = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Unexpected server error.';
+    if (req.originalUrl.startsWith('/api')) {
+      return res.status(status).json({ error: message });
+    }
+    return res.status(status).send(message);
+  });
+
   const distDir = path.resolve(process.cwd(), 'dist');
   const distIndexPath = path.join(distDir, 'index.html');
   const hasDistBuild = fs.existsSync(distIndexPath);

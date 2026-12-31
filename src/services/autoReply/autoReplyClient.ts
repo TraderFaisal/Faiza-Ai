@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   AutoReplyLanguage,
   AutoReplyLogEntry,
@@ -29,7 +30,7 @@ export const autoReplyClient = {
     const headers = await getAuthHeaders();
     const res = await fetch(resolveApiUrl('/api/auto-reply/status'), { headers });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as AutoReplyStatusResponse;
+    return safeParseJsonResponse<AutoReplyStatusResponse>(res, 'Auto Reply status API');
   },
 
   async saveRules(rules: Partial<AutoReplyRules>): Promise<{ rules: AutoReplyRules }> {
@@ -40,7 +41,7 @@ export const autoReplyClient = {
       body: JSON.stringify(rules),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { rules: AutoReplyRules };
+    return safeParseJsonResponse<{ rules: AutoReplyRules }>(res, 'Auto Reply rules API');
   },
 
   async generateReply(payload: GenerateSmartReplyRequest): Promise<GenerateSmartReplyResponse> {
@@ -79,10 +80,10 @@ export const autoReplyClient = {
     if (filters?.dateTo) qs.set('dateTo', filters.dateTo);
     const res = await fetch(resolveApiUrl(`/api/auto-reply/history?${qs.toString()}`), { headers });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as {
+    return safeParseJsonResponse<{
       entries: AutoReplyLogEntry[];
       stats: AutoReplyStatusResponse['stats'];
-    };
+    }>(res, 'Auto Reply history API');
   },
 
   async recordHistory(entry: AutoReplyLogEntry): Promise<void> {
@@ -121,17 +122,17 @@ export const autoReplyClient = {
       body: JSON.stringify(input),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as {
+    return safeParseJsonResponse<{
       safety: SafetyClassificationResult;
       detectedLanguage: AutoReplyLanguage;
-    };
+    }>(res, 'Auto Reply safety API');
   },
 
   async getAutomationTasks(): Promise<{ tasks: unknown[] }> {
     const headers = await getAuthHeaders();
     const res = await fetch(resolveApiUrl('/api/auto-reply/automation/tasks'), { headers });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { tasks: unknown[] };
+    return safeParseJsonResponse<{ tasks: unknown[] }>(res, 'Auto Reply tasks API');
   },
 
   async saveAutomationTasks(tasks: unknown[]): Promise<void> {
@@ -158,6 +159,6 @@ export const autoReplyClient = {
       headers,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as DiagnosticTestResponse;
+    return safeParseJsonResponse<DiagnosticTestResponse>(res, 'Auto Reply diagnostics API');
   },
 };

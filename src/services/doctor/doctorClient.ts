@@ -1,6 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
 import type {
   DoctorBootstrapResponse,
   DoctorHealthProfile,
@@ -37,10 +38,10 @@ export const doctorClient = {
       headers: await getAuthHeaders(),
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || 'Failed to load Doctor Mode data.');
+      const err = await safeReadErrorPayload(res);
+      throw new Error(err?.error || 'Failed to load Doctor Mode data.');
     }
-    return (await res.json()) as DoctorBootstrapResponse;
+    return safeParseJsonResponse<DoctorBootstrapResponse>(res, 'Doctor Mode API');
   },
 
   async saveSettings(patch: Partial<DoctorSettings>): Promise<DoctorSettings> {

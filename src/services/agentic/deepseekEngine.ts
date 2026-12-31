@@ -1,6 +1,7 @@
 import { listActiveProviderKeys, recordManagedKeyUsage } from '../gemini/apiKeyManager.ts';
 import { estimateModelCostUsd, estimateTokens } from '../aiOrchestrator/adapters.ts';
 import { executeOrchestratedCompletion } from '../aiOrchestrator/orchestrator.ts';
+import { safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type { AgenticModelId } from '../../types/agentic.ts';
 
 export interface DeepSeekMessage {
@@ -307,7 +308,7 @@ export async function callDeepSeek(params: DeepSeekCallParams): Promise<DeepSeek
         let completionTokens = 0;
 
         if (!streaming) {
-          const data = (await res.json()) as {
+          const data = await safeParseJsonResponse<{
             choices?: Array<{
               message?: {
                 content?: string | null;
@@ -316,7 +317,7 @@ export async function callDeepSeek(params: DeepSeekCallParams): Promise<DeepSeek
               };
             }>;
             usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-          };
+          }>(res, 'DeepSeek API');
           const msg = data.choices?.[0]?.message;
           text = (msg?.content || '').trim();
           reasoningContent = (msg?.reasoning_content || '').trim();
