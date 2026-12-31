@@ -28,7 +28,7 @@ const TEXT_MODELS = [
 
 const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
 const LIVE_MODELS = ['gemini-4-live', 'gemini-3.8-live'];
-const TRANSCRIBE_MODELS = ['gemini-3.5-transcribe', 'gemini-3.5-flash'];
+const TRANSCRIBE_MODELS = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
 
 const ALL_CONFIGURABLE_MODELS = Array.from(
   new Set([...TEXT_MODELS, ...TTS_MODELS, ...LIVE_MODELS, ...TRANSCRIBE_MODELS])

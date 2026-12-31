@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BellRing,
+  BookMarked,
   BookOpen,
   Brain,
   Briefcase,
@@ -15,6 +16,7 @@ import {
   Eye,
   Flame,
   Globe,
+  GraduationCap,
   HeartHandshake,
   LayoutTemplate,
   Link2,
@@ -479,6 +481,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ open, onCloseMobile }) => {
           { id: 'poster-studio' as AppPage, label: 'Poster Studio', icon: Palette, show: true },
           { id: 'news-card-studio' as AppPage, label: 'News Card Studio', icon: Newspaper, show: true },
           { id: 'caption-studio' as AppPage, label: 'Caption Writer Studio', icon: Quote, show: true },
+          { id: 'ai-sir' as AppPage, label: 'AI Sir Education Hub', icon: GraduationCap, show: true },
+          { id: 'books' as AppPage, label: 'FAIZA BOOKS', icon: BookMarked, show: true },
           { id: 'logo-studio' as AppPage, label: 'Mascot Logo Studio', icon: Sparkles, show: true },
           { id: 'voice-studio' as AppPage, label: 'Voice Studio', icon: Mic, show: true },
           { id: 'motion-studio' as AppPage, label: 'Motion Studio', icon: Clapperboard, show: true },

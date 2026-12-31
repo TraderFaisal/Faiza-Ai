@@ -10,7 +10,7 @@ import { MediaPlayerDock } from './components/Media/MediaPlayerDock.tsx';
 import { Sidebar } from './components/Sidebar/Sidebar.tsx';
 import { ActivationScreen } from './components/Auth/ActivationScreen.tsx';
 import { HudWorkspace } from './pages/Dashboard/HudWorkspace.tsx';
-import { FaizaCore } from './components/AIOrb/FaizaCore.tsx';
+import { OpeningSplashScreen } from './components/Boot/OpeningSplashScreen.tsx';
 import { FaizaAutomationPanel } from './components/Automation/FaizaAutomationPanel.tsx';
 import { FaizaFloatingPet } from './components/FloatingCompanion/FaizaFloatingPet.tsx';
 import { FloatingSharinganIcon } from './components/Research/FloatingSharinganIcon.tsx';
@@ -105,6 +105,16 @@ const NewsCardStudioPage = lazyWithRetry(() =>
 const CaptionStudioPage = lazyWithRetry(() =>
   import('./pages/CaptionStudio/CaptionStudioPage.tsx').then((m) => ({
     default: m.CaptionStudioPage,
+  }))
+);
+const EducationHubPage = lazyWithRetry(() =>
+  import('./pages/EducationHub/EducationHubPage.tsx').then((m) => ({
+    default: m.EducationHubPage,
+  }))
+);
+const FaizaBooksPage = lazyWithRetry(() =>
+  import('./pages/FaizaBooks/FaizaBooksPage.tsx').then((m) => ({
+    default: m.FaizaBooksPage,
   }))
 );
 const TaskCenter = React.lazy(() =>
@@ -316,6 +326,7 @@ const FaizaShell: React.FC = () => {
     const onOpenPhotoLinkStudio = () => setActivePage('photolink-studio');
     const onOpenNotificationIntelligence = () => setActivePage('notification-intelligence');
     const onOpenMotionStudio = () => setActivePage('motion-studio');
+    const onOpenBooks = () => setActivePage('books');
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('faiza:open-permission-center', onOpenPermissionCenter);
@@ -323,6 +334,22 @@ const FaizaShell: React.FC = () => {
     window.addEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
     window.addEventListener('faiza:open-notification-intelligence', onOpenNotificationIntelligence);
     window.addEventListener('faiza:open-motion-studio', onOpenMotionStudio);
+    window.addEventListener('faiza:open-books', onOpenBooks);
+
+    // Honor direct bookstore routes & payment gateway return URLs
+    const path = window.location.pathname.toLowerCase();
+    const qs = new URLSearchParams(window.location.search);
+    const pageParam = (qs.get('page') || '').toLowerCase();
+    if (
+      path.startsWith('/books') ||
+      path.startsWith('/admin/books') ||
+      pageParam === 'books' ||
+      pageParam === 'books-library' ||
+      pageParam === 'admin-books'
+    ) {
+      setActivePage('books');
+    }
+
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
@@ -331,6 +358,7 @@ const FaizaShell: React.FC = () => {
       window.removeEventListener('faiza:open-photolink-studio', onOpenPhotoLinkStudio);
       window.removeEventListener('faiza:open-notification-intelligence', onOpenNotificationIntelligence);
       window.removeEventListener('faiza:open-motion-studio', onOpenMotionStudio);
+      window.removeEventListener('faiza:open-books', onOpenBooks);
     };
   }, [setActivePage]);
 
@@ -347,15 +375,7 @@ const FaizaShell: React.FC = () => {
   }, [activePage]);
 
   if (authLoading) {
-    return (
-      <div className="h-[var(--app-height,100%)] min-h-0 bg-[#070911] text-[#EAF0FA] flex flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain">
-        <FaizaCore state="ANALYZING" size="md" />
-        <p className="font-mono text-xs tracking-[0.2em] text-[#77DDF7]">
-          INITIALIZING FAIZA CORE...
-        </p>
-        {authError && <p className="text-xs text-rose-400">{authError}</p>}
-      </div>
-    );
+    return <OpeningSplashScreen authError={authError} />;
   }
 
   if (!firebaseUser) {
@@ -629,6 +649,8 @@ const FaizaShell: React.FC = () => {
             {activePage === 'poster-studio' && <PosterStudioPage />}
             {activePage === 'news-card-studio' && <NewsCardStudioPage />}
             {activePage === 'caption-studio' && <CaptionStudioPage />}
+            {activePage === 'ai-sir' && <EducationHubPage />}
+            {activePage === 'books' && <FaizaBooksPage />}
             {activePage === 'logo-studio' && <LogoStudioPage />}
             {activePage === 'voice-studio' && <VoiceStudioPage />}
             {activePage === 'motion-studio' && <MotionStudioPage />}

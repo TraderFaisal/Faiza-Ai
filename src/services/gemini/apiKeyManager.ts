@@ -12,6 +12,21 @@ import {
   userApiKeys,
 } from '../../db/schema.ts';
 import { SAVAGE_15_STYLES, normalizeSavageIntensity, normalizeSavageStyle } from '../savage/savageEngine.ts';
+import {
+  decryptVaultSecret,
+  encryptVaultSecret,
+  maskSecretValue,
+} from '../security/vaultCrypto.ts';
+import {
+  getDecryptedVaultSecretSync,
+  getEffectiveAppUrlSync,
+  getEffectiveBaseUrlSync,
+  getEffectiveDefaultModelSync,
+  isRuntimeItemEnabledSync,
+  loadRuntimeSecretsMap,
+  syncProviderEnablementToVault,
+  validateSafeExternalHttpsUrl,
+} from '../admin/runtimeSecretsVault.ts';
 import type {
   AiAnalyticsDashboard,
   ApiFailoverLogItem,
@@ -33,7 +48,28 @@ const CONTROLS_KEY = 'api_key_controls';
 const MODEL_CONFIG_KEY = 'ai_model_config';
 const FEATURE_FLAGS_KEY = 'feature_flags';
 const SAVAGE_ENGINE_KEY = 'savage_engine_config';
-const EPHEMERAL_FALLBACK = crypto.randomBytes(32).toString('hex');
+
+export const ALL_MANAGED_PROVIDERS = new Set<ApiKeyProvider>([
+  'GEMINI',
+  'OPENAI',
+  'DEEPSEEK',
+  'ANTHROPIC',
+  'FREEMODEL',
+  'OPENROUTER',
+  'XAI',
+  'GROQ',
+  'TOGETHER',
+  'CEREBRAS',
+  'ARENA',
+  'OPENAI_COMPAT',
+  'OLLAMA',
+  'WHISPER_STT',
+  'GOOGLE_STT',
+  'STRIPE',
+  'TWELVE_DATA',
+  'YOUTUBE',
+  'CUSTOM',
+]);
 
 export const VALID_ROTATION_STRATEGIES: ApiRotationStrategy[] = [
   'HEALTH_BASED_PRIORITY',
@@ -50,11 +86,24 @@ export const DEFAULT_API_KEY_CONTROLS: ApiKeyControlsSettings = {
   autoRotateOnQuota: true,
   allowUserBringOwnKey: true,
   maintenanceMode: false,
+  geminiEnabled: true,
+  deepseekEnabled: true,
+  openaiEnabled: true,
+  anthropicEnabled: true,
+  freemodelEnabled: true,
+  togetherEnabled: true,
+  cerebrasEnabled: true,
+  ollamaEnabled: true,
   openRouterEnabled: false,
   openAiCompatEnabled: false,
   arenaEnabled: false,
   groqEnabled: false,
   xaiEnabled: false,
+  twelveDataEnabled: true,
+  youtubeEnabled: true,
+  whisperSttEnabled: true,
+  googleSttEnabled: true,
+  stripeEnabled: true,
   rotationStrategy: 'HEALTH_BASED_PRIORITY',
   cooldownSeconds: 60,
 };
@@ -104,53 +153,24 @@ const ALLOWED_TEXT_MODEL_SET = new Set([
 
 const ALLOWED_TTS_MODEL_SET = new Set(['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']);
 const ALLOWED_LIVE_MODEL_SET = new Set(['gemini-4-live', 'gemini-3.8-live']);
-const ALLOWED_TRANSCRIBE_MODEL_SET = new Set(['gemini-3.5-transcribe', 'gemini-3.5-flash-lite']);
+const ALLOWED_TRANSCRIBE_MODEL_SET = new Set([
+  'gemini-3.5-transcribe',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+]);
 
 let roundRobinCursor = 0;
 
-function getEncryptionKey(): Buffer {
-  const seed =
-    process.env.API_KEY_ENCRYPTION_SECRET ||
-    process.env.LICENSE_SIGNING_SECRET ||
-    process.env.SQL_PASSWORD ||
-    EPHEMERAL_FALLBACK;
-  return crypto.createHash('sha256').update(`faiza-key-vault:${seed}`).digest();
-}
-
 export function encryptApiKey(rawKey: string): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getEncryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(rawKey, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+  return encryptVaultSecret(rawKey);
 }
 
 export function decryptApiKey(payload: string): string {
-  const parts = payload.split(':');
-  if (parts.length !== 3) {
-    throw new Error('Stored API key payload is malformed.');
-  }
-  const [ivHex, tagHex, dataHex] = parts;
-  const decipher = crypto.createDecipheriv(
-    'aes-256-gcm',
-    getEncryptionKey(),
-    Buffer.from(ivHex, 'hex')
-  );
-  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(dataHex, 'hex')),
-    decipher.final(),
-  ]);
-  return decrypted.toString('utf8');
+  return decryptVaultSecret(payload);
 }
 
 export function maskApiKey(raw: string): string {
-  const clean = raw.trim();
-  if (!clean) return '••••';
-  if (clean.length <= 8) {
-    return `${clean.slice(0, 2)}••••${clean.slice(-2)}`;
-  }
-  return `${clean.slice(0, 6)}••••${clean.slice(-4)}`;
+  return maskSecretValue(raw);
 }
 
 function todayIsoDate(): string {
@@ -442,15 +462,49 @@ export async function getApiKeyControls(): Promise<ApiKeyControlsSettings> {
     allowUserBringOwnKey:
       val.allowUserBringOwnKey !== undefined ? Boolean(val.allowUserBringOwnKey) : true,
     maintenanceMode: val.maintenanceMode !== undefined ? Boolean(val.maintenanceMode) : false,
+    geminiEnabled: val.geminiEnabled !== undefined ? Boolean(val.geminiEnabled) : true,
+    deepseekEnabled: val.deepseekEnabled !== undefined ? Boolean(val.deepseekEnabled) : true,
+    openaiEnabled: val.openaiEnabled !== undefined ? Boolean(val.openaiEnabled) : true,
+    anthropicEnabled: val.anthropicEnabled !== undefined ? Boolean(val.anthropicEnabled) : true,
+    freemodelEnabled: val.freemodelEnabled !== undefined ? Boolean(val.freemodelEnabled) : true,
+    togetherEnabled: val.togetherEnabled !== undefined ? Boolean(val.togetherEnabled) : true,
+    cerebrasEnabled: val.cerebrasEnabled !== undefined ? Boolean(val.cerebrasEnabled) : true,
+    ollamaEnabled: val.ollamaEnabled !== undefined ? Boolean(val.ollamaEnabled) : true,
     openRouterEnabled: val.openRouterEnabled === true,
     openAiCompatEnabled: val.openAiCompatEnabled === true,
     arenaEnabled: val.arenaEnabled === true,
     groqEnabled: val.groqEnabled === true,
     xaiEnabled: val.xaiEnabled === true,
+    twelveDataEnabled: val.twelveDataEnabled !== undefined ? Boolean(val.twelveDataEnabled) : true,
+    youtubeEnabled: val.youtubeEnabled !== undefined ? Boolean(val.youtubeEnabled) : true,
+    whisperSttEnabled: val.whisperSttEnabled !== undefined ? Boolean(val.whisperSttEnabled) : true,
+    googleSttEnabled: val.googleSttEnabled !== undefined ? Boolean(val.googleSttEnabled) : true,
+    stripeEnabled: val.stripeEnabled !== undefined ? Boolean(val.stripeEnabled) : true,
     rotationStrategy: strategy,
     cooldownSeconds,
   };
 }
+
+const CONTROL_FIELD_TO_VAULT_PROVIDER: Array<[keyof ApiKeyControlsSettings, string]> = [
+  ['geminiEnabled', 'GEMINI'],
+  ['deepseekEnabled', 'DEEPSEEK'],
+  ['openaiEnabled', 'OPENAI'],
+  ['anthropicEnabled', 'ANTHROPIC'],
+  ['freemodelEnabled', 'FREEMODEL'],
+  ['togetherEnabled', 'TOGETHER'],
+  ['cerebrasEnabled', 'CEREBRAS'],
+  ['ollamaEnabled', 'OLLAMA'],
+  ['openRouterEnabled', 'OPENROUTER'],
+  ['openAiCompatEnabled', 'OPENAI_COMPAT'],
+  ['arenaEnabled', 'ARENA'],
+  ['groqEnabled', 'GROQ'],
+  ['xaiEnabled', 'XAI'],
+  ['twelveDataEnabled', 'TWELVE_DATA'],
+  ['youtubeEnabled', 'YOUTUBE'],
+  ['whisperSttEnabled', 'WHISPER_STT'],
+  ['googleSttEnabled', 'GOOGLE_STT'],
+  ['stripeEnabled', 'STRIPE'],
+];
 
 export async function updateApiKeyControls(
   patch: Partial<ApiKeyControlsSettings>
@@ -482,6 +536,38 @@ export async function updateApiKeyControls(
         : current.allowUserBringOwnKey,
     maintenanceMode:
       typeof patch.maintenanceMode === 'boolean' ? patch.maintenanceMode : current.maintenanceMode,
+    geminiEnabled:
+      typeof patch.geminiEnabled === 'boolean'
+        ? patch.geminiEnabled
+        : current.geminiEnabled !== false,
+    deepseekEnabled:
+      typeof patch.deepseekEnabled === 'boolean'
+        ? patch.deepseekEnabled
+        : current.deepseekEnabled !== false,
+    openaiEnabled:
+      typeof patch.openaiEnabled === 'boolean'
+        ? patch.openaiEnabled
+        : current.openaiEnabled !== false,
+    anthropicEnabled:
+      typeof patch.anthropicEnabled === 'boolean'
+        ? patch.anthropicEnabled
+        : current.anthropicEnabled !== false,
+    freemodelEnabled:
+      typeof patch.freemodelEnabled === 'boolean'
+        ? patch.freemodelEnabled
+        : current.freemodelEnabled !== false,
+    togetherEnabled:
+      typeof patch.togetherEnabled === 'boolean'
+        ? patch.togetherEnabled
+        : current.togetherEnabled !== false,
+    cerebrasEnabled:
+      typeof patch.cerebrasEnabled === 'boolean'
+        ? patch.cerebrasEnabled
+        : current.cerebrasEnabled !== false,
+    ollamaEnabled:
+      typeof patch.ollamaEnabled === 'boolean'
+        ? patch.ollamaEnabled
+        : current.ollamaEnabled !== false,
     openRouterEnabled:
       typeof patch.openRouterEnabled === 'boolean'
         ? patch.openRouterEnabled
@@ -502,6 +588,26 @@ export async function updateApiKeyControls(
       typeof patch.xaiEnabled === 'boolean'
         ? patch.xaiEnabled
         : current.xaiEnabled === true,
+    twelveDataEnabled:
+      typeof patch.twelveDataEnabled === 'boolean'
+        ? patch.twelveDataEnabled
+        : current.twelveDataEnabled !== false,
+    youtubeEnabled:
+      typeof patch.youtubeEnabled === 'boolean'
+        ? patch.youtubeEnabled
+        : current.youtubeEnabled !== false,
+    whisperSttEnabled:
+      typeof patch.whisperSttEnabled === 'boolean'
+        ? patch.whisperSttEnabled
+        : current.whisperSttEnabled !== false,
+    googleSttEnabled:
+      typeof patch.googleSttEnabled === 'boolean'
+        ? patch.googleSttEnabled
+        : current.googleSttEnabled !== false,
+    stripeEnabled:
+      typeof patch.stripeEnabled === 'boolean'
+        ? patch.stripeEnabled
+        : current.stripeEnabled !== false,
     rotationStrategy: nextStrategy,
     cooldownSeconds: nextCooldown,
   };
@@ -521,6 +627,12 @@ export async function updateApiKeyControls(
       },
     });
 
+  for (const [field, vaultId] of CONTROL_FIELD_TO_VAULT_PROVIDER) {
+    if (typeof patch[field] === 'boolean') {
+      await syncProviderEnablementToVault(vaultId, Boolean(patch[field])).catch(() => {});
+    }
+  }
+
   invalidateApiKeyCache();
   return next;
 }
@@ -537,6 +649,7 @@ export async function refreshApiKeyCache(): Promise<CachedVaultState> {
       .from(managedApiKeys)
       .where(eq(managedApiKeys.isActive, true))
       .orderBy(asc(managedApiKeys.priority), asc(managedApiKeys.createdAt)),
+    loadRuntimeSecretsMap().catch(() => ({})),
   ]);
 
   const managedGeminiKeys: ManagedPoolKeyShape[] = [];
@@ -578,17 +691,54 @@ export async function refreshApiKeyCache(): Promise<CachedVaultState> {
   return vaultCache;
 }
 
+export function isProviderControlEnabled(
+  provider: ApiKeyProvider | string,
+  controls?: Partial<ApiKeyControlsSettings> | null
+): boolean {
+  const key = provider.trim().toUpperCase();
+  const fieldMap: Record<string, keyof ApiKeyControlsSettings> = {
+    GEMINI: 'geminiEnabled',
+    DEEPSEEK: 'deepseekEnabled',
+    OPENAI: 'openaiEnabled',
+    ANTHROPIC: 'anthropicEnabled',
+    FREEMODEL: 'freemodelEnabled',
+    TOGETHER: 'togetherEnabled',
+    CEREBRAS: 'cerebrasEnabled',
+    OLLAMA: 'ollamaEnabled',
+    OPENROUTER: 'openRouterEnabled',
+    OPENAI_COMPAT: 'openAiCompatEnabled',
+    ARENA: 'arenaEnabled',
+    GROQ: 'groqEnabled',
+    XAI: 'xaiEnabled',
+    TWELVE_DATA: 'twelveDataEnabled',
+    YOUTUBE: 'youtubeEnabled',
+    WHISPER_STT: 'whisperSttEnabled',
+    GOOGLE_STT: 'googleSttEnabled',
+    STRIPE: 'stripeEnabled',
+  };
+  const field = fieldMap[key];
+  if (field && controls && typeof controls[field] === 'boolean') {
+    return Boolean(controls[field]);
+  }
+  return isRuntimeItemEnabledSync(key);
+}
+
 export function hasCachedOrEnvGeminiKey(): boolean {
-  if (vaultCache && !vaultCache.controls.maintenanceMode) {
+  if (vaultCache) {
+    if (vaultCache.controls.maintenanceMode) return false;
+    if (!isProviderControlEnabled('GEMINI', vaultCache.controls)) return false;
     const usable = vaultCache.managedGeminiKeys.some(
       (k) => k.isActive && k.healthStatus !== 'INVALID' && k.healthStatus !== 'DISABLED'
     );
     if (usable) return true;
+    if (getDecryptedVaultSecretSync('GEMINI')) return true;
     if (vaultCache.controls.useEnvFallback && Boolean(process.env.GEMINI_API_KEY?.trim())) {
       return true;
     }
     return false;
   }
+  if (!isRuntimeItemEnabledSync('GEMINI')) return false;
+  if (getDecryptedVaultSecretSync('GEMINI')) return true;
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
 }
 
@@ -614,7 +764,7 @@ export async function resolveGeminiKeyCandidates(
   const strategy = state.controls.rotationStrategy || 'HEALTH_BASED_PRIORITY';
   const cooldownSeconds = state.controls.cooldownSeconds ?? 60;
 
-  if (state.controls.maintenanceMode) {
+  if (state.controls.maintenanceMode || !isProviderControlEnabled('GEMINI', state.controls)) {
     return {
       maintenanceMode: true,
       autoRotateOnQuota: state.controls.autoRotateOnQuota,
@@ -666,6 +816,17 @@ export async function resolveGeminiKeyCandidates(
     modelOverride: mk.modelOverride,
     maxRetries: mk.maxRetries,
   }));
+
+  const adminRuntimeSecretKey = getDecryptedVaultSecretSync('GEMINI');
+  if (adminRuntimeSecretKey && !managedCandidates.some((c) => c.apiKey === adminRuntimeSecretKey)) {
+    managedCandidates.push({
+      source: 'MANAGED',
+      label: 'Admin Control Center GEMINI Key',
+      apiKey: adminRuntimeSecretKey,
+      modelOverride: getEffectiveDefaultModelSync('GEMINI', '') || null,
+      maxRetries: 2,
+    });
+  }
 
   // 3. Server environment GEMINI_API_KEY
   const envKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -894,12 +1055,8 @@ export async function createManagedApiKey(params: {
   if (!cleanLabel) {
     throw new Error('Key label is required.');
   }
-  const provider: ApiKeyProvider =
-    params.provider === 'TWELVE_DATA' ||
-    params.provider === 'YOUTUBE' ||
-    params.provider === 'CUSTOM'
-      ? params.provider
-      : 'GEMINI';
+  const providerRaw = String(params.provider || 'GEMINI').trim().toUpperCase() as ApiKeyProvider;
+  const provider: ApiKeyProvider = ALL_MANAGED_PROVIDERS.has(providerRaw) ? providerRaw : 'GEMINI';
 
   const isActive = params.isActive !== false;
   const maxRetries =
@@ -952,13 +1109,11 @@ export async function updateManagedApiKey(
   if (typeof patch.label === 'string' && patch.label.trim()) {
     updates.label = patch.label.trim().slice(0, 80);
   }
-  if (
-    patch.provider === 'GEMINI' ||
-    patch.provider === 'TWELVE_DATA' ||
-    patch.provider === 'YOUTUBE' ||
-    patch.provider === 'CUSTOM'
-  ) {
-    updates.provider = patch.provider;
+  if (patch.provider) {
+    const providerUpper = String(patch.provider).trim().toUpperCase() as ApiKeyProvider;
+    if (ALL_MANAGED_PROVIDERS.has(providerUpper)) {
+      updates.provider = providerUpper;
+    }
   }
   if (typeof patch.rawKey === 'string' && patch.rawKey.trim()) {
     const clean = patch.rawKey.trim();
@@ -1229,11 +1384,11 @@ export async function pingProviderApiKey(
   };
 
   if (provider === 'ARENA') {
-    return openAiCompatPing('Arena.ai', 'https://api.arena.ai/v1/models');
+    return openAiCompatPing('Arena.ai', `${getEffectiveBaseUrlSync('ARENA', 'https://api.arena.ai/v1')}/models`);
   }
 
   if (provider === 'GROQ') {
-    return openAiCompatPing('Groq', 'https://api.groq.com/openai/v1/models');
+    return openAiCompatPing('Groq', `${getEffectiveBaseUrlSync('GROQ', 'https://api.groq.com/openai/v1')}/models`);
   }
 
   if (provider === 'XAI') {
@@ -1242,7 +1397,7 @@ export async function pingProviderApiKey(
 
   if (provider === 'OPENROUTER') {
     return openAiCompatPing('OpenRouter', 'https://openrouter.ai/api/v1/models', {
-      'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+      'HTTP-Referer': getEffectiveAppUrlSync('https://faiza-ai.local'),
       'X-Title': 'FAIZA AI Admin Key Check',
     });
   }
@@ -1252,7 +1407,7 @@ export async function pingProviderApiKey(
   }
 
   if (provider === 'DEEPSEEK') {
-    const dsBase = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '');
+    const dsBase = getEffectiveBaseUrlSync('DEEPSEEK', 'https://api.deepseek.com/v1').replace(/\/+$/, '');
     return openAiCompatPing('DeepSeek', `${dsBase}/models`);
   }
 
@@ -1265,8 +1420,98 @@ export async function pingProviderApiKey(
   }
 
   if (provider === 'FREEMODEL') {
-    const fmBase = (process.env.FREEMODEL_BASE_URL || 'https://api.freemodel.ai/v1').trim().replace(/\/+$/, '');
+    const fmBase = getEffectiveBaseUrlSync('FREEMODEL', 'https://api.freemodel.ai/v1').replace(/\/+$/, '');
     return openAiCompatPing('FreeModel', `${fmBase}/models`);
+  }
+
+  if (provider === 'OLLAMA') {
+    const ollamaBase = getEffectiveBaseUrlSync('OLLAMA', 'https://ollama.com')
+      .replace(/\/+$/, '')
+      .replace(/\/v1$/i, '');
+    return openAiCompatPing('Ollama', `${ollamaBase}/v1/models`);
+  }
+
+  if (provider === 'WHISPER_STT') {
+    const whisperBase = getEffectiveBaseUrlSync('WHISPER_STT', 'https://api.openai.com/v1')
+      .replace(/\/+$/, '')
+      .replace(/\/audio\/transcriptions$/i, '');
+    return openAiCompatPing('Whisper STT', `${whisperBase}/models`);
+  }
+
+  if (provider === 'GOOGLE_STT') {
+    try {
+      const resp = await fetch(
+        `https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(rawKey.trim())}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            config: { encoding: 'LINEAR16', sampleRateHertz: 16000, languageCode: 'en-US' },
+            audio: {},
+          }),
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+      if (resp.status === 400 || resp.ok) {
+        return {
+          status: 'VALID',
+          latencyMs: Date.now() - started,
+          message: 'Google Cloud STT API key verified (Speech API reachable).',
+        };
+      }
+      if (resp.status === 429) {
+        return {
+          status: 'RATE_LIMITED',
+          latencyMs: Date.now() - started,
+          message: 'Google Cloud STT key is rate-limited (HTTP 429).',
+        };
+      }
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: `Google Cloud STT rejected this key (HTTP ${resp.status}).`,
+      };
+    } catch {
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: 'Unable to reach Google Cloud Speech API.',
+      };
+    }
+  }
+
+  if (provider === 'STRIPE') {
+    try {
+      const resp = await fetch('https://api.stripe.com/v1/balance', {
+        headers: { Authorization: `Bearer ${rawKey.trim()}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        return {
+          status: 'VALID',
+          latencyMs: Date.now() - started,
+          message: 'Stripe Secret Key verified and responding normally.',
+        };
+      }
+      if (resp.status === 429) {
+        return {
+          status: 'RATE_LIMITED',
+          latencyMs: Date.now() - started,
+          message: 'Stripe API rate-limited (HTTP 429).',
+        };
+      }
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: `Stripe rejected this secret key (HTTP ${resp.status}).`,
+      };
+    } catch {
+      return {
+        status: 'INVALID',
+        latencyMs: Date.now() - started,
+        message: 'Unable to reach Stripe API for verification.',
+      };
+    }
   }
 
   if (provider === 'ANTHROPIC') {
@@ -1308,27 +1553,14 @@ export async function pingProviderApiKey(
   }
 
   if (provider === 'OPENAI_COMPAT') {
-    const rawBase = (process.env.OPENAI_COMPAT_BASE_URL || '').trim().replace(/\/+$/, '');
-    if (rawBase && /^https:\/\//i.test(rawBase)) {
-      try {
-        const host = new URL(rawBase).hostname.toLowerCase();
-        if (
-          host !== 'localhost' &&
-          host !== '127.0.0.1' &&
-          !host.startsWith('10.') &&
-          !host.startsWith('192.168.') &&
-          host !== '169.254.169.254'
-        ) {
-          return openAiCompatPing('OpenAI-Compatible', `${rawBase}/models`);
-        }
-      } catch {
-        // fallback to basic validation
-      }
+    const rawBase = getEffectiveBaseUrlSync('OPENAI_COMPAT', '').replace(/\/+$/, '');
+    if (rawBase && validateSafeExternalHttpsUrl(rawBase)) {
+      return openAiCompatPing('OpenAI-Compatible', `${rawBase}/models`);
     }
     return {
       status: rawKey.trim().length >= 8 ? 'VALID' : 'INVALID',
       latencyMs: Date.now() - started,
-      message: 'OpenAI-compatible key stored and encrypted (set HTTPS OPENAI_COMPAT_BASE_URL for live ping).',
+      message: 'OpenAI-compatible key stored and encrypted (configure HTTPS Base URL below for live ping).',
     };
   }
 
@@ -1353,15 +1585,48 @@ export interface DecryptedProviderKeyCandidate {
  * health status, cooldown expiration, and admin priority so callers can rotate
  * and fail over automatically across multiple keys.
  */
+export async function resolveUnifiedProviderKey(
+  provider: ApiKeyProvider,
+  envVarName?: string
+): Promise<string | null> {
+  const [controls] = await Promise.all([
+    getApiKeyControls().catch(() => DEFAULT_API_KEY_CONTROLS),
+    loadRuntimeSecretsMap().catch(() => ({})),
+  ]);
+  if (!isProviderControlEnabled(provider, controls)) {
+    return null;
+  }
+
+  const managed = await listActiveProviderKeys(provider).catch(() => []);
+  const managedKey = managed.length > 0 && managed[0].apiKey?.trim() ? managed[0].apiKey.trim() : null;
+  const adminSecretKey = getDecryptedVaultSecretSync(provider);
+  const envVal = envVarName ? (process.env[envVarName] || '').trim() || null : null;
+
+  if (controls.preferManagedKeysFirst) {
+    if (managedKey) return managedKey;
+    if (adminSecretKey) return adminSecretKey;
+    if (controls.useEnvFallback && envVal) return envVal;
+    return null;
+  }
+
+  if (controls.useEnvFallback && envVal) return envVal;
+  if (managedKey) return managedKey;
+  if (adminSecretKey) return adminSecretKey;
+  return null;
+}
+
 export async function listActiveProviderKeys(
   provider: ApiKeyProvider
 ): Promise<DecryptedProviderKeyCandidate[]> {
   try {
-    const rows = await db
-      .select()
-      .from(managedApiKeys)
-      .where(and(eq(managedApiKeys.provider, provider), eq(managedApiKeys.isActive, true)))
-      .orderBy(asc(managedApiKeys.priority), asc(managedApiKeys.createdAt));
+    const [rows] = await Promise.all([
+      db
+        .select()
+        .from(managedApiKeys)
+        .where(and(eq(managedApiKeys.provider, provider), eq(managedApiKeys.isActive, true)))
+        .orderBy(asc(managedApiKeys.priority), asc(managedApiKeys.createdAt)),
+      loadRuntimeSecretsMap().catch(() => ({})),
+    ]);
 
     const now = Date.now();
     const today = todayIsoDate();
@@ -1392,6 +1657,19 @@ export async function listActiveProviderKeys(
         priority: row.priority,
         modelOverride: row.modelOverride,
         score,
+      });
+    }
+
+    const runtimeVaultKey = getDecryptedVaultSecretSync(provider);
+    if (runtimeVaultKey && !candidates.some((c) => c.apiKey === runtimeVaultKey)) {
+      candidates.push({
+        id: `vault:${provider}`,
+        label: `Admin Control ${provider}`,
+        provider,
+        apiKey: runtimeVaultKey,
+        priority: 500,
+        modelOverride: getEffectiveDefaultModelSync(provider, '') || null,
+        score: 500,
       });
     }
 
@@ -1453,7 +1731,11 @@ export interface ProviderPoolStatusEntry {
 }
 
 export async function getProviderPoolSummary(): Promise<ProviderPoolStatusEntry[]> {
-  const [controls, data] = await Promise.all([getApiKeyControls(), listManagedApiKeys()]);
+  const [controls, data] = await Promise.all([
+    getApiKeyControls(),
+    listManagedApiKeys(),
+    loadRuntimeSecretsMap().catch(() => ({})),
+  ]);
   const now = Date.now();
 
   const specs: Array<{
@@ -1466,91 +1748,92 @@ export async function getProviderPoolSummary(): Promise<ProviderPoolStatusEntry[
     {
       provider: 'GEMINI',
       label: 'Gemini API',
-      enabled: true,
+      enabled: isProviderControlEnabled('GEMINI', controls),
       hasEnvKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
       defaultEndpoint: 'Google GenAI',
     },
     {
       provider: 'DEEPSEEK',
       label: 'DeepSeek AI',
-      enabled: true,
+      enabled: isProviderControlEnabled('DEEPSEEK', controls),
       hasEnvKey: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
-      defaultEndpoint: 'https://api.deepseek.com/v1',
+      defaultEndpoint: getEffectiveBaseUrlSync('DEEPSEEK', 'https://api.deepseek.com/v1'),
     },
     {
       provider: 'FREEMODEL',
       label: 'FreeModel',
-      enabled: true,
+      enabled: isProviderControlEnabled('FREEMODEL', controls),
       hasEnvKey: Boolean(process.env.FREEMODEL_API_KEY?.trim()),
-      defaultEndpoint: process.env.FREEMODEL_BASE_URL?.trim() || 'https://api.freemodel.ai/v1',
+      defaultEndpoint: getEffectiveBaseUrlSync('FREEMODEL', 'https://api.freemodel.ai/v1'),
     },
     {
       provider: 'OPENROUTER',
       label: 'OpenRouter',
-      enabled: controls.openRouterEnabled === true,
+      enabled: isProviderControlEnabled('OPENROUTER', controls),
       hasEnvKey: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
       defaultEndpoint: 'https://openrouter.ai/api/v1',
     },
     {
       provider: 'OPENAI',
       label: 'OpenAI',
-      enabled: true,
+      enabled: isProviderControlEnabled('OPENAI', controls),
       hasEnvKey: Boolean(process.env.OPENAI_API_KEY?.trim()),
       defaultEndpoint: 'https://api.openai.com/v1',
     },
     {
       provider: 'ANTHROPIC',
       label: 'Anthropic Claude',
-      enabled: true,
+      enabled: isProviderControlEnabled('ANTHROPIC', controls),
       hasEnvKey: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
       defaultEndpoint: 'https://api.anthropic.com/v1',
     },
     {
       provider: 'XAI',
       label: 'xAI (Grok)',
-      enabled: controls.xaiEnabled === true,
+      enabled: isProviderControlEnabled('XAI', controls),
       hasEnvKey: Boolean(process.env.XAI_API_KEY?.trim()),
       defaultEndpoint: 'https://api.x.ai/v1',
     },
     {
       provider: 'GROQ',
       label: 'Groq',
-      enabled: controls.groqEnabled === true,
+      enabled: isProviderControlEnabled('GROQ', controls),
       hasEnvKey: Boolean(process.env.GROQ_API_KEY?.trim()),
-      defaultEndpoint: 'https://api.groq.com/openai/v1',
+      defaultEndpoint: getEffectiveBaseUrlSync('GROQ', 'https://api.groq.com/openai/v1'),
     },
     {
       provider: 'TOGETHER',
       label: 'Together AI',
-      enabled: true,
+      enabled: isProviderControlEnabled('TOGETHER', controls),
       hasEnvKey: Boolean(process.env.TOGETHER_API_KEY?.trim()),
       defaultEndpoint: 'https://api.together.xyz/v1',
     },
     {
       provider: 'CEREBRAS',
       label: 'Cerebras',
-      enabled: true,
+      enabled: isProviderControlEnabled('CEREBRAS', controls),
       hasEnvKey: Boolean(process.env.CEREBRAS_API_KEY?.trim()),
       defaultEndpoint: 'https://api.cerebras.ai/v1',
     },
     {
       provider: 'ARENA',
       label: 'Arena.ai',
-      enabled: controls.arenaEnabled === true,
+      enabled: isProviderControlEnabled('ARENA', controls),
       hasEnvKey: Boolean(process.env.ARENA_API_KEY?.trim()),
       defaultEndpoint: 'https://api.arena.ai/v1',
     },
     {
       provider: 'OPENAI_COMPAT',
       label: 'OpenAI-Compatible',
-      enabled: controls.openAiCompatEnabled === true,
+      enabled: isProviderControlEnabled('OPENAI_COMPAT', controls),
       hasEnvKey: Boolean(process.env.OPENAI_COMPAT_API_KEY?.trim()),
-      defaultEndpoint: process.env.OPENAI_COMPAT_BASE_URL?.trim() || 'OPENAI_COMPAT_BASE_URL',
+      defaultEndpoint: getEffectiveBaseUrlSync('OPENAI_COMPAT', '') || 'Set HTTPS Base URL below',
     },
   ];
 
   return specs.map((spec) => {
     const keys = data.keys.filter((k) => k.provider === spec.provider && k.isActive);
+    const hasAdminSecret = Boolean(getDecryptedVaultSecretSync(spec.provider));
     let healthyKeys = 0;
     let rateLimitedOrCooldownKeys = 0;
     let invalidKeys = 0;
@@ -1561,9 +1844,12 @@ export async function getProviderPoolSummary(): Promise<ProviderPoolStatusEntry[
         rateLimitedOrCooldownKeys += 1;
       } else healthyKeys += 1;
     }
+    if (healthyKeys === 0 && hasAdminSecret) {
+      healthyKeys = 1;
+    }
     return {
       ...spec,
-      totalKeys: keys.length,
+      totalKeys: keys.length + (hasAdminSecret && keys.length === 0 ? 1 : 0),
       healthyKeys,
       rateLimitedOrCooldownKeys,
       invalidKeys,

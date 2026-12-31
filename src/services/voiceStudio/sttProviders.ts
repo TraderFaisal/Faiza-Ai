@@ -5,6 +5,19 @@ import {
   runWithGeminiFailover,
   withRetryAndTimeout,
 } from '../gemini/serverClient.ts';
+import {
+  getApiKeyControls,
+  isProviderControlEnabled,
+  listActiveProviderKeys,
+  resolveUnifiedProviderKey,
+} from '../gemini/apiKeyManager.ts';
+import {
+  getDecryptedVaultSecretSync,
+  getEffectiveBaseUrlSync,
+  getEffectiveDefaultModelSync,
+  isRuntimeItemEnabledSync,
+  loadRuntimeSecretsMap,
+} from '../admin/runtimeSecretsVault.ts';
 import type {
   VoiceStudioProviderInfo,
   VoiceStudioSttProviderId,
@@ -30,10 +43,14 @@ export interface ChunkTranscriptionResult {
 
 export function listAvailableSttProviders(): VoiceStudioProviderInfo[] {
   const geminiReady = isGeminiConfigured();
-  const whisperReady = Boolean(
-    process.env.WHISPER_API_URL?.trim() && process.env.WHISPER_API_KEY?.trim()
+  const whisperBase = getEffectiveBaseUrlSync('WHISPER_STT', 'https://api.openai.com/v1');
+  const whisperKey = Boolean(
+    getDecryptedVaultSecretSync('WHISPER_STT') || process.env.WHISPER_API_KEY?.trim()
   );
-  const googleSttReady = Boolean(process.env.GOOGLE_STT_API_KEY?.trim());
+  const whisperReady = isRuntimeItemEnabledSync('WHISPER_STT') && Boolean(whisperBase && whisperKey);
+  const googleSttReady =
+    isRuntimeItemEnabledSync('GOOGLE_STT') &&
+    Boolean(getDecryptedVaultSecretSync('GOOGLE_STT') || process.env.GOOGLE_STT_API_KEY?.trim());
 
   return [
     {
@@ -62,8 +79,8 @@ export function listAvailableSttProviders(): VoiceStudioProviderInfo[] {
       supportsTimestamps: true,
       supportsWordTimings: true,
       note: whisperReady
-        ? 'Connected via WHISPER_API_URL with word-level timestamps.'
-        : 'Set WHISPER_API_URL and WHISPER_API_KEY in server secrets for word timings.',
+        ? 'Connected via Pro Admin Panel / server configuration with word-level timestamps.'
+        : 'Configure WHISPER_STT key & Base URL in Pro Admin Panel → API & Secrets for word timings.',
     },
     {
       id: 'google_stt',
@@ -73,8 +90,8 @@ export function listAvailableSttProviders(): VoiceStudioProviderInfo[] {
       supportsTimestamps: true,
       supportsWordTimings: true,
       note: googleSttReady
-        ? 'Connected via GOOGLE_STT_API_KEY with word timings & diarization.'
-        : 'Set GOOGLE_STT_API_KEY in server secrets.',
+        ? 'Connected via Pro Admin Panel / server configuration with word timings & diarization.'
+        : 'Configure GOOGLE_STT API key in Pro Admin Panel → API & Secrets.',
     },
   ];
 }
@@ -368,12 +385,12 @@ async function transcribeChunkWithWhisperCompat(params: {
   languageHint: string;
   signal?: AbortSignal;
 }): Promise<ChunkTranscriptionResult> {
-  const apiUrl = process.env.WHISPER_API_URL?.trim();
-  const apiKey = process.env.WHISPER_API_KEY?.trim();
-  const model = process.env.WHISPER_MODEL?.trim() || 'whisper-1';
+  const apiUrl = getEffectiveBaseUrlSync('WHISPER_STT', 'https://api.openai.com/v1');
+  const apiKey = await resolveUnifiedProviderKey('WHISPER_STT', 'WHISPER_API_KEY');
+  const model = getEffectiveDefaultModelSync('WHISPER_STT', 'whisper-1');
 
   if (!apiUrl || !apiKey) {
-    throw new Error('Whisper-compatible STT is not configured (set WHISPER_API_URL and WHISPER_API_KEY).');
+    throw new Error('Whisper-compatible STT is not configured (set WHISPER_STT in Pro Admin Panel → API & Secrets).');
   }
   throwIfAborted(params.signal);
 
@@ -463,9 +480,9 @@ async function transcribeChunkWithGoogleStt(params: {
   enableDiarization: boolean;
   signal?: AbortSignal;
 }): Promise<ChunkTranscriptionResult> {
-  const apiKey = process.env.GOOGLE_STT_API_KEY?.trim();
+  const apiKey = await resolveUnifiedProviderKey('GOOGLE_STT', 'GOOGLE_STT_API_KEY');
   if (!apiKey) {
-    throw new Error('Google Cloud STT is not configured (set GOOGLE_STT_API_KEY).');
+    throw new Error('Google Cloud STT is not configured (set GOOGLE_STT in Pro Admin Panel → API & Secrets).');
   }
   throwIfAborted(params.signal);
 
@@ -601,12 +618,39 @@ export async function transcribeAudioChunkWithFallback(params: {
         ];
 
   const uniqueOrdered = Array.from(new Set(ordered));
-  const available = listAvailableSttProviders();
-  const candidates = uniqueOrdered.filter((id) => available.find((p) => p.id === id)?.configured);
+  await loadRuntimeSecretsMap().catch(() => ({}));
+  const controls = await getApiKeyControls().catch(() => null);
+  const [whisperManaged, googleManaged] = await Promise.all([
+    listActiveProviderKeys('WHISPER_STT').catch(() => []),
+    listActiveProviderKeys('GOOGLE_STT').catch(() => []),
+  ]);
+  const whisperReady =
+    isProviderControlEnabled('WHISPER_STT', controls) &&
+    Boolean(
+      getEffectiveBaseUrlSync('WHISPER_STT', 'https://api.openai.com/v1') &&
+        (whisperManaged.length > 0 ||
+          getDecryptedVaultSecretSync('WHISPER_STT') ||
+          (controls?.useEnvFallback !== false && process.env.WHISPER_API_KEY?.trim()))
+    );
+  const googleReady =
+    isProviderControlEnabled('GOOGLE_STT', controls) &&
+    Boolean(
+      googleManaged.length > 0 ||
+        getDecryptedVaultSecretSync('GOOGLE_STT') ||
+        (controls?.useEnvFallback !== false && process.env.GOOGLE_STT_API_KEY?.trim())
+    );
+  const geminiReady = isGeminiConfigured() && isProviderControlEnabled('GEMINI', controls);
+
+  const candidates = uniqueOrdered.filter((id) => {
+    if (id === 'gemini_transcribe') return geminiReady;
+    if (id === 'whisper_compat') return whisperReady;
+    if (id === 'google_stt') return googleReady;
+    return false;
+  });
 
   if (candidates.length === 0) {
     throw new Error(
-      'No speech-to-text provider is configured on the server. Please configure GEMINI_API_KEY (or optional WHISPER_API_URL / GOOGLE_STT_API_KEY) in server secrets.'
+      'No speech-to-text provider is active. Enable Gemini, Whisper STT, or Google Cloud STT in Pro Admin Panel → API & Secrets.'
     );
   }
 

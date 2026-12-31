@@ -40,7 +40,9 @@ import {
   detectSilenceRanges,
   embedSoftSubtitlesIntoVideo,
   extractNormalizedAudio,
+  parseFfmpegProbeOutput,
   probeMediaFile,
+  probeMediaFileViaFfmpeg,
   splitAudioIntoChunks,
 } from '../src/services/voiceStudio/mediaProcessor.ts';
 import {
@@ -295,6 +297,16 @@ test('FFmpeg pipeline probes media, computes real waveform, extracts audio, and 
     assert.equal(probe.hasAudio, true);
     assert.ok(probe.durationSec >= 1.5 && probe.durationSec <= 2.6);
 
+    // Verify real ffmpeg -i fallback produces matching metadata when ffprobe is unavailable
+    const fallbackProbe = await probeMediaFileViaFfmpeg(videoPath);
+    assert.equal(fallbackProbe.hasVideo, true);
+    assert.equal(fallbackProbe.hasAudio, true);
+    assert.equal(fallbackProbe.videoCodec, 'h264');
+    assert.equal(fallbackProbe.audioCodec, 'aac');
+    assert.equal(fallbackProbe.width, 320);
+    assert.equal(fallbackProbe.height, 180);
+    assert.ok(fallbackProbe.durationSec >= 1.5 && fallbackProbe.durationSec <= 2.6);
+
     const { media, thumbnailDataUrl } = await buildMediaMetadata({
       filePath: videoPath,
       originalFilename: 'sample.mp4',
@@ -448,4 +460,23 @@ test('V2 exports: CSV formula-injection guard, chapters TXT, summary TXT, and re
   // Real word timings SHOULD emit \k tags with clipped offset timing
   assert.ok(karaokeAss.includes('{\\k80}বাংলা'));
   assert.ok(karaokeAss.includes('{\\k110}টেক্সট'));
+});
+
+test('parseFfmpegProbeOutput parses real stderr from FFmpeg 4.x and 7.x', () => {
+  const sampleStderr = `
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+  Duration: 00:01:23.45, start: 0.000000, bitrate: 812 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 1080x1920, 30 fps
+  Stream #0:1[0x2](eng): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s
+`;
+  const parsed = parseFfmpegProbeOutput(sampleStderr);
+  assert.equal(parsed.durationSec, 83.45);
+  assert.equal(parsed.hasVideo, true);
+  assert.equal(parsed.videoCodec, 'h264');
+  assert.equal(parsed.width, 1080);
+  assert.equal(parsed.height, 1920);
+  assert.equal(parsed.hasAudio, true);
+  assert.equal(parsed.audioCodec, 'aac');
+  assert.equal(parsed.sampleRate, 48000);
+  assert.equal(parsed.channels, 2);
 });

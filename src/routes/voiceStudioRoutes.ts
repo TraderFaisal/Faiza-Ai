@@ -94,11 +94,9 @@ import {
   updateTranslationSegments,
   upsertProjectTranslation,
 } from '../services/voiceStudio/voiceStudioStore.ts';
+import { getEffectiveVoiceStreamSecretSync } from '../services/admin/runtimeSecretsVault.ts';
 
 type RateLimitFn = (key: string, maxRequests?: number, windowMs?: number) => boolean;
-
-const STREAM_SIGNING_SECRET =
-  process.env.API_KEY_ENCRYPTION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -109,7 +107,7 @@ function isValidUuid(id: unknown): id is string {
 function signMediaStreamToken(projectId: string, userId: number, ttlSec = 1800): { exp: number; uid: number; sig: string } {
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
   const payload = `${projectId}:${userId}:${exp}`;
-  const sig = crypto.createHmac('sha256', STREAM_SIGNING_SECRET).update(payload).digest('hex');
+  const sig = crypto.createHmac('sha256', getEffectiveVoiceStreamSecretSync()).update(payload).digest('hex');
   return { exp, uid: userId, sig };
 }
 
@@ -124,7 +122,7 @@ function verifyMediaStreamToken(projectId: string, uidRaw: unknown, expRaw: unkn
     return null;
   }
   const payload = `${projectId}:${uid}:${exp}`;
-  const expected = crypto.createHmac('sha256', STREAM_SIGNING_SECRET).update(payload).digest('hex');
+  const expected = crypto.createHmac('sha256', getEffectiveVoiceStreamSecretSync()).update(payload).digest('hex');
   try {
     const a = Buffer.from(sig, 'hex');
     const b = Buffer.from(expected, 'hex');

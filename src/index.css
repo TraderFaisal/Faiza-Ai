@@ -2448,6 +2448,130 @@
   filter: blur(4px);
 }
 
+.faiza-boot-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.09) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 68% 60% at 50% 45%, rgba(0, 0, 0, 0.95) 0%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 60% at 50% 45%, rgba(0, 0, 0, 0.95) 0%, transparent 78%);
+}
+
+.faiza-boot-wordmark {
+  background: linear-gradient(
+    110deg,
+    #cbd5e1 0%,
+    #f8fafc 32%,
+    #bae6fd 50%,
+    #f8fafc 68%,
+    #a5b4fc 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: faizaBootWordmarkSheen 5.5s ease-in-out infinite;
+}
+
+.faiza-boot-progress-fill {
+  background: linear-gradient(90deg, #6366f1 0%, #77ddf7 58%, #f5be16 100%);
+  box-shadow: 0 0 12px rgba(119, 221, 247, 0.45);
+}
+
+.faiza-boot-progress-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  animation: faizaBootProgressSheen 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.faiza-boot-orbit-slow {
+  animation: faizaBootSpin 28s linear infinite;
+}
+
+.faiza-boot-orbit-reverse {
+  animation: faizaBootSpinReverse 18s linear infinite;
+}
+
+.faiza-boot-breathe {
+  animation: faizaBootBreathe 3.8s ease-in-out infinite;
+}
+
+.faiza-boot-enter {
+  animation: faizaBootFadeUp 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.faiza-boot-enter-delay {
+  animation: faizaBootFadeUp 520ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+
+.faiza-boot-enter-delay-2 {
+  animation: faizaBootFadeUp 560ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+}
+
+@keyframes faizaBootSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes faizaBootSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes faizaBootBreathe {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes faizaBootFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes faizaBootWordmarkSheen {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes faizaBootProgressSheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .faiza-gold-badge::after,
   .faiza-gold-pro,
@@ -2457,7 +2581,15 @@
   .faiza-plan-gold-royal,
   .faiza-plan-gold-royal::after,
   .faiza-caption-card:hover::after,
-  .faiza-caption-card-premium::after {
+  .faiza-caption-card-premium::after,
+  .faiza-boot-orbit-slow,
+  .faiza-boot-orbit-reverse,
+  .faiza-boot-breathe,
+  .faiza-boot-wordmark,
+  .faiza-boot-progress-sheen,
+  .faiza-boot-enter,
+  .faiza-boot-enter-delay,
+  .faiza-boot-enter-delay-2 {
     animation: none !important;
   }
 }
@@ -2470,7 +2602,15 @@ html[data-reduced-motion='true'] .faiza-plan-gold-popular::after,
 html[data-reduced-motion='true'] .faiza-plan-gold-royal,
 html[data-reduced-motion='true'] .faiza-plan-gold-royal::after,
 html[data-reduced-motion='true'] .faiza-caption-card:hover::after,
-html[data-reduced-motion='true'] .faiza-caption-card-premium::after {
+html[data-reduced-motion='true'] .faiza-caption-card-premium::after,
+html[data-reduced-motion='true'] .faiza-boot-orbit-slow,
+html[data-reduced-motion='true'] .faiza-boot-orbit-reverse,
+html[data-reduced-motion='true'] .faiza-boot-breathe,
+html[data-reduced-motion='true'] .faiza-boot-wordmark,
+html[data-reduced-motion='true'] .faiza-boot-progress-sheen,
+html[data-reduced-motion='true'] .faiza-boot-enter,
+html[data-reduced-motion='true'] .faiza-boot-enter-delay,
+html[data-reduced-motion='true'] .faiza-boot-enter-delay-2 {
   animation: none !important;
 }
 

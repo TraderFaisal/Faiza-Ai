@@ -40,6 +40,8 @@ import {
   revokeLicenseAdmin,
   updatePaymentStatusAdmin,
 } from '../services/licensing/licenseEngine.ts';
+import { resolveUnifiedProviderKey } from '../services/gemini/apiKeyManager.ts';
+import { getEffectiveAppUrlSync } from '../services/admin/runtimeSecretsVault.ts';
 import type { PaymentStatus, PlanLimits } from '../types/faiza.ts';
 
 export function createLicensingRouter(checkRateLimit: (key: string, max?: number, windowMs?: number) => boolean) {
@@ -493,9 +495,11 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
           : null;
       const planDurationText = durationDays ? `${durationDays}-Day Plan` : 'Lifetime License';
 
-      // If STRIPE_SECRET_KEY is configured and method is STRIPE, create real Stripe Checkout Session
-      if (method === 'STRIPE' && process.env.STRIPE_SECRET_KEY) {
-        const appUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+      // If Stripe is enabled and configured (via Pro Admin Panel or ENV), create real Stripe Checkout Session
+      const stripeSecretKey =
+        method === 'STRIPE' ? await resolveUnifiedProviderKey('STRIPE', 'STRIPE_SECRET_KEY') : null;
+      if (method === 'STRIPE' && stripeSecretKey) {
+        const appUrl = getEffectiveAppUrlSync(`${req.protocol}://${req.get('host')}`);
         const params = new URLSearchParams({
           mode: 'payment',
           'success_url': `${appUrl}/?payment_verify={CHECKOUT_SESSION_ID}`,
@@ -511,7 +515,7 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
+            Authorization: `Bearer ${stripeSecretKey}`,
             'Content-Type': 'application/x-www-form-urlencoded',
           },
           body: params.toString(),
@@ -601,10 +605,14 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         return res.json({ verified: true, payment });
       }
 
-      if (payment.paymentProvider === 'STRIPE' && payment.gatewayTransactionId && process.env.STRIPE_SECRET_KEY) {
+      const stripeSecretForVerify =
+        payment.paymentProvider === 'STRIPE' && payment.gatewayTransactionId
+          ? await resolveUnifiedProviderKey('STRIPE', 'STRIPE_SECRET_KEY')
+          : null;
+      if (payment.paymentProvider === 'STRIPE' && payment.gatewayTransactionId && stripeSecretForVerify) {
         const stripeRes = await fetch(
           `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(payment.gatewayTransactionId)}`,
-          { headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` } }
+          { headers: { Authorization: `Bearer ${stripeSecretForVerify}` } }
         );
         const session = (await stripeRes.json()) as { payment_status?: string };
         if (stripeRes.ok && session.payment_status === 'paid') {

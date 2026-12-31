@@ -181,7 +181,7 @@ export function createPublicApisRouter(
   });
 
   // Admin force-refresh shortcut
-  router.post('/admin/public-apis/sync', requireAdmin, async (_req, res) => {
+  router.post('/admin/public-apis/sync', requireAuth, requireAdmin, async (_req, res) => {
     try {
       const result = await syncPublicApisCatalog({ force: true });
       const syncState = await getCatalogSyncState();

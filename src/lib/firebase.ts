@@ -113,6 +113,56 @@ export function handleFirestoreError(
 }
 
 let onlineRetryAttached = false;
+let connectionCheckPromise: Promise<boolean> | null = null;
+let pendingProfileSyncUser: User | null = null;
+let profileSyncOnlineListenerAttached = false;
+
+export function isTransientNetworkOrAuthError(err: unknown): boolean {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '').toLowerCase() : '';
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+
+  if (
+    code === 'permission-denied' ||
+    code === 'unauthenticated' ||
+    code === 'invalid-argument' ||
+    code === 'failed-precondition' ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  ) {
+    return false;
+  }
+
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'auth/network-request-failed' ||
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('auth/network-request-failed') ||
+    msg.includes('fetching auth token failed') ||
+    msg.includes('network-request-failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('fetch failed')
+  );
+}
+
+async function waitForAuthReady(timeoutMs = 3000): Promise<void> {
+  if (typeof auth.authStateReady !== 'function') return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      auth.authStateReady(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } catch {
+    // Proceed even if authStateReady rejects transiently
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 async function verifyFirestoreConfigViaRest(): Promise<'ok' | 'config_error' | 'network_error'> {
   if (typeof fetch !== 'function') return 'network_error';
@@ -142,71 +192,89 @@ async function verifyFirestoreConfigViaRest(): Promise<'ok' | 'config_error' | '
   }
 }
 
+function attachOnlineRetryForConnection(): void {
+  if (onlineRetryAttached || typeof window === 'undefined') return;
+  onlineRetryAttached = true;
+  window.addEventListener(
+    'online',
+    () => {
+      onlineRetryAttached = false;
+      void testConnection();
+    },
+    { once: true }
+  );
+}
+
 export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    attachOnlineRetryForConnection();
     return false;
   }
+  if (connectionCheckPromise) {
+    return connectionCheckPromise;
+  }
 
-  const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
-  const retryDelays = [0, 1500, 3500];
-
-  let lastError: unknown = null;
-  for (const delayMs of retryDelays) {
-    if (delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
+  connectionCheckPromise = (async () => {
+    await waitForAuthReady(3000);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      attachOnlineRetryForConnection();
       return false;
     }
-    try {
-      await probe();
-      return true;
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('client is offline') && !msg.includes('unavailable')) {
+
+    const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
+    const retryDelays = [0, 1500, 3500];
+
+    let lastError: unknown = null;
+    for (const delayMs of retryDelays) {
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        attachOnlineRetryForConnection();
         return false;
       }
-    }
-  }
-
-  const lastMsg = lastError instanceof Error ? lastError.message : String(lastError || '');
-  if (
-    (lastMsg.includes('client is offline') || lastMsg.includes('unavailable')) &&
-    (typeof navigator === 'undefined' || navigator.onLine !== false)
-  ) {
-    const restStatus = await verifyFirestoreConfigViaRest();
-    if (restStatus === 'config_error') {
-      console.error('Please check your Firebase configuration (Firestore database or API key rejected).');
-    } else if (restStatus === 'ok') {
-      console.warn(
-        'Firestore real-time transport is temporarily unavailable, but Firebase configuration is valid. The app will retry automatically.'
-      );
-    } else {
-      console.warn(
-        'Firestore backend is currently unreachable from this network. Operating in offline fallback until connectivity returns.'
-      );
+      try {
+        await probe();
+        return true;
+      } catch (err) {
+        lastError = err;
+        if (!isTransientNetworkOrAuthError(err)) {
+          return false;
+        }
+      }
     }
 
-    if (!onlineRetryAttached && typeof window !== 'undefined') {
-      onlineRetryAttached = true;
-      window.addEventListener(
-        'online',
-        () => {
-          onlineRetryAttached = false;
-          void testConnection();
-        },
-        { once: true }
-      );
+    if (
+      lastError &&
+      isTransientNetworkOrAuthError(lastError) &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      const restStatus = await verifyFirestoreConfigViaRest();
+      if (restStatus === 'config_error') {
+        console.error('Please check your Firebase configuration (Firestore database or API key rejected).');
+      } else if (restStatus === 'ok') {
+        console.warn(
+          'Firestore real-time transport is temporarily unavailable, but Firebase configuration is valid. The app will retry automatically.'
+        );
+      } else {
+        console.warn(
+          'Firestore backend is currently unreachable from this network. Operating in offline fallback until connectivity returns.'
+        );
+      }
+      attachOnlineRetryForConnection();
     }
-  }
-  return false;
+    return false;
+  })().finally(() => {
+    connectionCheckPromise = null;
+  });
+
+  return connectionCheckPromise;
 }
 
 if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
-  }, 500);
+  }, 1000);
 }
 
 // In-memory only cache for Google OAuth access token (never persisted in localStorage/sessionStorage)
@@ -721,10 +789,35 @@ export async function connectGmailAccount(options?: {
   }
 }
 
+function scheduleUserSyncOnReconnect(user: User): void {
+  pendingProfileSyncUser = user;
+  if (profileSyncOnlineListenerAttached || typeof window === 'undefined') return;
+  profileSyncOnlineListenerAttached = true;
+  window.addEventListener(
+    'online',
+    () => {
+      profileSyncOnlineListenerAttached = false;
+      const userToSync = pendingProfileSyncUser;
+      pendingProfileSyncUser = null;
+      if (userToSync && auth.currentUser?.uid === userToSync.uid) {
+        void syncUserAccountToFirestore(userToSync);
+      }
+    },
+    { once: true }
+  );
+}
+
 // Defensive Firestore user profile sync synchronized with firebase-blueprint.json & firestore.rules
 export async function syncUserAccountToFirestore(user: User): Promise<void> {
   if (!user.uid || !user.email || !user.emailVerified) return;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(user.uid)) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    scheduleUserSyncOnReconnect(user);
+    return;
+  }
+
+  await waitForAuthReady(3000);
+  if (auth.currentUser?.uid !== user.uid) return;
 
   const cleanEmail = user.email.trim().slice(0, 254);
   const cleanDisplayName = (user.displayName || cleanEmail.split('@')[0] || 'FAIZA User')
@@ -738,8 +831,8 @@ export async function syncUserAccountToFirestore(user: User): Promise<void> {
   try {
     existingSnap = await getDoc(userRef);
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('client is offline') || msg.includes('unavailable')) {
+    if (isTransientNetworkOrAuthError(error)) {
+      scheduleUserSyncOnReconnect(user);
       return;
     }
     handleFirestoreError(error, OperationType.GET, path);
@@ -769,8 +862,8 @@ export async function syncUserAccountToFirestore(user: User): Promise<void> {
       });
     }
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('client is offline') || msg.includes('unavailable')) {
+    if (isTransientNetworkOrAuthError(error)) {
+      scheduleUserSyncOnReconnect(user);
       return;
     }
     handleFirestoreError(error, OperationType.WRITE, path);

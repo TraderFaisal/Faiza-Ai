@@ -45,7 +45,7 @@ function getBundledStaticPath(kind: MediaBinaryKind): string | null {
     if (kind === 'ffmpeg') {
       const mod = req('ffmpeg-static') as string | { default?: string; path?: string } | null;
       const p = typeof mod === 'string' ? mod : mod?.default || mod?.path || null;
-      if (p && typeof p === 'string') return path.resolve(p);
+      if (p && typeof p === 'string' && fs.existsSync(path.resolve(p))) return path.resolve(p);
     } else {
       const mod = req('ffprobe-static') as string | { path?: string; default?: { path?: string } | string } | null;
       const p =
@@ -58,10 +58,40 @@ function getBundledStaticPath(kind: MediaBinaryKind): string | null {
               : typeof mod?.default?.path === 'string'
                 ? mod.default.path
                 : null;
-      if (p && typeof p === 'string') return path.resolve(p);
+      if (p && typeof p === 'string' && fs.existsSync(path.resolve(p))) return path.resolve(p);
     }
   } catch {
-    // Optional bundled binary package not installed or unreadable
+    // Optional bundled binary package not resolvable via import.meta.url; fall through to cwd lookup
+  }
+
+  // Fallback cwd-relative lookups (handles bundled production builds where import.meta.url moves)
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const osPlatform = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux';
+  const cpuArch = process.arch === 'arm64' ? 'arm64' : process.arch === 'ia32' ? 'ia32' : 'x64';
+  const cwdCandidates =
+    kind === 'ffmpeg'
+      ? [path.resolve(process.cwd(), 'node_modules', 'ffmpeg-static', `ffmpeg${exe}`)]
+      : [
+          path.resolve(
+            process.cwd(),
+            'node_modules',
+            'ffprobe-static',
+            'bin',
+            osPlatform,
+            cpuArch,
+            `ffprobe${exe}`
+          ),
+          path.resolve(process.cwd(), 'node_modules', 'ffprobe-static', `ffprobe${exe}`),
+        ];
+
+  for (const candidate of cwdCandidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // skip unreadable candidate
+    }
   }
   return null;
 }
@@ -251,21 +281,45 @@ export async function getMediaEngineDiagnostics(forceRefresh = false): Promise<M
   return data;
 }
 
+function propagateBinaryToEnv(info: MediaBinaryInfo): void {
+  if (!info.available || !info.path || !path.isAbsolute(info.path)) return;
+  const envKey = info.kind === 'ffmpeg' ? 'FFMPEG_PATH' : 'FFPROBE_PATH';
+  if (!process.env[envKey]?.trim()) {
+    process.env[envKey] = info.path;
+  }
+  const dir = path.dirname(info.path);
+  const currentPath = process.env.PATH || '';
+  const dirs = currentPath.split(path.delimiter).filter(Boolean);
+  if (!dirs.includes(dir)) {
+    process.env.PATH = currentPath ? `${dir}${path.delimiter}${currentPath}` : dir;
+  }
+}
+
 export async function verifyMediaBinariesAtStartup(): Promise<MediaEngineDiagnostics> {
   const diag = await getMediaEngineDiagnostics(true);
   if (diag.ffmpeg.available) {
+    propagateBinaryToEnv(diag.ffmpeg);
     console.log(
       `[MediaEngine] ffmpeg READY (${diag.ffmpeg.source}): ${diag.ffmpeg.path} — ${diag.ffmpeg.version}`
     );
   } else {
-    console.error(`[MediaEngine] ffmpeg UNAVAILABLE: ${diag.ffmpeg.error}`);
+    console.error(
+      `[MediaEngine] ffmpeg UNAVAILABLE: ${diag.ffmpeg.error} | Searched: ${diag.ffmpeg.searchedCandidates.join(', ')}`
+    );
   }
   if (diag.ffprobe.available) {
+    propagateBinaryToEnv(diag.ffprobe);
     console.log(
       `[MediaEngine] ffprobe READY (${diag.ffprobe.source}): ${diag.ffprobe.path} — ${diag.ffprobe.version}`
     );
+  } else if (diag.ffmpeg.available) {
+    console.warn(
+      `[MediaEngine] ffprobe UNAVAILABLE (${diag.ffprobe.error}); real metadata probing will fall back to ffmpeg -i.`
+    );
   } else {
-    console.error(`[MediaEngine] ffprobe UNAVAILABLE: ${diag.ffprobe.error}`);
+    console.error(
+      `[MediaEngine] ffprobe UNAVAILABLE: ${diag.ffprobe.error} | Searched: ${diag.ffprobe.searchedCandidates.join(', ')}`
+    );
   }
   return diag;
 }

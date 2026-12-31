@@ -47,6 +47,11 @@ import {
 import { createCreativeCatalogRouter } from './src/routes/creativeCatalogRoutes.ts';
 import { createTemplatePurchaseRouter } from './src/routes/templatePurchaseRoutes.ts';
 import { createCaptionStudioRouter } from './src/routes/captionStudioRoutes.ts';
+import { createEduHubRouter } from './src/routes/eduHubRoutes.ts';
+import { createBooksRouter } from './src/routes/booksRoutes.ts';
+import { createBooksV2Router } from './src/routes/booksV2Routes.ts';
+import { bootstrapFaizaBooksData } from './src/services/books/bootstrap.ts';
+import { startFaizaBooksScheduler } from './src/services/books/schedulerService.ts';
 import { createAiOrchestratorRouter } from './src/routes/aiOrchestratorRoutes.ts';
 import { executeOrchestratedStream } from './src/services/aiOrchestrator/orchestrator.ts';
 import type { NormalizedAttachment, NormalizedMessage, NormalizedToolResult } from './src/types/aiOrchestrator.ts';
@@ -117,6 +122,7 @@ import {
   refreshApiKeyCache,
   resolveGeminiKeyCandidates,
 } from './src/services/gemini/apiKeyManager.ts';
+import { hydrateRuntimeSecretsVault } from './src/services/admin/runtimeSecretsVault.ts';
 import { buildFaizaSystemPrompt } from './src/services/gemini/promptBuilder.ts';
 import {
   SAVAGE_15_STYLES,
@@ -871,6 +877,59 @@ async function startServer() {
       needColumn('users', 'last_device_reset_at', `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_device_reset_at TIMESTAMPTZ`);
       needColumn('users', 'device_reset_count', `ALTER TABLE users ADD COLUMN IF NOT EXISTS device_reset_count INTEGER NOT NULL DEFAULT 0`);
 
+      // AI Sir — Smart Education & Learning Hub tables (idempotent migrations)
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_student_profiles (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, student_name TEXT NOT NULL DEFAULT 'Student', class_level TEXT NOT NULL DEFAULT '10', board TEXT NOT NULL DEFAULT 'Dhaka', preferred_language TEXT NOT NULL DEFAULT 'bangla', memory_consent BOOLEAN NOT NULL DEFAULT false, target_exam_name TEXT NOT NULL DEFAULT 'SSC Final Exam', target_exam_date TEXT, daily_goal_minutes INTEGER NOT NULL DEFAULT 120, selected_subject_id TEXT, learning_notes_summary TEXT NOT NULL DEFAULT '', updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_tutor_sessions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, class_level TEXT NOT NULL DEFAULT '10', subject_id TEXT NOT NULL, subject_name TEXT NOT NULL, chapter_title TEXT NOT NULL DEFAULT 'General', topic TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT 'bangla', curriculum_edition TEXT NOT NULL DEFAULT 'NCTB Class 9–10', messages_json JSONB NOT NULL DEFAULT '[]'::jsonb, study_notes_json JSONB NOT NULL DEFAULT '[]'::jsonb, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_tutor_sessions_user_idx ON edu_tutor_sessions (user_id, updated_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_math_history (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, category TEXT NOT NULL DEFAULT 'algebra', problem_text TEXT NOT NULL, language TEXT NOT NULL DEFAULT 'bangla', image_attached BOOLEAN NOT NULL DEFAULT false, result_json JSONB NOT NULL, provider_used TEXT, model_used TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_math_history_user_idx ON edu_math_history (user_id, created_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_mcq_sets (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, class_level TEXT NOT NULL DEFAULT '10', subject_id TEXT NOT NULL, subject_name TEXT NOT NULL, chapter_title TEXT NOT NULL DEFAULT 'General', topic TEXT NOT NULL DEFAULT '', difficulty TEXT NOT NULL DEFAULT 'medium', question_count INTEGER NOT NULL DEFAULT 10, questions_json JSONB NOT NULL DEFAULT '[]'::jsonb, best_score INTEGER, last_score INTEGER, attempts_count INTEGER NOT NULL DEFAULT 0, provider_used TEXT, model_used TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_mcq_sets_user_idx ON edu_mcq_sets (user_id, created_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_exams (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, exam_type TEXT NOT NULL DEFAULT 'ssc_mock', class_level TEXT NOT NULL DEFAULT '10', subject_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb, subject_names_json JSONB NOT NULL DEFAULT '[]'::jsonb, chapter_title TEXT NOT NULL DEFAULT 'Mixed Chapters', duration_sec INTEGER NOT NULL DEFAULT 900, started_at TIMESTAMP NOT NULL DEFAULT NOW(), ends_at TIMESTAMP NOT NULL, submitted_at TIMESTAMP, status TEXT NOT NULL DEFAULT 'in_progress', auto_submitted BOOLEAN NOT NULL DEFAULT false, parent_exam_id UUID, questions_json JSONB NOT NULL DEFAULT '[]'::jsonb, answers_json JSONB NOT NULL DEFAULT '{}'::jsonb, review_flags_json JSONB NOT NULL DEFAULT '[]'::jsonb, analysis_json JSONB, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_exams_user_idx ON edu_exams (user_id, created_at)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_exams_status_idx ON edu_exams (user_id, status)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_ocr_scans (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, source_mode TEXT NOT NULL DEFAULT 'upload', detected_language TEXT NOT NULL DEFAULT 'Auto', raw_text TEXT NOT NULL, formatted_text TEXT NOT NULL, suggested_corrections TEXT, correction_summary TEXT, correction_status TEXT NOT NULL DEFAULT 'none', active_text TEXT NOT NULL, math_formulas_json JSONB NOT NULL DEFAULT '[]'::jsonb, headings_json JSONB NOT NULL DEFAULT '[]'::jsonb, provider_used TEXT, model_used TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_ocr_scans_user_idx ON edu_ocr_scans (user_id, created_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_pdf_documents (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, subject_name TEXT NOT NULL DEFAULT 'General', chapter_title TEXT NOT NULL DEFAULT '', filename TEXT NOT NULL, page_count INTEGER NOT NULL DEFAULT 1, size_bytes INTEGER NOT NULL DEFAULT 0, chunks_json JSONB NOT NULL DEFAULT '[]'::jsonb, artifacts_json JSONB NOT NULL DEFAULT '{}'::jsonb, provider_used TEXT, model_used TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_pdf_documents_user_idx ON edu_pdf_documents (user_id, created_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_homework_items (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, subject_name TEXT NOT NULL, chapter_title TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', estimated_minutes INTEGER NOT NULL DEFAULT 45, scheduled_date TEXT, scheduled_slot TEXT, status TEXT NOT NULL DEFAULT 'pending', notes TEXT NOT NULL DEFAULT '', reminder_enabled BOOLEAN NOT NULL DEFAULT false, reminder_at TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_homework_user_due_idx ON edu_homework_items (user_id, due_date)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_practice_logs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, tool_kind TEXT NOT NULL, mode TEXT NOT NULL DEFAULT 'conversation', minutes_spent INTEGER NOT NULL DEFAULT 5, payload_json JSONB NOT NULL DEFAULT '{}'::jsonb, provider_used TEXT, model_used TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS edu_practice_logs_user_kind_idx ON edu_practice_logs (user_id, tool_kind, created_at)`);
+
+      // FAIZA BOOKS — Digital Bookstore, Sales, Library & Admin tables (idempotent migrations)
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_categories (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', image_url TEXT, parent_id UUID, sort_order INTEGER NOT NULL DEFAULT 0, is_active BOOLEAN NOT NULL DEFAULT true, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_categories_sort_idx ON book_categories (sort_order, is_active)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_authors (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, bio TEXT NOT NULL DEFAULT '', photo_url TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_publishers (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', website TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS books (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title TEXT NOT NULL, subtitle TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', category_id UUID REFERENCES book_categories(id) ON DELETE SET NULL, author_id UUID REFERENCES book_authors(id) ON DELETE SET NULL, publisher_id UUID REFERENCES book_publishers(id) ON DELETE SET NULL, cover_url TEXT, preview_images_json JSONB NOT NULL DEFAULT '[]'::jsonb, language TEXT NOT NULL DEFAULT 'Bangla', page_count INTEGER NOT NULL DEFAULT 0, published_date TEXT, isbn TEXT, tags_json JSONB NOT NULL DEFAULT '[]'::jsonb, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', is_free BOOLEAN NOT NULL DEFAULT false, original_price_bdt INTEGER NOT NULL DEFAULT 0, selling_price_bdt INTEGER NOT NULL DEFAULT 0, sale_price_bdt INTEGER, sale_starts_at TIMESTAMP, sale_ends_at TIMESTAMP, access_policy TEXT NOT NULL DEFAULT 'read_and_download', access_duration_days INTEGER, status TEXT NOT NULL DEFAULT 'draft', is_featured BOOLEAN NOT NULL DEFAULT false, is_bestseller BOOLEAN NOT NULL DEFAULT false, is_trending BOOLEAN NOT NULL DEFAULT false, is_editors_choice BOOLEAN NOT NULL DEFAULT false, rating_avg_x10 INTEGER NOT NULL DEFAULT 0, rating_count INTEGER NOT NULL DEFAULT 0, sales_count INTEGER NOT NULL DEFAULT 0, downloads_count INTEGER NOT NULL DEFAULT 0, views_count INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS books_status_cat_idx ON books (status, category_id, created_at)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS books_featured_idx ON books (status, is_featured, is_bestseller)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS books_sales_idx ON books (status, sales_count)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_files (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, format TEXT NOT NULL DEFAULT 'pdf', storage_key TEXT NOT NULL UNIQUE, original_filename TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL DEFAULT '', is_primary BOOLEAN NOT NULL DEFAULT true, uploaded_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_files_book_idx ON book_files (book_id, is_primary)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_coupons (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), code TEXT NOT NULL UNIQUE, discount_type TEXT NOT NULL DEFAULT 'percent', discount_value INTEGER NOT NULL, min_order_bdt INTEGER NOT NULL DEFAULT 0, max_discount_bdt INTEGER, usage_limit INTEGER, used_count INTEGER NOT NULL DEFAULT 0, expires_at TIMESTAMP, is_active BOOLEAN NOT NULL DEFAULT true, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_orders (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), order_ref TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, subtotal_bdt INTEGER NOT NULL, discount_bdt INTEGER NOT NULL DEFAULT 0, total_bdt INTEGER NOT NULL, coupon_code TEXT, currency TEXT NOT NULL DEFAULT 'BDT', payment_method TEXT NOT NULL, payment_status TEXT NOT NULL DEFAULT 'pending', transaction_id TEXT, sender_number TEXT, gateway_ref TEXT, gateway_payload_json JSONB, idempotency_key TEXT UNIQUE, admin_note TEXT, paid_at TIMESTAMP, refunded_at TIMESTAMP, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_orders_user_idx ON book_orders (user_id, created_at)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_orders_status_idx ON book_orders (payment_status, created_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_order_items (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), order_id UUID NOT NULL REFERENCES book_orders(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE RESTRICT, title_snapshot TEXT NOT NULL, unit_price_bdt INTEGER NOT NULL, discount_bdt INTEGER NOT NULL DEFAULT 0, final_price_bdt INTEGER NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_order_items_order_idx ON book_order_items (order_id)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_payments (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), order_id UUID NOT NULL REFERENCES book_orders(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, gateway TEXT NOT NULL, mode TEXT NOT NULL DEFAULT 'sandbox', amount_bdt INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'BDT', transaction_id TEXT, gateway_payment_id TEXT, status TEXT NOT NULL DEFAULT 'pending', verified_on_server BOOLEAN NOT NULL DEFAULT false, raw_response_json JSONB, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_payments_order_idx ON book_payments (order_id)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_payments_tx_idx ON book_payments (transaction_id)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS user_book_entitlements (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, order_id UUID REFERENCES book_orders(id) ON DELETE SET NULL, source TEXT NOT NULL DEFAULT 'purchase', granted_at TIMESTAMP NOT NULL DEFAULT NOW(), expires_at TIMESTAMP, is_revoked BOOLEAN NOT NULL DEFAULT false, revoked_reason TEXT, UNIQUE (user_id, book_id))`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS user_book_entitlements_user_idx ON user_book_entitlements (user_id, is_revoked)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS user_book_library (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, is_favorite BOOLEAN NOT NULL DEFAULT false, last_opened_at TIMESTAMP, last_viewed_at TIMESTAMP, downloaded_at TIMESTAMP, added_at TIMESTAMP NOT NULL DEFAULT NOW(), UNIQUE (user_id, book_id))`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_reading_progress (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, current_page INTEGER NOT NULL DEFAULT 1, total_pages INTEGER NOT NULL DEFAULT 0, progress_percent INTEGER NOT NULL DEFAULT 0, bookmarks_json JSONB NOT NULL DEFAULT '[]'::jsonb, reader_theme TEXT NOT NULL DEFAULT 'dark', updated_at TIMESTAMP NOT NULL DEFAULT NOW(), UNIQUE (user_id, book_id))`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_wishlists (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, created_at TIMESTAMP NOT NULL DEFAULT NOW(), UNIQUE (user_id, book_id))`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_reviews (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, rating INTEGER NOT NULL, comment TEXT NOT NULL DEFAULT '', created_at TIMESTAMP NOT NULL DEFAULT NOW(), UNIQUE (user_id, book_id))`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_download_logs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, book_id UUID NOT NULL REFERENCES books(id) ON DELETE CASCADE, entitlement_id UUID REFERENCES user_book_entitlements(id) ON DELETE SET NULL, ip_address TEXT, watermarked BOOLEAN NOT NULL DEFAULT false, downloaded_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_download_logs_book_idx ON book_download_logs (book_id, downloaded_at)`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_gateway_settings (gateway TEXT PRIMARY KEY, is_enabled BOOLEAN NOT NULL DEFAULT false, mode TEXT NOT NULL DEFAULT 'sandbox', display_label TEXT NOT NULL, merchant_number TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '', encrypted_credentials TEXT, updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_store_settings (id TEXT PRIMARY KEY DEFAULT 'default', store_name TEXT NOT NULL DEFAULT 'FAIZA BOOKS', tagline TEXT NOT NULL DEFAULT 'Curated Digital Bookstore for Bangladesh', support_email TEXT NOT NULL DEFAULT '', support_phone TEXT NOT NULL DEFAULT '', watermark_enabled BOOLEAN NOT NULL DEFAULT true, allow_guest_preview BOOLEAN NOT NULL DEFAULT true, updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE TABLE IF NOT EXISTS book_admin_audit_logs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), admin_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, action TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT, details_json JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMP NOT NULL DEFAULT NOW())`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS book_admin_audit_logs_idx ON book_admin_audit_logs (created_at)`);
+
       for (const stmt of missingDdl) {
         let stopForPermissions = false;
         await pool.query(stmt).catch((err: { code?: string; message?: string }) => {
@@ -894,9 +953,16 @@ async function startServer() {
       console.warn('Schema inspection notice:', err instanceof Error ? err.message : err);
     }
   };
-  void ensureSchemaColumns();
+  void ensureSchemaColumns().then(() =>
+    bootstrapFaizaBooksData()
+      .then(() => startFaizaBooksScheduler())
+      .catch((err) =>
+        console.warn('FAIZA BOOKS bootstrap notice:', err instanceof Error ? err.message : err)
+      )
+  );
 
   void ensurePlansAndAdminSeeded();
+  void hydrateRuntimeSecretsVault().catch(() => {});
   void refreshApiKeyCache();
   void getModelInfrastructureConfig();
   void getFeatureFlagsConfig();
@@ -1033,6 +1099,9 @@ async function startServer() {
   app.use('/api', createCreativeCatalogRouter(checkRateLimit));
   app.use('/api', createTemplatePurchaseRouter(checkRateLimit));
   app.use('/api', createCaptionStudioRouter(checkRateLimit));
+  app.use('/api', createEduHubRouter(checkRateLimit));
+  app.use('/api', createBooksRouter(checkRateLimit));
+  app.use('/api', createBooksV2Router(checkRateLimit));
   app.use('/api/ai-orchestrator', createAiOrchestratorRouter());
 
   app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {

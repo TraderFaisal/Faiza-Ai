@@ -13,13 +13,17 @@ import {
 import { requireAdmin, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { recordAdminAction } from '../services/licensing/licenseEngine.ts';
 import {
+  ALL_MANAGED_PROVIDERS,
   createManagedApiKey,
   deleteManagedApiKey,
   deleteUserPersonalApiKey,
+  getApiKeyControls,
   getProviderPoolSummary,
   getUserPersonalApiKeyStatus,
   listManagedApiKeys,
+  pingProviderApiKey,
   resetManagedApiKeyUsage,
+  resolveUnifiedProviderKey,
   saveUserPersonalApiKey,
   testAllManagedApiKeys,
   testManagedApiKey,
@@ -27,9 +31,16 @@ import {
   updateApiKeyControls,
   updateManagedApiKey,
 } from '../services/gemini/apiKeyManager.ts';
+import {
+  VAULT_ID_TO_CONTROL_FIELD,
+  getRuntimeSecretDefinition,
+  listRuntimeSecretsStatus,
+  updateRuntimeSecretItem,
+} from '../services/admin/runtimeSecretsVault.ts';
+import { invalidateOrchestratorRegistryCache } from '../services/aiOrchestrator/providerRegistry.ts';
 import { marketDataService } from '../services/marketData/marketDataService.ts';
 import { MarketDataError } from '../services/marketData/providerInterface.ts';
-import type { ApiKeyProvider } from '../types/faiza.ts';
+import type { ApiKeyControlsSettings, ApiKeyProvider } from '../types/faiza.ts';
 
 const STARTER_SHORTCUTS = [
   {
@@ -90,23 +101,7 @@ export function createAdminApiKeyAndUserRouter(): Router {
     }
   });
 
-  const ALLOWED_PROVIDERS = new Set<ApiKeyProvider>([
-    'GEMINI',
-    'OPENAI',
-    'DEEPSEEK',
-    'ANTHROPIC',
-    'FREEMODEL',
-    'OPENROUTER',
-    'XAI',
-    'GROQ',
-    'TOGETHER',
-    'CEREBRAS',
-    'ARENA',
-    'OPENAI_COMPAT',
-    'TWELVE_DATA',
-    'YOUTUBE',
-    'CUSTOM',
-  ]);
+  const ALLOWED_PROVIDERS = ALL_MANAGED_PROVIDERS;
 
   router.get('/admin/api-keys/provider-status', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
     try {
@@ -180,6 +175,14 @@ export function createAdminApiKeyAndUserRouter(): Router {
         allowUserBringOwnKey:
           typeof b.allowUserBringOwnKey === 'boolean' ? b.allowUserBringOwnKey : undefined,
         maintenanceMode: typeof b.maintenanceMode === 'boolean' ? b.maintenanceMode : undefined,
+        geminiEnabled: typeof b.geminiEnabled === 'boolean' ? b.geminiEnabled : undefined,
+        deepseekEnabled: typeof b.deepseekEnabled === 'boolean' ? b.deepseekEnabled : undefined,
+        openaiEnabled: typeof b.openaiEnabled === 'boolean' ? b.openaiEnabled : undefined,
+        anthropicEnabled: typeof b.anthropicEnabled === 'boolean' ? b.anthropicEnabled : undefined,
+        freemodelEnabled: typeof b.freemodelEnabled === 'boolean' ? b.freemodelEnabled : undefined,
+        togetherEnabled: typeof b.togetherEnabled === 'boolean' ? b.togetherEnabled : undefined,
+        cerebrasEnabled: typeof b.cerebrasEnabled === 'boolean' ? b.cerebrasEnabled : undefined,
+        ollamaEnabled: typeof b.ollamaEnabled === 'boolean' ? b.ollamaEnabled : undefined,
         openRouterEnabled:
           typeof b.openRouterEnabled === 'boolean' ? b.openRouterEnabled : undefined,
         openAiCompatEnabled:
@@ -190,9 +193,16 @@ export function createAdminApiKeyAndUserRouter(): Router {
           typeof b.groqEnabled === 'boolean' ? b.groqEnabled : undefined,
         xaiEnabled:
           typeof b.xaiEnabled === 'boolean' ? b.xaiEnabled : undefined,
+        twelveDataEnabled: typeof b.twelveDataEnabled === 'boolean' ? b.twelveDataEnabled : undefined,
+        youtubeEnabled: typeof b.youtubeEnabled === 'boolean' ? b.youtubeEnabled : undefined,
+        whisperSttEnabled: typeof b.whisperSttEnabled === 'boolean' ? b.whisperSttEnabled : undefined,
+        googleSttEnabled: typeof b.googleSttEnabled === 'boolean' ? b.googleSttEnabled : undefined,
+        stripeEnabled: typeof b.stripeEnabled === 'boolean' ? b.stripeEnabled : undefined,
         rotationStrategy: typeof b.rotationStrategy === 'string' ? (b.rotationStrategy as import('../types/faiza.ts').ApiRotationStrategy) : undefined,
         cooldownSeconds: b.cooldownSeconds !== undefined ? Number(b.cooldownSeconds) : undefined,
       });
+
+      invalidateOrchestratorRegistryCache();
 
       await recordAdminAction({
         adminUserId: req.dbUser!.id,
@@ -205,6 +215,121 @@ export function createAdminApiKeyAndUserRouter(): Router {
       res.json(updated);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update API key controls.' });
+    }
+  });
+
+  // ================================================================
+  // ADMIN UNIFIED RUNTIME SECRETS, KEYS & INTEGRATIONS VAULT
+  // ================================================================
+  router.get('/admin/runtime-secrets', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      const controls = await getApiKeyControls();
+      const items = await listRuntimeSecretsStatus(controls);
+      res.json({ items, controls });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load runtime secrets vault.' });
+    }
+  });
+
+  router.put('/admin/runtime-secrets/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = String(req.params.id || '').trim().toUpperCase();
+      const def = getRuntimeSecretDefinition(id);
+      if (!def) {
+        return res.status(404).json({ error: `Unknown configuration item: ${id}` });
+      }
+      const b = req.body || {};
+
+      await updateRuntimeSecretItem(id, {
+        enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined,
+        secretValue: typeof b.secretValue === 'string' ? b.secretValue : undefined,
+        clearSecret: b.clearSecret === true,
+        plainValue: typeof b.plainValue === 'string' ? b.plainValue : undefined,
+        baseUrl: b.baseUrl !== undefined ? (b.baseUrl === null ? null : String(b.baseUrl)) : undefined,
+        defaultModel:
+          b.defaultModel !== undefined ? (b.defaultModel === null ? null : String(b.defaultModel)) : undefined,
+      });
+
+      const controlField = VAULT_ID_TO_CONTROL_FIELD[id];
+      let controls = await getApiKeyControls();
+      if (controlField && typeof b.enabled === 'boolean') {
+        const patch: Partial<ApiKeyControlsSettings> = {
+          [controlField]: b.enabled,
+        };
+        controls = await updateApiKeyControls(patch);
+      }
+
+      invalidateOrchestratorRegistryCache();
+      const refreshedList = await listRuntimeSecretsStatus(controls);
+      const item = refreshedList.find((i) => i.id === id) || refreshedList[0];
+
+      await recordAdminAction({
+        adminUserId: req.dbUser!.id,
+        adminEmail: req.dbUser!.email,
+        action: 'RUNTIME_SECRET_UPDATED',
+        ipAddress: req.clientIp,
+        details: {
+          id,
+          enabled: item?.enabled,
+          clearSecret: b.clearSecret === true,
+          updatedSecret: typeof b.secretValue === 'string' && b.secretValue.trim().length > 0,
+          updatedBaseUrl: b.baseUrl !== undefined,
+          updatedModel: b.defaultModel !== undefined,
+          effectiveSource: item?.effectiveSource,
+        },
+      });
+
+      res.json({ item, controls });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update configuration item.' });
+    }
+  });
+
+  router.post('/admin/runtime-secrets/:id/test', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = String(req.params.id || '').trim().toUpperCase();
+      const def = getRuntimeSecretDefinition(id);
+      if (!def) {
+        return res.status(404).json({ error: `Unknown configuration item: ${id}` });
+      }
+      if (!def.canTestLive || !def.managedKeyProvider) {
+        return res.json({
+          id,
+          status: 'VALID',
+          latencyMs: 0,
+          message: 'Configuration stored securely on server (no external live ping required).',
+        });
+      }
+
+      const inlineSecret =
+        typeof req.body?.secretValue === 'string' && req.body.secretValue.trim().length > 0
+          ? req.body.secretValue.trim()
+          : null;
+
+      let candidateKey = inlineSecret;
+      if (!candidateKey) {
+        const resolved = await resolveUnifiedProviderKey(def.managedKeyProvider, def.envVarName);
+        candidateKey = resolved;
+      }
+
+      if (!candidateKey) {
+        return res.status(400).json({
+          error: `No active API key found for ${def.label}. Enter a key or enable ${def.label} first.`,
+        });
+      }
+
+      const result = await pingProviderApiKey(def.managedKeyProvider, candidateKey);
+      await recordAdminAction({
+        adminUserId: req.dbUser!.id,
+        adminEmail: req.dbUser!.email,
+        action: 'RUNTIME_SECRET_TESTED',
+        ipAddress: req.clientIp,
+        details: { id, status: result.status, latencyMs: result.latencyMs },
+      });
+
+      res.json({ id, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to test provider connection.' });
     }
   });
 

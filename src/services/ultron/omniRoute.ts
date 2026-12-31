@@ -2,7 +2,19 @@ import { GoogleGenAI } from '@google/genai';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { managedApiKeys, usageLogs } from '../../db/schema.ts';
-import { classifyGeminiError, getApiKeyControls } from '../gemini/apiKeyManager.ts';
+import {
+  classifyGeminiError,
+  getApiKeyControls,
+  isProviderControlEnabled,
+  resolveUnifiedProviderKey,
+} from '../gemini/apiKeyManager.ts';
+import {
+  getDecryptedVaultSecretSync,
+  getEffectiveAppUrlSync,
+  getEffectiveBaseUrlSync,
+  getEffectiveDefaultModelSync,
+  loadRuntimeSecretsMap,
+} from '../admin/runtimeSecretsVault.ts';
 import { runWithGeminiFailover } from '../gemini/serverClient.ts';
 import {
   estimateTokensFromText,
@@ -77,11 +89,11 @@ export interface OmniRouteResult {
 }
 
 export function resolveGroqDefaultModel(): string {
-  return process.env.GROQ_DEFAULT_MODEL?.trim() || DEFAULT_ULTRON_GROQ_MODEL;
+  return getEffectiveDefaultModelSync('GROQ', DEFAULT_ULTRON_GROQ_MODEL);
 }
 
 export function resolveGeminiDefaultModel(): string {
-  return process.env.GEMINI_DEFAULT_MODEL?.trim() || DEFAULT_ULTRON_GEMINI_MODEL;
+  return process.env.GEMINI_DEFAULT_MODEL?.trim() || getEffectiveDefaultModelSync('GEMINI', DEFAULT_ULTRON_GEMINI_MODEL);
 }
 
 /**
@@ -89,10 +101,11 @@ export function resolveGeminiDefaultModel(): string {
  * Falls back to the official Groq OpenAI-compatible API endpoint when unset.
  */
 export function validateGroqBaseUrl(rawUrl?: string | null): string {
-  const candidate = (rawUrl ?? process.env.GROQ_BASE_URL ?? '').trim();
-  if (!candidate) return DEFAULT_GROQ_BASE_URL;
-  const safe = validateExternalProviderBaseUrl(candidate);
-  return safe || DEFAULT_GROQ_BASE_URL;
+  if (rawUrl && rawUrl.trim()) {
+    const safe = validateExternalProviderBaseUrl(rawUrl.trim());
+    if (safe) return safe;
+  }
+  return getEffectiveBaseUrlSync('GROQ', DEFAULT_GROQ_BASE_URL);
 }
 
 /**
@@ -182,30 +195,33 @@ export async function hasActiveManagedGeminiKey(): Promise<boolean> {
 }
 
 export async function getUltronProviderHealth(userId?: number | null): Promise<UltronProviderHealth[]> {
-  const controls = await getApiKeyControls().catch(() => ({
-    openRouterEnabled: false,
-    openAiCompatEnabled: false,
-  }));
+  await loadRuntimeSecretsMap().catch(() => ({}));
+  const controls = await getApiKeyControls().catch(() => null);
 
   const userGroqKey = await getUserUltronDecryptedKey(userId, 'groq');
-  const envGroqKey = Boolean(process.env.GROQ_API_KEY?.trim());
-  const groqConfigured = Boolean(userGroqKey) || envGroqKey;
+  const serverGroqKey = await resolveUnifiedProviderKey('GROQ', 'GROQ_API_KEY');
+  const groqConfigured = Boolean(userGroqKey) || Boolean(serverGroqKey);
 
   const userGeminiKey = await getUserUltronDecryptedKey(userId, 'gemini');
   const envGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const managedGemini = envGemini || Boolean(userGeminiKey) ? false : await hasActiveManagedGeminiKey();
-  const geminiConfigured = Boolean(userGeminiKey) || envGemini || managedGemini;
+  const managedGemini =
+    envGemini || Boolean(userGeminiKey)
+      ? false
+      : (await hasActiveManagedGeminiKey()) || Boolean(getDecryptedVaultSecretSync('GEMINI'));
+  const geminiConfigured =
+    Boolean(userGeminiKey) || (isProviderControlEnabled('GEMINI', controls) && (envGemini || managedGemini));
 
   const userOpenRouterKey = await getUserUltronDecryptedKey(userId, 'openrouter');
-  const envOpenRouterKey = Boolean(process.env.OPENROUTER_API_KEY?.trim());
-  const openRouterConfigured =
-    Boolean(userOpenRouterKey) || Boolean(controls.openRouterEnabled && envOpenRouterKey);
+  const serverOpenRouterKey = await resolveUnifiedProviderKey('OPENROUTER', 'OPENROUTER_API_KEY');
+  const openRouterConfigured = Boolean(userOpenRouterKey) || Boolean(serverOpenRouterKey);
 
   const userOllamaUrl = (await getUserUltronDecryptedKey(userId, 'ollama')) || '';
-  const envOllamaApiKey = process.env.OLLAMA_API_KEY?.trim() || '';
-  const envOllamaUrl = process.env.OLLAMA_BASE_URL?.trim() || '';
+  const serverOllamaApiKey = await resolveUnifiedProviderKey('OLLAMA', 'OLLAMA_API_KEY');
+  const serverOllamaUrl = getEffectiveBaseUrlSync('OLLAMA', '');
+  const ollamaEnabled = isProviderControlEnabled('OLLAMA', controls);
   const rawOllamaBase =
-    userOllamaUrl || envOllamaUrl || (envOllamaApiKey ? DEFAULT_OLLAMA_CLOUD_BASE_URL : '');
+    userOllamaUrl ||
+    (ollamaEnabled ? serverOllamaUrl || (serverOllamaApiKey ? DEFAULT_OLLAMA_CLOUD_BASE_URL : '') : '');
   const validOllamaUrl = validateOllamaBaseUrl(rawOllamaBase);
 
   return [
@@ -213,12 +229,12 @@ export async function getUltronProviderHealth(userId?: number | null): Promise<U
       id: 'groq',
       label: 'Groq API',
       configured: groqConfigured,
-      source: userGroqKey ? 'user_encrypted' : envGroqKey ? 'server_env' : 'unavailable',
+      source: userGroqKey ? 'user_encrypted' : serverGroqKey ? 'server_env' : 'unavailable',
       defaultModel: resolveGroqDefaultModel(),
       supportedModels: [...ULTRON_GROQ_MODELS],
       note: groqConfigured
         ? `Official Groq endpoint (${validateGroqBaseUrl()}) ready for ultra-fast streaming.`
-        : 'Add your Groq API key in OpenUltron Settings or set GROQ_API_KEY on the server.',
+        : 'Add your Groq API key in OpenUltron Settings or Pro Admin Panel → API & Secrets.',
     },
     {
       id: 'gemini',
@@ -226,10 +242,10 @@ export async function getUltronProviderHealth(userId?: number | null): Promise<U
       configured: geminiConfigured,
       source: userGeminiKey
         ? 'user_encrypted'
-        : envGemini
-          ? 'server_env'
-          : managedGemini
-            ? 'managed_key'
+        : managedGemini
+          ? 'managed_key'
+          : envGemini
+            ? 'server_env'
             : 'unavailable',
       defaultModel: resolveGeminiDefaultModel(),
       supportedModels: [...ULTRON_GEMINI_MODELS],
@@ -237,7 +253,7 @@ export async function getUltronProviderHealth(userId?: number | null): Promise<U
         ? 'Using your encrypted per-user Gemini API key with official Google Gen AI SDK.'
         : geminiConfigured
           ? 'Using FAIZA server Gemini key pool with official Google Gen AI SDK (streaming supported).'
-          : 'Add your Gemini API key in OpenUltron Settings or configure GEMINI_API_KEY on the server.',
+          : 'Add your Gemini API key in OpenUltron Settings or Pro Admin Panel → API & Secrets.',
     },
     {
       id: 'openrouter',
@@ -245,29 +261,29 @@ export async function getUltronProviderHealth(userId?: number | null): Promise<U
       configured: openRouterConfigured,
       source: userOpenRouterKey
         ? 'user_encrypted'
-        : controls.openRouterEnabled && envOpenRouterKey
+        : serverOpenRouterKey
           ? 'server_env'
           : 'unavailable',
-      defaultModel: process.env.OPENROUTER_DEFAULT_MODEL?.trim() || ULTRON_OPENROUTER_MODELS[0],
+      defaultModel: getEffectiveDefaultModelSync('OPENROUTER', ULTRON_OPENROUTER_MODELS[0]),
       supportedModels: [...ULTRON_OPENROUTER_MODELS],
       note: userOpenRouterKey
         ? 'Using your encrypted per-user OpenRouter key.'
-        : controls.openRouterEnabled && envOpenRouterKey
+        : serverOpenRouterKey
           ? 'Using server-configured OpenRouter key (Admin enabled).'
-          : 'Optional backup provider. Admin global toggle stays respected.',
+          : 'Optional backup provider. Enable & configure in Pro Admin Panel → API & Secrets.',
     },
     {
       id: 'ollama',
       label: 'Ollama (Optional HTTPS / Cloud)',
       configured: Boolean(validOllamaUrl),
       source: validOllamaUrl ? (userOllamaUrl ? 'user_encrypted' : 'server_env') : 'unavailable',
-      defaultModel: process.env.OLLAMA_DEFAULT_MODEL?.trim() || ULTRON_OLLAMA_MODELS[0],
+      defaultModel: getEffectiveDefaultModelSync('OLLAMA', ULTRON_OLLAMA_MODELS[0]),
       supportedModels: [...ULTRON_OLLAMA_MODELS],
       note: validOllamaUrl
-        ? envOllamaApiKey && !userOllamaUrl && !envOllamaUrl
+        ? serverOllamaApiKey && !userOllamaUrl && !process.env.OLLAMA_BASE_URL?.trim()
           ? 'Ollama Cloud configured via server OLLAMA_API_KEY (https://ollama.com/v1).'
           : 'Reachable Ollama endpoint configured.'
-        : 'Optional Ollama Cloud (set OLLAMA_API_KEY) or self-hosted HTTPS endpoint.',
+        : 'Optional Ollama Cloud (set OLLAMA in Pro Admin Panel) or self-hosted HTTPS endpoint.',
     },
   ];
 }
@@ -612,9 +628,9 @@ export async function testUltronProviderConnection(params: {
 
   if (params.provider === 'groq') {
     const userKey = await getUserUltronDecryptedKey(params.userId, 'groq');
-    const envKey = process.env.GROQ_API_KEY?.trim() || '';
-    const apiKey = draft || userKey || envKey;
-    const testedSource = draft ? 'draft_key' : userKey ? 'user_encrypted' : envKey ? 'server_env' : 'none';
+    const serverKey = (await resolveUnifiedProviderKey('GROQ', 'GROQ_API_KEY')) || '';
+    const apiKey = draft || userKey || serverKey;
+    const testedSource = draft ? 'draft_key' : userKey ? 'user_encrypted' : serverKey ? 'server_env' : 'none';
     const model = params.model?.trim() || resolveGroqDefaultModel();
 
     if (!apiKey) {
@@ -720,12 +736,11 @@ export async function testUltronProviderConnection(params: {
   }
 
   if (params.provider === 'openrouter') {
-    const controls = await getApiKeyControls().catch(() => ({ openRouterEnabled: false }));
     const userKey = await getUserUltronDecryptedKey(params.userId, 'openrouter');
-    const envKey = controls.openRouterEnabled ? process.env.OPENROUTER_API_KEY?.trim() || '' : '';
-    const apiKey = draft || userKey || envKey;
-    const testedSource = draft ? 'draft_key' : userKey ? 'user_encrypted' : envKey ? 'server_env' : 'none';
-    const model = params.model?.trim() || process.env.OPENROUTER_DEFAULT_MODEL?.trim() || ULTRON_OPENROUTER_MODELS[0];
+    const serverKey = (await resolveUnifiedProviderKey('OPENROUTER', 'OPENROUTER_API_KEY')) || '';
+    const apiKey = draft || userKey || serverKey;
+    const testedSource = draft ? 'draft_key' : userKey ? 'user_encrypted' : serverKey ? 'server_env' : 'none';
+    const model = params.model?.trim() || getEffectiveDefaultModelSync('OPENROUTER', ULTRON_OPENROUTER_MODELS[0]);
     if (!apiKey) {
       return {
         ok: false,
@@ -746,7 +761,7 @@ export async function testUltronProviderConnection(params: {
         userPrompt: 'Ping',
         maxTokens: 8,
         extraHeaders: {
-          'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+          'HTTP-Referer': getEffectiveAppUrlSync('https://faiza-ai.local'),
           'X-Title': 'FAIZA AI OpenUltron',
         },
         timeoutMs: 12_000,
@@ -776,18 +791,18 @@ export async function testUltronProviderConnection(params: {
 
   // Ollama (supports Ollama Cloud via server OLLAMA_API_KEY or custom HTTPS base URL)
   const userUrl = await getUserUltronDecryptedKey(params.userId, 'ollama');
-  const envOllamaApiKey = process.env.OLLAMA_API_KEY?.trim() || '';
-  const envUrl = process.env.OLLAMA_BASE_URL?.trim() || '';
-  const rawBase = draft || userUrl || envUrl || (envOllamaApiKey ? DEFAULT_OLLAMA_CLOUD_BASE_URL : '');
+  const serverOllamaKey = (await resolveUnifiedProviderKey('OLLAMA', 'OLLAMA_API_KEY')) || '';
+  const serverOllamaUrl = getEffectiveBaseUrlSync('OLLAMA', '');
+  const rawBase = draft || userUrl || serverOllamaUrl || (serverOllamaKey ? DEFAULT_OLLAMA_CLOUD_BASE_URL : '');
   const safeBase = validateOllamaBaseUrl(rawBase);
   const testedSource = draft
     ? 'draft_key'
     : userUrl
       ? 'user_encrypted'
-      : envUrl || envOllamaApiKey
+      : serverOllamaUrl || serverOllamaKey
         ? 'server_env'
         : 'none';
-  const model = params.model?.trim() || process.env.OLLAMA_DEFAULT_MODEL?.trim() || ULTRON_OLLAMA_MODELS[0];
+  const model = params.model?.trim() || getEffectiveDefaultModelSync('OLLAMA', ULTRON_OLLAMA_MODELS[0]);
   if (!safeBase) {
     return {
       ok: false,
@@ -796,13 +811,13 @@ export async function testUltronProviderConnection(params: {
       latencyMs: Date.now() - started,
       testedSource,
       message:
-        'Provide a valid HTTPS Ollama endpoint or set OLLAMA_API_KEY on the server for Ollama Cloud.',
+        'Provide a valid HTTPS Ollama endpoint or configure OLLAMA in Pro Admin Panel → API & Secrets.',
     };
   }
   try {
     await callOpenAiCompatibleWithStream({
       url: buildOllamaChatUrl(safeBase),
-      apiKey: envOllamaApiKey || undefined,
+      apiKey: serverOllamaKey || undefined,
       model,
       provider: 'ollama',
       systemInstruction: 'Respond with OK.',
@@ -850,7 +865,8 @@ export async function runOmniRouteCompletion(req: OmniRouteRequest): Promise<Omn
 
     if (provider === 'groq') {
       const userKey = await getUserUltronDecryptedKey(req.userId, 'groq');
-      const apiKey = userKey || process.env.GROQ_API_KEY?.trim() || '';
+      const serverKey = (await resolveUnifiedProviderKey('GROQ', 'GROQ_API_KEY')) || '';
+      const apiKey = userKey || serverKey;
       if (!apiKey) continue;
       const model = req.config.groqModel || resolveGroqDefaultModel();
       const baseUrl = validateGroqBaseUrl();
@@ -930,13 +946,13 @@ export async function runOmniRouteCompletion(req: OmniRouteRequest): Promise<Omn
 
     if (provider === 'openrouter') {
       const userKey = await getUserUltronDecryptedKey(req.userId, 'openrouter');
-      const envKey = controls.openRouterEnabled ? process.env.OPENROUTER_API_KEY?.trim() || '' : '';
-      const apiKey = userKey || envKey;
+      const serverKey = (await resolveUnifiedProviderKey('OPENROUTER', 'OPENROUTER_API_KEY')) || '';
+      const apiKey = userKey || serverKey;
       if (!apiKey) continue;
       const model =
         req.config.primaryProvider === 'openrouter' && req.config.model
           ? req.config.model
-          : process.env.OPENROUTER_DEFAULT_MODEL?.trim() || ULTRON_OPENROUTER_MODELS[0];
+          : getEffectiveDefaultModelSync('OPENROUTER', ULTRON_OPENROUTER_MODELS[0]);
       for (let retry = 0; retry <= maxRetries; retry++) {
         attempts += 1;
         try {
@@ -949,7 +965,7 @@ export async function runOmniRouteCompletion(req: OmniRouteRequest): Promise<Omn
             userPrompt: req.userPrompt,
             jsonMode: req.jsonMode,
             extraHeaders: {
-              'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+              'HTTP-Referer': getEffectiveAppUrlSync('https://faiza-ai.local'),
               'X-Title': 'FAIZA AI OpenUltron',
             },
             timeoutMs,
@@ -974,20 +990,23 @@ export async function runOmniRouteCompletion(req: OmniRouteRequest): Promise<Omn
 
     if (provider === 'ollama') {
       const userUrl = (await getUserUltronDecryptedKey(req.userId, 'ollama')) || req.config.ollamaBaseUrl || '';
-      const envOllamaApiKey = process.env.OLLAMA_API_KEY?.trim() || '';
-      const envUrl = process.env.OLLAMA_BASE_URL?.trim() || '';
-      const rawUrl = userUrl || envUrl || (envOllamaApiKey ? DEFAULT_OLLAMA_CLOUD_BASE_URL : '');
+      const serverOllamaKey = (await resolveUnifiedProviderKey('OLLAMA', 'OLLAMA_API_KEY')) || '';
+      const serverOllamaUrl = getEffectiveBaseUrlSync('OLLAMA', '');
+      const ollamaEnabled = isProviderControlEnabled('OLLAMA', controls);
+      const rawUrl =
+        userUrl ||
+        (ollamaEnabled ? serverOllamaUrl || (serverOllamaKey ? DEFAULT_OLLAMA_CLOUD_BASE_URL : '') : '');
       const safeBase = validateOllamaBaseUrl(rawUrl);
       if (!safeBase) continue;
       const model =
         req.config.primaryProvider === 'ollama' && req.config.model
           ? req.config.model
-          : process.env.OLLAMA_DEFAULT_MODEL?.trim() || ULTRON_OLLAMA_MODELS[0];
+          : getEffectiveDefaultModelSync('OLLAMA', ULTRON_OLLAMA_MODELS[0]);
       attempts += 1;
       try {
         const res = await callOpenAiCompatibleWithStream({
           url: buildOllamaChatUrl(safeBase),
-          apiKey: envOllamaApiKey || undefined,
+          apiKey: serverOllamaKey || undefined,
           model,
           provider: 'ollama',
           systemInstruction: req.systemInstruction,

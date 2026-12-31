@@ -2,9 +2,11 @@ import { db } from '../../db/index.ts';
 import { usageLogs } from '../../db/schema.ts';
 import {
   getApiKeyControls,
+  isProviderControlEnabled,
   listActiveProviderKeys,
   recordManagedKeyUsage,
 } from '../gemini/apiKeyManager.ts';
+import { loadRuntimeSecretsMap } from '../admin/runtimeSecretsVault.ts';
 import type { ApiKeyHealthStatus, ApiKeyProvider } from '../../types/faiza.ts';
 import type {
   AttemptTraceEntry,
@@ -109,7 +111,14 @@ async function defaultResolveKeys(descriptor: ProviderDescriptor): Promise<Resol
     return candidates;
   }
 
+  await loadRuntimeSecretsMap().catch(() => ({}));
   const controls = await getApiKeyControls().catch(() => null);
+  if (
+    descriptor.apiKeyProviderKey &&
+    !isProviderControlEnabled(descriptor.apiKeyProviderKey, controls)
+  ) {
+    return candidates;
+  }
   const useEnvFallback = controls?.useEnvFallback !== false;
   const preferManagedFirst = controls?.preferManagedKeysFirst !== false;
 
@@ -929,10 +938,11 @@ export async function testAllConfiguredProviders(): Promise<ProviderTestResult[]
 }
 
 export async function getOrchestratorStatusSnapshot(): Promise<OrchestratorStatusPayload> {
-  const [config, allProviders, customs] = await Promise.all([
+  const [config, allProviders, customs, controls] = await Promise.all([
     getOrchestratorConfig(),
     getAllRegisteredProviders(),
     listCustomProviders(),
+    getApiKeyControls().catch(() => null),
   ]);
   const now = Date.now();
   const prioMap = new Map<string, number>();
@@ -959,7 +969,9 @@ export async function getOrchestratorStatusSnapshot(): Promise<OrchestratorStatu
             ? 'env'
             : 'none';
     const override = config.providers[p.id];
-    const enabled = override?.enabled !== false;
+    const enabled =
+      override?.enabled !== false &&
+      (!p.apiKeyProviderKey || isProviderControlEnabled(p.apiKeyProviderKey, controls));
     const stats = getProviderRuntimeStats(p.id, now);
     totalRequests += stats.totalRequests;
     if (stats.avgLatencyMs > 0 && configured) {

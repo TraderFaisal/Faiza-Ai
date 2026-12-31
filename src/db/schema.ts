@@ -1975,4 +1975,1087 @@ export const notificationIntelSummaries = pgTable(
   ]
 );
 
+// =========================================================================
+// AI SIR — Smart Education & Learning Hub (Developed by Faisal Ahmed)
+// =========================================================================
+
+export const eduStudentProfiles = pgTable('edu_student_profiles', {
+  userId: integer('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  studentName: text('student_name').notNull().default('Student'),
+  classLevel: text('class_level').notNull().default('10'),
+  board: text('board').notNull().default('Dhaka'),
+  preferredLanguage: text('preferred_language').notNull().default('bangla'),
+  memoryConsent: boolean('memory_consent').notNull().default(false),
+  targetExamName: text('target_exam_name').notNull().default('SSC Final Exam'),
+  targetExamDate: text('target_exam_date'),
+  dailyGoalMinutes: integer('daily_goal_minutes').notNull().default(120),
+  selectedSubjectId: text('selected_subject_id'),
+  learningNotesSummary: text('learning_notes_summary').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const eduTutorSessions = pgTable(
+  'edu_tutor_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    classLevel: text('class_level').notNull().default('10'),
+    subjectId: text('subject_id').notNull(),
+    subjectName: text('subject_name').notNull(),
+    chapterTitle: text('chapter_title').notNull().default('General'),
+    topic: text('topic').notNull().default(''),
+    language: text('language').notNull().default('bangla'),
+    curriculumEdition: text('curriculum_edition').notNull().default('NCTB Class 9–10'),
+    messagesJson: jsonb('messages_json').notNull(),
+    studyNotesJson: jsonb('study_notes_json').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_tutor_sessions_user_idx').on(table.userId, table.updatedAt),
+  ]
+);
+
+export const eduMathHistory = pgTable(
+  'edu_math_history',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    category: text('category').notNull().default('algebra'),
+    problemText: text('problem_text').notNull(),
+    language: text('language').notNull().default('bangla'),
+    imageAttached: boolean('image_attached').notNull().default(false),
+    resultJson: jsonb('result_json').notNull(),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_math_history_user_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+export const eduMcqSets = pgTable(
+  'edu_mcq_sets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    classLevel: text('class_level').notNull().default('10'),
+    subjectId: text('subject_id').notNull(),
+    subjectName: text('subject_name').notNull(),
+    chapterTitle: text('chapter_title').notNull().default('General'),
+    topic: text('topic').notNull().default(''),
+    difficulty: text('difficulty').notNull().default('medium'),
+    questionCount: integer('question_count').notNull().default(10),
+    questionsJson: jsonb('questions_json').notNull(),
+    bestScore: integer('best_score'),
+    lastScore: integer('last_score'),
+    attemptsCount: integer('attempts_count').notNull().default(0),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_mcq_sets_user_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+export const eduExams = pgTable(
+  'edu_exams',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    examType: text('exam_type').notNull().default('ssc_mock'),
+    classLevel: text('class_level').notNull().default('10'),
+    subjectIdsJson: jsonb('subject_ids_json').notNull(),
+    subjectNamesJson: jsonb('subject_names_json').notNull(),
+    chapterTitle: text('chapter_title').notNull().default('Mixed Chapters'),
+    durationSec: integer('duration_sec').notNull().default(900),
+    startedAt: timestamp('started_at').defaultNow().notNull(),
+    endsAt: timestamp('ends_at').notNull(),
+    submittedAt: timestamp('submitted_at'),
+    status: text('status').notNull().default('in_progress'),
+    autoSubmitted: boolean('auto_submitted').notNull().default(false),
+    parentExamId: uuid('parent_exam_id'),
+    questionsJson: jsonb('questions_json').notNull(),
+    answersJson: jsonb('answers_json').notNull(),
+    reviewFlagsJson: jsonb('review_flags_json').notNull(),
+    analysisJson: jsonb('analysis_json'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_exams_user_idx').on(table.userId, table.createdAt),
+    index('edu_exams_status_idx').on(table.userId, table.status),
+  ]
+);
+
+export const eduOcrScans = pgTable(
+  'edu_ocr_scans',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    sourceMode: text('source_mode').notNull().default('upload'),
+    detectedLanguage: text('detected_language').notNull().default('Auto'),
+    rawText: text('raw_text').notNull(),
+    formattedText: text('formatted_text').notNull(),
+    suggestedCorrections: text('suggested_corrections'),
+    correctionSummary: text('correction_summary'),
+    correctionStatus: text('correction_status').notNull().default('none'),
+    activeText: text('active_text').notNull(),
+    mathFormulasJson: jsonb('math_formulas_json').notNull(),
+    headingsJson: jsonb('headings_json').notNull(),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_ocr_scans_user_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+export const eduPdfDocuments = pgTable(
+  'edu_pdf_documents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    subjectName: text('subject_name').notNull().default('General'),
+    chapterTitle: text('chapter_title').notNull().default(''),
+    filename: text('filename').notNull(),
+    pageCount: integer('page_count').notNull().default(1),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    chunksJson: jsonb('chunks_json').notNull(),
+    artifactsJson: jsonb('artifacts_json').notNull(),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_pdf_documents_user_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+export const eduHomeworkItems = pgTable(
+  'edu_homework_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull(),
+    subjectName: text('subject_name').notNull(),
+    chapterTitle: text('chapter_title').notNull().default(''),
+    dueDate: text('due_date').notNull(),
+    priority: text('priority').notNull().default('medium'),
+    estimatedMinutes: integer('estimated_minutes').notNull().default(45),
+    scheduledDate: text('scheduled_date'),
+    scheduledSlot: text('scheduled_slot'),
+    status: text('status').notNull().default('pending'),
+    notes: text('notes').notNull().default(''),
+    reminderEnabled: boolean('reminder_enabled').notNull().default(false),
+    reminderAt: text('reminder_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_homework_user_due_idx').on(table.userId, table.dueDate),
+  ]
+);
+
+export const eduPracticeLogs = pgTable(
+  'edu_practice_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    toolKind: text('tool_kind').notNull(),
+    mode: text('mode').notNull().default('conversation'),
+    minutesSpent: integer('minutes_spent').notNull().default(5),
+    payloadJson: jsonb('payload_json').notNull(),
+    providerUsed: text('provider_used'),
+    modelUsed: text('model_used'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('edu_practice_logs_user_kind_idx').on(table.userId, table.toolKind, table.createdAt),
+  ]
+);
+
+// ============================================================================
+// FAIZA BOOKS — Digital Bookstore, Automatic Sales, Library & Admin System
+// ============================================================================
+
+export const bookCategories = pgTable(
+  'book_categories',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull().unique(),
+    description: text('description').notNull().default(''),
+    imageUrl: text('image_url'),
+    parentId: uuid('parent_id'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('book_categories_sort_idx').on(table.sortOrder, table.isActive),
+  ]
+);
+
+export const bookAuthors = pgTable('book_authors', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  bio: text('bio').notNull().default(''),
+  photoUrl: text('photo_url'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookPublishers = pgTable('book_publishers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  description: text('description').notNull().default(''),
+  website: text('website'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const books = pgTable(
+  'books',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull().default(''),
+    slug: text('slug').notNull().unique(),
+    description: text('description').notNull().default(''),
+    categoryId: uuid('category_id').references(() => bookCategories.id, { onDelete: 'set null' }),
+    authorId: uuid('author_id').references(() => bookAuthors.id, { onDelete: 'set null' }),
+    publisherId: uuid('publisher_id').references(() => bookPublishers.id, { onDelete: 'set null' }),
+    coverUrl: text('cover_url'),
+    previewImagesJson: jsonb('preview_images_json').notNull().default([]),
+    language: text('language').notNull().default('Bangla'),
+    pageCount: integer('page_count').notNull().default(0),
+    publishedDate: text('published_date'),
+    isbn: text('isbn'),
+    tagsJson: jsonb('tags_json').notNull().default([]),
+    seoTitle: text('seo_title').notNull().default(''),
+    seoDescription: text('seo_description').notNull().default(''),
+    isFree: boolean('is_free').notNull().default(false),
+    originalPriceBdt: integer('original_price_bdt').notNull().default(0),
+    sellingPriceBdt: integer('selling_price_bdt').notNull().default(0),
+    salePriceBdt: integer('sale_price_bdt'),
+    saleStartsAt: timestamp('sale_starts_at'),
+    saleEndsAt: timestamp('sale_ends_at'),
+    accessPolicy: text('access_policy').notNull().default('read_and_download'),
+    accessDurationDays: integer('access_duration_days'),
+    status: text('status').notNull().default('draft'),
+    isFeatured: boolean('is_featured').notNull().default(false),
+    isBestseller: boolean('is_bestseller').notNull().default(false),
+    isTrending: boolean('is_trending').notNull().default(false),
+    isEditorsChoice: boolean('is_editors_choice').notNull().default(false),
+    ratingAvg: integer('rating_avg_x10').notNull().default(0),
+    ratingCount: integer('rating_count').notNull().default(0),
+    salesCount: integer('sales_count').notNull().default(0),
+    downloadsCount: integer('downloads_count').notNull().default(0),
+    viewsCount: integer('views_count').notNull().default(0),
+    // V2: Read Before Buy preview, offline policy, scheduled publishing, membership, gifts
+    previewEnabled: boolean('preview_enabled').notNull().default(true),
+    previewPageLimit: integer('preview_page_limit'), // null => inherit global setting (default 2)
+    previewStartPage: integer('preview_start_page').notNull().default(1),
+    previewWatermark: boolean('preview_watermark').notNull().default(true),
+    offlineAllowed: boolean('offline_allowed').notNull().default(true),
+    offlineAccessDays: integer('offline_access_days'),
+    scheduledPublishAt: timestamp('scheduled_publish_at'),
+    scheduledTimezone: text('scheduled_timezone').notNull().default('Asia/Dhaka'),
+    membershipIncluded: boolean('membership_included').notNull().default(false),
+    giftEnabled: boolean('gift_enabled').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('books_status_cat_idx').on(table.status, table.categoryId, table.createdAt),
+    index('books_featured_idx').on(table.status, table.isFeatured, table.isBestseller),
+    index('books_sales_idx').on(table.status, table.salesCount),
+    index('books_scheduled_idx').on(table.status, table.scheduledPublishAt),
+  ]
+);
+
+export const bookFiles = pgTable(
+  'book_files',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    format: text('format').notNull().default('pdf'),
+    storageKey: text('storage_key').notNull().unique(),
+    originalFilename: text('original_filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull().default(''),
+    isPrimary: boolean('is_primary').notNull().default(true),
+    uploadedByUserId: integer('uploaded_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_files_book_idx').on(table.bookId, table.isPrimary)]
+);
+
+export const bookCoupons = pgTable('book_coupons', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  code: text('code').notNull().unique(),
+  discountType: text('discount_type').notNull().default('percent'),
+  discountValue: integer('discount_value').notNull(),
+  minOrderBdt: integer('min_order_bdt').notNull().default(0),
+  maxDiscountBdt: integer('max_discount_bdt'),
+  usageLimit: integer('usage_limit'),
+  usedCount: integer('used_count').notNull().default(0),
+  expiresAt: timestamp('expires_at'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const bookOrders = pgTable(
+  'book_orders',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderRef: text('order_ref').notNull().unique(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    subtotalBdt: integer('subtotal_bdt').notNull(),
+    discountBdt: integer('discount_bdt').notNull().default(0),
+    totalBdt: integer('total_bdt').notNull(),
+    couponCode: text('coupon_code'),
+    currency: text('currency').notNull().default('BDT'),
+    paymentMethod: text('payment_method').notNull(),
+    paymentStatus: text('payment_status').notNull().default('pending'),
+    transactionId: text('transaction_id'),
+    senderNumber: text('sender_number'),
+    gatewayRef: text('gateway_ref'),
+    gatewayPayloadJson: jsonb('gateway_payload_json'),
+    idempotencyKey: text('idempotency_key').unique(),
+    adminNote: text('admin_note'),
+    paidAt: timestamp('paid_at'),
+    refundedAt: timestamp('refunded_at'),
+    // V2: Manual-only payment metadata & order types (book | bundle | gift | membership)
+    orderType: text('order_type').notNull().default('book'),
+    bundleId: uuid('bundle_id'),
+    giftId: uuid('gift_id'),
+    subscriptionPlanId: uuid('subscription_plan_id'),
+    manualProofNote: text('manual_proof_note'),
+    paymentChannelLabel: text('payment_channel_label'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('book_orders_user_idx').on(table.userId, table.createdAt),
+    index('book_orders_status_idx').on(table.paymentStatus, table.createdAt),
+  ]
+);
+
+export const bookOrderItems = pgTable(
+  'book_order_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .references(() => bookOrders.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'restrict' })
+      .notNull(),
+    titleSnapshot: text('title_snapshot').notNull(),
+    unitPriceBdt: integer('unit_price_bdt').notNull(),
+    discountBdt: integer('discount_bdt').notNull().default(0),
+    finalPriceBdt: integer('final_price_bdt').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_order_items_order_idx').on(table.orderId)]
+);
+
+export const bookPayments = pgTable(
+  'book_payments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .references(() => bookOrders.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    gateway: text('gateway').notNull(),
+    mode: text('mode').notNull().default('sandbox'),
+    amountBdt: integer('amount_bdt').notNull(),
+    currency: text('currency').notNull().default('BDT'),
+    transactionId: text('transaction_id'),
+    gatewayPaymentId: text('gateway_payment_id'),
+    status: text('status').notNull().default('pending'),
+    verifiedOnServer: boolean('verified_on_server').notNull().default(false),
+    rawResponseJson: jsonb('raw_response_json'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('book_payments_order_idx').on(table.orderId),
+    index('book_payments_tx_idx').on(table.transactionId),
+  ]
+);
+
+export const userBookEntitlements = pgTable(
+  'user_book_entitlements',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    orderId: uuid('order_id').references(() => bookOrders.id, { onDelete: 'set null' }),
+    source: text('source').notNull().default('purchase'),
+    grantedAt: timestamp('granted_at').defaultNow().notNull(),
+    expiresAt: timestamp('expires_at'),
+    isRevoked: boolean('is_revoked').notNull().default(false),
+    revokedReason: text('revoked_reason'),
+  },
+  (table) => [
+    uniqueIndex('user_book_entitlements_uniq').on(table.userId, table.bookId),
+    index('user_book_entitlements_user_idx').on(table.userId, table.isRevoked),
+  ]
+);
+
+export const userBookLibrary = pgTable(
+  'user_book_library',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    isFavorite: boolean('is_favorite').notNull().default(false),
+    lastOpenedAt: timestamp('last_opened_at'),
+    lastViewedAt: timestamp('last_viewed_at'),
+    downloadedAt: timestamp('downloaded_at'),
+    addedAt: timestamp('added_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_book_library_uniq').on(table.userId, table.bookId),
+  ]
+);
+
+export const bookReadingProgress = pgTable(
+  'book_reading_progress',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    currentPage: integer('current_page').notNull().default(1),
+    totalPages: integer('total_pages').notNull().default(0),
+    progressPercent: integer('progress_percent').notNull().default(0),
+    bookmarksJson: jsonb('bookmarks_json').notNull().default([]),
+    readerTheme: text('reader_theme').notNull().default('dark'),
+    readingDurationSec: integer('reading_duration_sec').notNull().default(0),
+    lastSyncedAt: timestamp('last_synced_at').defaultNow().notNull(),
+    clientUpdatedAt: timestamp('client_updated_at'),
+    deviceId: text('device_id'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('book_reading_progress_uniq').on(table.userId, table.bookId),
+  ]
+);
+
+export const bookWishlists = pgTable(
+  'book_wishlists',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('book_wishlists_uniq').on(table.userId, table.bookId)]
+);
+
+export const bookReviews = pgTable(
+  'book_reviews',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    rating: integer('rating').notNull(),
+    comment: text('comment').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('book_reviews_uniq').on(table.userId, table.bookId)]
+);
+
+export const bookDownloadLogs = pgTable(
+  'book_download_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    entitlementId: uuid('entitlement_id').references(() => userBookEntitlements.id, {
+      onDelete: 'set null',
+    }),
+    ipAddress: text('ip_address'),
+    watermarked: boolean('watermarked').notNull().default(false),
+    downloadedAt: timestamp('downloaded_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_download_logs_book_idx').on(table.bookId, table.downloadedAt)]
+);
+
+export const bookGatewaySettings = pgTable('book_gateway_settings', {
+  gateway: text('gateway').primaryKey(),
+  isEnabled: boolean('is_enabled').notNull().default(false),
+  mode: text('mode').notNull().default('sandbox'),
+  displayLabel: text('display_label').notNull(),
+  merchantNumber: text('merchant_number').notNull().default(''),
+  instructions: text('instructions').notNull().default(''),
+  encryptedCredentials: text('encrypted_credentials'),
+  updatedByUserId: integer('updated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookStoreSettings = pgTable('book_store_settings', {
+  id: text('id').primaryKey().default('default'),
+  storeName: text('store_name').notNull().default('FAIZA BOOKS'),
+  tagline: text('tagline').notNull().default('Curated Digital Bookstore for Bangladesh'),
+  supportEmail: text('support_email').notNull().default(''),
+  supportPhone: text('support_phone').notNull().default(''),
+  watermarkEnabled: boolean('watermark_enabled').notNull().default(true),
+  allowGuestPreview: boolean('allow_guest_preview').notNull().default(true),
+  // V2 settings
+  globalPreviewPageLimit: integer('global_preview_page_limit').notNull().default(2),
+  recommendationsEnabled: boolean('recommendations_enabled').notNull().default(true),
+  priceDropAlertsEnabled: boolean('price_drop_alerts_enabled').notNull().default(true),
+  emailAlertsEnabled: boolean('email_alerts_enabled').notNull().default(false),
+  readingGoalsEnabled: boolean('reading_goals_enabled').notNull().default(true),
+  offlineReadingEnabled: boolean('offline_reading_enabled').notNull().default(true),
+  manualPaymentsOnly: boolean('manual_payments_only').notNull().default(true),
+  manualPaymentGuide: text('manual_payment_guide').notNull().default(
+    'Send Money to our bKash, Nagad, or Rocket number below, then submit your Sender Number and Transaction ID (TrxID). Access unlocks after admin verification.'
+  ),
+  priceDropTemplate: text('price_drop_template').notNull().default(
+    'Price dropped on "{{title}}": now ৳{{newPrice}} (was ৳{{oldPrice}}, save ৳{{save}}).'
+  ),
+  refundPolicyText: text('refund_policy_text').notNull().default(
+    'Refunds may be requested within 7 days of purchase for duplicate charges, broken files, or payment mismatches. Approved refunds revoke digital access for refunded items.'
+  ),
+  backupSchedule: text('backup_schedule').notNull().default('manual'),
+  backupRetentionDays: integer('backup_retention_days').notNull().default(30),
+  lastBackupAt: timestamp('last_backup_at'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookAdminAuditLogs = pgTable(
+  'book_admin_audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    adminUserId: integer('admin_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id'),
+    detailsJson: jsonb('details_json').notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_admin_audit_logs_idx').on(table.createdAt)]
+);
+
+// ============================================================================
+// FAIZA BOOKS — ULTIMATE V2 TABLES
+// ============================================================================
+
+export const bookRecommendationConfigs = pgTable('book_recommendation_configs', {
+  sectionKey: text('section_key').primaryKey(),
+  title: text('title').notNull(),
+  sourceType: text('source_type').notNull().default('hybrid'),
+  isEnabled: boolean('is_enabled').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(0),
+  pinnedBookIdsJson: jsonb('pinned_book_ids_json').$type<string[]>().notNull().default([]),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookRecommendationDismissals = pgTable(
+  'book_recommendation_dismissals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('book_rec_dismiss_uniq').on(table.userId, table.bookId)]
+);
+
+export const bookPriceAlerts = pgTable(
+  'book_price_alerts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    alertType: text('alert_type').notNull().default('price_drop'), // price_drop | discount | available
+    oldPriceBdt: integer('old_price_bdt').notNull().default(0),
+    newPriceBdt: integer('new_price_bdt').notNull().default(0),
+    message: text('message').notNull(),
+    dedupeKey: text('dedupe_key').notNull().unique(),
+    channel: text('channel').notNull().default('in_app'), // in_app | email
+    deliveryStatus: text('delivery_status').notNull().default('sent'), // sent | skipped | failed
+    isRead: boolean('is_read').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('book_price_alerts_user_idx').on(table.userId, table.createdAt),
+    index('book_price_alerts_book_idx').on(table.bookId, table.createdAt),
+  ]
+);
+
+export const bookFlashSaleCampaigns = pgTable(
+  'book_flash_sale_campaigns',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull().default(''),
+    campaignType: text('campaign_type').notNull().default('flash_sale'), // flash_sale | daily_deal
+    bannerUrl: text('banner_url'),
+    startsAt: timestamp('starts_at').notNull(),
+    endsAt: timestamp('ends_at').notNull(),
+    priority: integer('priority').notNull().default(10),
+    maxPurchasesPerUser: integer('max_purchases_per_user'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_flash_sales_window_idx').on(table.isActive, table.startsAt, table.endsAt)]
+);
+
+export const bookFlashSaleItems = pgTable(
+  'book_flash_sale_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    campaignId: uuid('campaign_id')
+      .references(() => bookFlashSaleCampaigns.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    discountPercent: integer('discount_percent'),
+    fixedPriceBdt: integer('fixed_price_bdt'),
+    stockLimit: integer('stock_limit'),
+    soldCount: integer('sold_count').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('book_flash_items_uniq').on(table.campaignId, table.bookId)]
+);
+
+export const bookReadingDailyActivity = pgTable(
+  'book_reading_daily_activity',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    activityDate: text('activity_date').notNull(), // YYYY-MM-DD in user timezone
+    timezone: text('timezone').notNull().default('Asia/Dhaka'),
+    readingSeconds: integer('reading_seconds').notNull().default(0),
+    pagesTurned: integer('pages_turned').notNull().default(0),
+    booksTouchedJson: jsonb('books_touched_json').$type<string[]>().notNull().default([]),
+    qualifiesStreak: boolean('qualifies_streak').notNull().default(false),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('book_daily_activity_uniq').on(table.userId, table.activityDate),
+    index('book_daily_activity_user_idx').on(table.userId, table.activityDate),
+  ]
+);
+
+export const bookReadingGoals = pgTable('book_reading_goals', {
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .primaryKey(),
+  monthlyBookGoal: integer('monthly_book_goal').notNull().default(4),
+  dailyMinutesGoal: integer('daily_minutes_goal').notNull().default(20),
+  timezone: text('timezone').notNull().default('Asia/Dhaka'),
+  remindersEnabled: boolean('reminders_enabled').notNull().default(true),
+  currentStreak: integer('current_streak').notNull().default(0),
+  longestStreak: integer('longest_streak').notNull().default(0),
+  lastStreakDate: text('last_streak_date'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookFavoriteQuotes = pgTable(
+  'book_favorite_quotes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+    bookTitle: text('book_title').notNull(),
+    authorName: text('author_name').notNull().default(''),
+    pageNumber: integer('page_number').notNull().default(1),
+    quoteText: text('quote_text').notNull(),
+    personalNote: text('personal_note').notNull().default(''),
+    themeKey: text('theme_key').notNull().default('parchment'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_quotes_user_idx').on(table.userId, table.createdAt)]
+);
+
+export const bookOfflineAccessRecords = pgTable(
+  'book_offline_access_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    deviceId: text('device_id').notNull().default('browser'),
+    accessSource: text('access_source').notNull().default('purchase'), // purchase | free | membership | bundle | gift
+    expiresAt: timestamp('expires_at'),
+    downloadedAt: timestamp('downloaded_at').defaultNow().notNull(),
+    lastVerifiedAt: timestamp('last_verified_at').defaultNow().notNull(),
+    isRevoked: boolean('is_revoked').notNull().default(false),
+  },
+  (table) => [uniqueIndex('book_offline_access_uniq').on(table.userId, table.bookId, table.deviceId)]
+);
+
+export const bookRefundRequests = pgTable(
+  'book_refund_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .references(() => bookOrders.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    reason: text('reason').notNull(),
+    details: text('details').notNull().default(''),
+    status: text('status').notNull().default('requested'), // requested | under_review | approved | rejected | processing | refunded
+    amountBdt: integer('amount_bdt').notNull().default(0),
+    refundTxId: text('refund_tx_id'),
+    internalNote: text('internal_note').notNull().default(''),
+    customerNote: text('customer_note').notNull().default(''),
+    reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('book_refund_order_uniq').on(table.orderId),
+    index('book_refund_status_idx').on(table.status, table.createdAt),
+  ]
+);
+
+export const bookBulkImportJobs = pgTable(
+  'book_bulk_import_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    adminUserId: integer('admin_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    sourceType: text('source_type').notNull().default('csv'), // csv | zip | multi_pdf
+    filename: text('filename').notNull(),
+    status: text('status').notNull().default('preview'), // preview | completed | partial | failed
+    totalRecords: integer('total_records').notNull().default(0),
+    importedCount: integer('imported_count').notNull().default(0),
+    failedCount: integer('failed_count').notNull().default(0),
+    duplicateCount: integer('duplicate_count').notNull().default(0),
+    reportJson: jsonb('report_json').notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    completedAt: timestamp('completed_at'),
+  },
+  (table) => [index('book_bulk_jobs_idx').on(table.createdAt)]
+);
+
+export const bookVersions = pgTable(
+  'book_versions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    versionNumber: integer('version_number').notNull(),
+    storageKey: text('storage_key').notNull(),
+    originalFilename: text('original_filename').notNull(),
+    format: text('format').notNull().default('pdf'),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull().default(''),
+    note: text('note').notNull().default(''),
+    uploadedByUserId: integer('uploaded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_versions_book_idx').on(table.bookId, table.versionNumber)]
+);
+
+export const bookBackupRecords = pgTable(
+  'book_backup_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    filename: text('filename').notNull(),
+    storageKey: text('storage_key').notNull(),
+    backupType: text('backup_type').notNull().default('manual'), // manual | scheduled | pre_restore
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    encrypted: boolean('encrypted').notNull().default(true),
+    status: text('status').notNull().default('completed'), // completed | failed | deleted
+    tableCountsJson: jsonb('table_counts_json').notNull().default({}),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_backups_idx').on(table.createdAt)]
+);
+
+export const bookHomepageSections = pgTable(
+  'book_homepage_sections',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sectionKey: text('section_key').notNull().unique(),
+    sectionType: text('section_type').notNull(), // featured | trending | new_arrivals | bestselling | free | premium | flash_sale | daily_deals | recommended | categories | bundles | custom
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull().default(''),
+    layoutMode: text('layout_mode').notNull().default('grid'), // grid | carousel
+    visibleCount: integer('visible_count').notNull().default(8),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    bannerUrl: text('banner_url'),
+    selectedBookIdsJson: jsonb('selected_book_ids_json').$type<string[]>().notNull().default([]),
+    collectionSlug: text('collection_slug'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_home_sections_order_idx').on(table.sortOrder, table.isEnabled)]
+);
+
+export const bookBanners = pgTable(
+  'book_banners',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull().default(''),
+    imageUrl: text('image_url').notNull(),
+    ctaText: text('cta_text').notNull().default('Explore Now'),
+    destinationUrl: text('destination_url').notNull().default(''),
+    targetCollection: text('target_collection'),
+    bannerType: text('banner_type').notNull().default('promo'), // promo | membership | flash_sale | featured | sponsored
+    priority: integer('priority').notNull().default(10),
+    startsAt: timestamp('starts_at'),
+    endsAt: timestamp('ends_at'),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    impressionsCount: integer('impressions_count').notNull().default(0),
+    clicksCount: integer('clicks_count').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_banners_active_idx').on(table.isEnabled, table.priority)]
+);
+
+export const bookAdEvents = pgTable(
+  'book_ad_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bannerId: uuid('banner_id')
+      .references(() => bookBanners.id, { onDelete: 'cascade' })
+      .notNull(),
+    eventType: text('event_type').notNull(), // impression | click
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_ad_events_banner_idx').on(table.bannerId, table.eventType, table.createdAt)]
+);
+
+export const bookSeoSettings = pgTable('book_seo_settings', {
+  id: text('id').primaryKey().default('default'),
+  metaTitle: text('meta_title').notNull().default('FAIZA BOOKS — Curated Digital Bookstore for Bangladesh'),
+  metaDescription: text('meta_description').notNull().default(
+    'Discover Bengali and English digital books across Islamic studies, literature, psychology, business, and science with instant private access.'
+  ),
+  metaKeywords: text('meta_keywords').notNull().default('faiza books, bangla ebook, digital bookstore bangladesh, pdf books bdt'),
+  ogImageUrl: text('og_image_url').notNull().default(''),
+  canonicalBaseUrl: text('canonical_base_url').notNull().default(''),
+  robotsTxt: text('robots_txt').notNull().default(
+    'User-agent: *\nAllow: /books\nDisallow: /books/library\nDisallow: /admin/books\nDisallow: /api/\n'
+  ),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// BOOKSTORE-ONLY Membership (strictly isolated from FAIZA AI platform plans!)
+export const bookSubscriptionPlans = pgTable('book_subscription_plans', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  billingCycle: text('billing_cycle').notNull().default('monthly'), // monthly | yearly
+  durationDays: integer('duration_days').notNull().default(30),
+  priceBdt: integer('price_bdt').notNull().default(0),
+  originalPriceBdt: integer('original_price_bdt').notNull().default(0),
+  description: text('description').notNull().default(''),
+  benefitsJson: jsonb('benefits_json').$type<string[]>().notNull().default([]),
+  memberDiscountPercent: integer('member_discount_percent').notNull().default(10),
+  accessScope: text('access_scope').notNull().default('selected'), // selected | all_marked
+  isEnabled: boolean('is_enabled').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookSubscriptions = pgTable(
+  'book_subscriptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    planId: uuid('plan_id')
+      .references(() => bookSubscriptionPlans.id, { onDelete: 'restrict' })
+      .notNull(),
+    status: text('status').notNull().default('pending'), // pending | active | expired | cancelled
+    startsAt: timestamp('starts_at'),
+    expiresAt: timestamp('expires_at'),
+    source: text('source').notNull().default('manual_order'), // manual_order | admin_complimentary
+    lastOrderId: uuid('last_order_id').references(() => bookOrders.id, { onDelete: 'set null' }),
+    cancelledAt: timestamp('cancelled_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('book_subs_user_idx').on(table.userId, table.status),
+    index('book_subs_expiry_idx').on(table.status, table.expiresAt),
+  ]
+);
+
+export const bookSubscriptionTransactions = pgTable(
+  'book_subscription_transactions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    subscriptionId: uuid('subscription_id')
+      .references(() => bookSubscriptions.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    orderId: uuid('order_id').references(() => bookOrders.id, { onDelete: 'set null' }),
+    amountBdt: integer('amount_bdt').notNull(),
+    paymentMethod: text('payment_method').notNull().default('manual'),
+    transactionId: text('transaction_id'),
+    status: text('status').notNull().default('pending'), // pending | paid | rejected | refunded
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('book_sub_tx_sub_idx').on(table.subscriptionId)]
+);
+
+export const bookGifts = pgTable(
+  'book_gifts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    giftCode: text('gift_code').notNull().unique(),
+    senderUserId: integer('sender_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    recipientEmail: text('recipient_email').notNull(),
+    recipientUserId: integer('recipient_user_id').references(() => users.id, { onDelete: 'set null' }),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'restrict' })
+      .notNull(),
+    orderId: uuid('order_id').references(() => bookOrders.id, { onDelete: 'set null' }),
+    message: text('message').notNull().default(''),
+    paymentStatus: text('payment_status').notNull().default('pending'), // pending | paid | rejected | refunded
+    claimStatus: text('claim_status').notNull().default('unclaimed'), // unclaimed | claimed | revoked
+    claimedAt: timestamp('claimed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('book_gifts_sender_idx').on(table.senderUserId, table.createdAt),
+    index('book_gifts_recipient_idx').on(table.recipientEmail, table.claimStatus),
+  ]
+);
+
+export const bookBundles = pgTable('book_bundles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  title: text('title').notNull(),
+  slug: text('slug').notNull().unique(),
+  description: text('description').notNull().default(''),
+  coverUrl: text('cover_url'),
+  originalTotalBdt: integer('original_total_bdt').notNull().default(0),
+  bundlePriceBdt: integer('bundle_price_bdt').notNull().default(0),
+  reduceForOwned: boolean('reduce_for_owned').notNull().default(true),
+  startsAt: timestamp('starts_at'),
+  endsAt: timestamp('ends_at'),
+  isFeatured: boolean('is_featured').notNull().default(false),
+  isEnabled: boolean('is_enabled').notNull().default(true),
+  salesCount: integer('sales_count').notNull().default(0),
+  revenueBdt: integer('revenue_bdt').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const bookBundleItems = pgTable(
+  'book_bundle_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bundleId: uuid('bundle_id')
+      .references(() => bookBundles.id, { onDelete: 'cascade' })
+      .notNull(),
+    bookId: uuid('book_id')
+      .references(() => books.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('book_bundle_items_uniq').on(table.bundleId, table.bookId)]
+);
 

@@ -99,7 +99,7 @@ export const PermissionStatus: React.FC = () => {
       }
       new Notification('FAIZA AI', {
         body: 'Notifications are working properly on this device!',
-        icon: '/assets/faiza-avatar.png',
+        icon: '/icon-192.png',
       });
       setFeedback('Test notification sent.');
     } catch (err) {

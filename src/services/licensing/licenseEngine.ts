@@ -25,6 +25,7 @@ import type {
   UserEntitlement,
 } from '../../types/faiza.ts';
 import { STUDIO_PLAN_CATALOG, computeLicenseExpiry } from './planAccess.ts';
+import { getEffectiveExtraAdminEmailsSync } from '../admin/runtimeSecretsVault.ts';
 
 const EPHEMERAL_FALLBACK = crypto.randomBytes(32).toString('hex');
 
@@ -306,11 +307,7 @@ export async function ensurePlansAndAdminSeeded() {
       if (freePlan) {
         // Ensure all existing users have user_profiles
         const allUsers = await db.select({ id: users.id, email: users.email }).from(users);
-        const envAdmins = (process.env.ADMIN_EMAIL || '')
-          .split(',')
-          .map((e) => e.trim().toLowerCase())
-          .filter(Boolean);
-        const adminEmailList = Array.from(new Set(['faisal.sokal55@gmail.com', ...envAdmins]));
+        const adminEmailList = getEffectiveExtraAdminEmailsSync();
 
         for (const u of allUsers) {
           await db
@@ -357,11 +354,7 @@ export async function getAdminRoleForUser(userId: number, email?: string | null)
     return roleRow.role as AdminRoleType;
   }
 
-  const envAdmins = (process.env.ADMIN_EMAIL || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  const configured = Array.from(new Set(['faisal.sokal55@gmail.com', ...envAdmins]));
+  const configured = getEffectiveExtraAdminEmailsSync();
 
   if (email && configured.includes(email.toLowerCase())) {
     await db

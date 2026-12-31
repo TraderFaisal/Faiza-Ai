@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient.ts';
 import { AdminAiAnalyticsAndModels } from './AdminAiAnalyticsAndModels.tsx';
+import { AdminRuntimeSecretsPanel } from './AdminRuntimeSecretsPanel.tsx';
 import type {
   ApiKeyControlsSettings,
   ApiKeyProvider,
@@ -40,11 +41,24 @@ const DEFAULT_CONTROLS: ApiKeyControlsSettings = {
   autoRotateOnQuota: true,
   allowUserBringOwnKey: true,
   maintenanceMode: false,
+  geminiEnabled: true,
+  deepseekEnabled: true,
+  openaiEnabled: true,
+  anthropicEnabled: true,
+  freemodelEnabled: true,
+  togetherEnabled: true,
+  cerebrasEnabled: true,
+  ollamaEnabled: true,
   arenaEnabled: false,
   groqEnabled: false,
   xaiEnabled: false,
   openRouterEnabled: false,
   openAiCompatEnabled: false,
+  twelveDataEnabled: true,
+  youtubeEnabled: true,
+  whisperSttEnabled: true,
+  googleSttEnabled: true,
+  stripeEnabled: true,
   rotationStrategy: 'HEALTH_BASED_PRIORITY',
   cooldownSeconds: 60,
 };
@@ -62,6 +76,10 @@ const PROVIDER_MODEL_PLACEHOLDERS: Record<ApiKeyProvider, string> = {
   CEREBRAS: 'llama-3.3-70b',
   ARENA: 'arena-auto',
   OPENAI_COMPAT: 'gpt-4o-mini',
+  OLLAMA: 'llama3.2',
+  WHISPER_STT: 'whisper-1',
+  GOOGLE_STT: 'latest_long',
+  STRIPE: 'Optional',
   TWELVE_DATA: 'Optional',
   YOUTUBE: 'Optional',
   CUSTOM: 'Optional',
@@ -80,10 +98,36 @@ const PROVIDER_KEY_PLACEHOLDERS: Record<ApiKeyProvider, string> = {
   CEREBRAS: 'csk-...',
   ARENA: 'arena_...',
   OPENAI_COMPAT: 'sk-...',
+  OLLAMA: 'ollama key or dummy...',
+  WHISPER_STT: 'sk-...',
+  GOOGLE_STT: 'AIzaSy...',
+  STRIPE: 'sk_live_... or sk_test_...',
   TWELVE_DATA: 'twelvedata key...',
   YOUTUBE: 'AIzaSy...',
   CUSTOM: 'Enter secret API key...',
 };
+
+const MANAGED_PROVIDER_OPTIONS: Array<{ value: ApiKeyProvider; label: string }> = [
+  { value: 'GEMINI', label: 'GEMINI (AI & Voice)' },
+  { value: 'OPENAI', label: 'OPENAI (GPT & Images)' },
+  { value: 'DEEPSEEK', label: 'DEEPSEEK (Reasoning & Chat)' },
+  { value: 'ANTHROPIC', label: 'ANTHROPIC (Claude API)' },
+  { value: 'OPENROUTER', label: 'OPENROUTER (Multi-Model)' },
+  { value: 'GROQ', label: 'GROQ (Fast Llama API)' },
+  { value: 'XAI', label: 'XAI (Grok API)' },
+  { value: 'TOGETHER', label: 'TOGETHER (Together AI)' },
+  { value: 'CEREBRAS', label: 'CEREBRAS (Fast Inference)' },
+  { value: 'FREEMODEL', label: 'FREEMODEL (Gateway)' },
+  { value: 'ARENA', label: 'ARENA (Arena.ai API)' },
+  { value: 'OPENAI_COMPAT', label: 'OPENAI_COMPAT (Custom HTTPS)' },
+  { value: 'OLLAMA', label: 'OLLAMA (Hosted / Tunnel)' },
+  { value: 'WHISPER_STT', label: 'WHISPER_STT (Speech-to-Text)' },
+  { value: 'GOOGLE_STT', label: 'GOOGLE_STT (Cloud Speech)' },
+  { value: 'STRIPE', label: 'STRIPE (Payments Secret)' },
+  { value: 'TWELVE_DATA', label: 'TWELVE_DATA (Market Data)' },
+  { value: 'YOUTUBE', label: 'YOUTUBE (Media API)' },
+  { value: 'CUSTOM', label: 'CUSTOM (External)' },
+];
 
 interface ProviderPoolEntry {
   provider: ApiKeyProvider;
@@ -680,6 +724,16 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
         </div>
       </div>
 
+      {/* Unified API, Secrets & Integrations Control Center */}
+      <AdminRuntimeSecretsPanel
+        onChanged={() => {
+          void load();
+          onChanged?.();
+        }}
+        onControlsSync={(updated) => setControls(updated)}
+        onNotice={setNotice}
+      />
+
       {/* Live Multi-Provider Failover Pipeline Status */}
       {providerPool.length > 0 && (
         <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0C1220] p-5 space-y-3">
@@ -792,15 +846,11 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   onChange={(e) => setProvider(e.target.value as ApiKeyProvider)}
                   className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0C1220] border border-slate-200 dark:border-white/15 font-mono"
                 >
-                  <option value="GEMINI">GEMINI (AI &amp; Voice)</option>
-                  <option value="ARENA">ARENA (Arena.ai API)</option>
-                  <option value="GROQ">GROQ (Fast Llama API)</option>
-                  <option value="XAI">XAI (Grok API)</option>
-                  <option value="OPENROUTER">OPENROUTER (Multi-Model)</option>
-                  <option value="OPENAI_COMPAT">OPENAI_COMPAT (Custom HTTPS)</option>
-                  <option value="TWELVE_DATA">TWELVE_DATA (Market Data)</option>
-                  <option value="YOUTUBE">YOUTUBE (Media API)</option>
-                  <option value="CUSTOM">CUSTOM (External)</option>
+                  {MANAGED_PROVIDER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1416,15 +1466,11 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({ onChanged }) =
                   onChange={(e) => setEditProvider(e.target.value as ApiKeyProvider)}
                   className="w-full px-3 py-2 rounded-lg bg-[#070911] border border-white/15 font-mono"
                 >
-                  <option value="GEMINI">GEMINI (AI &amp; Voice)</option>
-                  <option value="ARENA">ARENA (Arena.ai API)</option>
-                  <option value="GROQ">GROQ (Fast Llama API)</option>
-                  <option value="XAI">XAI (Grok API)</option>
-                  <option value="OPENROUTER">OPENROUTER (Multi-Model)</option>
-                  <option value="OPENAI_COMPAT">OPENAI_COMPAT (Custom HTTPS)</option>
-                  <option value="TWELVE_DATA">TWELVE_DATA (Market Data)</option>
-                  <option value="YOUTUBE">YOUTUBE (Media API)</option>
-                  <option value="CUSTOM">CUSTOM (External)</option>
+                  {MANAGED_PROVIDER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>

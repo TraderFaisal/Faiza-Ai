@@ -294,7 +294,7 @@ export function createTemplatePurchaseRouter(
   });
 
   // Admin: list all single-template manual payment orders
-  router.get('/admin/template-purchases', requireAdmin, async (req: AuthRequest, res: Response) => {
+  router.get('/admin/template-purchases', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : 'ALL';
       const valid = ['PENDING', 'APPROVED', 'REJECTED'].includes(status);
@@ -320,7 +320,7 @@ export function createTemplatePurchaseRouter(
   });
 
   // Admin: approve or reject a single-template order
-  router.patch('/admin/template-purchases/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  router.patch('/admin/template-purchases/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
       const id = String(req.params.id);
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};

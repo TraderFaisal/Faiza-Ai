@@ -3,6 +3,11 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { systemSettings } from '../../db/schema.ts';
 import { decryptApiKey, encryptApiKey } from '../gemini/apiKeyManager.ts';
+import {
+  getEffectiveAppUrlSync,
+  getEffectiveBaseUrlSync,
+  getEffectiveDefaultModelSync,
+} from '../admin/runtimeSecretsVault.ts';
 import type {
   BuiltInUniversalProviderId,
   CustomProviderRecord,
@@ -75,8 +80,8 @@ export function validateSafeProviderUrl(rawUrl: string): string | null {
 }
 
 export function getBuiltInProviders(): ProviderDescriptor[] {
-  const freeModelBase = validateSafeProviderUrl(process.env.FREEMODEL_BASE_URL || '') || 'https://api.freemodel.ai/v1';
-  const compatBase = validateSafeProviderUrl(process.env.OPENAI_COMPAT_BASE_URL || '') || '';
+  const freeModelBase = getEffectiveBaseUrlSync('FREEMODEL', 'https://api.freemodel.ai/v1');
+  const compatBase = getEffectiveBaseUrlSync('OPENAI_COMPAT', '');
 
   return [
     {
@@ -87,7 +92,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://generativelanguage.googleapis.com',
       envApiKeyVar: 'GEMINI_API_KEY',
       envModelVar: 'GEMINI_MODEL',
-      defaultModel: process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen',
+      defaultModel: getEffectiveDefaultModelSync('GEMINI', 'gemini-4-hydrogen'),
       fallbackModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.5-flash'],
       visionModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.5-flash'],
       toolModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.5-flash'],
@@ -111,10 +116,10 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       label: 'DeepSeek AI',
       shortLabel: 'DeepSeek',
       protocol: 'openai_compatible',
-      baseUrl: validateSafeProviderUrl(process.env.DEEPSEEK_BASE_URL || '') || 'https://api.deepseek.com/v1',
+      baseUrl: getEffectiveBaseUrlSync('DEEPSEEK', 'https://api.deepseek.com/v1'),
       envApiKeyVar: 'DEEPSEEK_API_KEY',
       envModelVar: 'DEEPSEEK_DEFAULT_MODEL',
-      defaultModel: process.env.DEEPSEEK_DEFAULT_MODEL?.trim() || 'deepseek-chat',
+      defaultModel: getEffectiveDefaultModelSync('DEEPSEEK', 'deepseek-chat'),
       fallbackModels: ['deepseek-chat', 'deepseek-reasoner'],
       toolModels: ['deepseek-chat'],
       reasoningModels: ['deepseek-reasoner', 'deepseek-chat'],
@@ -141,7 +146,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       envApiKeyVar: 'FREEMODEL_API_KEY',
       envBaseUrlVar: 'FREEMODEL_BASE_URL',
       envModelVar: 'FREEMODEL_DEFAULT_MODEL',
-      defaultModel: process.env.FREEMODEL_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
+      defaultModel: getEffectiveDefaultModelSync('FREEMODEL', 'gpt-4o-mini'),
       fallbackModels: ['gpt-4o-mini', 'llama-3.3-70b-instruct', 'deepseek-chat'],
       visionModels: ['gpt-4o-mini'],
       toolModels: ['gpt-4o-mini'],
@@ -166,7 +171,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://openrouter.ai/api/v1',
       envApiKeyVar: 'OPENROUTER_API_KEY',
       envModelVar: 'OPENROUTER_DEFAULT_MODEL',
-      defaultModel: process.env.OPENROUTER_DEFAULT_MODEL?.trim() || 'google/gemini-2.5-flash',
+      defaultModel: getEffectiveDefaultModelSync('OPENROUTER', 'google/gemini-2.5-flash'),
       fallbackModels: [
         'google/gemini-2.5-flash',
         'deepseek/deepseek-chat-v3-0324:free',
@@ -191,7 +196,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       apiKeyProviderKey: 'OPENROUTER',
       docsUrl: 'https://openrouter.ai',
       extraHeaders: {
-        'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+        'HTTP-Referer': getEffectiveAppUrlSync('https://faiza-ai.local'),
         'X-Title': 'FAIZA AI Universal Orchestrator',
       },
     },
@@ -203,7 +208,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://api.openai.com/v1',
       envApiKeyVar: 'OPENAI_API_KEY',
       envModelVar: 'OPENAI_DEFAULT_MODEL',
-      defaultModel: process.env.OPENAI_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
+      defaultModel: getEffectiveDefaultModelSync('OPENAI', 'gpt-4o-mini'),
       fallbackModels: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
       visionModels: ['gpt-4o-mini', 'gpt-4o'],
       toolModels: ['gpt-4o-mini', 'gpt-4o'],
@@ -232,7 +237,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       modelsEndpoint: 'https://api.anthropic.com/v1/models',
       envApiKeyVar: 'ANTHROPIC_API_KEY',
       envModelVar: 'ANTHROPIC_DEFAULT_MODEL',
-      defaultModel: process.env.ANTHROPIC_DEFAULT_MODEL?.trim() || 'claude-sonnet-4-20250514',
+      defaultModel: getEffectiveDefaultModelSync('ANTHROPIC', 'claude-sonnet-4-20250514'),
       fallbackModels: ['claude-sonnet-4-20250514', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
       visionModels: ['claude-sonnet-4-20250514', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
       toolModels: ['claude-sonnet-4-20250514', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
@@ -259,7 +264,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://api.x.ai/v1',
       envApiKeyVar: 'XAI_API_KEY',
       envModelVar: 'XAI_DEFAULT_MODEL',
-      defaultModel: process.env.XAI_DEFAULT_MODEL?.trim() || 'grok-3-mini',
+      defaultModel: getEffectiveDefaultModelSync('XAI', 'grok-3-mini'),
       fallbackModels: ['grok-3-mini', 'grok-3'],
       toolModels: ['grok-3-mini', 'grok-3'],
       reasoningModels: ['grok-3-mini', 'grok-3'],
@@ -282,10 +287,10 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       label: 'Groq Cloud',
       shortLabel: 'Groq',
       protocol: 'openai_compatible',
-      baseUrl: validateSafeProviderUrl(process.env.GROQ_BASE_URL || '') || 'https://api.groq.com/openai/v1',
+      baseUrl: getEffectiveBaseUrlSync('GROQ', 'https://api.groq.com/openai/v1'),
       envApiKeyVar: 'GROQ_API_KEY',
       envModelVar: 'GROQ_DEFAULT_MODEL',
-      defaultModel: process.env.GROQ_DEFAULT_MODEL?.trim() || 'llama-3.3-70b-versatile',
+      defaultModel: getEffectiveDefaultModelSync('GROQ', 'llama-3.3-70b-versatile'),
       fallbackModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
       toolModels: ['llama-3.3-70b-versatile'],
       capabilities: {
@@ -310,7 +315,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://api.together.xyz/v1',
       envApiKeyVar: 'TOGETHER_API_KEY',
       envModelVar: 'TOGETHER_DEFAULT_MODEL',
-      defaultModel: process.env.TOGETHER_DEFAULT_MODEL?.trim() || 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+      defaultModel: getEffectiveDefaultModelSync('TOGETHER', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'),
       fallbackModels: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'deepseek-ai/DeepSeek-V3'],
       toolModels: ['meta-llama/Llama-3.3-70B-Instruct-Turbo'],
       capabilities: {
@@ -335,7 +340,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://api.cerebras.ai/v1',
       envApiKeyVar: 'CEREBRAS_API_KEY',
       envModelVar: 'CEREBRAS_DEFAULT_MODEL',
-      defaultModel: process.env.CEREBRAS_DEFAULT_MODEL?.trim() || 'llama-3.3-70b',
+      defaultModel: getEffectiveDefaultModelSync('CEREBRAS', 'llama-3.3-70b'),
       fallbackModels: ['llama-3.3-70b', 'llama3.1-8b'],
       capabilities: {
         text: true,
@@ -359,7 +364,7 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       baseUrl: 'https://api.arena.ai/v1',
       envApiKeyVar: 'ARENA_API_KEY',
       envModelVar: 'ARENA_DEFAULT_MODEL',
-      defaultModel: process.env.ARENA_DEFAULT_MODEL?.trim() || 'arena-auto',
+      defaultModel: getEffectiveDefaultModelSync('ARENA', 'arena-auto'),
       fallbackModels: ['arena-auto'],
       capabilities: {
         text: true,
@@ -383,8 +388,8 @@ export function getBuiltInProviders(): ProviderDescriptor[] {
       envApiKeyVar: 'OPENAI_COMPAT_API_KEY',
       envBaseUrlVar: 'OPENAI_COMPAT_BASE_URL',
       envModelVar: 'OPENAI_COMPAT_DEFAULT_MODEL',
-      defaultModel: process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
-      fallbackModels: [process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-4o-mini'],
+      defaultModel: getEffectiveDefaultModelSync('OPENAI_COMPAT', 'gpt-4o-mini'),
+      fallbackModels: [getEffectiveDefaultModelSync('OPENAI_COMPAT', 'gpt-4o-mini')],
       capabilities: {
         text: true,
         streaming: true,

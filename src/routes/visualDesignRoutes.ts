@@ -3,7 +3,8 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { designReferences } from '../db/schema.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
-import { listActiveProviderKeys } from '../services/gemini/apiKeyManager.ts';
+import { resolveUnifiedProviderKey } from '../services/gemini/apiKeyManager.ts';
+import { getEffectiveAppUrlSync } from '../services/admin/runtimeSecretsVault.ts';
 import type { ApiKeyProvider } from '../types/faiza.ts';
 import {
   createGeminiClientForKey,
@@ -99,12 +100,7 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 }
 
 async function resolveProviderKey(provider: ApiKeyProvider, envName: string): Promise<string | null> {
-  const managed = await listActiveProviderKeys(provider).catch(() => []);
-  if (managed.length > 0 && managed[0].apiKey?.trim()) {
-    return managed[0].apiKey.trim();
-  }
-  const envVal = process.env[envName]?.trim();
-  return envVal || null;
+  return resolveUnifiedProviderKey(provider, envName);
 }
 
 function sanitizeFamilyId(raw: unknown): DesignStyleFamilyId {
@@ -657,7 +653,7 @@ export function createVisualDesignRouter(checkRateLimit: RateLimitFn): express.R
           headers: {
             Authorization: `Bearer ${openrouterKey}`,
             'Content-Type': 'application/json',
-            'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+            'HTTP-Referer': getEffectiveAppUrlSync('https://faiza-ai.local'),
             'X-Title': 'FAIZA Visual Design Engine',
           },
           body: JSON.stringify({

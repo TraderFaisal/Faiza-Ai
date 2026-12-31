@@ -9,6 +9,10 @@ import {
   touchUserDeviceIp,
   verifyRequestDevice,
 } from '../services/licensing/licenseEngine.ts';
+import {
+  PROTECTED_FOUNDER_EMAIL,
+  getEffectiveExtraAdminEmailsSync,
+} from '../services/admin/runtimeSecretsVault.ts';
 import type { AccountStatus, AdminRoleType } from '../types/faiza.ts';
 
 export interface DbUser {
@@ -144,16 +148,13 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
   }
 };
 
-const DEFAULT_ADMIN_EMAIL = 'faisal.sokal55@gmail.com';
+const DEFAULT_ADMIN_EMAIL = PROTECTED_FOUNDER_EMAIL;
 
 export function isAdminEmail(email?: string | null): boolean {
   if (!email) return false;
-  const configured = (process.env.ADMIN_EMAIL || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  const allAdmins = new Set([DEFAULT_ADMIN_EMAIL, ...configured]);
-  return allAdmins.has(email.toLowerCase());
+  const allAdmins = new Set(getEffectiveExtraAdminEmailsSync());
+  allAdmins.add(DEFAULT_ADMIN_EMAIL);
+  return allAdmins.has(email.trim().toLowerCase());
 }
 
 export function isVerifiedOwnerAccount(req: Pick<AuthRequest, 'dbUser' | 'adminRole'>): boolean {

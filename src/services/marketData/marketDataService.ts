@@ -1,7 +1,14 @@
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import { managedApiKeys, systemSettings } from '../../db/schema.ts';
-import { decryptApiKey, maskApiKey } from '../gemini/apiKeyManager.ts';
+import {
+  decryptApiKey,
+  getApiKeyControls,
+  isProviderControlEnabled,
+  maskApiKey,
+  resolveUnifiedProviderKey,
+} from '../gemini/apiKeyManager.ts';
+import { getDecryptedVaultSecretSync } from '../admin/runtimeSecretsVault.ts';
 import type {
   MarketDataConfigSettings,
   MarketDataFeedState,
@@ -159,7 +166,7 @@ export class MarketDataService {
           maxRequestsPerMinute:
             typeof raw.maxRequestsPerMinute === 'number' &&
             raw.maxRequestsPerMinute >= 5 &&
-            raw.maxRequestsPerMinute <= 600
+            raw.maxRequestsPerMinute <= 1000
               ? Math.round(raw.maxRequestsPerMinute)
               : defaults.maxRequestsPerMinute,
           staleThresholdMultiplier:
@@ -225,7 +232,7 @@ export class MarketDataService {
       maxRequestsPerMinute:
         patch.maxRequestsPerMinute !== undefined &&
         Number.isFinite(Number(patch.maxRequestsPerMinute))
-          ? Math.min(600, Math.max(5, Math.round(Number(patch.maxRequestsPerMinute))))
+          ? Math.min(1000, Math.max(5, Math.round(Number(patch.maxRequestsPerMinute))))
           : current.maxRequestsPerMinute,
       staleThresholdMultiplier:
         patch.staleThresholdMultiplier !== undefined &&
@@ -265,40 +272,32 @@ export class MarketDataService {
       return this.customResolveKey();
     }
 
-    // 1. Check Admin Vault active TWELVE_DATA keys sorted by priority
-    try {
-      const rows = await db
-        .select()
-        .from(managedApiKeys)
-        .where(eq(managedApiKeys.provider, 'TWELVE_DATA'))
-        .orderBy(asc(managedApiKeys.priority), asc(managedApiKeys.createdAt));
-
-      for (const row of rows) {
-        if (!row.isActive) continue;
-        try {
-          const decrypted = decryptApiKey(row.keyEncrypted);
-          if (decrypted && decrypted.trim()) {
-            return {
-              apiKey: decrypted.trim(),
-              source: 'ADMIN_VAULT',
-              masked: row.keyMasked,
-            };
-          }
-        } catch {
-          // Ignore undecryptable key row
-        }
-      }
-    } catch {
-      // Fall back to ENV if DB unavailable in unit tests
+    const controls = await getApiKeyControls().catch(() => null);
+    if (!isProviderControlEnabled('TWELVE_DATA', controls)) {
+      return { apiKey: null, source: 'NONE', masked: null };
     }
 
-    // 2. Server environment TWELVE_DATA_API_KEY
-    const envKey = (process.env.TWELVE_DATA_API_KEY || '').trim();
-    if (envKey) {
+    const resolved = await resolveUnifiedProviderKey('TWELVE_DATA', 'TWELVE_DATA_API_KEY');
+    if (resolved) {
+      const envKey = (process.env.TWELVE_DATA_API_KEY || '').trim();
+      const fromVault = Boolean(getDecryptedVaultSecretSync('TWELVE_DATA'));
+      let hasManaged = false;
+      try {
+        const rows = await db
+          .select({ id: managedApiKeys.id, isActive: managedApiKeys.isActive, keyEncrypted: managedApiKeys.keyEncrypted })
+          .from(managedApiKeys)
+          .where(eq(managedApiKeys.provider, 'TWELVE_DATA'))
+          .orderBy(asc(managedApiKeys.priority), asc(managedApiKeys.createdAt));
+        hasManaged = rows.some((r) => r.isActive && decryptApiKey(r.keyEncrypted)?.trim() === resolved);
+      } catch {
+        hasManaged = false;
+      }
+      const source: 'ENV' | 'ADMIN_VAULT' =
+        hasManaged || fromVault || resolved !== envKey ? 'ADMIN_VAULT' : 'ENV';
       return {
-        apiKey: envKey,
-        source: 'ENV',
-        masked: maskApiKey(envKey),
+        apiKey: resolved,
+        source,
+        masked: maskApiKey(resolved),
       };
     }
 

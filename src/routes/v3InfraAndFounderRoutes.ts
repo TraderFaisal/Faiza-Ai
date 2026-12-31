@@ -21,12 +21,14 @@ import {
   getModelInfrastructureConfig,
   getSavageAnalyticsSnapshot,
   getSavageEngineAdminConfig,
+  isProviderControlEnabled,
   listApiFailoverLogs,
   reorderManagedApiKeys,
   updateFeatureFlagsConfig,
   updateModelInfrastructureConfig,
   updateSavageEngineAdminConfig,
 } from '../services/gemini/apiKeyManager.ts';
+import { getDecryptedVaultSecretSync, loadRuntimeSecretsMap } from '../services/admin/runtimeSecretsVault.ts';
 import {
   createFounderMemory,
   deleteFounderMemory,
@@ -587,11 +589,14 @@ export function createV3InfraAndFounderRouter(): Router {
           healthyKeys += 1;
         }
       }
+      await loadRuntimeSecretsMap().catch(() => ({}));
       const envConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
+      const vaultSecretConfigured = Boolean(getDecryptedVaultSecretSync('GEMINI'));
+      const geminiEnabled = isProviderControlEnabled('GEMINI', controls);
       const poolStatus: SystemMonitoringSnapshot['services']['geminiPool']['status'] =
-        controls.maintenanceMode
+        controls.maintenanceMode || !geminiEnabled
           ? 'OFFLINE'
-          : healthyKeys > 0 || (controls.useEnvFallback && envConfigured)
+          : healthyKeys > 0 || vaultSecretConfigured || (controls.useEnvFallback && envConfigured)
             ? 'READY'
             : geminiKeys.length > 0
               ? 'DEGRADED'

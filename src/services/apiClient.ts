@@ -63,6 +63,7 @@ import type {
   PublicApiTestResult,
   RedeemCodeStatus,
   RoutingTier,
+  RuntimeSecretItemView,
   SavageAnalyticsSnapshot,
   SavageComebackResponse,
   SavageComebackVibe,
@@ -100,7 +101,20 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   if (!user) {
     throw new Error('Authentication required. Please sign in to continue.');
   }
-  const token = await user.getIdToken();
+  let token: string;
+  try {
+    token = await user.getIdToken();
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+    const isNetwork =
+      code === 'auth/network-request-failed' ||
+      (err instanceof Error && err.message.toLowerCase().includes('network-request-failed'));
+    if (!isNetwork || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    token = await user.getIdToken();
+  }
   return {
     Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json',
@@ -978,6 +992,42 @@ export const apiClient = {
       keys: ManagedApiKeyInfo[];
       summary: { total: number; valid: number; rateLimited: number; invalid: number };
     }>('/api/admin/api-keys/test-all', { method: 'POST' }),
+
+  listAdminRuntimeSecrets: () =>
+    apiRequest<{
+      items: RuntimeSecretItemView[];
+      controls: ApiKeyControlsSettings;
+    }>('/api/admin/runtime-secrets'),
+
+  updateAdminRuntimeSecret: (
+    id: string,
+    patch: {
+      enabled?: boolean;
+      secretValue?: string;
+      clearSecret?: boolean;
+      plainValue?: string;
+      baseUrl?: string | null;
+      defaultModel?: string | null;
+    }
+  ) =>
+    apiRequest<{
+      item: RuntimeSecretItemView;
+      controls: ApiKeyControlsSettings;
+    }>(`/api/admin/runtime-secrets/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  testAdminRuntimeSecret: (id: string, secretValue?: string) =>
+    apiRequest<{
+      id: string;
+      status: string;
+      latencyMs: number;
+      message: string;
+    }>(`/api/admin/runtime-secrets/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(secretValue ? { secretValue } : {}),
+    }),
 
   // ---------------- USER PANEL, SHORTCUTS & PERSONAL API KEY ----------------
   getUserPanelDashboard: () => apiRequest<UserPanelDashboardData>('/api/user/panel'),

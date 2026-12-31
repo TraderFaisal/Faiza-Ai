@@ -806,6 +806,8 @@ export type AppPage =
   | 'motion-studio'
   | 'photolink-studio'
   | 'notification-intelligence'
+  | 'ai-sir'
+  | 'books'
   | 'tools'
   | 'browser'
   | 'vision'
@@ -1226,6 +1228,10 @@ export type ApiKeyProvider =
   | 'CEREBRAS'
   | 'ARENA'
   | 'OPENAI_COMPAT'
+  | 'OLLAMA'
+  | 'WHISPER_STT'
+  | 'GOOGLE_STT'
+  | 'STRIPE'
   | 'TWELVE_DATA'
   | 'YOUTUBE'
   | 'CUSTOM';
@@ -1282,13 +1288,62 @@ export interface ApiKeyControlsSettings {
   autoRotateOnQuota: boolean;
   allowUserBringOwnKey: boolean;
   maintenanceMode: boolean;
+  geminiEnabled?: boolean;
+  deepseekEnabled?: boolean;
+  openaiEnabled?: boolean;
+  anthropicEnabled?: boolean;
+  freemodelEnabled?: boolean;
+  togetherEnabled?: boolean;
+  cerebrasEnabled?: boolean;
+  ollamaEnabled?: boolean;
   openRouterEnabled?: boolean;
   openAiCompatEnabled?: boolean;
   arenaEnabled?: boolean;
   groqEnabled?: boolean;
   xaiEnabled?: boolean;
+  twelveDataEnabled?: boolean;
+  youtubeEnabled?: boolean;
+  whisperSttEnabled?: boolean;
+  googleSttEnabled?: boolean;
+  stripeEnabled?: boolean;
   rotationStrategy?: ApiRotationStrategy;
   cooldownSeconds?: number;
+}
+
+export type RuntimeSecretCategory =
+  | 'ai_providers'
+  | 'voice_media'
+  | 'market_data'
+  | 'payments'
+  | 'core_security';
+
+export interface RuntimeSecretItemView {
+  id: string;
+  category: RuntimeSecretCategory;
+  label: string;
+  description: string;
+  enabled: boolean;
+  isSecret: boolean;
+  hasVaultValue: boolean;
+  vaultMasked: string | null;
+  hasEnvValue: boolean;
+  envMasked: string | null;
+  envVarName: string;
+  managedKeyProvider?: ApiKeyProvider;
+  managedKeysCount: number;
+  effectiveSource: 'managed_vault' | 'admin_secret' | 'env' | 'unset' | 'disabled';
+  supportsBaseUrl: boolean;
+  baseUrl?: string | null;
+  defaultBaseUrl?: string | null;
+  baseUrlPlaceholder?: string | null;
+  supportsDefaultModel: boolean;
+  defaultModel?: string | null;
+  recommendedModel?: string | null;
+  plainValue?: string | null;
+  valuePlaceholder?: string | null;
+  canTestLive: boolean;
+  lockedNotice?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface UserApiKeyStatus {

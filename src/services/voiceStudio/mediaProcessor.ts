@@ -46,15 +46,170 @@ function runBinary(
   return runMediaBinary(binary, args, options);
 }
 
+export function parseFfmpegProbeOutput(stderr: string): MediaProbeResult {
+  let durationSec = 0;
+  const durMatch = stderr.match(/Duration:\s*(\d{1,3}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
+  if (durMatch) {
+    const h = Number(durMatch[1]);
+    const m = Number(durMatch[2]);
+    const s = Number(durMatch[3]);
+    if (Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(s)) {
+      durationSec = Math.round((h * 3600 + m * 60 + s) * 100) / 100;
+    }
+  }
+
+  let hasVideo = false;
+  let videoCodec: string | null = null;
+  let width: number | null = null;
+  let height: number | null = null;
+
+  let hasAudio = false;
+  let audioCodec: string | null = null;
+  let sampleRate: number | null = null;
+  let channels: number | null = null;
+
+  for (const line of stderr.split(/\r?\n/)) {
+    if (!hasVideo && /Stream\s+#\d+:\d+.*:\s*Video:/i.test(line)) {
+      hasVideo = true;
+      const codecMatch = line.match(/Video:\s*([a-zA-Z0-9_.-]+)/i);
+      if (codecMatch) videoCodec = codecMatch[1].toLowerCase();
+      const dimMatch = line.match(/\b(\d{2,5})x(\d{2,5})\b/);
+      if (dimMatch) {
+        const w = Number(dimMatch[1]);
+        const h = Number(dimMatch[2]);
+        if (w > 0 && h > 0) {
+          width = w;
+          height = h;
+        }
+      }
+    }
+    if (!hasAudio && /Stream\s+#\d+:\d+.*:\s*Audio:/i.test(line)) {
+      hasAudio = true;
+      const codecMatch = line.match(/Audio:\s*([a-zA-Z0-9_.-]+)/i);
+      if (codecMatch) audioCodec = codecMatch[1].toLowerCase();
+      const hzMatch = line.match(/\b(\d{4,6})\s*Hz\b/i);
+      if (hzMatch) sampleRate = Number(hzMatch[1]) || null;
+      if (/\bmono\b/i.test(line)) channels = 1;
+      else if (/\bstereo\b/i.test(line)) channels = 2;
+      else if (/\b5\.1\b/.test(line)) channels = 6;
+      else if (/\b7\.1\b/.test(line)) channels = 8;
+      else {
+        const chMatch = line.match(/\b(\d+)\s*channels?\b/i);
+        if (chMatch) channels = Number(chMatch[1]) || null;
+      }
+    }
+  }
+
+  return {
+    durationSec,
+    sampleRate,
+    channels,
+    audioCodec,
+    videoCodec,
+    width,
+    height,
+    hasVideo,
+    hasAudio,
+  };
+}
+
+export async function probeMediaFileViaFfmpeg(
+  filePath: string,
+  signal?: AbortSignal
+): Promise<MediaProbeResult> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Media file not found on server for analysis: ${filePath}`);
+  }
+  const ffmpegPath = await getResolvedBinaryPath('ffmpeg');
+  if (signal?.aborted) {
+    throw new Error('Processing cancelled by user.');
+  }
+
+  const stderr = await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const chunks: Buffer[] = [];
+    const child = spawn(ffmpegPath, ['-hide_banner', '-i', filePath], {
+      shell: false,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      cleanup();
+      reject(new Error('Processing cancelled by user.'));
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      cleanup();
+      reject(new Error('ffmpeg metadata probe timed out after 30s.'));
+    }, 30_000);
+
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Failed to execute ffmpeg (${ffmpegPath}): ${err.message}`));
+    });
+    child.on('close', () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+  });
+
+  const parsed = parseFfmpegProbeOutput(stderr);
+  if (!parsed.hasAudio && !parsed.hasVideo) {
+    throw new Error(
+      `Unable to read media streams from file using ffmpeg: ${stderr.slice(-300).trim() || 'Unsupported or corrupt media file.'}`
+    );
+  }
+  return parsed;
+}
+
 export async function probeMediaFile(filePath: string, signal?: AbortSignal): Promise<MediaProbeResult> {
   if (!fs.existsSync(filePath)) {
     throw new Error(`Media file not found on server for analysis: ${filePath}`);
   }
-  const { stdout } = await runBinary(
-    'ffprobe',
-    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
-    { timeoutMs: 30_000, signal }
-  );
+  let stdout: string;
+  try {
+    const res = await runBinary(
+      'ffprobe',
+      ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+      { timeoutMs: 30_000, signal }
+    );
+    stdout = res.stdout;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isMissingFfprobe =
+      /Failed to execute ffprobe|ffprobe.*(ENOENT|not found|unavailable)|No working ffprobe/i.test(msg);
+    if (!isMissingFfprobe) {
+      throw err;
+    }
+    console.warn(`[MediaProcessor] ffprobe unavailable (${msg}); probing real metadata via ffmpeg -i.`);
+    return probeMediaFileViaFfmpeg(filePath, signal);
+  }
 
   let parsed: {
     format?: { duration?: string };

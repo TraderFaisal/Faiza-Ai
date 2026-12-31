@@ -178,7 +178,7 @@ export function createMotionStudioRouter(checkRateLimit: RateLimitFn) {
     const caps: MotionCapabilities = {
       ffmpegAvailable: info.ffmpeg,
       ffprobeAvailable: info.ffprobe,
-      captionsReady: info.ffmpeg && info.ffprobe,
+      captionsReady: info.ffmpeg,
       ffmpegVersion: info.ffmpegVersion,
       ffprobeVersion: info.ffprobeVersion,
       ffmpegSource: info.ffmpegSource,

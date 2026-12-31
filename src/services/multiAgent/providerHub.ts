@@ -4,10 +4,18 @@ import { usageLogs } from '../../db/schema.ts';
 import {
   classifyGeminiError,
   getApiKeyControls,
+  isProviderControlEnabled,
   listActiveProviderKeys,
   recordFailoverEvent,
   recordManagedKeyUsage,
 } from '../gemini/apiKeyManager.ts';
+import {
+  getDecryptedVaultSecretSync,
+  getEffectiveAppUrlSync,
+  getEffectiveBaseUrlSync,
+  getEffectiveDefaultModelSync,
+  loadRuntimeSecretsMap,
+} from '../admin/runtimeSecretsVault.ts';
 import { runWithGeminiFailover } from '../gemini/serverClient.ts';
 import type { ApiKeyHealthStatus, ApiKeyProvider } from '../../types/faiza.ts';
 import type {
@@ -124,21 +132,15 @@ async function countActiveProviderKeys(provider: ApiKeyProvider): Promise<number
 }
 
 export async function getMultiAgentProviderAvailability(): Promise<ProviderAvailabilityInfo[]> {
-  const controls = await getApiKeyControls().catch(() => ({
-    arenaEnabled: false,
-    groqEnabled: false,
-    xaiEnabled: false,
-    openRouterEnabled: false,
-    openAiCompatEnabled: false,
-    useEnvFallback: true,
-    cooldownSeconds: 60,
-  }));
+  await loadRuntimeSecretsMap().catch(() => ({}));
+  const controls = await getApiKeyControls().catch(() => null);
 
-  const arenaEnabled = controls.arenaEnabled === true;
-  const groqEnabled = controls.groqEnabled === true;
-  const xaiEnabled = controls.xaiEnabled === true;
-  const openRouterEnabled = controls.openRouterEnabled === true;
-  const openAiCompatEnabled = controls.openAiCompatEnabled === true;
+  const geminiEnabled = isProviderControlEnabled('GEMINI', controls);
+  const arenaEnabled = isProviderControlEnabled('ARENA', controls);
+  const groqEnabled = isProviderControlEnabled('GROQ', controls);
+  const xaiEnabled = isProviderControlEnabled('XAI', controls);
+  const openRouterEnabled = isProviderControlEnabled('OPENROUTER', controls);
+  const openAiCompatEnabled = isProviderControlEnabled('OPENAI_COMPAT', controls);
 
   const [
     managedGeminiCount,
@@ -162,8 +164,8 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
   const envXai = Boolean(process.env.XAI_API_KEY?.trim());
   const envOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
 
-  const envCompatUrl = process.env.OPENAI_COMPAT_BASE_URL?.trim() || '';
-  const validCompatUrl = envCompatUrl ? validateExternalProviderBaseUrl(envCompatUrl) : null;
+  const compatBaseUrl = getEffectiveBaseUrlSync('OPENAI_COMPAT', '');
+  const validCompatUrl = compatBaseUrl ? validateExternalProviderBaseUrl(compatBaseUrl) : null;
   const envCompatKey = Boolean(process.env.OPENAI_COMPAT_API_KEY?.trim() && validCompatUrl);
   const compatHasKey = envCompatKey || (managedCompatCount > 0 && Boolean(validCompatUrl));
 
@@ -171,10 +173,12 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
     {
       id: 'gemini',
       label: 'Gemini API (Interactions)',
-      configured: envGemini || managedGeminiCount > 0,
-      source: managedGeminiCount > 0 ? 'managed_key' : envGemini ? 'env' : 'unavailable',
+      configured: geminiEnabled && (envGemini || managedGeminiCount > 0),
+      source: !geminiEnabled ? 'unavailable' : managedGeminiCount > 0 ? 'managed_key' : envGemini ? 'env' : 'unavailable',
       supportedModels: [...SAFE_GEMINI_MODELS],
-      note: `Primary default provider (${managedGeminiCount} managed key${managedGeminiCount === 1 ? '' : 's'}${envGemini ? ' + .env fallback' : ''}).`,
+      note: !geminiEnabled
+        ? 'Disabled by Admin. Enable anytime in Pro Admin Panel → API & Secrets.'
+        : `Primary default provider (${managedGeminiCount} managed key${managedGeminiCount === 1 ? '' : 's'}${envGemini ? ' + .env fallback' : ''}).`,
     },
     {
       id: 'arena',
@@ -188,10 +192,10 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
             ? 'env'
             : 'unavailable',
       supportedModels: [
-        process.env.ARENA_DEFAULT_MODEL?.trim() || 'arena-auto',
+        getEffectiveDefaultModelSync('ARENA', 'arena-auto'),
       ],
       note: !arenaEnabled
-        ? 'Disabled by Admin. Enable anytime in Admin Panel → API Keys & AI.'
+        ? 'Disabled by Admin. Enable anytime in Pro Admin Panel → API & Secrets.'
         : managedArenaCount > 0 || envArena
           ? `Active via https://api.arena.ai/v1 (${managedArenaCount} managed key${managedArenaCount === 1 ? '' : 's'}${envArena ? ' + .env' : ''}).`
           : 'Enabled in Admin, but no Arena.ai API key is configured yet.',
@@ -208,11 +212,11 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
             ? 'env'
             : 'unavailable',
       supportedModels: [
-        process.env.GROQ_DEFAULT_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        getEffectiveDefaultModelSync('GROQ', 'llama-3.3-70b-versatile'),
         'llama-3.1-8b-instant',
       ],
       note: !groqEnabled
-        ? 'Disabled by Admin. Enable anytime in Admin Panel → API Keys & AI.'
+        ? 'Disabled by Admin. Enable anytime in Pro Admin Panel → API & Secrets.'
         : managedGroqCount > 0 || envGroq
           ? `Active via Groq OpenAI-compatible endpoint (${managedGroqCount} managed key${managedGroqCount === 1 ? '' : 's'}${envGroq ? ' + .env' : ''}).`
           : 'Enabled in Admin, but no Groq API key is configured yet.',
@@ -229,11 +233,11 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
             ? 'env'
             : 'unavailable',
       supportedModels: [
-        process.env.XAI_DEFAULT_MODEL?.trim() || 'grok-3-mini',
+        getEffectiveDefaultModelSync('XAI', 'grok-3-mini'),
         'grok-3',
       ],
       note: !xaiEnabled
-        ? 'Disabled by Admin. Enable anytime in Admin Panel → API Keys & AI.'
+        ? 'Disabled by Admin. Enable anytime in Pro Admin Panel → API & Secrets.'
         : managedXaiCount > 0 || envXai
           ? `Active via https://api.x.ai/v1 (${managedXaiCount} managed key${managedXaiCount === 1 ? '' : 's'}${envXai ? ' + .env' : ''}).`
           : 'Enabled in Admin, but no xAI (Grok) API key is configured yet.',
@@ -250,13 +254,13 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
             ? 'env'
             : 'unavailable',
       supportedModels: [
-        process.env.OPENROUTER_DEFAULT_MODEL?.trim() || 'google/gemini-2.5-flash',
+        getEffectiveDefaultModelSync('OPENROUTER', 'google/gemini-2.5-flash'),
         'anthropic/claude-3.5-sonnet',
         'openai/o3-mini',
         'perplexity/sonar',
       ],
       note: !openRouterEnabled
-        ? 'Disabled by Admin (using Gemini API). Enable anytime in Admin Panel → API Keys & AI.'
+        ? 'Disabled by Admin (using Gemini API). Enable anytime in Pro Admin Panel → API & Secrets.'
         : managedOpenRouterCount > 0 || envOpenRouter
           ? `Enabled by Admin (${managedOpenRouterCount} managed key${managedOpenRouterCount === 1 ? '' : 's'}${envOpenRouter ? ' + .env' : ''}).`
           : 'Enabled in Admin, but no OPENROUTER_API_KEY is configured yet.',
@@ -273,10 +277,10 @@ export async function getMultiAgentProviderAvailability(): Promise<ProviderAvail
             ? 'env'
             : 'unavailable',
       supportedModels: [
-        process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
+        getEffectiveDefaultModelSync('OPENAI_COMPAT', 'gpt-4o-mini'),
       ],
       note: !openAiCompatEnabled
-        ? 'Disabled by Admin (using Gemini API). Enable anytime in Admin Panel → API Keys & AI.'
+        ? 'Disabled by Admin (using Gemini API). Enable anytime in Pro Admin Panel → API & Secrets.'
         : compatHasKey
           ? `HTTPS custom OpenAI-compatible endpoint active (${managedCompatCount} managed key${managedCompatCount === 1 ? '' : 's'}).`
           : 'Enabled in Admin, but HTTPS OPENAI_COMPAT_BASE_URL / OPENAI_COMPAT_API_KEY are missing.',
@@ -823,7 +827,7 @@ export async function executeProviderCompletion(
         provider: 'arena',
         keyProvider: 'ARENA',
         url: 'https://api.arena.ai/v1/chat/completions',
-        defaultModel: process.env.ARENA_DEFAULT_MODEL?.trim() || 'arena-auto',
+        defaultModel: getEffectiveDefaultModelSync('ARENA', 'arena-auto'),
         envKeyRaw: process.env.ARENA_API_KEY,
         req,
         timeoutMs,
@@ -839,8 +843,8 @@ export async function executeProviderCompletion(
       const outcome = await executeOpenAiCompatKeyPool({
         provider: 'groq',
         keyProvider: 'GROQ',
-        url: 'https://api.groq.com/openai/v1/chat/completions',
-        defaultModel: process.env.GROQ_DEFAULT_MODEL?.trim() || 'llama-3.3-70b-versatile',
+        url: `${getEffectiveBaseUrlSync('GROQ', 'https://api.groq.com/openai/v1')}/chat/completions`,
+        defaultModel: getEffectiveDefaultModelSync('GROQ', 'llama-3.3-70b-versatile'),
         envKeyRaw: process.env.GROQ_API_KEY,
         req,
         timeoutMs,
@@ -857,7 +861,7 @@ export async function executeProviderCompletion(
         provider: 'xai',
         keyProvider: 'XAI',
         url: 'https://api.x.ai/v1/chat/completions',
-        defaultModel: process.env.XAI_DEFAULT_MODEL?.trim() || 'grok-3-mini',
+        defaultModel: getEffectiveDefaultModelSync('XAI', 'grok-3-mini'),
         envKeyRaw: process.env.XAI_API_KEY,
         req,
         timeoutMs,
@@ -874,10 +878,10 @@ export async function executeProviderCompletion(
         provider: 'openrouter',
         keyProvider: 'OPENROUTER',
         url: 'https://openrouter.ai/api/v1/chat/completions',
-        defaultModel: process.env.OPENROUTER_DEFAULT_MODEL?.trim() || 'google/gemini-2.5-flash',
+        defaultModel: getEffectiveDefaultModelSync('OPENROUTER', 'google/gemini-2.5-flash'),
         envKeyRaw: process.env.OPENROUTER_API_KEY,
         extraHeaders: {
-          'HTTP-Referer': process.env.APP_URL || 'https://faiza-ai.local',
+          'HTTP-Referer': getEffectiveAppUrlSync('https://faiza-ai.local'),
           'X-Title': 'FAIZA AI Multi-Agent Engine',
         },
         req,
@@ -891,14 +895,14 @@ export async function executeProviderCompletion(
       if (outcome.result) return outcome.result;
       if (outcome.lastError) lastError = outcome.lastError;
     } else if (provider === 'openai_compatible') {
-      const rawBase = process.env.OPENAI_COMPAT_BASE_URL?.trim() || '';
+      const rawBase = getEffectiveBaseUrlSync('OPENAI_COMPAT', '');
       const safeBase = rawBase ? validateExternalProviderBaseUrl(rawBase) : null;
       if (!safeBase) continue;
       const outcome = await executeOpenAiCompatKeyPool({
         provider: 'openai_compatible',
         keyProvider: 'OPENAI_COMPAT',
         url: `${safeBase}/chat/completions`,
-        defaultModel: process.env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-4o-mini',
+        defaultModel: getEffectiveDefaultModelSync('OPENAI_COMPAT', 'gpt-4o-mini'),
         envKeyRaw: process.env.OPENAI_COMPAT_API_KEY,
         req,
         timeoutMs,
