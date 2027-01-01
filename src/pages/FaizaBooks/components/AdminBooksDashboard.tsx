@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   BookOpen,
   CreditCard,
@@ -10,6 +11,7 @@ import {
   LayoutDashboard,
   Pencil,
   Receipt,
+  RefreshCw,
   Settings,
   Sparkles,
   Tag,
@@ -18,7 +20,9 @@ import {
   Users,
 } from 'lucide-react';
 import { AdminBooksV2Panel } from './AdminBooksV2Panel.tsx';
+import { AdminPaymentsTab } from '../../../components/Admin/AdminOpsTabs.tsx';
 import { booksClient } from '../../../services/booksClient.ts';
+import { isSessionRefreshRecommendedError } from '../../../utils/safeJson.ts';
 import type {
   BookAccessPolicy,
   BookAdminUserSummary,
@@ -27,7 +31,6 @@ import type {
   BookAuthorItem,
   BookCategoryItem,
   BookCouponItem,
-  BookGatewayPublicConfig,
   BookItem,
   BookOrderRecord,
   BookPublisherItem,
@@ -68,7 +71,6 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
   const [publishers, setPublishers] = useState<BookPublisherItem[]>([]);
   const [orders, setOrders] = useState<BookOrderRecord[]>([]);
   const [orderStatusFilter, setOrderStatusFilter] = useState('all');
-  const [gateways, setGateways] = useState<BookGatewayPublicConfig[]>([]);
   const [payments, setPayments] = useState<
     Array<{
       id: string;
@@ -131,6 +133,7 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
   const [savingBook, setSavingBook] = useState(false);
+  const [reuploadingId, setReuploadingId] = useState<string | null>(null);
 
   // Small form helpers
   const [newCatName, setNewCatName] = useState('');
@@ -138,7 +141,6 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
   const [newAuthorName, setNewAuthorName] = useState('');
   const [newPubName, setNewPubName] = useState('');
   const [newCoupon, setNewCoupon] = useState({ code: '', discountType: 'percent' as 'percent' | 'fixed', discountValue: 15, minOrderBdt: 0 });
-  const [gwCredDrafts, setGwCredDrafts] = useState<Record<string, Record<string, string>>>({});
   const [grantBookId, setGrantBookId] = useState('');
 
   const flash = (msg: string) => {
@@ -173,8 +175,7 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
       } else if (target === 'orders') {
         setOrders((await booksClient.adminGetOrders(orderStatusFilter)).orders);
       } else if (target === 'payments') {
-        const [g, p] = await Promise.all([booksClient.adminGetGateways(), booksClient.adminGetPayments()]);
-        setGateways(g.gateways);
+        const p = await booksClient.adminGetPayments();
         setPayments(p.payments);
       } else if (target === 'coupons') {
         setCoupons((await booksClient.adminGetCoupons()).coupons);
@@ -377,8 +378,27 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
       {/* Main Content */}
       <section className="lg:col-span-9 space-y-5 min-w-0">
         {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
-            {error}
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200 flex flex-wrap items-center justify-between gap-3">
+            <span>{error}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {isSessionRefreshRecommendedError(error) && (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-2.5 py-1 rounded-md border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-medium cursor-pointer"
+                >
+                  Reload Page
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadTabData(tab)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-rose-500/40 hover:bg-rose-500/15 text-xs font-medium cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
           </div>
         )}
         {notice && (
@@ -521,7 +541,52 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                         {b.effectivePrice.isFree ? 'Free' : formatBdt(b.effectivePrice.effectivePriceBdt)}
                       </td>
                       <td className="px-4 py-3">
-                        {b.hasFile ? `${b.fileFormat?.toUpperCase()} uploaded` : 'No file'}
+                        {b.hasFile ? (
+                          b.fileAvailable === false ? (
+                            <div className="flex flex-col items-start gap-1.5">
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 px-2 py-0.5 text-[11px] font-medium"
+                                title={b.fileOriginalName ? `Missing file: ${b.fileOriginalName}` : 'File missing on server storage'}
+                              >
+                                <AlertTriangle className="w-3 h-3" />
+                                Missing on Server
+                              </span>
+                              <label className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 px-2 py-0.5 text-[11px] font-medium cursor-pointer">
+                                <Upload className="w-3 h-3" />
+                                {reuploadingId === b.id ? 'Uploading...' : 'Re-upload PDF'}
+                                <input
+                                  type="file"
+                                  accept=".pdf,.epub,application/pdf,application/epub+zip"
+                                  className="hidden"
+                                  disabled={reuploadingId === b.id}
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (!file) return;
+                                    setReuploadingId(b.id);
+                                    setError(null);
+                                    try {
+                                      await booksClient.adminUploadFile(b.id, file);
+                                      flash(`Re-uploaded "${file.name}" for ${b.title}. Existing purchases are preserved.`);
+                                      await loadTabData('books');
+                                      onStoreChanged();
+                                    } catch (err) {
+                                      setError(err instanceof Error ? err.message : 'PDF re-upload failed.');
+                                    } finally {
+                                      setReuploadingId(null);
+                                    }
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          ) : (
+                            <span className="text-emerald-700 dark:text-emerald-300 font-medium">
+                              {b.fileFormat?.toUpperCase()} ready
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-stone-400">No file</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 capitalize">{b.status}</td>
                       <td className="px-4 py-3 tabular-nums">{b.salesCount}</td>
@@ -765,11 +830,15 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newCatName.trim()) return;
-                await booksClient.adminCreateCategory({ name: newCatName.trim(), description: newCatDesc.trim() });
-                setNewCatName('');
-                setNewCatDesc('');
-                await loadTabData('categories');
-                onStoreChanged();
+                try {
+                  await booksClient.adminCreateCategory({ name: newCatName.trim(), description: newCatDesc.trim() });
+                  setNewCatName('');
+                  setNewCatDesc('');
+                  await loadTabData('categories');
+                  onStoreChanged();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to create category.');
+                }
               }}
               className="flex flex-wrap gap-2"
             >
@@ -787,9 +856,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                   <button
                     type="button"
                     onClick={async () => {
-                      await booksClient.adminDeleteCategory(c.id);
-                      await loadTabData('categories');
-                      onStoreChanged();
+                      try {
+                        await booksClient.adminDeleteCategory(c.id);
+                        await loadTabData('categories');
+                        onStoreChanged();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Failed to delete category.');
+                      }
                     }}
                     className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer"
                   >
@@ -810,9 +883,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!newAuthorName.trim()) return;
-                  await booksClient.adminCreateAuthor({ name: newAuthorName.trim() });
-                  setNewAuthorName('');
-                  await loadTabData('authors');
+                  try {
+                    await booksClient.adminCreateAuthor({ name: newAuthorName.trim() });
+                    setNewAuthorName('');
+                    await loadTabData('authors');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to create author.');
+                  }
                 }}
                 className="flex gap-2"
               >
@@ -822,7 +899,7 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
               {authors.map((a) => (
                 <div key={a.id} className="flex justify-between text-xs py-1.5 border-b border-stone-200/60 dark:border-white/10">
                   <span>{a.name}</span>
-                  <button type="button" onClick={async () => { await booksClient.adminDeleteAuthor(a.id); await loadTabData('authors'); }} className="text-rose-500 cursor-pointer">Delete</button>
+                  <button type="button" onClick={async () => { try { await booksClient.adminDeleteAuthor(a.id); await loadTabData('authors'); } catch (err) { setError(err instanceof Error ? err.message : 'Failed to delete author.'); } }} className="text-rose-500 cursor-pointer">Delete</button>
                 </div>
               ))}
             </div>
@@ -833,9 +910,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!newPubName.trim()) return;
-                  await booksClient.adminCreatePublisher({ name: newPubName.trim() });
-                  setNewPubName('');
-                  await loadTabData('authors');
+                  try {
+                    await booksClient.adminCreatePublisher({ name: newPubName.trim() });
+                    setNewPubName('');
+                    await loadTabData('authors');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to create publisher.');
+                  }
                 }}
                 className="flex gap-2"
               >
@@ -845,7 +926,7 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
               {publishers.map((p) => (
                 <div key={p.id} className="flex justify-between text-xs py-1.5 border-b border-stone-200/60 dark:border-white/10">
                   <span>{p.name}</span>
-                  <button type="button" onClick={async () => { await booksClient.adminDeletePublisher(p.id); await loadTabData('authors'); }} className="text-rose-500 cursor-pointer">Delete</button>
+                  <button type="button" onClick={async () => { try { await booksClient.adminDeletePublisher(p.id); await loadTabData('authors'); } catch (err) { setError(err instanceof Error ? err.message : 'Failed to delete publisher.'); } }} className="text-rose-500 cursor-pointer">Delete</button>
                 </div>
               ))}
             </div>
@@ -892,9 +973,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                           <button
                             type="button"
                             onClick={async () => {
-                              await booksClient.adminUpdateOrder(o.id, 'approve');
-                              flash(`Order ${o.orderRef} approved & access granted.`);
-                              await loadTabData('orders');
+                              try {
+                                await booksClient.adminUpdateOrder(o.id, 'approve');
+                                flash(`Order ${o.orderRef} approved & access granted.`);
+                                await loadTabData('orders');
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Failed to approve order.');
+                              }
                             }}
                             className={BOOKS_BTN_PRIMARY + ' text-xs px-3 py-1.5'}
                           >
@@ -903,9 +988,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                           <button
                             type="button"
                             onClick={async () => {
-                              await booksClient.adminUpdateOrder(o.id, 'reject');
-                              flash(`Order ${o.orderRef} rejected.`);
-                              await loadTabData('orders');
+                              try {
+                                await booksClient.adminUpdateOrder(o.id, 'reject');
+                                flash(`Order ${o.orderRef} rejected.`);
+                                await loadTabData('orders');
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Failed to reject order.');
+                              }
                             }}
                             className={BOOKS_BTN_SECONDARY + ' text-xs px-3 py-1.5 text-rose-600'}
                           >
@@ -917,9 +1006,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                         <button
                           type="button"
                           onClick={async () => {
-                            await booksClient.adminUpdateOrder(o.id, 'refund');
-                            flash(`Order ${o.orderRef} refunded & access revoked.`);
-                            await loadTabData('orders');
+                            try {
+                              await booksClient.adminUpdateOrder(o.id, 'refund');
+                              flash(`Order ${o.orderRef} refunded & access revoked.`);
+                              await loadTabData('orders');
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Failed to refund order.');
+                            }
                           }}
                           className={BOOKS_BTN_SECONDARY + ' text-xs px-3 py-1.5'}
                         >
@@ -934,120 +1027,46 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
           </div>
         )}
 
-        {/* 7. PAYMENTS & GATEWAYS */}
+        {/* 7. CENTRAL PAYMENTS & VERIFICATION (Single Source of Truth) */}
         {tab === 'payments' && (
           <div className="space-y-5">
-            <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-[#F6F2EA]">
-              Payment Gateways (Encrypted Server-Side)
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {gateways.map((gw) => {
-                const creds = gwCredDrafts[gw.gateway] || {};
-                const fields =
-                  gw.gateway === 'sslcommerz'
-                    ? ['storeId', 'storePassword']
-                    : gw.gateway === 'bkash'
-                      ? ['appKey', 'appSecret', 'username', 'password']
-                      : gw.gateway === 'nagad'
-                        ? ['merchantId', 'publicKey', 'privateKey']
-                        : [];
-                return (
-                  <div key={gw.gateway} className={`${BOOKS_SURFACE} p-4 space-y-3`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-sm text-stone-900 dark:text-[#F6F2EA]">{gw.displayLabel}</p>
-                        <p className="text-[11px] text-stone-500">
-                          {gw.credentialsConfigured ? 'Configured' : 'Credentials missing'} · {gw.mode}
-                        </p>
-                      </div>
-                      <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={gw.isEnabled}
-                          onChange={(e) =>
-                            setGateways((prev) =>
-                              prev.map((x) => (x.gateway === gw.gateway ? { ...x, isEnabled: e.target.checked } : x))
-                            )
-                          }
-                          className="accent-amber-500"
-                        />
-                        Enabled
-                      </label>
-                    </div>
-                    <select
-                      className={`${BOOKS_INPUT} text-xs py-2`}
-                      value={gw.mode}
-                      onChange={(e) =>
-                        setGateways((prev) =>
-                          prev.map((x) =>
-                            x.gateway === gw.gateway
-                              ? { ...x, mode: e.target.value === 'production' ? 'production' : 'sandbox' }
-                              : x
-                          )
-                        )
-                      }
-                    >
-                      <option value="sandbox">Sandbox Mode</option>
-                      <option value="production">Production Mode</option>
-                    </select>
-                    {gw.gateway === 'manual' && (
-                      <input
-                        className={`${BOOKS_INPUT} text-xs py-2`}
-                        placeholder="Merchant bKash/Nagad/Rocket Number"
-                        value={gw.merchantNumber}
-                        onChange={(e) =>
-                          setGateways((prev) =>
-                            prev.map((x) => (x.gateway === gw.gateway ? { ...x, merchantNumber: e.target.value } : x))
-                          )
-                        }
-                      />
-                    )}
-                    {fields.map((f) => (
-                      <input
-                        key={f}
-                        type="password"
-                        className={`${BOOKS_INPUT} text-xs py-2`}
-                        placeholder={`${f} ${gw.configuredKeys.includes(f) ? '(saved — leave blank to keep)' : ''}`}
-                        value={creds[f] || ''}
-                        onChange={(e) =>
-                          setGwCredDrafts((prev) => ({
-                            ...prev,
-                            [gw.gateway]: { ...(prev[gw.gateway] || {}), [f]: e.target.value },
-                          }))
-                        }
-                      />
-                    ))}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await booksClient.adminSaveGateway(gw.gateway, {
-                          isEnabled: gw.isEnabled,
-                          mode: gw.mode,
-                          displayLabel: gw.displayLabel,
-                          merchantNumber: gw.merchantNumber,
-                          instructions: gw.instructions,
-                          credentials: creds,
-                        });
-                        setGwCredDrafts((prev) => ({ ...prev, [gw.gateway]: {} }));
-                        flash(`${gw.gateway.toUpperCase()} settings saved securely.`);
-                        await loadTabData('payments');
-                      }}
-                      className={BOOKS_BTN_PRIMARY + ' text-xs'}
-                    >
-                      Save {gw.gateway.toUpperCase()}
-                    </button>
-                  </div>
-                );
-              })}
+            <div className={`${BOOKS_SURFACE} p-4 flex flex-wrap items-center justify-between gap-3`}>
+              <div>
+                <h2 className="font-serif text-2xl font-semibold text-stone-900 dark:text-[#F6F2EA]">
+                  Central Payment Settings &amp; Verification
+                </h2>
+                <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
+                  FAIZA BOOKS shares the exact same merchant accounts, checkout modal, and verification pipeline as FAIZA AI Plans.
+                  Updates below apply across the entire platform in real time.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-[#070A14] border border-white/10 p-4 text-white">
+              <AdminPaymentsTab
+                defaultProductFilter="BOOK"
+                onChanged={() => {
+                  void loadTabData('payments');
+                  onStoreChanged();
+                }}
+              />
             </div>
 
             {payments.length > 0 && (
               <div className={`${BOOKS_SURFACE} overflow-x-auto`}>
+                <div className="px-4 py-3 border-b border-stone-200 dark:border-white/10">
+                  <h3 className="text-sm font-semibold text-stone-900 dark:text-[#F6F2EA]">
+                    Historical Bookstore Payment Log
+                  </h3>
+                  <p className="text-[11px] text-stone-500">
+                    Read-only audit mirror of bookstore order payments preserved for backward compatibility.
+                  </p>
+                </div>
                 <table className="w-full text-xs text-left">
                   <thead className="border-b border-stone-200 dark:border-white/10 text-stone-500">
                     <tr>
                       <th className="px-4 py-2.5">Order</th>
-                      <th className="px-4 py-2.5">Gateway</th>
+                      <th className="px-4 py-2.5">Method / Mode</th>
                       <th className="px-4 py-2.5">Amount</th>
                       <th className="px-4 py-2.5">TrxID</th>
                       <th className="px-4 py-2.5">Status</th>
@@ -1078,9 +1097,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newCoupon.code.trim()) return;
-                await booksClient.adminCreateCoupon(newCoupon);
-                setNewCoupon({ code: '', discountType: 'percent', discountValue: 15, minOrderBdt: 0 });
-                await loadTabData('coupons');
+                try {
+                  await booksClient.adminCreateCoupon(newCoupon);
+                  setNewCoupon({ code: '', discountType: 'percent', discountValue: 15, minOrderBdt: 0 });
+                  await loadTabData('coupons');
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to create coupon.');
+                }
               }}
               className="flex flex-wrap gap-2"
             >
@@ -1098,7 +1121,7 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                   <span>
                     <strong className="font-mono">{c.code}</strong> · {c.discountType === 'percent' ? `${c.discountValue}% off` : `${formatBdt(c.discountValue)} off`} · Used {c.usedCount} times
                   </span>
-                  <button type="button" onClick={async () => { await booksClient.adminDeleteCoupon(c.id); await loadTabData('coupons'); }} className="text-rose-500 cursor-pointer">Delete</button>
+                  <button type="button" onClick={async () => { try { await booksClient.adminDeleteCoupon(c.id); await loadTabData('coupons'); } catch (err) { setError(err instanceof Error ? err.message : 'Failed to delete coupon.'); } }} className="text-rose-500 cursor-pointer">Delete</button>
                 </div>
               ))}
             </div>
@@ -1146,9 +1169,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                           type="button"
                           disabled={!grantBookId}
                           onClick={async () => {
-                            await booksClient.adminGrantBookAccess(u.id, grantBookId);
-                            flash(`Granted access to ${u.email}.`);
-                            await loadTabData('users');
+                            try {
+                              await booksClient.adminGrantBookAccess(u.id, grantBookId);
+                              flash(`Granted access to ${u.email}.`);
+                              await loadTabData('users');
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Failed to grant access.');
+                            }
                           }}
                           className="text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
                         >
@@ -1158,9 +1185,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
                           type="button"
                           disabled={!grantBookId}
                           onClick={async () => {
-                            await booksClient.adminRevokeBookAccess(u.id, grantBookId);
-                            flash(`Revoked access for ${u.email}.`);
-                            await loadTabData('users');
+                            try {
+                              await booksClient.adminRevokeBookAccess(u.id, grantBookId);
+                              flash(`Revoked access for ${u.email}.`);
+                              await loadTabData('users');
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Failed to revoke access.');
+                            }
                           }}
                           className="text-rose-500 hover:underline cursor-pointer"
                         >
@@ -1190,9 +1221,13 @@ export const AdminBooksDashboard: React.FC<{ onStoreChanged: () => void }> = ({ 
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await booksClient.adminSaveSettings(settings);
-              flash('Store settings updated.');
-              onStoreChanged();
+              try {
+                await booksClient.adminSaveSettings(settings);
+                flash('Store settings updated.');
+                onStoreChanged();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to save store settings.');
+              }
             }}
             className={`${BOOKS_SURFACE} p-6 space-y-4 max-w-2xl`}
           >

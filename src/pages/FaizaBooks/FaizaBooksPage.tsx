@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Heart,
   Library,
+  RefreshCw,
   Search,
   Shield,
   SlidersHorizontal,
@@ -18,6 +19,7 @@ import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { booksClient } from '../../services/booksClient.ts';
 import { booksV2Client, type HomepageV2Payload } from '../../services/booksV2Client.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { isSessionRefreshRecommendedError } from '../../utils/safeJson.ts';
 import type {
   BookCategoryItem,
   BookItem,
@@ -697,8 +699,27 @@ export const FaizaBooksPage: React.FC = () => {
               </div>
 
               {error && (
-                <div className="rounded-xl border border-rose-300/60 bg-rose-50 dark:bg-rose-950/30 p-4 text-sm text-rose-800 dark:text-rose-200">
-                  {error}
+                <div className="rounded-xl border border-rose-300/60 bg-rose-50 dark:bg-rose-950/30 p-4 text-sm text-rose-800 dark:text-rose-200 flex flex-wrap items-center justify-between gap-3">
+                  <span>{error}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isSessionRefreshRecommendedError(error) && (
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="px-2.5 py-1 rounded-md border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-medium cursor-pointer"
+                      >
+                        Reload Page
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void loadCatalog()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-rose-500/40 hover:bg-rose-500/15 text-xs font-medium cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -715,7 +736,7 @@ export const FaizaBooksPage: React.FC = () => {
                     query || collection || selectedCategory || language
                       ? 'Try clearing your search or choosing another category to explore available digital books.'
                       : isAdminUser
-                        ? 'Upload your first real PDF or EPUB book, set BDT pricing, and configure SSLCommerz, bKash, or manual verification in Admin Console.'
+                        ? 'Upload your first real PDF or EPUB book, set BDT pricing, and manage shared payment accounts centrally in Admin → Payments.'
                         : 'New curated Bengali and English editions are published by the administrator. Check back soon.'
                   }
                   action={

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Home, RefreshCw } from 'lucide-react';
 import { eduHubClient } from '../../services/eduHubClient.ts';
+import { isSessionRefreshRecommendedError } from '../../utils/safeJson.ts';
 import type {
   EduOverviewResponse,
   EduStudentProfile,
@@ -34,6 +35,7 @@ export const EducationHubPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reloadRecommended, setReloadRecommended] = useState(false);
 
   const [activeTool, setActiveTool] = useState<EduToolId>('home');
   const [toolContext, setToolContext] = useState<{
@@ -47,11 +49,13 @@ export const EducationHubPage: React.FC = () => {
     if (silent) setRefreshing(true);
     else setLoading(true);
     setError(null);
+    setReloadRecommended(false);
     try {
       const data = await eduHubClient.getOverview();
       setOverview(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load AI Sir Education Hub.');
+      setReloadRecommended(isSessionRefreshRecommendedError(err));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -176,8 +180,12 @@ export const EducationHubPage: React.FC = () => {
         {error && (
           <EduErrorBanner
             message={error}
+            onReload={reloadRecommended ? () => window.location.reload() : undefined}
             onRetry={() => void fetchOverview(false)}
-            onDismiss={() => setError(null)}
+            onDismiss={() => {
+              setError(null);
+              setReloadRecommended(false);
+            }}
           />
         )}
 

@@ -50,6 +50,7 @@ import {
   type NativeAndroidDeviceStatus,
 } from '../../utils/mobileControl.ts';
 import { resolveApiUrl, resolveWsUrl } from '../../utils/nativeRuntime.ts';
+import { fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 
 interface ApkMetaInfo {
   available: boolean;
@@ -157,8 +158,8 @@ export const DeviceControlPage: React.FC = () => {
     if (nativeMobileReady) {
       setAndroidStatus(readNativeDeviceStatus());
     }
-    fetch(resolveApiUrl('/api/apk/info'))
-      .then((r) => (r.ok ? r.json() : null))
+    fetchWithRetry(resolveApiUrl('/api/apk/info'))
+      .then((r) => (r.ok ? safeParseJsonResponse<ApkMetaInfo>(r, 'APK Info API') : null))
       .then((data: ApkMetaInfo | null) => {
         if (data?.available) setApkInfo(data);
       })

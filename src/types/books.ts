@@ -19,7 +19,13 @@ export type BookPaymentMethod =
   | 'sslcommerz'
   | 'bkash'
   | 'nagad'
-  | 'rocket';
+  | 'rocket'
+  | 'BKASH'
+  | 'NAGAD'
+  | 'BINANCE'
+  | 'USDT_TRC20'
+  | 'STRIPE'
+  | (string & {});
 export type BookOrderStatus = 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled' | 'refunded';
 export type BookOrderType = 'book' | 'bundle' | 'gift' | 'membership';
 export type BookGatewayId = 'sslcommerz' | 'bkash' | 'nagad' | 'rocket' | 'manual';
@@ -106,6 +112,8 @@ export interface BookItem {
   downloadsCount: number;
   viewsCount: number;
   hasFile: boolean;
+  fileAvailable?: boolean;
+  fileOriginalName?: string | null;
   fileFormat?: 'pdf' | 'epub' | null;
   fileSizeBytes?: number | null;
   // V2 fields

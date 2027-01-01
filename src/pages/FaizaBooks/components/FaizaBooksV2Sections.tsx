@@ -37,7 +37,6 @@ import type {
   BookBundleItem,
   BookFavoriteQuoteItem,
   BookFlashSaleCampaign,
-  BookGatewayPublicConfig,
   BookGiftItem,
   BookItem,
   BookOrderRecord,
@@ -48,6 +47,11 @@ import type {
   BookSubscriptionItem,
   BookSubscriptionPlanItem,
 } from '../../../types/books.ts';
+import type { PaymentMethodInfo } from '../../../types/faiza.ts';
+import {
+  SharedPaymentCheckoutModal,
+  type SharedCheckoutSubmitPayload,
+} from '../../../components/Billing/SharedPaymentCheckoutModal.tsx';
 import {
   BookCard,
   BookCoverArt,
@@ -59,131 +63,8 @@ import {
   formatBdt,
 } from './booksUi.tsx';
 
-// ============================================================================
-// SHARED MANUAL PAYMENT MODAL (MANUAL SEND MONEY ONLY)
-// ============================================================================
-
-export const ManualPaymentFieldsForm: React.FC<{
-  totalBdt: number;
-  title: string;
-  subtitle?: string;
-  manualGateway?: Omit<BookGatewayPublicConfig, 'configuredKeys' | 'updatedAt'> | null;
-  manualPaymentGuide?: string;
-  submitting: boolean;
-  error: string | null;
-  onCancel: () => void;
-  onSubmit: (fields: { senderNumber: string; transactionId: string; paymentChannelLabel: string }) => void;
-}> = ({ totalBdt, title, subtitle, manualGateway, manualPaymentGuide, submitting, error, onCancel, onSubmit }) => {
-  const [channel, setChannel] = useState('bKash Send Money');
-  const [senderNumber, setSenderNumber] = useState('');
-  const [transactionId, setTransactionId] = useState('');
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit({
-            senderNumber: senderNumber.trim(),
-            transactionId: transactionId.trim(),
-            paymentChannelLabel: channel,
-          });
-        }}
-        className="w-full max-w-md rounded-2xl border border-stone-200 dark:border-white/15 bg-white dark:bg-[#111318] p-6 space-y-4 shadow-2xl"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-semibold text-stone-900 dark:text-[#F4F1EA]">{title}</h3>
-            {subtitle && <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">{subtitle}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="p-1 rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 cursor-pointer"
-            aria-label="Close modal"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
-          <p className="font-semibold">Manual Send Money Only (Admin Approval)</p>
-          <p className="leading-relaxed">
-            Send <strong>{formatBdt(totalBdt)}</strong>
-            {manualGateway?.merchantNumber ? (
-              <> to <strong>{manualGateway.merchantNumber}</strong></>
-            ) : (
-              ' to the store merchant number configured by admin'
-            )}
-            , then submit your sender number and TrxID. Access unlocks after admin verification.
-          </p>
-          {(manualGateway?.instructions || manualPaymentGuide) && (
-            <p className="opacity-85 whitespace-pre-line">{manualGateway?.instructions || manualPaymentGuide}</p>
-          )}
-        </div>
-
-        {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
-            {error}
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <label className="text-xs font-medium text-stone-600 dark:text-stone-300">Payment Channel</label>
-          <div className="grid grid-cols-2 gap-2">
-            {['bKash Send Money', 'Nagad Send Money', 'Rocket Send Money', 'Bank Transfer'].map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setChannel(opt)}
-                className={`rounded-lg border px-3 py-2 text-xs font-medium text-left cursor-pointer ${
-                  channel === opt
-                    ? 'border-amber-600 dark:border-amber-400 bg-amber-500/10 text-stone-900 dark:text-[#F4F1EA]'
-                    : 'border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-400'
-                }`}
-              >
-                {opt}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-2.5">
-          <input
-            className={BOOKS_INPUT}
-            placeholder="Sender Number (e.g. 01XXXXXXXXX)"
-            value={senderNumber}
-            onChange={(e) => setSenderNumber(e.target.value)}
-            required
-          />
-          <input
-            className={BOOKS_INPUT}
-            placeholder="Transaction ID (TrxID)"
-            value={transactionId}
-            onChange={(e) => setTransactionId(e.target.value)}
-            required
-          />
-        </div>
-
-        <div className="flex items-center justify-between pt-2 border-t border-stone-200 dark:border-white/10">
-          <span className="text-xs text-stone-500 dark:text-stone-400">Payable Total</span>
-          <span className="text-lg font-bold tabular-nums text-stone-900 dark:text-[#F4F1EA]">
-            {formatBdt(totalBdt)}
-          </span>
-        </div>
-
-        <div className="flex gap-2">
-          <button type="button" onClick={onCancel} className={`${BOOKS_BTN_SECONDARY} flex-1`}>
-            Cancel
-          </button>
-          <button type="submit" disabled={submitting} className={`${BOOKS_BTN_PRIMARY} flex-1`}>
-            {submitting ? 'Submitting...' : 'Submit for Approval'}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-};
+// All FAIZA BOOKS payment checkouts now reuse the central SharedPaymentCheckoutModal
+// from src/components/Billing/SharedPaymentCheckoutModal.tsx.
 
 // ============================================================================
 // PROMO BANNERS CAROUSEL (WITH IMPRESSION & CLICK TRACKING)
@@ -232,7 +113,9 @@ export const PromoBannersCarousel: React.FC<{
                 if (b.targetCollection && onNavigateCollection) {
                   onNavigateCollection(b.targetCollection);
                 } else if (b.destinationUrl) {
-                  window.location.href = b.destinationUrl;
+                  const dest = b.destinationUrl.trim();
+                  const isSafe = (dest.startsWith('/') && !dest.startsWith('//')) || /^https?:\/\//i.test(dest);
+                  if (isSafe) window.location.href = dest;
                 }
               }}
               className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#14110A] text-xs font-semibold px-3.5 py-1.5 cursor-pointer"
@@ -517,35 +400,31 @@ export const BundlesView: React.FC<{
   onOrderSuccess: (msg: string) => void;
 }> = ({ isSignedIn, manualPaymentGuide, onRequireSignIn, onOrderSuccess }) => {
   const [bundles, setBundles] = useState<BookBundleItem[]>([]);
-  const [manualGw, setManualGw] = useState<Omit<BookGatewayPublicConfig, 'configuredKeys' | 'updatedAt'> | null>(null);
+  const [centralMethods, setCentralMethods] = useState<PaymentMethodInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeBundle, setActiveBundle] = useState<BookBundleItem | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
     void Promise.all([booksV2Client.getBundles(), booksClient.getPaymentMethods()])
       .then(([bRes, pRes]) => {
         setBundles(bRes.bundles || []);
-        setManualGw(pRes.methods.find((m) => m.gateway === 'manual') || null);
+        setCentralMethods((pRes.centralMethods || []) as PaymentMethodInfo[]);
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
   }, [isSignedIn]);
 
-  const handleOrder = async (fields: { senderNumber: string; transactionId: string; paymentChannelLabel: string }) => {
-    if (!activeBundle) return;
-    setSubmitting(true);
-    setErr(null);
-    try {
-      const res = await booksV2Client.orderBundle(activeBundle.id, fields);
-      setActiveBundle(null);
-      onOrderSuccess(`Bundle order ${res.order.orderRef} submitted for manual admin verification.`);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Failed to submit bundle order.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleOrder = async (payload: SharedCheckoutSubmitPayload) => {
+    if (!activeBundle) return { ok: false, text: 'No bundle selected.' };
+    const res = await booksV2Client.orderBundle(activeBundle.id, {
+      paymentMethod: payload.paymentMethod,
+      senderNumber: payload.senderNumber,
+      transactionId: payload.transactionId,
+      paymentChannelLabel: payload.channelLabel,
+    });
+    const msg = `Bundle order ${res.order.orderRef} submitted for verification in Admin → Payments.`;
+    onOrderSuccess(msg);
+    return { ok: true, text: msg };
   };
 
   if (loading) return <div className="py-12 text-center text-sm text-stone-500">Loading book bundles...</div>;
@@ -618,7 +497,6 @@ export const BundlesView: React.FC<{
                   type="button"
                   onClick={() => {
                     if (!isSignedIn) return onRequireSignIn();
-                    setErr(null);
                     setActiveBundle(bundle);
                   }}
                   className={BOOKS_BTN_PRIMARY}
@@ -631,19 +509,25 @@ export const BundlesView: React.FC<{
         })}
       </div>
 
-      {activeBundle && (
-        <ManualPaymentFieldsForm
-          title={`Order Bundle: ${activeBundle.title}`}
-          subtitle={`${activeBundle.books.length} books included`}
-          totalBdt={activeBundle.effectivePriceBdt ?? activeBundle.bundlePriceBdt}
-          manualGateway={manualGw}
-          manualPaymentGuide={manualPaymentGuide}
-          submitting={submitting}
-          error={err}
-          onCancel={() => setActiveBundle(null)}
-          onSubmit={(f) => void handleOrder(f)}
-        />
-      )}
+      <SharedPaymentCheckoutModal
+        open={Boolean(activeBundle)}
+        onClose={() => setActiveBundle(null)}
+        productType="BUNDLE"
+        title={activeBundle ? `Order Bundle: ${activeBundle.title}` : 'Bundle Checkout'}
+        subtitle={
+          activeBundle
+            ? `${activeBundle.books.length} books included · ${formatBdt(activeBundle.effectivePriceBdt ?? activeBundle.bundlePriceBdt)}${manualPaymentGuide ? ` · ${manualPaymentGuide}` : ''}`
+            : ''
+        }
+        payableSummary={activeBundle ? formatBdt(activeBundle.effectivePriceBdt ?? activeBundle.bundlePriceBdt) : undefined}
+        paymentMethods={centralMethods}
+        showStripeOption={false}
+        showSenderNumberInput
+        requireSenderNumber={false}
+        requireTransactionId
+        submitLabel="Submit Bundle Order"
+        onSubmit={handleOrder}
+      />
     </section>
   );
 };
@@ -660,11 +544,9 @@ export const MembershipView: React.FC<{
 }> = ({ isSignedIn, manualPaymentGuide, onRequireSignIn, onOrderSuccess }) => {
   const [plans, setPlans] = useState<BookSubscriptionPlanItem[]>([]);
   const [activeSub, setActiveSub] = useState<BookSubscriptionItem | null>(null);
-  const [manualGw, setManualGw] = useState<Omit<BookGatewayPublicConfig, 'configuredKeys' | 'updatedAt'> | null>(null);
+  const [centralMethods, setCentralMethods] = useState<PaymentMethodInfo[]>([]);
   const [selectedPlan, setSelectedPlan] = useState<BookSubscriptionPlanItem | null>(null);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -673,7 +555,7 @@ export const MembershipView: React.FC<{
         booksClient.getPaymentMethods(),
       ]);
       setPlans(pRes.plans || []);
-      setManualGw(gwRes.methods.find((m) => m.gateway === 'manual') || null);
+      setCentralMethods((gwRes.centralMethods || []) as PaymentMethodInfo[]);
       if (isSignedIn) {
         const my = await booksV2Client.getMyMembership();
         setActiveSub(my.active);
@@ -691,20 +573,18 @@ export const MembershipView: React.FC<{
     void load();
   }, [load]);
 
-  const handleOrder = async (fields: { senderNumber: string; transactionId: string; paymentChannelLabel: string }) => {
-    if (!selectedPlan) return;
-    setSubmitting(true);
-    setErr(null);
-    try {
-      const res = await booksV2Client.orderMembership(selectedPlan.id, fields);
-      setSelectedPlan(null);
-      await load();
-      onOrderSuccess(`Membership request ${res.order.orderRef} submitted for manual admin approval.`);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Failed to request membership.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleOrder = async (payload: SharedCheckoutSubmitPayload) => {
+    if (!selectedPlan) return { ok: false, text: 'No plan selected.' };
+    const res = await booksV2Client.orderMembership(selectedPlan.id, {
+      paymentMethod: payload.paymentMethod,
+      senderNumber: payload.senderNumber,
+      transactionId: payload.transactionId,
+      paymentChannelLabel: payload.channelLabel,
+    });
+    await load();
+    const msg = `Membership request ${res.order.orderRef} submitted for approval in Admin → Payments.`;
+    onOrderSuccess(msg);
+    return { ok: true, text: msg };
   };
 
   if (loading) return <div className="py-12 text-center text-sm text-stone-500">Loading bookstore memberships...</div>;
@@ -782,31 +662,36 @@ export const MembershipView: React.FC<{
                 type="button"
                 onClick={() => {
                   if (!isSignedIn) return onRequireSignIn();
-                  setErr(null);
                   setSelectedPlan(plan);
                 }}
                 className={`${BOOKS_BTN_PRIMARY} mt-auto w-full`}
               >
-                Request Membership (Manual Payment)
+                Buy Reading Pass
               </button>
             </div>
           ))}
         </div>
       )}
 
-      {selectedPlan && (
-        <ManualPaymentFieldsForm
-          title={`Subscribe: ${selectedPlan.name}`}
-          subtitle="Bookstore-Only access · Manual admin approval"
-          totalBdt={selectedPlan.priceBdt}
-          manualGateway={manualGw}
-          manualPaymentGuide={manualPaymentGuide}
-          submitting={submitting}
-          error={err}
-          onCancel={() => setSelectedPlan(null)}
-          onSubmit={(f) => void handleOrder(f)}
-        />
-      )}
+      <SharedPaymentCheckoutModal
+        open={Boolean(selectedPlan)}
+        onClose={() => setSelectedPlan(null)}
+        productType="MEMBERSHIP"
+        title={selectedPlan ? `Subscribe: ${selectedPlan.name}` : 'Reading Pass Checkout'}
+        subtitle={
+          selectedPlan
+            ? `Bookstore-Only access (${selectedPlan.durationDays} days) · ${formatBdt(selectedPlan.priceBdt)}${manualPaymentGuide ? ` · ${manualPaymentGuide}` : ''}`
+            : ''
+        }
+        payableSummary={selectedPlan ? formatBdt(selectedPlan.priceBdt) : undefined}
+        paymentMethods={centralMethods}
+        showStripeOption={false}
+        showSenderNumberInput
+        requireSenderNumber={false}
+        requireTransactionId
+        submitLabel="Submit Membership Order"
+        onSubmit={handleOrder}
+      />
     </section>
   );
 };
@@ -1078,7 +963,7 @@ export const OfflineLibrarySection: React.FC<{
               )}
               <button
                 type="button"
-                onClick={() => void removeOfflineBook(it.bookId).then(load)}
+                onClick={() => void removeOfflineBook(it.bookId).then(load).catch(() => undefined)}
                 className="p-1.5 rounded hover:bg-rose-500/15 text-rose-500 cursor-pointer"
                 aria-label="Remove offline copy"
               >
@@ -1174,11 +1059,15 @@ export const QuotesView: React.FC<{ isSignedIn: boolean; onRequireSignIn: () => 
 
   const handleExportPng = async () => {
     if (!cardRef.current || !shareQuote) return;
-    const dataUrl = await toPng(cardRef.current, { pixelRatio: 2, cacheBust: true });
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `faiza-quote-${shareQuote.id.slice(0, 8)}.png`;
-    a.click();
+    try {
+      const dataUrl = await toPng(cardRef.current, { pixelRatio: 2, cacheBust: true });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `faiza-quote-${shareQuote.id.slice(0, 8)}.png`;
+      a.click();
+    } catch {
+      // ignore export canvas failures gracefully
+    }
   };
 
   if (!isSignedIn) {
@@ -1251,7 +1140,7 @@ export const QuotesView: React.FC<{ isSignedIn: boolean; onRequireSignIn: () => 
                     </button>
                     <button
                       type="button"
-                      onClick={() => void booksV2Client.deleteQuote(q.id).then(load)}
+                      onClick={() => void booksV2Client.deleteQuote(q.id).then(load).catch(() => undefined)}
                       className="p-1.5 rounded hover:bg-rose-500/20 text-rose-400 cursor-pointer"
                       aria-label="Delete quote"
                     >

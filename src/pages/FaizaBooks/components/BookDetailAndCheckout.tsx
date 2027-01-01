@@ -11,17 +11,19 @@ import {
   ShieldCheck,
   Star,
   Tag,
-  X,
 } from 'lucide-react';
 import { booksClient } from '../../../services/booksClient.ts';
 import { booksV2Client } from '../../../services/booksV2Client.ts';
 import type {
-  BookGatewayPublicConfig,
   BookItem,
   BookOrderRecord,
-  BookPaymentMethod,
   BookReviewItem,
 } from '../../../types/books.ts';
+import type { PaymentMethodInfo } from '../../../types/faiza.ts';
+import {
+  SharedPaymentCheckoutModal,
+  type SharedCheckoutSubmitPayload,
+} from '../../../components/Billing/SharedPaymentCheckoutModal.tsx';
 import {
   BookCoverArt,
   BOOKS_BTN_PRIMARY,
@@ -68,18 +70,15 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
 }) => {
   const [book, setBook] = useState<BookItem | null>(null);
   const [reviews, setReviews] = useState<BookReviewItem[]>([]);
-  const [methods, setMethods] = useState<Array<Omit<BookGatewayPublicConfig, 'configuredKeys' | 'updatedAt'>>>([]);
+  const [centralMethods, setCentralMethods] = useState<PaymentMethodInfo[]>([]);
+  const [stripeEnabled, setStripeEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<BookPaymentMethod>('manual_bkash');
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountBdt: number } | null>(null);
-  const [senderNumber, setSenderNumber] = useState('');
-  const [transactionId, setTransactionId] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [claimingFree, setClaimingFree] = useState(false);
   const [receipt, setReceipt] = useState<BookOrderRecord | null>(null);
 
@@ -91,10 +90,6 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
   const [giftOpen, setGiftOpen] = useState(false);
   const [giftEmail, setGiftEmail] = useState('');
   const [giftMessage, setGiftMessage] = useState('');
-  const [giftChannel, setGiftChannel] = useState('bKash Send Money');
-  const [giftSender, setGiftSender] = useState('');
-  const [giftTrxId, setGiftTrxId] = useState('');
-  const [giftSubmitting, setGiftSubmitting] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -106,12 +101,8 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
       ]);
       setBook(detailRes.book);
       setReviews(detailRes.reviews);
-      setMethods(pmRes.methods);
-      const sslEnabled = !manualPaymentsOnly && pmRes.methods.find((m) => m.gateway === 'sslcommerz' && m.isEnabled && m.credentialsConfigured);
-      const bkashEnabled = !manualPaymentsOnly && pmRes.methods.find((m) => m.gateway === 'bkash' && m.isEnabled && m.credentialsConfigured);
-      if (sslEnabled) setPaymentMethod('sslcommerz');
-      else if (bkashEnabled) setPaymentMethod('bkash');
-      else setPaymentMethod('manual_bkash');
+      setCentralMethods((pmRes.centralMethods || []) as PaymentMethodInfo[]);
+      setStripeEnabled(Boolean(pmRes.stripeEnabled));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load book details.');
     } finally {
@@ -165,34 +156,35 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
     }
   };
 
-  const handleCheckout = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!book) return;
-    if (!isSignedIn) return onRequireSignIn();
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await booksClient.createOrder({
-        bookId: book.id,
-        paymentMethod,
-        couponCode: appliedCoupon?.code,
-        senderNumber: paymentMethod.startsWith('manual_') ? senderNumber.trim() : undefined,
-        transactionId: paymentMethod.startsWith('manual_') ? transactionId.trim() : undefined,
-        idempotencyKey: `${book.id}:${paymentMethod}:${transactionId.trim() || Date.now()}`,
-      });
-      if (res.redirectUrl) {
-        window.location.href = res.redirectUrl;
-        return;
-      }
-      setReceipt(res.order);
-      setNotice(res.message || 'Order received.');
-      onCheckoutComplete(res.order, Boolean(res.unlockedImmediately));
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Checkout failed.');
-    } finally {
-      setSubmitting(false);
+  const handleSharedBookCheckout = async (payload: SharedCheckoutSubmitPayload) => {
+    if (!book) return { ok: false, text: 'Book not found.' };
+    if (!isSignedIn) {
+      onRequireSignIn();
+      return { ok: false, text: 'Please sign in first.' };
     }
+    const res = await booksClient.createOrder({
+      bookId: book.id,
+      paymentMethod: payload.paymentMethod,
+      couponCode: appliedCoupon?.code,
+      senderNumber: payload.paymentMethod === 'STRIPE' ? undefined : payload.senderNumber || undefined,
+      transactionId: payload.paymentMethod === 'STRIPE' ? undefined : payload.transactionId || undefined,
+      idempotencyKey: `${book.id}:${payload.paymentMethod}:${payload.transactionId || Date.now()}`,
+    });
+    if (res.redirectUrl) {
+      return {
+        ok: true,
+        text: res.message || 'Stripe checkout initialized. Click below to continue.',
+        url: res.redirectUrl,
+      };
+    }
+    setReceipt(res.order);
+    setNotice(res.message || 'Order received.');
+    onCheckoutComplete(res.order, Boolean(res.unlockedImmediately));
+    await loadData();
+    return {
+      ok: true,
+      text: res.message || `Order ${res.order.orderRef} submitted for verification.`,
+    };
   };
 
   const handleSubmitReview = async (e: React.FormEvent) => {
@@ -212,32 +204,29 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
     }
   };
 
-  const handleGiftSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!book) return;
-    if (!isSignedIn) return onRequireSignIn();
-    setGiftSubmitting(true);
-    setError(null);
-    try {
-      const res = await booksV2Client.orderGift({
-        bookId: book.id,
-        recipientEmail: giftEmail.trim(),
-        message: giftMessage.trim(),
-        senderNumber: giftSender.trim(),
-        transactionId: giftTrxId.trim(),
-        paymentChannelLabel: giftChannel,
-      });
-      setGiftOpen(false);
-      setGiftEmail('');
-      setGiftMessage('');
-      setGiftSender('');
-      setGiftTrxId('');
-      setNotice(`Gift order ${res.order.orderRef} submitted! Claim code ${res.gift.giftCode} unlocks after admin approval.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to submit gift order.');
-    } finally {
-      setGiftSubmitting(false);
+  const handleSharedGiftSubmit = async (payload: SharedCheckoutSubmitPayload) => {
+    if (!book) return { ok: false, text: 'Book not found.' };
+    if (!isSignedIn) {
+      onRequireSignIn();
+      return { ok: false, text: 'Please sign in first.' };
     }
+    if (!giftEmail.trim() || !giftEmail.includes('@')) {
+      return { ok: false, text: 'Please enter a valid recipient email address.' };
+    }
+    const res = await booksV2Client.orderGift({
+      bookId: book.id,
+      recipientEmail: giftEmail.trim(),
+      message: giftMessage.trim(),
+      paymentMethod: payload.paymentMethod,
+      senderNumber: payload.senderNumber,
+      transactionId: payload.transactionId,
+      paymentChannelLabel: payload.channelLabel,
+    });
+    setGiftEmail('');
+    setGiftMessage('');
+    const msg = `Gift order ${res.order.orderRef} submitted! Claim code ${res.gift.giftCode} unlocks after approval in Admin → Payments.`;
+    setNotice(msg);
+    return { ok: true, text: msg };
   };
 
   if (loading) {
@@ -260,9 +249,6 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
     );
   }
 
-  const manualGw = methods.find((m) => m.gateway === 'manual');
-  const sslGw = methods.find((m) => m.gateway === 'sslcommerz');
-  const bkashGw = methods.find((m) => m.gateway === 'bkash');
   const subtotal = book.effectivePrice.effectivePriceBdt;
   const finalTotal = Math.max(0, subtotal - (appliedCoupon?.discountBdt || 0));
 
@@ -471,128 +457,7 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
             </div>
           )}
 
-          {/* Checkout Form */}
-          {checkoutOpen && !book.owned && !book.effectivePrice.isFree && (
-            <form onSubmit={(e) => void handleCheckout(e)} className={`${BOOKS_SURFACE} p-5 space-y-4`}>
-              <h2 className="text-base font-semibold text-stone-900 dark:text-[#F6F2EA]">
-                Secure Checkout
-              </h2>
-
-              {/* Coupon */}
-              <div className="flex gap-2">
-                <input
-                  className={BOOKS_INPUT}
-                  placeholder="Coupon code (optional)"
-                  value={couponInput}
-                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                />
-                <button type="button" onClick={() => void handleApplyCoupon()} className={BOOKS_BTN_SECONDARY}>
-                  <Tag className="w-3.5 h-3.5" />
-                  Apply
-                </button>
-              </div>
-
-              {/* Payment method selector */}
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-stone-600 dark:text-stone-300">
-                  Select Payment Method
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {!manualPaymentsOnly && sslGw?.isEnabled && sslGw.credentialsConfigured && (
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('sslcommerz')}
-                      className={`text-left rounded-lg border p-3 text-xs cursor-pointer ${
-                        paymentMethod === 'sslcommerz'
-                          ? 'border-amber-600 dark:border-amber-400 bg-amber-500/10'
-                          : 'border-stone-200 dark:border-white/10'
-                      }`}
-                    >
-                      <span className="font-semibold block text-stone-900 dark:text-[#F6F2EA]">SSLCommerz</span>
-                      <span className="text-stone-500 dark:text-stone-400">Cards, bKash, Nagad, Net Banking</span>
-                    </button>
-                  )}
-                  {!manualPaymentsOnly && bkashGw?.isEnabled && bkashGw.credentialsConfigured && (
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('bkash')}
-                      className={`text-left rounded-lg border p-3 text-xs cursor-pointer ${
-                        paymentMethod === 'bkash'
-                          ? 'border-amber-600 dark:border-amber-400 bg-amber-500/10'
-                          : 'border-stone-200 dark:border-white/10'
-                      }`}
-                    >
-                      <span className="font-semibold block text-stone-900 dark:text-[#F6F2EA]">bKash Checkout</span>
-                      <span className="text-stone-500 dark:text-stone-400">Instant verified payment</span>
-                    </button>
-                  )}
-                  {(['manual_bkash', 'manual_nagad', 'manual_rocket', 'manual_bank'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setPaymentMethod(m)}
-                      className={`text-left rounded-lg border p-3 text-xs cursor-pointer ${
-                        paymentMethod === m
-                          ? 'border-amber-600 dark:border-amber-400 bg-amber-500/10'
-                          : 'border-stone-200 dark:border-white/10'
-                      }`}
-                    >
-                      <span className="font-semibold block text-stone-900 dark:text-[#F6F2EA] capitalize">
-                        {m === 'manual_bank' ? 'Bank Transfer' : `${m.replace('manual_', '')} Send Money`}
-                      </span>
-                      <span className="text-stone-500 dark:text-stone-400">Manual TrxID · Admin Approval</span>
-                    </button>
-                  ))}
-                </div>
-                {manualPaymentsOnly && (
-                  <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                    Manual Send Money Only: Submit your Sender Number and TrxID. Admin verifies and unlocks your book.
-                    {manualPaymentGuide ? ` ${manualPaymentGuide}` : ''}
-                  </p>
-                )}
-              </div>
-
-              {paymentMethod.startsWith('manual_') && (
-                <div className="space-y-3 pt-1">
-                  <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
-                    {manualGw?.merchantNumber
-                      ? <>Send <strong>{formatBdt(finalTotal)}</strong> to <strong>{manualGw.merchantNumber}</strong> and enter your transaction details below.</>
-                      : 'Merchant number is configured in Admin → Payments. Submit your real sender number and TrxID for manual verification.'}
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      className={BOOKS_INPUT}
-                      placeholder="Sender Number (01XXXXXXXXX)"
-                      value={senderNumber}
-                      onChange={(e) => setSenderNumber(e.target.value)}
-                      required
-                    />
-                    <input
-                      className={BOOKS_INPUT}
-                      placeholder="Transaction ID (TrxID)"
-                      value={transactionId}
-                      onChange={(e) => setTransactionId(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-3 border-t border-stone-200 dark:border-white/10 text-sm">
-                <span className="text-stone-600 dark:text-stone-300">Payable Total</span>
-                <span className="font-semibold text-lg text-stone-900 dark:text-[#F6F2EA] tabular-nums">
-                  {formatBdt(finalTotal)}
-                </span>
-              </div>
-
-              <button type="submit" disabled={submitting} className={`${BOOKS_BTN_PRIMARY} w-full`}>
-                {submitting ? 'Processing...' : paymentMethod.startsWith('manual_') ? 'Submit Payment Verification' : 'Proceed to Payment'}
-              </button>
-              <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Payments are verified strictly on the server before access is granted.
-              </p>
-            </form>
-          )}
+          {/* Checkout opens the EXACT shared AI Plan SharedPaymentCheckoutModal below */}
 
           {/* Description */}
           <div className="space-y-2 pt-2">
@@ -655,74 +520,84 @@ export const BookDetailAndCheckout: React.FC<BookDetailProps> = ({
         </div>
       </div>
 
-      {/* Gift This Book Modal (Manual Send Money Only) */}
-      {giftOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <form
-            onSubmit={(e) => void handleGiftSubmit(e)}
-            className="w-full max-w-md rounded-2xl border border-stone-200 dark:border-white/15 bg-white dark:bg-[#111318] p-6 space-y-3 shadow-2xl"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-base font-bold text-stone-900 dark:text-[#F4F1EA]">Gift This Book</h3>
-                <p className="text-xs text-stone-500">{book.title} · {formatBdt(book.effectivePrice.effectivePriceBdt)}</p>
-              </div>
-              <button type="button" onClick={() => setGiftOpen(false)} className="p-1 cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 text-[11px] text-amber-900 dark:text-amber-200">
-              Send <strong>{formatBdt(book.effectivePrice.effectivePriceBdt)}</strong>
-              {manualGw?.merchantNumber ? <> to <strong>{manualGw.merchantNumber}</strong></> : ''}. Recipient receives access only after admin approves your TrxID and they redeem the gift code.
-            </div>
+      {/* Shared Central AI Plan Payment Checkout Modal — Book Purchase */}
+      <SharedPaymentCheckoutModal
+        open={checkoutOpen && !book.owned && !book.effectivePrice.isFree}
+        onClose={() => setCheckoutOpen(false)}
+        productType="BOOK"
+        title={`${book.title} · Checkout`}
+        subtitle={`${formatBdt(finalTotal)} · ${
+          book.accessDurationDays ? `${book.accessDurationDays}-Day Access` : 'One-Time Lifetime Library Access'
+        }${manualPaymentGuide ? ` · ${manualPaymentGuide}` : ''}`}
+        payableSummary={formatBdt(finalTotal)}
+        paymentMethods={centralMethods}
+        showStripeOption={!manualPaymentsOnly && stripeEnabled}
+        showSenderNumberInput
+        requireSenderNumber={false}
+        requireTransactionId
+        submitLabel="Submit Payment Order"
+        extraFieldsSlot={
+          <div className="flex gap-2">
             <input
-              type="email"
-              required
-              className={BOOKS_INPUT}
-              placeholder="Recipient Email *"
-              value={giftEmail}
-              onChange={(e) => setGiftEmail(e.target.value)}
+              className="flex-1 px-3.5 py-2 rounded-xl bg-[#050711] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-[#00F5D4]"
+              placeholder="Coupon code (optional)"
+              value={couponInput}
+              onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
             />
-            <textarea
-              rows={2}
-              className={BOOKS_INPUT}
-              placeholder="Personal gift message (optional)"
-              value={giftMessage}
-              onChange={(e) => setGiftMessage(e.target.value)}
-            />
-            <select className={BOOKS_INPUT} value={giftChannel} onChange={(e) => setGiftChannel(e.target.value)}>
-              <option>bKash Send Money</option>
-              <option>Nagad Send Money</option>
-              <option>Rocket Send Money</option>
-              <option>Bank Transfer</option>
-            </select>
-            <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void handleApplyCoupon()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#00F5D4]/40 bg-[#00F5D4]/10 text-[#00F5D4] text-xs font-semibold hover:bg-[#00F5D4]/20 cursor-pointer"
+            >
+              <Tag className="w-3.5 h-3.5" />
+              Apply
+            </button>
+          </div>
+        }
+        onSubmit={handleSharedBookCheckout}
+      />
+
+      {/* Shared Central AI Plan Payment Checkout Modal — Gift This Book */}
+      <SharedPaymentCheckoutModal
+        open={giftOpen}
+        onClose={() => setGiftOpen(false)}
+        productType="GIFT"
+        title={`Gift: ${book.title}`}
+        subtitle={`${formatBdt(book.effectivePrice.effectivePriceBdt)} · Recipient claims via gift code after approval in Admin → Payments`}
+        payableSummary={formatBdt(book.effectivePrice.effectivePriceBdt)}
+        paymentMethods={centralMethods}
+        showStripeOption={false}
+        showSenderNumberInput
+        requireSenderNumber={false}
+        requireTransactionId
+        submitLabel="Submit Gift Order"
+        extraFieldsSlot={
+          <div className="space-y-2.5">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#CBD5EA]">Recipient Email *</label>
               <input
+                type="email"
                 required
-                className={BOOKS_INPUT}
-                placeholder="Sender Number"
-                value={giftSender}
-                onChange={(e) => setGiftSender(e.target.value)}
-              />
-              <input
-                required
-                className={BOOKS_INPUT}
-                placeholder="TrxID"
-                value={giftTrxId}
-                onChange={(e) => setGiftTrxId(e.target.value)}
+                placeholder="friend@example.com"
+                value={giftEmail}
+                onChange={(e) => setGiftEmail(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#050711] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F5D4]"
               />
             </div>
-            <div className="flex gap-2 pt-2">
-              <button type="button" onClick={() => setGiftOpen(false)} className={`${BOOKS_BTN_SECONDARY} flex-1`}>
-                Cancel
-              </button>
-              <button type="submit" disabled={giftSubmitting} className={`${BOOKS_BTN_PRIMARY} flex-1`}>
-                {giftSubmitting ? 'Submitting...' : 'Submit Gift Order'}
-              </button>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#CBD5EA]">Personal Message (optional)</label>
+              <textarea
+                rows={2}
+                placeholder="Write a note for the recipient..."
+                value={giftMessage}
+                onChange={(e) => setGiftMessage(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-[#050711] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F5D4]"
+              />
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+        }
+        onSubmit={handleSharedGiftSubmit}
+      />
     </div>
   );
 };

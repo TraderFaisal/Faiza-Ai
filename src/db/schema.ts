@@ -1,16 +1,24 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  customType,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -177,9 +185,14 @@ export const payments = pgTable(
     userId: integer('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    planId: uuid('plan_id')
-      .references(() => plans.id, { onDelete: 'restrict' })
-      .notNull(),
+    planId: uuid('plan_id').references(() => plans.id, { onDelete: 'restrict' }),
+    productType: text('product_type').notNull().default('AI_PLAN'), // AI_PLAN | BOOK | BUNDLE | MEMBERSHIP | GIFT
+    productId: text('product_id'),
+    productTitle: text('product_title'),
+    externalOrderId: text('external_order_id'),
+    purchaseRef: text('purchase_ref'),
+    senderNumber: text('sender_number'),
+    amountBdt: integer('amount_bdt'),
     amountCents: integer('amount_cents').notNull(),
     currency: text('currency').notNull().default('USD'),
     paymentMethod: text('payment_method').notNull().default('CARD'),
@@ -197,6 +210,8 @@ export const payments = pgTable(
     index('payments_user_id_idx').on(table.userId),
     index('payments_status_idx').on(table.paymentStatus),
     index('payments_created_at_idx').on(table.createdAt),
+    index('payments_product_type_idx').on(table.productType),
+    index('payments_external_order_idx').on(table.externalOrderId),
   ]
 );
 
@@ -2325,6 +2340,22 @@ export const bookFiles = pgTable(
   (table) => [index('book_files_book_idx').on(table.bookId, table.isPrimary)]
 );
 
+export const bookFileBlobs = pgTable(
+  'book_file_blobs',
+  {
+    storageKey: text('storage_key').notNull(),
+    kind: text('kind').notNull().default('file'),
+    chunkIndex: integer('chunk_index').notNull(),
+    chunkData: bytea('chunk_data').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.storageKey, table.kind, table.chunkIndex] }),
+    index('book_file_blobs_lookup_idx').on(table.kind, table.storageKey),
+  ]
+);
+
 export const bookCoupons = pgTable('book_coupons', {
   id: uuid('id').defaultRandom().primaryKey(),
   code: text('code').notNull().unique(),
@@ -3059,3 +3090,161 @@ export const bookBundleItems = pgTable(
   (table) => [uniqueIndex('book_bundle_items_uniq').on(table.bundleId, table.bookId)]
 );
 
+// ============================================================================
+// FAIZA AUTO EDITOR 2.0 (Additive tables — zero modifications to existing)
+// ============================================================================
+
+export const autoEditorProjects = pgTable(
+  'auto_editor_projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull().default('Untitled Auto Edit'),
+    description: text('description').notNull().default(''),
+    targetPlatform: text('target_platform').notNull().default('reels'),
+    aspectRatio: text('aspect_ratio').notNull().default('9:16'),
+    targetDurationSec: integer('target_duration_sec'),
+    stylePreset: text('style_preset').notNull().default('viral_reels'),
+    language: text('language').notNull().default('auto'),
+    silenceThresholdDb: integer('silence_threshold_db').notNull().default(-35),
+    silenceMinMs: integer('silence_min_ms').notNull().default(500),
+    status: text('status').notNull().default('draft'),
+    activePlanId: uuid('active_plan_id'),
+    voiceStudioProjectId: uuid('voice_studio_project_id').references(() => voiceStudioProjects.id, {
+      onDelete: 'set null',
+    }),
+    legacyMotionProjectId: text('legacy_motion_project_id'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('auto_editor_projects_user_idx').on(table.userId, table.updatedAt),
+    index('auto_editor_projects_status_idx').on(table.status),
+  ]
+);
+
+export const autoEditorAssets = pgTable(
+  'auto_editor_assets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => autoEditorProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    kind: text('kind').notNull().default('source_video'),
+    storageBackend: text('storage_backend').notNull().default('local_disk'),
+    storageKey: text('storage_key').notNull(),
+    originalFilename: text('original_filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    sha256: text('sha256'),
+    probeJson: jsonb('probe_json').$type<Record<string, unknown> | null>(),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('auto_editor_assets_project_idx').on(table.projectId, table.kind),
+    index('auto_editor_assets_user_idx').on(table.userId),
+  ]
+);
+
+export const autoEditorAnalyses = pgTable(
+  'auto_editor_analyses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => autoEditorProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    assetId: uuid('asset_id')
+      .references(() => autoEditorAssets.id, { onDelete: 'cascade' })
+      .notNull(),
+    probeJson: jsonb('probe_json').$type<Record<string, unknown>>().notNull(),
+    silenceRangesJson: jsonb('silence_ranges_json').$type<Array<Record<string, unknown>>>().notNull(),
+    sceneCutsJson: jsonb('scene_cuts_json').$type<Array<Record<string, unknown>>>().notNull(),
+    audioMetricsJson: jsonb('audio_metrics_json').$type<Record<string, unknown>>().notNull(),
+    transcriptJson: jsonb('transcript_json').$type<Record<string, unknown>>().notNull(),
+    visualJson: jsonb('visual_json').$type<Record<string, unknown>>().notNull(),
+    uncertaintySummaryJson: jsonb('uncertainty_summary_json').$type<string[]>().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('auto_editor_analyses_project_idx').on(table.projectId, table.createdAt)]
+);
+
+export const autoEditorEditPlans = pgTable(
+  'auto_editor_edit_plans',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => autoEditorProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    version: integer('version').notNull().default(1),
+    prompt: text('prompt').notNull().default(''),
+    generatedBy: text('generated_by').notNull().default('rule_fallback'),
+    providerUsed: text('provider_used'),
+    summary: text('summary').notNull().default(''),
+    planJson: jsonb('plan_json').$type<Record<string, unknown>>().notNull(),
+    isLocked: boolean('is_locked').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('auto_editor_edit_plans_ver_uniq').on(table.projectId, table.version),
+    index('auto_editor_edit_plans_project_idx').on(table.projectId, table.createdAt),
+  ]
+);
+
+export const autoEditorRenderJobs = pgTable(
+  'auto_editor_render_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .references(() => autoEditorProjects.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    planId: uuid('plan_id').references(() => autoEditorEditPlans.id, { onDelete: 'set null' }),
+    jobType: text('job_type').notNull().default('final_render'),
+    status: text('status').notNull().default('queued'),
+    stage: text('stage').notNull().default('queued'),
+    stageLabel: text('stage_label').notNull().default('Queued'),
+    progressPct: integer('progress_pct').notNull().default(0),
+    attempt: integer('attempt').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(2),
+    settingsJson: jsonb('settings_json').$type<Record<string, unknown>>().notNull(),
+    outputAssetId: uuid('output_asset_id').references(() => autoEditorAssets.id, { onDelete: 'set null' }),
+    qualityReportJson: jsonb('quality_report_json').$type<Record<string, unknown> | null>(),
+    workerId: text('worker_id'),
+    errorMessage: text('error_message'),
+    logsJson: jsonb('logs_json').$type<Array<Record<string, unknown>>>().notNull(),
+    startedAt: timestamp('started_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('auto_editor_jobs_status_idx').on(table.status, table.createdAt),
+    index('auto_editor_jobs_project_idx').on(table.projectId, table.createdAt),
+    index('auto_editor_jobs_user_idx').on(table.userId, table.createdAt),
+  ]
+);
+
+export const autoEditorUsageEvents = pgTable(
+  'auto_editor_usage_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    projectId: uuid('project_id').references(() => autoEditorProjects.id, { onDelete: 'set null' }),
+    jobId: uuid('job_id').references(() => autoEditorRenderJobs.id, { onDelete: 'set null' }),
+    eventType: text('event_type').notNull(),
+    secondsProcessed: integer('seconds_processed').notNull().default(0),
+    planCodeSnapshot: text('plan_code_snapshot').notNull().default('FREE'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('auto_editor_usage_user_idx').on(table.userId, table.createdAt)]
+);

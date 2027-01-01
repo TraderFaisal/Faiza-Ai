@@ -26,6 +26,10 @@ import type {
 } from '../../types/faiza.ts';
 import { STUDIO_PLAN_CATALOG, computeLicenseExpiry } from './planAccess.ts';
 import { getEffectiveExtraAdminEmailsSync } from '../admin/runtimeSecretsVault.ts';
+import {
+  finalizeOrderPaidAndGrantAccess,
+  rejectOrRefundBookOrderTx,
+} from '../books/orderFinalizer.ts';
 
 const EPHEMERAL_FALLBACK = crypto.randomBytes(32).toString('hex');
 
@@ -1432,43 +1436,138 @@ export async function updatePaymentStatusAdmin(params: {
   const [payment] = await db.select().from(payments).where(eq(payments.id, params.paymentId)).limit(1);
   if (!payment) throw new Error('Payment transaction not found.');
 
-  const [updated] = await db
-    .update(payments)
-    .set({
-      paymentStatus: params.paymentStatus,
-      refundStatus:
-        params.paymentStatus === 'REFUNDED'
-          ? 'REFUNDED'
-          : params.refundStatus ?? payment.refundStatus,
-      gatewayTransactionId: params.gatewayTransactionId ?? payment.gatewayTransactionId,
-      verifiedAt: params.paymentStatus === 'PAID' ? new Date() : payment.verifiedAt,
-      updatedAt: new Date(),
-    })
-    .where(eq(payments.id, payment.id))
-    .returning();
+  const productType = String(payment.productType || 'AI_PLAN').toUpperCase();
+  const isBookProduct =
+    productType === 'BOOK' ||
+    productType === 'BUNDLE' ||
+    productType === 'MEMBERSHIP' ||
+    productType === 'GIFT';
 
-  if (params.paymentStatus === 'PAID') {
-    const [existingPaymentLic] = await db
-      .select()
-      .from(licenses)
-      .where(and(eq(licenses.paymentId, payment.id), eq(licenses.status, 'ACTIVE')))
-      .limit(1);
-    if (!existingPaymentLic) {
-      const [paidPlan] = await db.select().from(plans).where(eq(plans.id, payment.planId)).limit(1);
-      const isDurationPlan =
-        typeof paidPlan?.limits?.durationDays === 'number' && paidPlan.limits.durationDays > 0;
-      await grantLicenseAdmin({
-        userId: payment.userId,
-        planId: payment.planId,
-        isLifetime: !isDurationPlan,
-        licenseType: 'PAYMENT',
-        paymentId: payment.id,
-        adminUserId: params.adminUserId,
-        adminEmail: params.adminEmail,
-        ipAddress: params.ipAddress,
-        reason: `Verified payment ${payment.paymentReference}`,
-      });
+  // Strict entitlement isolation: Books / Bundle / Membership / Gift purchases
+  // NEVER touch AI Plan `licenses` or `user_profiles`.
+  if (isBookProduct) {
+    if (!payment.externalOrderId) {
+      throw new Error(`Book payment ${payment.paymentReference} is missing its linked bookstore order ID.`);
     }
+    if (params.paymentStatus === 'PAID') {
+      await finalizeOrderPaidAndGrantAccess({
+        orderId: payment.externalOrderId,
+        transactionId: params.gatewayTransactionId ?? payment.gatewayTransactionId,
+        adminNote: `Approved via central Admin Payments by ${params.adminEmail}`,
+        verifiedOnServer: true,
+      });
+    } else if (
+      params.paymentStatus === 'FAILED' ||
+      params.paymentStatus === 'CANCELLED' ||
+      params.paymentStatus === 'REFUNDED'
+    ) {
+      const action =
+        params.paymentStatus === 'REFUNDED'
+          ? 'refund'
+          : params.paymentStatus === 'CANCELLED'
+            ? 'cancel'
+            : 'reject';
+      await rejectOrRefundBookOrderTx({
+        orderId: payment.externalOrderId,
+        action,
+        adminNote: `Updated to ${params.paymentStatus} via central Admin Payments by ${params.adminEmail}`,
+      });
+    } else {
+      await db
+        .update(payments)
+        .set({
+          paymentStatus: params.paymentStatus,
+          gatewayTransactionId: params.gatewayTransactionId ?? payment.gatewayTransactionId,
+          updatedAt: new Date(),
+        })
+        .where(eq(payments.id, payment.id));
+    }
+
+    const [updatedBookPayment] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, payment.id))
+      .limit(1);
+
+    await createNotification({
+      userId: payment.userId,
+      title:
+        params.paymentStatus === 'PAID'
+          ? `FAIZA BOOKS ${productType} Unlocked`
+          : `FAIZA BOOKS Payment ${params.paymentStatus}`,
+      message:
+        params.paymentStatus === 'PAID'
+          ? `Your payment (${payment.paymentReference}) for "${payment.productTitle || productType}" has been verified. Open My Digital Library inside FAIZA BOOKS to access it.`
+          : `Your payment (${payment.paymentReference}) for "${payment.productTitle || productType}" was marked ${params.paymentStatus}.`,
+      category: 'PLAN',
+    }).catch(() => {});
+
+    await recordAdminAction({
+      adminUserId: params.adminUserId,
+      adminEmail: params.adminEmail,
+      action: 'PAYMENT_STATUS_CHANGED',
+      targetUserId: payment.userId,
+      ipAddress: params.ipAddress,
+      details: {
+        paymentId: payment.id,
+        paymentReference: payment.paymentReference,
+        productType,
+        externalOrderId: payment.externalOrderId,
+        paymentStatus: params.paymentStatus,
+      },
+    });
+
+    return updatedBookPayment ?? payment;
+  }
+
+  // AI Plan subscription / license flow (row-locked to prevent concurrent double-activation)
+  const { updated, shouldGrantLicense } = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM payments WHERE id = ${payment.id} FOR UPDATE`);
+    const [locked] = await tx.select().from(payments).where(eq(payments.id, payment.id)).limit(1);
+    if (!locked) throw new Error('Payment transaction not found.');
+
+    const [row] = await tx
+      .update(payments)
+      .set({
+        paymentStatus: params.paymentStatus,
+        refundStatus:
+          params.paymentStatus === 'REFUNDED'
+            ? 'REFUNDED'
+            : params.refundStatus ?? locked.refundStatus,
+        gatewayTransactionId: params.gatewayTransactionId ?? locked.gatewayTransactionId,
+        verifiedAt: params.paymentStatus === 'PAID' ? new Date() : locked.verifiedAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(payments.id, payment.id))
+      .returning();
+
+    let grantNeeded = false;
+    if (params.paymentStatus === 'PAID' && locked.planId) {
+      const [existingPaymentLic] = await tx
+        .select({ id: licenses.id })
+        .from(licenses)
+        .where(and(eq(licenses.paymentId, payment.id), eq(licenses.status, 'ACTIVE')))
+        .limit(1);
+      grantNeeded = locked.paymentStatus !== 'PAID' && !existingPaymentLic;
+    }
+    return { updated: row, shouldGrantLicense: grantNeeded };
+  });
+
+  if (shouldGrantLicense && payment.planId) {
+    const [paidPlan] = await db.select().from(plans).where(eq(plans.id, payment.planId)).limit(1);
+    const isDurationPlan =
+      typeof paidPlan?.limits?.durationDays === 'number' && paidPlan.limits.durationDays > 0;
+    await grantLicenseAdmin({
+      userId: payment.userId,
+      planId: payment.planId,
+      isLifetime: !isDurationPlan,
+      licenseType: 'PAYMENT',
+      paymentId: payment.id,
+      adminUserId: params.adminUserId,
+      adminEmail: params.adminEmail,
+      ipAddress: params.ipAddress,
+      reason: `Verified payment ${payment.paymentReference}`,
+    });
   } else if (params.paymentStatus === 'REFUNDED') {
     const linkedLics = await db
       .select()
@@ -1494,6 +1593,7 @@ export async function updatePaymentStatusAdmin(params: {
     details: {
       paymentId: payment.id,
       paymentReference: payment.paymentReference,
+      productType: 'AI_PLAN',
       paymentStatus: params.paymentStatus,
     },
   });

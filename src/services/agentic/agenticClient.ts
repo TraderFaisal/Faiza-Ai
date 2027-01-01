@@ -1,7 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   AgenticBudgetConfig,
   AgenticStatusResponse,
@@ -28,7 +28,7 @@ async function getAuthHeaders(includeJson = true): Promise<HeadersInit> {
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const hasBody = Boolean(init?.body);
   const authHeaders = await getAuthHeaders(hasBody);
-  const res = await fetch(resolveApiUrl(path), {
+  const res = await fetchWithRetry(resolveApiUrl(path), {
     ...init,
     headers: {
       ...authHeaders,
@@ -36,8 +36,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    const payload = await safeReadErrorPayload(res);
-    throw new Error(payload?.error || `Request failed (HTTP ${res.status})`);
+    const detail = await extractHttpErrorDetail(res, `Agentic API (${path})`);
+    throw new Error(detail.message);
   }
   return safeParseJsonResponse<T>(res, `Agentic API (${path})`);
 }

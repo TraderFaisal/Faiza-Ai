@@ -75,14 +75,25 @@ export const EduMarkdown: React.FC<{ content: string; className?: string }> = ({
 export const EduErrorBanner: React.FC<{
   message: string;
   onRetry?: () => void;
+  onReload?: () => void;
   onDismiss?: () => void;
-}> = ({ message, onRetry, onDismiss }) => (
+}> = ({ message, onRetry, onReload, onDismiss }) => (
   <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-rose-800 dark:text-rose-200">
     <div className="flex items-start gap-2.5 min-w-0 flex-1">
       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
       <span className="leading-snug">{message}</span>
     </div>
     <div className="flex items-center gap-2 shrink-0">
+      {onReload && (
+        <button
+          type="button"
+          onClick={onReload}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Reload Page
+        </button>
+      )}
       {onRetry && (
         <button
           type="button"

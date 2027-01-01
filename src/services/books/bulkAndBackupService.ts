@@ -106,6 +106,9 @@ export function extractBulkZipSafely(zipBuffer: Buffer): {
   const savedPdfs = new Map<string, { storageKey: string; sizeBytes: number; sha256: string; format: 'pdf' | 'epub'; originalName: string }>();
   const savedCovers = new Map<string, string>();
   const errors: string[] = [];
+  const MAX_SINGLE_ENTRY_BYTES = 80 * 1024 * 1024;
+  const MAX_TOTAL_EXTRACTED_BYTES = 250 * 1024 * 1024;
+  let totalExtractedBytes = 0;
 
   for (const entry of entries) {
     if (entry.isDirectory) continue;
@@ -127,11 +130,26 @@ export function extractBulkZipSafely(zipBuffer: Buffer): {
     const baseName = path.basename(rawName);
     if (!baseName || baseName.startsWith('.')) continue;
 
-    const lower = baseName.toLowerCase();
-    const data = entry.getData();
-    if (data.length > 80 * 1024 * 1024) {
+    const declaredSize = Number(entry.header?.size || 0);
+    if (declaredSize > MAX_SINGLE_ENTRY_BYTES) {
       errors.push(`Skipped oversized entry (${baseName}): exceeds 80 MB.`);
       continue;
+    }
+    if (totalExtractedBytes + Math.max(0, declaredSize) > MAX_TOTAL_EXTRACTED_BYTES) {
+      errors.push(`Stopped extraction (${baseName}): cumulative ZIP size exceeds 250 MB limit.`);
+      break;
+    }
+
+    const lower = baseName.toLowerCase();
+    const data = entry.getData();
+    totalExtractedBytes += data.length;
+    if (data.length > MAX_SINGLE_ENTRY_BYTES) {
+      errors.push(`Skipped oversized entry (${baseName}): exceeds 80 MB.`);
+      continue;
+    }
+    if (totalExtractedBytes > MAX_TOTAL_EXTRACTED_BYTES) {
+      errors.push(`Stopped extraction (${baseName}): cumulative ZIP size exceeds 250 MB limit.`);
+      break;
     }
 
     if (lower.endsWith('.csv')) {

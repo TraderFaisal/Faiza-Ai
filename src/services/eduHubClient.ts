@@ -1,7 +1,7 @@
 import { auth } from '../lib/firebase.ts';
 import { getDeviceHeaders } from './deviceClient.ts';
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../utils/safeJson.ts';
 import type {
   EduBanglaCheckResult,
   EduBanglaMode,
@@ -44,15 +44,13 @@ async function getBearerHeaders(isFormData = false): Promise<Record<string, stri
 async function reqJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const isFormData = init.body instanceof FormData;
   const headers = await getBearerHeaders(isFormData);
-  const res = await fetch(resolveApiUrl(path), {
+  const res = await fetchWithRetry(resolveApiUrl(path), {
     ...init,
     headers: { ...headers, ...(init.headers || {}) },
   });
   if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    const json = await safeReadErrorPayload(res);
-    if (json?.error) msg = json.error;
-    throw new Error(msg);
+    const detail = await extractHttpErrorDetail(res, `Education Hub API (${path})`);
+    throw new Error(detail.message);
   }
   return safeParseJsonResponse<T>(res, `Education Hub API (${path})`);
 }
@@ -65,10 +63,12 @@ async function reqBlob(path: string, body?: unknown): Promise<Blob> {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
-    let msg = `Export failed (${res.status})`;
-    const json = await safeReadErrorPayload(res);
-    if (json?.error) msg = json.error;
-    throw new Error(msg);
+    const detail = await extractHttpErrorDetail(res, `Education Hub Export (${path})`);
+    throw new Error(detail.message);
+  }
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+    await safeParseJsonResponse(res, `Education Hub Export (${path})`);
   }
   return res.blob();
 }

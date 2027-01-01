@@ -1,7 +1,7 @@
 import { auth } from '../lib/firebase.ts';
 import { getDeviceHeaders } from './deviceClient.ts';
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../utils/safeJson.ts';
 import type {
   BookAdminUserSummary,
   BookAnalyticsOverview,
@@ -37,15 +37,16 @@ async function authHeaders(required = true, isFormData = false): Promise<Record<
 async function reqJson<T>(path: string, init: RequestInit = {}, requireLogin = true): Promise<T> {
   const isFormData = init.body instanceof FormData;
   const headers = await authHeaders(requireLogin, isFormData);
-  const res = await fetch(resolveApiUrl(path), {
+  const res = await fetchWithRetry(resolveApiUrl(path), {
     ...init,
     headers: { ...headers, ...(init.headers || {}) },
   });
   if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    const json = await safeReadErrorPayload(res);
-    if (json?.error) msg = json.error;
-    throw new Error(msg);
+    const detail = await extractHttpErrorDetail(res, `Books API (${path})`);
+    const err = new Error(detail.message) as Error & { code?: string; status?: number };
+    err.code = detail.code;
+    err.status = res.status;
+    throw err;
   }
   return safeParseJsonResponse<T>(res, `Books API (${path})`);
 }
@@ -68,8 +69,18 @@ async function uploadWithProgress<T>(
       }
     };
     xhr.onload = () => {
+      const raw = (xhr.responseText || '').trim();
+      const head = raw.slice(0, 128).toLowerCase();
+      if (head.startsWith('<!doctype') || head.startsWith('<html')) {
+        reject(
+          new Error(
+            'Books upload received an HTML page instead of JSON. Reload the page to refresh your session and retry.'
+          )
+        );
+        return;
+      }
       try {
-        const json = JSON.parse(xhr.responseText || '{}') as T & { error?: string };
+        const json = JSON.parse(raw || '{}') as T & { error?: string };
         if (xhr.status >= 200 && xhr.status < 300) resolve(json);
         else reject(new Error(json.error || `Upload failed (${xhr.status})`));
       } catch {
@@ -88,11 +99,22 @@ export const booksClient = {
   getAuthors: () => reqJson<{ authors: BookAuthorItem[] }>('/api/books/authors', {}, false),
   getPublishers: () => reqJson<{ publishers: BookPublisherItem[] }>('/api/books/publishers', {}, false),
   getPaymentMethods: () =>
-    reqJson<{ methods: Array<Omit<BookGatewayPublicConfig, 'configuredKeys' | 'updatedAt'>> }>(
-      '/api/books/payment-methods',
-      {},
-      false
-    ),
+    reqJson<{
+      source?: string;
+      centralMethods?: Array<{
+        id: string;
+        code: string;
+        label: string;
+        accountValue: string;
+        accountType: string;
+        instructions: string;
+        accentColor: string;
+        isActive: boolean;
+        displayOrder: number;
+      }>;
+      stripeEnabled?: boolean;
+      methods: Array<Omit<BookGatewayPublicConfig, 'configuredKeys' | 'updatedAt'>>;
+    }>('/api/books/payment-methods', {}, false),
   getCatalog: (params: {
     q?: string;
     category?: string;
@@ -291,8 +313,15 @@ export const booksClient = {
     ),
   adminExportOrdersCsv: async () => {
     const headers = await authHeaders(true, false);
-    const res = await fetch(resolveApiUrl('/api/admin/books/orders/export-csv'), { headers });
-    if (!res.ok) throw new Error('Failed to export orders CSV.');
+    const res = await fetchWithRetry(resolveApiUrl('/api/admin/books/orders/export-csv'), { headers });
+    if (!res.ok) {
+      const detail = await extractHttpErrorDetail(res, 'Books Orders CSV Export');
+      throw new Error(detail.message);
+    }
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+      await safeParseJsonResponse(res, 'Books Orders CSV Export');
+    }
     return res.blob();
   },
 

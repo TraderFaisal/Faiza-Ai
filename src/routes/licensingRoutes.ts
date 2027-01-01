@@ -42,6 +42,11 @@ import {
 } from '../services/licensing/licenseEngine.ts';
 import { resolveUnifiedProviderKey } from '../services/gemini/apiKeyManager.ts';
 import { getEffectiveAppUrlSync } from '../services/admin/runtimeSecretsVault.ts';
+import {
+  acquireTransactionIdLock,
+  checkGlobalDuplicateTransactionId,
+  verifyStripeSessionMatch,
+} from '../services/books/orderFinalizer.ts';
 import type { PaymentStatus, PlanLimits } from '../types/faiza.ts';
 
 export function createLicensingRouter(checkRateLimit: (key: string, max?: number, windowMs?: number) => boolean) {
@@ -351,6 +356,13 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
             planId: payments.planId,
             planCode: plans.code,
             planName: plans.name,
+            productType: payments.productType,
+            productId: payments.productId,
+            productTitle: payments.productTitle,
+            externalOrderId: payments.externalOrderId,
+            purchaseRef: payments.purchaseRef,
+            senderNumber: payments.senderNumber,
+            amountBdt: payments.amountBdt,
             amountCents: payments.amountCents,
             currency: payments.currency,
             paymentMethod: payments.paymentMethod,
@@ -533,6 +545,14 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
           .values({
             userId,
             planId: plan.id,
+            productType: 'AI_PLAN',
+            productId: plan.id,
+            productTitle: plan.name,
+            purchaseRef: paymentRef,
+            amountBdt:
+              typeof plan.limits?.priceBdt === 'number' && plan.limits.priceBdt > 0
+                ? Math.round(plan.limits.priceBdt)
+                : null,
             amountCents: plan.priceCents,
             currency: plan.currency,
             paymentMethod: 'STRIPE',
@@ -550,24 +570,50 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         });
       }
 
-      // Create PENDING server-side payment order (never auto-activates without backend/admin verification)
-      const [created] = await db
-        .insert(payments)
-        .values({
-          userId,
-          planId: plan.id,
-          amountCents: plan.priceCents,
-          currency: plan.currency,
-          paymentMethod: method,
-          paymentProvider: 'FAIZA_DIRECT_VERIFIED',
-          paymentStatus: 'PENDING',
-          paymentReference: paymentRef,
-          gatewayTransactionId:
-            typeof gatewayTransactionId === 'string' && gatewayTransactionId.trim()
-              ? gatewayTransactionId.trim().slice(0, 120)
-              : null,
-        })
-        .returning();
+      const trimmedTxId =
+        typeof gatewayTransactionId === 'string' && gatewayTransactionId.trim()
+          ? gatewayTransactionId.trim().slice(0, 120)
+          : null;
+
+      // Atomic advisory-locked check + insert prevents concurrent TrxID replay across AI Plans & Books
+      const insertOutcome = await db.transaction(async (tx) => {
+        if (trimmedTxId) {
+          await acquireTransactionIdLock(tx, trimmedTxId);
+          if (await checkGlobalDuplicateTransactionId(trimmedTxId, tx)) {
+            return { kind: 'duplicate' as const };
+          }
+        }
+        const [row] = await tx
+          .insert(payments)
+          .values({
+            userId,
+            planId: plan.id,
+            productType: 'AI_PLAN',
+            productId: plan.id,
+            productTitle: plan.name,
+            purchaseRef: paymentRef,
+            amountBdt:
+              typeof plan.limits?.priceBdt === 'number' && plan.limits.priceBdt > 0
+                ? Math.round(plan.limits.priceBdt)
+                : null,
+            amountCents: plan.priceCents,
+            currency: plan.currency,
+            paymentMethod: method,
+            paymentProvider: 'FAIZA_DIRECT_VERIFIED',
+            paymentStatus: 'PENDING',
+            paymentReference: paymentRef,
+            gatewayTransactionId: trimmedTxId,
+          })
+          .returning();
+        return { kind: 'created' as const, payment: row };
+      });
+
+      if (insertOutcome.kind === 'duplicate') {
+        return res.status(409).json({
+          error: 'This Transaction ID has already been submitted. Please verify your TrxID.',
+        });
+      }
+      const created = insertOutcome.payment;
 
       const priceDisplay =
         typeof plan.limits?.priceBdt === 'number' && plan.limits.priceBdt > 0
@@ -614,16 +660,35 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
           `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(payment.gatewayTransactionId)}`,
           { headers: { Authorization: `Bearer ${stripeSecretForVerify}` } }
         );
-        const session = (await stripeRes.json()) as { payment_status?: string };
-        if (stripeRes.ok && session.payment_status === 'paid') {
-          const updated = await updatePaymentStatusAdmin({
-            paymentId: payment.id,
-            paymentStatus: 'PAID',
-            adminUserId: userId,
-            adminEmail: 'STRIPE_VERIFIED_WEBHOOK',
-            ipAddress: req.clientIp,
+        const session = (await stripeRes.json()) as {
+          payment_status?: string;
+          amount_total?: number | null;
+          currency?: string | null;
+          client_reference_id?: string | null;
+        };
+        if (stripeRes.ok) {
+          const match = verifyStripeSessionMatch({
+            session,
+            expectedAmountCents: payment.amountCents,
+            expectedCurrency: payment.currency,
+            expectedReference: payment.paymentReference,
           });
-          return res.json({ verified: true, payment: updated });
+          if (match.ok) {
+            const updated = await updatePaymentStatusAdmin({
+              paymentId: payment.id,
+              paymentStatus: 'PAID',
+              adminUserId: userId,
+              adminEmail: 'STRIPE_VERIFIED_WEBHOOK',
+              ipAddress: req.clientIp,
+            });
+            return res.json({ verified: true, payment: updated });
+          }
+          if (session.payment_status === 'paid' && !match.ok) {
+            return res.status(409).json({
+              verified: false,
+              error: match.reason || 'Stripe payment details did not match this order.',
+            });
+          }
         }
       }
 
@@ -1688,9 +1753,11 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
   });
 
   // ---------------- ADMIN PAYMENTS ----------------
-  router.get('/admin/payments', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  router.get('/admin/payments', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
     try {
-      const rows = await db
+      const productTypeFilter = String(req.query.productType || 'ALL').trim().toUpperCase();
+      const allowedTypes = ['AI_PLAN', 'BOOK', 'BUNDLE', 'MEMBERSHIP', 'GIFT'];
+      const baseQuery = db
         .select({
           id: payments.id,
           userId: payments.userId,
@@ -1699,6 +1766,13 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
           planId: payments.planId,
           planCode: plans.code,
           planName: plans.name,
+          productType: payments.productType,
+          productId: payments.productId,
+          productTitle: payments.productTitle,
+          externalOrderId: payments.externalOrderId,
+          purchaseRef: payments.purchaseRef,
+          senderNumber: payments.senderNumber,
+          amountBdt: payments.amountBdt,
           amountCents: payments.amountCents,
           currency: payments.currency,
           paymentMethod: payments.paymentMethod,
@@ -1712,9 +1786,14 @@ export function createLicensingRouter(checkRateLimit: (key: string, max?: number
         })
         .from(payments)
         .leftJoin(users, eq(payments.userId, users.id))
-        .leftJoin(plans, eq(payments.planId, plans.id))
-        .orderBy(desc(payments.createdAt))
-        .limit(100);
+        .leftJoin(plans, eq(payments.planId, plans.id));
+
+      const rows = allowedTypes.includes(productTypeFilter)
+        ? await baseQuery
+            .where(eq(payments.productType, productTypeFilter))
+            .orderBy(desc(payments.createdAt))
+            .limit(200)
+        : await baseQuery.orderBy(desc(payments.createdAt)).limit(200);
       res.json(rows);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load payments' });

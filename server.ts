@@ -40,6 +40,7 @@ import { createVisualDesignRouter } from './src/routes/visualDesignRoutes.ts';
 import { createAgenticRouter } from './src/routes/agenticRoutes.ts';
 import { createVoiceStudioRouter } from './src/routes/voiceStudioRoutes.ts';
 import { createMotionStudioRouter } from './src/routes/motionStudioRoutes.ts';
+import { createAutoEditorRouter } from './src/routes/autoEditorRoutes.ts';
 import {
   getMediaEngineDiagnostics,
   verifyMediaBinariesAtStartup,
@@ -75,6 +76,11 @@ import {
   registerMultiAgentSocket,
   unregisterMultiAgentSocket,
 } from './src/services/multiAgent/eventHub.ts';
+import {
+  registerAutoEditorSocket,
+  unregisterAutoEditorSocket,
+} from './src/services/autoEditor/eventHub.ts';
+import { recoverStaleAutoEditorJobs } from './src/services/autoEditor/renderWorker.ts';
 import { listUserMultiAgentRuns } from './src/services/multiAgent/persistence.ts';
 import { attachArcadeMultiplayerWebSocket } from './src/services/gaming/multiplayerServer.ts';
 import {
@@ -175,6 +181,13 @@ const PORT = Number(process.env.PORT || 3000);
 const rateLimitMap = new Map<string, number[]>();
 function checkRateLimit(key: string, maxRequests = 40, windowMs = 60_000): boolean {
   const now = Date.now();
+  if (rateLimitMap.size > 4000) {
+    for (const [k, ts] of rateLimitMap.entries()) {
+      if (ts.every((t) => now - t >= windowMs)) {
+        rateLimitMap.delete(k);
+      }
+    }
+  }
   const timestamps = (rateLimitMap.get(key) || []).filter((t) => now - t < windowMs);
   if (timestamps.length >= maxRequests) {
     rateLimitMap.set(key, timestamps);
@@ -877,6 +890,18 @@ async function startServer() {
       needColumn('users', 'last_device_reset_at', `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_device_reset_at TIMESTAMPTZ`);
       needColumn('users', 'device_reset_count', `ALTER TABLE users ADD COLUMN IF NOT EXISTS device_reset_count INTEGER NOT NULL DEFAULT 0`);
 
+      // Unified Central Payment System columns on payments table (safe, zero data loss)
+      missingDdl.push(`ALTER TABLE payments ALTER COLUMN plan_id DROP NOT NULL`);
+      needColumn('payments', 'product_type', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS product_type TEXT NOT NULL DEFAULT 'AI_PLAN'`);
+      needColumn('payments', 'product_id', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS product_id TEXT`);
+      needColumn('payments', 'product_title', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS product_title TEXT`);
+      needColumn('payments', 'external_order_id', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS external_order_id TEXT`);
+      needColumn('payments', 'purchase_ref', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS purchase_ref TEXT`);
+      needColumn('payments', 'sender_number', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS sender_number TEXT`);
+      needColumn('payments', 'amount_bdt', `ALTER TABLE payments ADD COLUMN IF NOT EXISTS amount_bdt INTEGER`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS payments_product_type_idx ON payments (product_type)`);
+      missingDdl.push(`CREATE INDEX IF NOT EXISTS payments_external_order_idx ON payments (external_order_id)`);
+
       // AI Sir — Smart Education & Learning Hub tables (idempotent migrations)
       missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_student_profiles (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, student_name TEXT NOT NULL DEFAULT 'Student', class_level TEXT NOT NULL DEFAULT '10', board TEXT NOT NULL DEFAULT 'Dhaka', preferred_language TEXT NOT NULL DEFAULT 'bangla', memory_consent BOOLEAN NOT NULL DEFAULT false, target_exam_name TEXT NOT NULL DEFAULT 'SSC Final Exam', target_exam_date TEXT, daily_goal_minutes INTEGER NOT NULL DEFAULT 120, selected_subject_id TEXT, learning_notes_summary TEXT NOT NULL DEFAULT '', updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
       missingDdl.push(`CREATE TABLE IF NOT EXISTS edu_tutor_sessions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, class_level TEXT NOT NULL DEFAULT '10', subject_id TEXT NOT NULL, subject_name TEXT NOT NULL, chapter_title TEXT NOT NULL DEFAULT 'General', topic TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT 'bangla', curriculum_edition TEXT NOT NULL DEFAULT 'NCTB Class 9–10', messages_json JSONB NOT NULL DEFAULT '[]'::jsonb, study_notes_json JSONB NOT NULL DEFAULT '[]'::jsonb, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`);
@@ -1096,6 +1121,7 @@ async function startServer() {
   app.use('/api', createAgenticRouter(checkRateLimit));
   app.use('/api', createVoiceStudioRouter(checkRateLimit));
   app.use('/api', createMotionStudioRouter(checkRateLimit));
+  app.use('/api', createAutoEditorRouter(checkRateLimit));
   app.use('/api', createCreativeCatalogRouter(checkRateLimit));
   app.use('/api', createTemplatePurchaseRouter(checkRateLimit));
   app.use('/api', createCaptionStudioRouter(checkRateLimit));
@@ -4866,6 +4892,7 @@ ${transcriptSnippet || '(Call just started)'}`,
   const arcadeWss = new WebSocketServer({ noServer: true });
   const multiAgentWss = new WebSocketServer({ noServer: true });
   const skydiveWss = new WebSocketServer({ noServer: true });
+  const autoEditorWss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (request, socket, head) => {
     try {
@@ -4889,6 +4916,10 @@ ${transcriptSnippet || '(Call just started)'}`,
       } else if (reqUrl.pathname === '/ws/skydive') {
         skydiveWss.handleUpgrade(request, socket, head, (ws) => {
           skydiveWss.emit('connection', ws, request);
+        });
+      } else if (reqUrl.pathname === '/ws/auto-editor') {
+        autoEditorWss.handleUpgrade(request, socket, head, (ws) => {
+          autoEditorWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -5737,9 +5768,66 @@ ${transcriptSnippet || '(Call just started)'}`,
     }
   });
 
+  // Authenticated Auto Editor 2.0 Live Job Progress Stream (/ws/auto-editor)
+  autoEditorWss.on('connection', async (clientWs: WebSocket, request: http.IncomingMessage) => {
+    let conn: ReturnType<typeof registerAutoEditorSocket> | null = null;
+    try {
+      const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      const token =
+        reqUrl.searchParams.get('token') ||
+        (typeof request.headers.authorization === 'string'
+          ? request.headers.authorization.replace(/^Bearer\s+/i, '').trim()
+          : '');
+      if (!token) {
+        clientWs.close(1008, 'Unauthorized');
+        return;
+      }
+      const decoded = await adminAuth.verifyIdToken(token);
+      const email = decoded.email || `${decoded.uid}@faiza.local`;
+      const dbUser = await getOrCreateUser(
+        decoded.uid,
+        email,
+        typeof decoded.name === 'string' ? decoded.name : null
+      );
+      conn = registerAutoEditorSocket(dbUser.id, clientWs);
+      clientWs.send(
+        JSON.stringify({
+          type: 'connected',
+          timestamp: new Date().toISOString(),
+          payload: { userId: dbUser.id },
+        })
+      );
+      clientWs.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString()) as { type?: string; projectId?: string };
+          if (msg.type === 'ping' && clientWs.readyState === clientWs.OPEN) {
+            clientWs.send(JSON.stringify({ type: 'pong', timestamp: new Date().toISOString(), payload: {} }));
+          } else if (msg.type === 'subscribe' && typeof msg.projectId === 'string' && conn) {
+            conn.subscribedProjectIds.add(msg.projectId);
+          } else if (msg.type === 'unsubscribe' && typeof msg.projectId === 'string' && conn) {
+            conn.subscribedProjectIds.delete(msg.projectId);
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      });
+      clientWs.on('close', () => {
+        if (conn) unregisterAutoEditorSocket(conn);
+      });
+    } catch {
+      if (conn) unregisterAutoEditorSocket(conn);
+      try {
+        clientWs.close(1008, 'Authentication failed');
+      } catch {
+        // ignore
+      }
+    }
+  });
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FAIZA server active on http://0.0.0.0:${PORT}`);
     void verifyMediaBinariesAtStartup();
+    void recoverStaleAutoEditorJobs();
   });
 }
 

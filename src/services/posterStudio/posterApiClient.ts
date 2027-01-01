@@ -1,5 +1,6 @@
 import { auth } from '../../lib/firebase.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   PosterCategory,
   PosterDocument,
@@ -40,12 +41,12 @@ async function authFetch<T>(url: string, init?: RequestInit): Promise<T> {
     ...((init?.headers as Record<string, string>) || {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(resolveApiUrl(url), { ...init, headers });
-  const data = await res.json().catch(() => ({}));
+  const res = await fetchWithRetry(resolveApiUrl(url), { ...init, headers });
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const detail = await extractHttpErrorDetail(res, `Poster Studio API (${url})`);
+    throw new Error(detail.message);
   }
-  return data as T;
+  return safeParseJsonResponse<T>(res, `Poster Studio API (${url})`);
 }
 
 export async function listPosterProjects(): Promise<{

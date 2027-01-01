@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  AlertTriangle,
   Bookmark,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
   Moon,
   PanelLeft,
   Quote,
+  RefreshCw,
   Search,
   Sun,
   X,
@@ -21,7 +23,7 @@ import {
 } from 'lucide-react';
 import { booksClient } from '../../../services/booksClient.ts';
 import { booksV2Client } from '../../../services/booksV2Client.ts';
-import { safeReadErrorPayload } from '../../../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../../utils/safeJson.ts';
 import {
   getOfflineBook,
   getOrCreateReaderDeviceId,
@@ -64,6 +66,8 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [fileMissing, setFileMissing] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(Math.max(1, initialPage));
   const [scale, setScale] = useState(1.2);
@@ -107,16 +111,25 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
     const loadPdf = async () => {
       setLoading(true);
       setError(null);
+      setFileMissing(false);
       try {
         let loadingTask: pdfjsLib.PDFDocumentLoadingTask;
 
         if (previewMode) {
-          const res = await fetch(booksV2Client.getPreviewPdfUrl(book.id));
+          const res = await fetchWithRetry(booksV2Client.getPreviewPdfUrl(book.id));
           if (!res.ok) {
-            let msg = 'Preview is unavailable for this book.';
-            const j = await safeReadErrorPayload(res);
-            if (j?.error) msg = j.error;
-            throw new Error(msg);
+            const detail = await extractHttpErrorDetail(res, 'Book Preview PDF');
+            const err = new Error(detail.message || 'Preview is unavailable for this book.') as Error & {
+              code?: string;
+              status?: number;
+            };
+            err.code = detail.code;
+            err.status = res.status;
+            throw err;
+          }
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+            await safeParseJsonResponse(res, 'Book Preview PDF');
           }
           const totalHeader = Number(res.headers.get('X-Preview-Total-Pages') || 0);
           if (totalHeader > 0) setPreviewTotalPages(totalHeader);
@@ -137,6 +150,8 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
           loadingTask = pdfjsLib.getDocument({
             url: resolveApiUrl(tokenRes.streamUrl),
             withCredentials: false,
+            rangeChunkSize: 65536,
+            disableRange: false,
           });
         }
 
@@ -151,7 +166,26 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
         setPage((prev) => Math.min(pdf.numPages, Math.max(1, prev)));
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to open PDF reader.');
+          const typedErr = err as Error & { code?: string; status?: number; name?: string };
+          const rawMsg = typedErr instanceof Error ? typedErr.message : 'Unable to open PDF reader.';
+          const isMissing =
+            typedErr?.code === 'BOOK_FILE_MISSING' ||
+            typedErr?.status === 404 ||
+            typedErr?.name === 'MissingPDFException' ||
+            /\(404\)|missing on server/i.test(rawMsg);
+          const isExpired =
+            typedErr?.status === 403 || /\(403\)|link invalid or expired/i.test(rawMsg);
+
+          if (isMissing) {
+            setFileMissing(true);
+            setError(
+              "This book's PDF file is temporarily unavailable on server storage. Your purchase is safe — please ask the administrator to re-upload the file."
+            );
+          } else if (isExpired) {
+            setError('Your secure reading link expired. Click Refresh Link & Retry to reopen this book.');
+          } else {
+            setError(rawMsg);
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -171,7 +205,7 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
       }
       pdfDocRef.current = null;
     };
-  }, [book.id, offlineMode, previewMode]);
+  }, [book.id, offlineMode, previewMode, reloadNonce]);
 
   // Render active page
   const renderPage = useCallback(async () => {
@@ -309,8 +343,15 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
       if (!authRes.allowed || !authRes.streamUrl) {
         throw new Error('Offline reading is not allowed for this book.');
       }
-      const res = await fetch(resolveApiUrl(authRes.streamUrl));
-      if (!res.ok) throw new Error('Could not download book bytes for offline use.');
+      const res = await fetchWithRetry(resolveApiUrl(authRes.streamUrl));
+      if (!res.ok) {
+        const detail = await extractHttpErrorDetail(res, 'Offline Book Download');
+        throw new Error(detail.message || 'Could not download book bytes for offline use.');
+      }
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+        await safeParseJsonResponse(res, 'Offline Book Download');
+      }
       const pdfBytes = await res.arrayBuffer();
       await saveOfflineBook({
         bookId: book.id,
@@ -578,6 +619,88 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
         />
       </div>
 
+      {/* Mobile Reader Controls */}
+      <div className={`flex md:hidden items-center gap-1 px-2 py-1.5 overflow-x-auto border-b shrink-0 ${toolbarClasses}`}>
+        <button
+          type="button"
+          onClick={() => {
+            setFitWidth(false);
+            setScale((s) => Math.max(0.6, Number((s - 0.15).toFixed(2))));
+          }}
+          className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer"
+          aria-label="Zoom out"
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setFitWidth((v) => !v)}
+          className={`px-2 py-1 rounded text-[11px] font-medium shrink-0 cursor-pointer ${
+            fitWidth ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300' : 'hover:bg-black/10'
+          }`}
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setFitWidth(false);
+            setScale((s) => Math.min(2.4, Number((s + 0.15).toFixed(2))));
+          }}
+          className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer"
+          aria-label="Zoom in"
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleBookmark}
+          aria-label="Bookmark page"
+          className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer"
+        >
+          <Bookmark className={`w-4 h-4 ${bookmarks.includes(page) ? 'fill-amber-500 text-amber-500' : ''}`} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setTheme((t) => (t === 'dark' ? 'sepia' : t === 'sepia' ? 'light' : 'dark'))}
+          aria-label="Switch reading theme"
+          className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer"
+        >
+          {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+        {!previewMode && (
+          <button
+            type="button"
+            onClick={() => setQuoteOpen(true)}
+            aria-label="Save quote"
+            className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer"
+          >
+            <Quote className="w-4 h-4" />
+          </button>
+        )}
+        {!previewMode && !offlineMode && book.offlineAllowed !== false && (
+          <button
+            type="button"
+            disabled={savingOffline}
+            onClick={() => void handleSaveOffline()}
+            aria-label="Save for offline reading"
+            className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <CloudOff className="w-4 h-4" />
+          </button>
+        )}
+        {!previewMode && book.canDownload && onDownload && (
+          <button
+            type="button"
+            onClick={onDownload}
+            aria-label="Download PDF"
+            className="p-2 rounded-lg hover:bg-black/10 shrink-0 cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
       {/* Body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {showSidebar && (
@@ -661,17 +784,36 @@ export const BookPdfReader: React.FC<BookPdfReaderProps> = ({
           {loading ? (
             <div className="my-auto text-sm opacity-75 animate-pulse">Loading secure PDF document...</div>
           ) : error ? (
-            <div className="my-auto max-w-md text-center space-y-3">
-              <p className="text-sm text-rose-500">{error}</p>
-              {book.canDownload && onDownload && (
+            <div className="my-auto max-w-md rounded-2xl border border-current/15 bg-black/15 p-6 text-center space-y-4">
+              <div className="mx-auto w-11 h-11 rounded-full bg-amber-500/15 text-amber-500 flex items-center justify-center">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold">
+                  {fileMissing ? 'Book PDF Unavailable' : 'Unable to Open PDF'}
+                </h3>
+                <p className="text-xs opacity-80 leading-relaxed">{error}</p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={onDownload}
-                  className="px-4 py-2 rounded-lg bg-amber-500 text-stone-950 font-semibold text-xs cursor-pointer"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-semibold text-xs cursor-pointer"
                 >
-                  Download File Instead
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {fileMissing ? 'Retry' : 'Refresh Link & Retry'}
                 </button>
-              )}
+                {!fileMissing && book.canDownload && onDownload && (
+                  <button
+                    type="button"
+                    onClick={onDownload}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-current/25 hover:bg-white/10 font-semibold text-xs cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download File Instead
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="relative shadow-2xl rounded-sm overflow-hidden">

@@ -43,14 +43,19 @@ import {
 import {
   BOOKS_COVERS_DIR,
   BOOKS_FILES_DIR,
+  batchCheckBookAssetsAvailable,
+  deleteBookAssetPersistent,
   detectImageExtensionByMagic,
+  ensureBookAssetLocal,
   ensureBookStorageDirs,
   generateBookStorageKey,
   isEpubMagicBytes,
   isPdfMagicBytes,
+  parseByteRange,
   resolveBookConfinedPath,
   safeContentDisposition,
   safeUnlinkBookFile,
+  saveBookAssetPersistent,
   signBookAccessToken,
   verifyBookAccessToken,
 } from '../services/books/storageService.ts';
@@ -77,6 +82,16 @@ import {
   parseGatewayCredentials,
   verifySslCommerzPayment,
 } from '../services/books/paymentService.ts';
+import { getPaymentMethods } from '../services/licensing/licenseEngine.ts';
+import { resolveUnifiedProviderKey } from '../services/gemini/apiKeyManager.ts';
+import {
+  acquireTransactionIdLock,
+  checkGlobalDuplicateTransactionId,
+  finalizeOrderPaidAndGrantAccess,
+  normalizeCentralMethodCode,
+  recordCentralPaymentForBookOrder,
+  rejectOrRefundBookOrderTx,
+} from '../services/books/orderFinalizer.ts';
 import type {
   BookAccessPolicy,
   BookGatewayId,
@@ -128,6 +143,19 @@ function genOrderRef(): string {
   return `FBK-${ym}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
+function sanitizeSafeUrl(raw: unknown): string | null {
+  const value = String(raw ?? '').trim();
+  if (!value) return null;
+  if (value.startsWith('/') && !value.startsWith('//')) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function getAppBaseUrl(req: Request): string {
   const configured = getEffectiveAppUrlSync('');
   if (configured && /^https?:\/\//i.test(configured)) {
@@ -176,190 +204,8 @@ async function logBookAudit(
   }
 }
 
-/**
- * Atomically marks an order paid and grants non-duplicate entitlements + library rows.
- * Safe against concurrent callbacks, webhook retries, and double admin clicks.
- */
-async function finalizeOrderPaidAndGrantAccess(params: {
-  orderId: string;
-  transactionId?: string | null;
-  gatewayPaymentId?: string | null;
-  gatewayPayload?: Record<string, unknown> | null;
-  adminNote?: string | null;
-  verifiedOnServer: boolean;
-}): Promise<{ alreadyPaid: boolean; order: typeof bookOrders.$inferSelect | null }> {
-  return db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(bookOrders)
-      .where(eq(bookOrders.id, params.orderId))
-      .limit(1);
-    if (!existing) return { alreadyPaid: false, order: null };
-    if (existing.paymentStatus === 'paid') {
-      return { alreadyPaid: true, order: existing };
-    }
-
-    const now = new Date();
-    const [updatedOrder] = await tx
-      .update(bookOrders)
-      .set({
-        paymentStatus: 'paid',
-        transactionId: params.transactionId || existing.transactionId,
-        gatewayRef: params.gatewayPaymentId || existing.gatewayRef,
-        gatewayPayloadJson: params.gatewayPayload ?? existing.gatewayPayloadJson,
-        adminNote: params.adminNote ?? existing.adminNote,
-        paidAt: now,
-        updatedAt: now,
-      })
-      .where(eq(bookOrders.id, existing.id))
-      .returning();
-
-    await tx
-      .update(bookPayments)
-      .set({
-        status: 'paid',
-        transactionId: params.transactionId || existing.transactionId,
-        gatewayPaymentId: params.gatewayPaymentId || existing.gatewayRef,
-        verifiedOnServer: params.verifiedOnServer,
-        rawResponseJson: params.gatewayPayload ?? undefined,
-        updatedAt: now,
-      })
-      .where(eq(bookPayments.orderId, existing.id));
-
-    // V2: Handle Gift, Bundle, and Bookstore-Only Membership orders atomically on Admin Approval
-    const orderType = existing.orderType || 'book';
-
-    if (orderType === 'gift' && existing.giftId) {
-      await tx
-        .update(bookGifts)
-        .set({ paymentStatus: 'paid' })
-        .where(eq(bookGifts.id, existing.giftId));
-    } else if (orderType === 'membership' && existing.subscriptionPlanId) {
-      const [plan] = await tx
-        .select()
-        .from(bookSubscriptionPlans)
-        .where(eq(bookSubscriptionPlans.id, existing.subscriptionPlanId))
-        .limit(1);
-      if (plan) {
-        const exp = new Date(now.getTime() + Math.max(1, plan.durationDays) * 86_400_000);
-        await tx
-          .update(bookSubscriptions)
-          .set({ status: 'active', startsAt: now, expiresAt: exp, updatedAt: now })
-          .where(eq(bookSubscriptions.lastOrderId, existing.id));
-        await tx
-          .update(bookSubscriptionTransactions)
-          .set({ status: 'paid' })
-          .where(eq(bookSubscriptionTransactions.orderId, existing.id));
-        // Grant temporary access ONLY to books explicitly marked membershipIncluded=true
-        const memberBooks = await tx
-          .select({ id: books.id })
-          .from(books)
-          .where(and(eq(books.membershipIncluded, true), eq(books.status, 'published')));
-        for (const mb of memberBooks) {
-          await tx
-            .insert(userBookEntitlements)
-            .values({
-              userId: existing.userId,
-              bookId: mb.id,
-              orderId: existing.id,
-              source: 'membership',
-              grantedAt: now,
-              expiresAt: exp,
-              isRevoked: false,
-            })
-            .onConflictDoNothing();
-          await tx
-            .insert(userBookLibrary)
-            .values({ userId: existing.userId, bookId: mb.id, addedAt: now })
-            .onConflictDoNothing();
-        }
-      }
-    } else {
-      const items = await tx
-        .select()
-        .from(bookOrderItems)
-        .where(eq(bookOrderItems.orderId, existing.id));
-
-      for (const item of items) {
-        const [bookRow] = await tx
-          .select({
-            id: books.id,
-            accessDurationDays: books.accessDurationDays,
-          })
-          .from(books)
-          .where(eq(books.id, item.bookId))
-          .limit(1);
-        if (!bookRow) continue;
-
-        const expiresAt =
-          bookRow.accessDurationDays && bookRow.accessDurationDays > 0
-            ? new Date(now.getTime() + bookRow.accessDurationDays * 86_400_000)
-            : null;
-
-        await tx
-          .insert(userBookEntitlements)
-          .values({
-            userId: existing.userId,
-            bookId: item.bookId,
-            orderId: existing.id,
-            source: existing.paymentMethod === 'free' ? 'free_claim' : orderType === 'bundle' ? 'bundle' : 'purchase',
-            grantedAt: now,
-            expiresAt,
-            isRevoked: false,
-            revokedReason: null,
-          })
-          .onConflictDoUpdate({
-            target: [userBookEntitlements.userId, userBookEntitlements.bookId],
-            set: {
-              orderId: existing.id,
-              source: existing.paymentMethod === 'free' ? 'free_claim' : orderType === 'bundle' ? 'bundle' : 'purchase',
-              grantedAt: now,
-              expiresAt,
-              isRevoked: false,
-              revokedReason: null,
-            },
-          });
-
-        await tx
-          .insert(userBookLibrary)
-          .values({
-            userId: existing.userId,
-            bookId: item.bookId,
-            addedAt: now,
-          })
-          .onConflictDoNothing();
-
-        await tx
-          .update(books)
-          .set({
-            salesCount: sql`${books.salesCount} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(books.id, item.bookId));
-      }
-
-      if (orderType === 'bundle' && existing.bundleId) {
-        await tx
-          .update(bookBundles)
-          .set({
-            salesCount: sql`${bookBundles.salesCount} + 1`,
-            revenueBdt: sql`${bookBundles.revenueBdt} + ${existing.totalBdt}`,
-            updatedAt: now,
-          })
-          .where(eq(bookBundles.id, existing.bundleId));
-      }
-    }
-
-    if (existing.couponCode) {
-      await tx
-        .update(bookCoupons)
-        .set({ usedCount: sql`${bookCoupons.usedCount} + 1` })
-        .where(eq(bookCoupons.code, existing.couponCode));
-    }
-
-    return { alreadyPaid: false, order: updatedOrder };
-  });
-}
+// Book order finalization & rejection/refund live in src/services/books/orderFinalizer.ts
+// so both FAIZA BOOKS and central Admin Payments share one atomic implementation.
 
 async function hydrateBooks(
   rawBooks: Array<typeof books.$inferSelect>,
@@ -371,13 +217,16 @@ async function hydrateBooks(
   const authIds = Array.from(new Set(rawBooks.map((b) => b.authorId).filter(Boolean) as string[]));
   const pubIds = Array.from(new Set(rawBooks.map((b) => b.publisherId).filter(Boolean) as string[]));
 
-  const [catRows, authRows, pubRows, fileRows, entRows, wishRows] = await Promise.all([
+  const nowDate = new Date();
+  const [catRows, authRows, pubRows, fileRows, entRows, wishRows, activeCamps] = await Promise.all([
     catIds.length ? db.select().from(bookCategories).where(inArray(bookCategories.id, catIds)) : Promise.resolve([]),
     authIds.length ? db.select().from(bookAuthors).where(inArray(bookAuthors.id, authIds)) : Promise.resolve([]),
     pubIds.length ? db.select().from(bookPublishers).where(inArray(bookPublishers.id, pubIds)) : Promise.resolve([]),
     db
       .select({
         bookId: bookFiles.bookId,
+        storageKey: bookFiles.storageKey,
+        originalFilename: bookFiles.originalFilename,
         format: bookFiles.format,
         sizeBytes: bookFiles.sizeBytes,
         isPrimary: bookFiles.isPrimary,
@@ -396,7 +245,52 @@ async function hydrateBooks(
           .from(bookWishlists)
           .where(and(eq(bookWishlists.userId, userId), inArray(bookWishlists.bookId, bookIds)))
       : Promise.resolve([]),
+    db
+      .select()
+      .from(bookFlashSaleCampaigns)
+      .where(
+        and(
+          eq(bookFlashSaleCampaigns.isActive, true),
+          sql`${bookFlashSaleCampaigns.startsAt} <= ${nowDate}`,
+          sql`${bookFlashSaleCampaigns.endsAt} >= ${nowDate}`
+        )
+      ),
   ]);
+
+  const saleMap = new Map<string, ActiveFlashSaleMatch[]>();
+  if (activeCamps.length > 0) {
+    const campById = new Map(activeCamps.map((c) => [c.id, c]));
+    const saleItems = await db
+      .select()
+      .from(bookFlashSaleItems)
+      .where(
+        and(
+          inArray(bookFlashSaleItems.campaignId, activeCamps.map((c) => c.id)),
+          inArray(bookFlashSaleItems.bookId, bookIds)
+        )
+      );
+    for (const it of saleItems) {
+      if (it.stockLimit && it.stockLimit > 0 && it.soldCount >= it.stockLimit) continue;
+      const camp = campById.get(it.campaignId);
+      if (!camp) continue;
+      const list = saleMap.get(it.bookId) || [];
+      list.push({
+        campaignId: camp.id,
+        campaignTitle: camp.title,
+        campaignType: camp.campaignType === 'daily_deal' ? 'daily_deal' : 'flash_sale',
+        endsAt: camp.endsAt,
+        priority: camp.priority,
+        discountPercent: it.discountPercent,
+        fixedPriceBdt: it.fixedPriceBdt,
+      });
+      saleMap.set(it.bookId, list);
+    }
+  }
+
+  const availableFileKeys = await batchCheckBookAssetsAvailable(
+    'file',
+    fileRows.map((f) => f.storageKey)
+  );
 
   const catMap = new Map(catRows.map((c) => [c.id, c.name]));
   const authMap = new Map(authRows.map((a) => [a.id, a.name]));
@@ -411,14 +305,17 @@ async function hydrateBooks(
     const policy = (VALID_ACCESS_POLICIES.has(b.accessPolicy as BookAccessPolicy)
       ? b.accessPolicy
       : 'read_and_download') as BookAccessPolicy;
-    const effective = computeEffectivePrice({
-      isFree: b.isFree,
-      originalPriceBdt: b.originalPriceBdt,
-      sellingPriceBdt: b.sellingPriceBdt,
-      salePriceBdt: b.salePriceBdt,
-      saleStartsAt: b.saleStartsAt,
-      saleEndsAt: b.saleEndsAt,
-    });
+    const effective = computeEffectivePriceWithSales(
+      {
+        isFree: b.isFree,
+        originalPriceBdt: b.originalPriceBdt,
+        sellingPriceBdt: b.sellingPriceBdt,
+        salePriceBdt: b.salePriceBdt,
+        saleStartsAt: b.saleStartsAt,
+        saleEndsAt: b.saleEndsAt,
+      },
+      saleMap.get(b.id) || []
+    );
     const owned = isEntitlementActive(ent);
     const freeAccessible = effective.isFree;
     const hasAccess = owned || freeAccessible;
@@ -464,6 +361,8 @@ async function hydrateBooks(
       downloadsCount: b.downloadsCount,
       viewsCount: b.viewsCount,
       hasFile: Boolean(file),
+      fileAvailable: file ? availableFileKeys.has(file.storageKey) : false,
+      fileOriginalName: file ? file.originalFilename : null,
       fileFormat: file ? (file.format === 'epub' ? 'epub' : 'pdf') : null,
       fileSizeBytes: file ? file.sizeBytes : null,
       previewEnabled: b.previewEnabled,
@@ -577,17 +476,17 @@ export function createBooksRouter(
   // PUBLIC / STOREFRONT ENDPOINTS
   // ========================================================================
 
-  router.get('/books/media/covers/:key', (req: Request, res: Response) => {
+  router.get('/books/media/covers/:key', async (req: Request, res: Response) => {
     try {
       const key = String(req.params.key || '');
-      const fullPath = resolveBookConfinedPath(BOOKS_COVERS_DIR, key);
-      if (!fs.existsSync(fullPath)) {
+      const asset = await ensureBookAssetLocal('cover', key);
+      if (!asset.exists) {
         res.status(404).end();
         return;
       }
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.sendFile(fullPath);
+      res.sendFile(asset.fullPath);
     } catch {
       res.status(400).json({ error: 'Invalid cover path.' });
     }
@@ -638,23 +537,35 @@ export function createBooksRouter(
     }
   });
 
+  // SINGLE SOURCE OF TRUTH: Read active payment accounts directly from the central
+  // AI Plan `payment_methods` table (managed in Admin -> Payments).
   router.get('/books/payment-methods', async (_req: Request, res: Response) => {
     try {
-      const rows = await db.select().from(bookGatewaySettings);
-      const methods = rows.map((r) => {
-        const gw = r.gateway as BookGatewayId;
-        const creds = parseGatewayCredentials(gw, r.encryptedCredentials);
-        return {
-          gateway: gw,
-          isEnabled: r.isEnabled,
-          mode: r.mode === 'production' ? 'production' : 'sandbox',
-          displayLabel: r.displayLabel,
-          merchantNumber: r.merchantNumber,
-          instructions: r.instructions,
-          credentialsConfigured: gw === 'manual' ? Boolean(r.merchantNumber.trim()) : hasGatewayApiCredentials(gw, creds),
-        };
+      const [centralRows, stripeKey] = await Promise.all([
+        getPaymentMethods(false),
+        resolveUnifiedProviderKey('STRIPE', 'STRIPE_SECRET_KEY').catch(() => null),
+      ]);
+      const primaryMfs = centralRows.find((r) => r.code.toUpperCase() === 'BKASH') || centralRows[0] || null;
+      const methods = centralRows.length > 0
+        ? [
+            {
+              gateway: 'manual' as BookGatewayId,
+              isEnabled: true,
+              mode: 'production' as const,
+              displayLabel: primaryMfs?.label || 'Manual Send Money',
+              merchantNumber: primaryMfs?.accountValue || '',
+              instructions: primaryMfs?.instructions || '',
+              credentialsConfigured: Boolean(primaryMfs?.accountValue?.trim()),
+            },
+          ]
+        : [];
+
+      res.json({
+        source: 'central_payment_methods',
+        centralMethods: centralRows,
+        stripeEnabled: Boolean(stripeKey),
+        methods,
       });
-      res.json({ methods });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load payment methods.' });
     }
@@ -1022,6 +933,25 @@ export function createBooksRouter(
         for (const it of items) {
           const c = cMap.get(it.campaignId);
           if (!c) continue;
+          if (it.stockLimit && it.stockLimit > 0 && it.soldCount >= it.stockLimit) {
+            continue;
+          }
+          if (c.maxPurchasesPerUser && c.maxPurchasesPerUser > 0) {
+            const [{ cnt }] = await db
+              .select({ cnt: sql<number>`COUNT(*)::int` })
+              .from(bookOrderItems)
+              .innerJoin(bookOrders, eq(bookOrders.id, bookOrderItems.orderId))
+              .where(
+                and(
+                  eq(bookOrders.userId, userId),
+                  eq(bookOrderItems.bookId, bookRow.id),
+                  inArray(bookOrders.paymentStatus, ['pending', 'paid']),
+                  sql`${bookOrders.createdAt} >= ${c.startsAt}`,
+                  sql`${bookOrders.createdAt} <= ${c.endsAt}`
+                )
+              );
+            if (cnt >= c.maxPurchasesPerUser) continue;
+          }
           saleMatches.push({
             campaignId: c.id,
             campaignTitle: c.title,
@@ -1118,78 +1048,179 @@ export function createBooksRouter(
         return res.status(201).json({ order: hydrated, unlockedImmediately: true });
       }
 
-      // Paid order validation
-      const isManual =
-        requestedMethod === 'manual' ||
-        requestedMethod === 'manual_bkash' ||
-        requestedMethod === 'manual_nagad' ||
-        requestedMethod === 'manual_rocket' ||
-        requestedMethod === 'manual_bank';
-      const gwKey: BookGatewayId = isManual
-        ? 'manual'
-        : VALID_GATEWAYS.has(requestedMethod as BookGatewayId)
-          ? (requestedMethod as BookGatewayId)
-          : 'manual';
-
-      const [gwRow] = await db
-        .select()
-        .from(bookGatewaySettings)
-        .where(eq(bookGatewaySettings.gateway, gwKey))
-        .limit(1);
+      // Paid order validation using SINGLE CENTRAL `payment_methods` table (AI Plan source of truth)
+      const centralMethods = await getPaymentMethods(false);
+      const rawMethodUpper = String(requestedMethod || '').trim().toUpperCase();
+      const normalizedCode = normalizeCentralMethodCode(rawMethodUpper);
+      const matchedCentral = centralMethods.find((m) => m.code.toUpperCase() === normalizedCode);
+      const isLegacyManual =
+        rawMethodUpper === 'MANUAL' ||
+        rawMethodUpper === 'MANUAL_BKASH' ||
+        rawMethodUpper === 'MANUAL_NAGAD' ||
+        rawMethodUpper === 'MANUAL_ROCKET' ||
+        rawMethodUpper === 'MANUAL_BANK' ||
+        rawMethodUpper === 'BANK';
+      const isStripeRequested = normalizedCode === 'STRIPE';
+      const isManual = !isStripeRequested;
 
       const [storeSettingsRow] = await db
         .select({ manualPaymentsOnly: bookStoreSettings.manualPaymentsOnly })
         .from(bookStoreSettings)
         .where(eq(bookStoreSettings.id, 'default'))
         .limit(1);
-      if (storeSettingsRow?.manualPaymentsOnly !== false && !isManual) {
-        return res.status(400).json({
-          error: 'This bookstore currently accepts Manual Send Money payments only (approved by admin). Please choose Manual Payment.',
+
+      if (isStripeRequested) {
+        if (storeSettingsRow?.manualPaymentsOnly !== false) {
+          return res.status(400).json({
+            error: 'This bookstore currently accepts Manual Send Money payments only (approved by admin). Please choose a manual payment method.',
+          });
+        }
+        const stripeSecretKey = await resolveUnifiedProviderKey('STRIPE', 'STRIPE_SECRET_KEY').catch(() => null);
+        if (!stripeSecretKey) {
+          return res.status(400).json({
+            error: 'Card / Stripe checkout is not configured yet. Please select a manual payment method.',
+          });
+        }
+
+        const orderRef = genOrderRef();
+        const createdStripeOrd = await db.transaction(async (tx) => {
+          const [ord] = await tx
+            .insert(bookOrders)
+            .values({
+              orderRef,
+              userId,
+              orderType: 'book',
+              subtotalBdt,
+              discountBdt,
+              totalBdt,
+              couponCode: appliedCouponCode,
+              currency: 'BDT',
+              paymentMethod: 'STRIPE',
+              paymentChannelLabel: 'Card / Stripe',
+              paymentStatus: 'processing',
+              idempotencyKey: idempotencyKeyRaw || null,
+            })
+            .returning();
+          await tx.insert(bookOrderItems).values({
+            orderId: ord.id,
+            bookId: bookRow.id,
+            titleSnapshot: bookRow.title,
+            unitPriceBdt: effective.originalPriceBdt,
+            discountBdt: Math.max(0, effective.originalPriceBdt - totalBdt),
+            finalPriceBdt: totalBdt,
+          });
+          await tx.insert(bookPayments).values({
+            orderId: ord.id,
+            userId,
+            gateway: 'STRIPE',
+            mode: 'production',
+            amountBdt: totalBdt,
+            currency: 'BDT',
+            status: 'processing',
+            verifiedOnServer: false,
+          });
+          return ord;
+        });
+
+        const appUrl = getAppBaseUrl(req);
+        const stripeParams = new URLSearchParams({
+          mode: 'payment',
+          success_url: `${appUrl}/?page=books-library&payment_verify={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${appUrl}/?page=books&order=${encodeURIComponent(orderRef)}&status=cancel`,
+          'line_items[0][price_data][currency]': 'bdt',
+          'line_items[0][price_data][unit_amount]': String(Math.max(100, totalBdt * 100)),
+          'line_items[0][price_data][product_data][name]': `FAIZA BOOKS: ${bookRow.title}`.slice(0, 120),
+          'line_items[0][quantity]': '1',
+          client_reference_id: orderRef,
+          customer_email: req.dbUser!.email,
+        });
+
+        const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${stripeSecretKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: stripeParams.toString(),
+        });
+        const stripeData = (await stripeRes.json()) as { id?: string; url?: string; error?: { message?: string } };
+        if (!stripeRes.ok || !stripeData.id) {
+          await rejectOrRefundBookOrderTx({
+            orderId: createdStripeOrd.id,
+            action: 'fail',
+            adminNote: stripeData.error?.message || 'Stripe checkout initialization failed',
+          });
+          return res.status(502).json({
+            error: stripeData.error?.message || 'Unable to initialize Stripe payment session.',
+          });
+        }
+
+        await recordCentralPaymentForBookOrder({
+          userId,
+          orderId: createdStripeOrd.id,
+          orderRef,
+          productType: 'BOOK',
+          productId: bookRow.id,
+          productTitle: bookRow.title,
+          amountBdt: totalBdt,
+          currency: 'BDT',
+          paymentMethod: 'STRIPE',
+          paymentProvider: 'STRIPE',
+          gatewayTransactionId: stripeData.id,
+          paymentStatus: 'PENDING',
+        });
+
+        const [hydrated] = await hydrateOrders([createdStripeOrd]);
+        return res.status(201).json({
+          order: hydrated,
+          redirectUrl: stripeData.url,
+          checkoutUrl: stripeData.url,
+          message: 'Stripe checkout initialized. Your book unlocks automatically after payment verification.',
         });
       }
 
-      if (!gwRow || !gwRow.isEnabled) {
+      if (!matchedCentral && !isLegacyManual) {
         return res.status(400).json({
-          error: `Payment method "${requestedMethod || gwKey}" is currently disabled. Please choose an enabled method or ask the admin to enable it.`,
+          error: `Payment method "${requestedMethod || normalizedCode}" is not enabled in Central Admin → Payments.`,
         });
       }
+
+      const methodCode = matchedCentral ? matchedCentral.code.toUpperCase() : normalizedCode;
+      const channelLabel = matchedCentral ? matchedCentral.label : normalizedCode;
 
       if (isManual) {
-        if (!senderNumber || senderNumber.length < 10) {
-          return res.status(400).json({ error: 'Please enter the sender mobile number (e.g. 01XXXXXXXXX).' });
+        if (senderNumber && senderNumber.length > 0 && senderNumber.length < 6) {
+          return res.status(400).json({ error: 'Please enter a valid sender number or wallet reference.' });
         }
         if (!transactionId || transactionId.length < 5) {
-          return res.status(400).json({ error: 'Please enter a valid payment Transaction ID (TrxID).' });
-        }
-        // Prevent duplicate TrxID reuse across orders
-        const [txDup] = await db
-          .select({ id: bookOrders.id })
-          .from(bookOrders)
-          .where(eq(bookOrders.transactionId, transactionId))
-          .limit(1);
-        if (txDup) {
-          return res.status(409).json({
-            error: 'This Transaction ID has already been submitted. Please verify your TrxID.',
-          });
+          return res.status(400).json({ error: 'Please enter a valid payment Transaction ID (TrxID / TxHash).' });
         }
       }
 
       const orderRef = genOrderRef();
-      const created = await db.transaction(async (tx) => {
+      const txCreate = await db.transaction(async (tx) => {
+        if (isManual && transactionId) {
+          await acquireTransactionIdLock(tx, transactionId);
+          if (await checkGlobalDuplicateTransactionId(transactionId, tx)) {
+            return { kind: 'duplicate' as const };
+          }
+        }
         const [ord] = await tx
           .insert(bookOrders)
           .values({
             orderRef,
             userId,
+            orderType: 'book',
             subtotalBdt,
             discountBdt,
             totalBdt,
             couponCode: appliedCouponCode,
             currency: 'BDT',
-            paymentMethod: requestedMethod,
+            paymentMethod: methodCode,
+            paymentChannelLabel: channelLabel,
             paymentStatus: 'pending',
-            transactionId: isManual ? transactionId : null,
-            senderNumber: isManual ? senderNumber : null,
+            transactionId: transactionId || null,
+            senderNumber: senderNumber || null,
             idempotencyKey: idempotencyKeyRaw || null,
           })
           .returning();
@@ -1206,102 +1237,46 @@ export function createBooksRouter(
         await tx.insert(bookPayments).values({
           orderId: ord.id,
           userId,
-          gateway: requestedMethod,
-          mode: isManual ? 'manual' : gwRow.mode === 'production' ? 'production' : 'sandbox',
+          gateway: methodCode,
+          mode: 'manual',
           amountBdt: totalBdt,
           currency: 'BDT',
-          transactionId: isManual ? transactionId : null,
+          transactionId: transactionId || null,
           status: 'pending',
           verifiedOnServer: false,
         });
 
-        return ord;
+        return { kind: 'created' as const, ord };
       });
-
-      // Live gateway session initiation for SSLCommerz or bKash
-      if (!isManual && (gwKey === 'sslcommerz' || gwKey === 'bkash')) {
-        const creds = parseGatewayCredentials(gwKey, gwRow.encryptedCredentials);
-        const mode = gwRow.mode === 'production' ? 'production' : 'sandbox';
-        const appBaseUrl = getAppBaseUrl(req);
-        try {
-          if (gwKey === 'sslcommerz') {
-            const session = await initSslCommerzSession({
-              mode,
-              creds,
-              orderRef,
-              amountBdt: totalBdt,
-              customerName: req.dbUser?.displayName || 'FAIZA Reader',
-              customerEmail: req.dbUser?.email || 'reader@faiza.app',
-              productTitle: bookRow.title,
-              appBaseUrl,
-            });
-            await db
-              .update(bookOrders)
-              .set({ paymentStatus: 'processing', gatewayRef: session.sessionKey, updatedAt: new Date() })
-              .where(eq(bookOrders.id, created.id));
-            const [hydrated] = await hydrateOrders([{ ...created, paymentStatus: 'processing' }]);
-            return res.status(201).json({
-              order: hydrated,
-              redirectUrl: session.gatewayPageUrl,
-              message: 'Redirecting to SSLCommerz secure checkout.',
-            });
-          } else {
-            const session = await initBkashCheckout({
-              mode,
-              creds,
-              orderRef,
-              amountBdt: totalBdt,
-              appBaseUrl,
-            });
-            await db
-              .update(bookOrders)
-              .set({ paymentStatus: 'processing', gatewayRef: session.paymentId, updatedAt: new Date() })
-              .where(eq(bookOrders.id, created.id));
-            await db
-              .update(bookPayments)
-              .set({ gatewayPaymentId: session.paymentId, status: 'processing', updatedAt: new Date() })
-              .where(eq(bookPayments.orderId, created.id));
-            const [hydrated] = await hydrateOrders([{ ...created, paymentStatus: 'processing' }]);
-            return res.status(201).json({
-              order: hydrated,
-              redirectUrl: session.bkashUrl,
-              message: 'Redirecting to bKash checkout.',
-            });
-          }
-        } catch (gwErr) {
-          await db
-            .update(bookOrders)
-            .set({
-              paymentStatus: 'failed',
-              adminNote: gwErr instanceof Error ? gwErr.message : 'Gateway initialization failed',
-              updatedAt: new Date(),
-            })
-            .where(eq(bookOrders.id, created.id));
-          await db
-            .update(bookPayments)
-            .set({ status: 'failed', updatedAt: new Date() })
-            .where(eq(bookPayments.orderId, created.id));
-          return res.status(502).json({
-            error: gwErr instanceof Error ? gwErr.message : 'Payment gateway could not initiate payment.',
-          });
-        }
-      }
-
-      if (!isManual && (gwKey === 'nagad' || gwKey === 'rocket')) {
-        await db
-          .update(bookOrders)
-          .set({ paymentStatus: 'failed', adminNote: `${gwKey} direct API requires merchant credentials configuration`, updatedAt: new Date() })
-          .where(eq(bookOrders.id, created.id));
-        return res.status(400).json({
-          error: `${gwKey.toUpperCase()} direct API credentials are not active yet. Use Manual Send Money (TrxID verification) or enable SSLCommerz / bKash in Admin → Payments.`,
+      if (txCreate.kind === 'duplicate') {
+        return res.status(409).json({
+          error: 'This Transaction ID has already been submitted. Please verify your TrxID.',
         });
       }
+      const created = txCreate.ord;
+
+      // Record into the SINGLE CENTRAL `payments` table so AI Plan Admin Payments approves/tracks everything in one place
+      await recordCentralPaymentForBookOrder({
+        userId,
+        orderId: created.id,
+        orderRef,
+        productType: 'BOOK',
+        productId: bookRow.id,
+        productTitle: bookRow.title,
+        amountBdt: totalBdt,
+        currency: 'BDT',
+        paymentMethod: methodCode,
+        paymentProvider: 'FAIZA_DIRECT_VERIFIED',
+        gatewayTransactionId: transactionId || null,
+        senderNumber: senderNumber || null,
+        paymentStatus: 'PENDING',
+      });
 
       const [hydrated] = await hydrateOrders([created]);
       return res.status(201).json({
         order: hydrated,
         unlockedImmediately: false,
-        message: `Order ${orderRef} submitted for manual payment verification. Once confirmed by admin, "${bookRow.title}" unlocks automatically in My Digital Library.`,
+        message: `Order ${orderRef} submitted for server verification. Once approved in Admin → Payments, "${bookRow.title}" unlocks automatically in My Digital Library.`,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create order.' });
@@ -1329,14 +1304,11 @@ export function createBooksRouter(
 
       if (outcome === 'fail' || outcome === 'cancel') {
         if (ord.paymentStatus !== 'paid') {
-          await db
-            .update(bookOrders)
-            .set({ paymentStatus: outcome === 'cancel' ? 'cancelled' : 'failed', updatedAt: new Date() })
-            .where(eq(bookOrders.id, ord.id));
-          await db
-            .update(bookPayments)
-            .set({ status: outcome === 'cancel' ? 'cancelled' : 'failed', updatedAt: new Date() })
-            .where(eq(bookPayments.orderId, ord.id));
+          await rejectOrRefundBookOrderTx({
+            orderId: ord.id,
+            action: outcome === 'cancel' ? 'cancel' : 'fail',
+            adminNote: `SSLCommerz callback reported ${outcome}`,
+          });
         }
         if (isIpn) return res.json({ ok: true, status: outcome });
         return res.redirect(`/?page=books&order=${encodeURIComponent(ord.orderRef)}&status=${outcome}`);
@@ -1365,15 +1337,11 @@ export function createBooksRouter(
 
       if (!verification.verified) {
         if (ord.paymentStatus !== 'paid') {
-          await db
-            .update(bookOrders)
-            .set({
-              paymentStatus: 'failed',
-              adminNote: verification.reason || 'Server validation failed',
-              gatewayPayloadJson: verification.raw,
-              updatedAt: new Date(),
-            })
-            .where(eq(bookOrders.id, ord.id));
+          await rejectOrRefundBookOrderTx({
+            orderId: ord.id,
+            action: 'fail',
+            adminNote: verification.reason || 'Server validation failed',
+          });
         }
         if (isIpn) return res.status(400).json({ ok: false, reason: verification.reason });
         return res.redirect(`/?page=books&order=${encodeURIComponent(ord.orderRef)}&status=failed`);
@@ -1410,10 +1378,11 @@ export function createBooksRouter(
 
       if (status !== 'success' || !paymentId) {
         if (ord.paymentStatus !== 'paid') {
-          await db
-            .update(bookOrders)
-            .set({ paymentStatus: status === 'cancel' ? 'cancelled' : 'failed', updatedAt: new Date() })
-            .where(eq(bookOrders.id, ord.id));
+          await rejectOrRefundBookOrderTx({
+            orderId: ord.id,
+            action: status === 'cancel' ? 'cancel' : 'fail',
+            adminNote: `bKash callback reported ${status || 'failed'}`,
+          });
         }
         return res.redirect(`/?page=books&order=${encodeURIComponent(ord.orderRef)}&status=${status || 'failed'}`);
       }
@@ -1436,10 +1405,11 @@ export function createBooksRouter(
 
       if (!exec.verified) {
         if (ord.paymentStatus !== 'paid') {
-          await db
-            .update(bookOrders)
-            .set({ paymentStatus: 'failed', adminNote: exec.reason || 'bKash verification failed', updatedAt: new Date() })
-            .where(eq(bookOrders.id, ord.id));
+          await rejectOrRefundBookOrderTx({
+            orderId: ord.id,
+            action: 'fail',
+            adminNote: exec.reason || 'bKash verification failed',
+          });
         }
         return res.redirect(`/?page=books&order=${encodeURIComponent(ord.orderRef)}&status=failed`);
       }
@@ -1453,7 +1423,8 @@ export function createBooksRouter(
       });
 
       return res.redirect(`/?page=books-library&order=${encodeURIComponent(ord.orderRef)}&status=paid`);
-    } catch {
+    } catch (err) {
+      console.warn('bKash callback error:', err instanceof Error ? err.message : err);
       return res.redirect('/?page=books&status=failed');
     }
   });
@@ -1508,7 +1479,23 @@ export function createBooksRouter(
         .from(bookFiles)
         .where(and(eq(bookFiles.bookId, bookId), eq(bookFiles.isPrimary, true)))
         .limit(1);
-      if (!fileRow) return res.status(404).json({ error: 'Digital book file has not been uploaded yet.' });
+      if (!fileRow) {
+        return res.status(404).json({
+          error: 'Digital book file has not been uploaded yet.',
+          code: 'BOOK_FILE_MISSING',
+          bookTitle: bookRow.title,
+        });
+      }
+
+      const asset = await ensureBookAssetLocal('file', fileRow.storageKey);
+      if (!asset.exists) {
+        return res.status(404).json({
+          error: 'The PDF file for this book is missing on server storage. Your purchase is safe — please ask the administrator to re-upload the file.',
+          code: 'BOOK_FILE_MISSING',
+          bookTitle: bookRow.title,
+          filename: fileRow.originalFilename,
+        });
+      }
 
       // Ensure free books accessed by user are added to their library automatically
       if (freeBook && !ent) {
@@ -1571,11 +1558,14 @@ export function createBooksRouter(
         )
         .limit(1);
 
+      const policy = (VALID_ACCESS_POLICIES.has(bookRow.accessPolicy as BookAccessPolicy)
+        ? bookRow.accessPolicy
+        : 'read_and_download') as BookAccessPolicy;
+      let isVerifiedAdmin = false;
       const freeBook = bookRow.isFree || bookRow.sellingPriceBdt === 0;
       if (!isEntitlementActive(ent) && !(freeBook && bookRow.status === 'published')) {
         // Strictly block revoked/unentitled users; allow verified admin previews only.
         const header = req.headers.authorization;
-        let isVerifiedAdmin = false;
         if (header && header.startsWith('Bearer ')) {
           try {
             const decoded = await adminAuth.verifyIdToken(header.slice(7).trim());
@@ -1591,52 +1581,136 @@ export function createBooksRouter(
           return res.status(403).json({ error: 'Book access revoked or unauthorized.' });
         }
       }
+      if (!isVerifiedAdmin) {
+        if (payload.mode === 'read' && !canReadByPolicy(policy)) {
+          return res.status(403).json({ error: 'This book is configured for download only.' });
+        }
+        if (payload.mode === 'download' && !canDownloadByPolicy(policy)) {
+          return res.status(403).json({ error: 'Online reading only — downloads are disabled for this book.' });
+        }
+      }
 
       const [fileRow] = await db
         .select()
         .from(bookFiles)
         .where(and(eq(bookFiles.bookId, payload.bookId), eq(bookFiles.isPrimary, true)))
         .limit(1);
-      if (!fileRow) return res.status(404).json({ error: 'File unavailable.' });
-
-      const fullPath = resolveBookConfinedPath(BOOKS_FILES_DIR, fileRow.storageKey);
-      if (!fs.existsSync(fullPath)) {
-        return res.status(404).json({ error: 'Stored book file missing on server.' });
+      if (!fileRow) {
+        return res.status(404).json({
+          error: 'Digital book file is unavailable.',
+          code: 'BOOK_FILE_MISSING',
+          bookTitle: bookRow.title,
+        });
       }
 
-      if (payload.mode === 'download') {
-        await db.insert(bookDownloadLogs).values({
-          userId: payload.userId,
-          bookId: payload.bookId,
-          entitlementId: ent?.id || null,
-          ipAddress: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').slice(0, 64),
-          watermarked: true,
+      const asset = await ensureBookAssetLocal('file', fileRow.storageKey);
+      if (!asset.exists) {
+        return res.status(404).json({
+          error: 'Stored book file is missing on server storage. Please contact the administrator to re-upload this PDF.',
+          code: 'BOOK_FILE_MISSING',
+          bookTitle: bookRow.title,
+          filename: fileRow.originalFilename,
         });
-        await db
-          .update(books)
-          .set({ downloadsCount: sql`${books.downloadsCount} + 1` })
-          .where(eq(books.id, payload.bookId));
-        await db
-          .update(userBookLibrary)
-          .set({ downloadedAt: new Date() })
-          .where(and(eq(userBookLibrary.userId, payload.userId), eq(userBookLibrary.bookId, payload.bookId)));
-      } else {
-        await db
-          .update(userBookLibrary)
-          .set({ lastOpenedAt: new Date() })
-          .where(and(eq(userBookLibrary.userId, payload.userId), eq(userBookLibrary.bookId, payload.bookId)));
+      }
+
+      const totalSize = asset.sizeBytes;
+      const rangeResult = parseByteRange(
+        typeof req.headers.range === 'string' ? req.headers.range : undefined,
+        totalSize
+      );
+      if (rangeResult === 'invalid') {
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        return res.status(416).json({ error: 'Requested byte range is not satisfiable.' });
+      }
+
+      const isHead = req.method === 'HEAD';
+      const shouldLogAccess = !isHead && (!rangeResult || rangeResult.start === 0);
+      if (shouldLogAccess) {
+        if (payload.mode === 'download') {
+          await db.insert(bookDownloadLogs).values({
+            userId: payload.userId,
+            bookId: payload.bookId,
+            entitlementId: ent?.id || null,
+            ipAddress: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').slice(0, 64),
+            watermarked: true,
+          });
+          await db
+            .update(books)
+            .set({ downloadsCount: sql`${books.downloadsCount} + 1` })
+            .where(eq(books.id, payload.bookId));
+          await db
+            .update(userBookLibrary)
+            .set({ downloadedAt: new Date() })
+            .where(and(eq(userBookLibrary.userId, payload.userId), eq(userBookLibrary.bookId, payload.bookId)));
+        } else {
+          await db
+            .update(userBookLibrary)
+            .set({ lastOpenedAt: new Date() })
+            .where(and(eq(userBookLibrary.userId, payload.userId), eq(userBookLibrary.bookId, payload.bookId)));
+        }
       }
 
       res.setHeader('Content-Type', fileRow.mimeType || 'application/pdf');
+      res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader(
         'Content-Disposition',
         safeContentDisposition(fileRow.originalFilename || `${bookRow.slug}.pdf`, payload.mode === 'read')
       );
-      fs.createReadStream(fullPath).pipe(res);
+
+      if (rangeResult) {
+        const chunkLen = rangeResult.end - rangeResult.start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${rangeResult.start}-${rangeResult.end}/${totalSize}`);
+        res.setHeader('Content-Length', String(chunkLen));
+        if (isHead) {
+          res.end();
+          return;
+        }
+        const stream = fs.createReadStream(asset.fullPath, {
+          start: rangeResult.start,
+          end: rangeResult.end,
+        });
+        req.on('close', () => {
+          if (!stream.destroyed) stream.destroy();
+        });
+        stream.on('error', () => {
+          if (!res.headersSent) {
+            res.status(500).json({ error: 'Failed to stream secure book file.' });
+          } else {
+            res.destroy();
+          }
+        });
+        stream.pipe(res);
+        return;
+      }
+
+      res.status(200);
+      res.setHeader('Content-Length', String(totalSize));
+      if (isHead) {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(asset.fullPath);
+      req.on('close', () => {
+        if (!stream.destroyed) stream.destroy();
+      });
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Failed to stream secure book file.' });
+        } else {
+          res.destroy();
+        }
+      });
+      stream.pipe(res);
     } catch {
-      res.status(500).json({ error: 'Failed to stream secure book file.' });
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to stream secure book file.' });
+      } else {
+        res.destroy();
+      }
     }
   });
 
@@ -1705,7 +1779,46 @@ export function createBooksRouter(
         .where(and(eq(books.id, bookId), eq(books.status, 'published')))
         .limit(1);
       if (!bookRow) return res.status(404).json({ error: 'Book not found.' });
-      if (!bookRow.isFree && bookRow.sellingPriceBdt > 0) {
+      const nowDate = new Date();
+      const activeCamps = await db
+        .select()
+        .from(bookFlashSaleCampaigns)
+        .where(
+          and(
+            eq(bookFlashSaleCampaigns.isActive, true),
+            sql`${bookFlashSaleCampaigns.startsAt} <= ${nowDate}`,
+            sql`${bookFlashSaleCampaigns.endsAt} >= ${nowDate}`
+          )
+        );
+      const saleMatches: ActiveFlashSaleMatch[] = [];
+      if (activeCamps.length > 0) {
+        const cMap = new Map(activeCamps.map((c) => [c.id, c]));
+        const sItems = await db
+          .select()
+          .from(bookFlashSaleItems)
+          .where(
+            and(
+              eq(bookFlashSaleItems.bookId, bookRow.id),
+              inArray(bookFlashSaleItems.campaignId, activeCamps.map((c) => c.id))
+            )
+          );
+        for (const it of sItems) {
+          if (it.stockLimit && it.stockLimit > 0 && it.soldCount >= it.stockLimit) continue;
+          const c = cMap.get(it.campaignId);
+          if (!c) continue;
+          saleMatches.push({
+            campaignId: c.id,
+            campaignTitle: c.title,
+            campaignType: c.campaignType === 'daily_deal' ? 'daily_deal' : 'flash_sale',
+            endsAt: c.endsAt,
+            priority: c.priority,
+            discountPercent: it.discountPercent,
+            fixedPriceBdt: it.fixedPriceBdt,
+          });
+        }
+      }
+      const eff = computeEffectivePriceWithSales(bookRow, saleMatches);
+      if (!eff.isFree) {
         return res.status(400).json({ error: 'This is a premium book. Please purchase to unlock access.' });
       }
       await db
@@ -2043,7 +2156,7 @@ export function createBooksRouter(
           categoryId: body.categoryId && UUID_RE.test(String(body.categoryId)) ? String(body.categoryId) : null,
           authorId,
           publisherId,
-          coverUrl: typeof body.coverUrl === 'string' && body.coverUrl.trim() ? body.coverUrl.trim() : null,
+          coverUrl: sanitizeSafeUrl(body.coverUrl),
           language: String(body.language || 'Bangla').trim(),
           pageCount: Math.max(0, Math.round(Number(body.pageCount) || 0)),
           publishedDate: body.publishedDate ? String(body.publishedDate).trim() : null,
@@ -2110,11 +2223,29 @@ export function createBooksRouter(
       }
       if (body.authorId !== undefined) {
         patch.authorId = body.authorId && UUID_RE.test(String(body.authorId)) ? String(body.authorId) : null;
+      } else if (typeof body.authorName === 'string' && body.authorName.trim()) {
+        const aName = body.authorName.trim();
+        const aSlug = slugifyBookText(aName);
+        const [found] = await db.select().from(bookAuthors).where(eq(bookAuthors.slug, aSlug)).limit(1);
+        if (found) patch.authorId = found.id;
+        else {
+          const [createdA] = await db.insert(bookAuthors).values({ name: aName, slug: aSlug }).returning();
+          patch.authorId = createdA.id;
+        }
       }
       if (body.publisherId !== undefined) {
         patch.publisherId = body.publisherId && UUID_RE.test(String(body.publisherId)) ? String(body.publisherId) : null;
+      } else if (typeof body.publisherName === 'string' && body.publisherName.trim()) {
+        const pName = body.publisherName.trim();
+        const pSlug = slugifyBookText(pName);
+        const [found] = await db.select().from(bookPublishers).where(eq(bookPublishers.slug, pSlug)).limit(1);
+        if (found) patch.publisherId = found.id;
+        else {
+          const [createdP] = await db.insert(bookPublishers).values({ name: pName, slug: pSlug }).returning();
+          patch.publisherId = createdP.id;
+        }
       }
-      if (body.coverUrl !== undefined) patch.coverUrl = body.coverUrl || null;
+      if (body.coverUrl !== undefined) patch.coverUrl = sanitizeSafeUrl(body.coverUrl);
       if (typeof body.language === 'string') patch.language = body.language.trim();
       if (body.pageCount !== undefined) patch.pageCount = Math.max(0, Math.round(Number(body.pageCount) || 0));
       if (body.publishedDate !== undefined) patch.publishedDate = body.publishedDate || null;
@@ -2201,7 +2332,7 @@ export function createBooksRouter(
       const id = String(req.params.id || '');
       if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid book ID.' });
       const fileRows = await db.select().from(bookFiles).where(eq(bookFiles.bookId, id));
-      for (const f of fileRows) safeUnlinkBookFile(BOOKS_FILES_DIR, f.storageKey);
+      for (const f of fileRows) await deleteBookAssetPersistent('file', f.storageKey);
       const [deleted] = await db.delete(books).where(eq(books.id, id)).returning();
       if (!deleted) return res.status(404).json({ error: 'Book not found.' });
       await logBookAudit(req.dbUser!.id, 'DELETE_BOOK', 'book', id, { title: deleted.title });
@@ -2235,9 +2366,9 @@ export function createBooksRouter(
       if (!bookRow) return res.status(404).json({ error: 'Book not found.' });
 
       const format = isPdf ? 'pdf' : 'epub';
+      const mimeType = isPdf ? 'application/pdf' : 'application/epub+zip';
       const storageKey = generateBookStorageKey(isPdf ? '.pdf' : '.epub');
-      const targetPath = resolveBookConfinedPath(BOOKS_FILES_DIR, storageKey);
-      fs.writeFileSync(targetPath, file.buffer, { mode: 0o600 });
+      const savedAsset = await saveBookAssetPersistent('file', storageKey, file.buffer, mimeType);
 
       const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
 
@@ -2255,7 +2386,7 @@ export function createBooksRouter(
           format,
           storageKey,
           originalFilename: file.originalname.slice(0, 140),
-          mimeType: isPdf ? 'application/pdf' : 'application/epub+zip',
+          mimeType,
           sizeBytes: file.buffer.length,
           sha256,
           isPrimary: true,
@@ -2263,12 +2394,17 @@ export function createBooksRouter(
         })
         .returning();
 
-      for (const old of oldFiles) safeUnlinkBookFile(BOOKS_FILES_DIR, old.storageKey);
+      for (const old of oldFiles) {
+        if (old.storageKey !== storageKey) {
+          await deleteBookAssetPersistent('file', old.storageKey);
+        }
+      }
 
       await logBookAudit(req.dbUser!.id, 'UPLOAD_BOOK_FILE', 'book', id, {
         format,
         sizeBytes: file.buffer.length,
         filename: file.originalname,
+        storageBackend: savedAsset.backend,
       });
 
       res.status(201).json({
@@ -2280,6 +2416,7 @@ export function createBooksRouter(
           mimeType: inserted.mimeType,
           sizeBytes: inserted.sizeBytes,
           isPrimary: inserted.isPrimary,
+          storageBackend: savedAsset.backend,
           createdAt: inserted.createdAt.toISOString(),
         },
       });
@@ -2300,8 +2437,8 @@ export function createBooksRouter(
         return res.status(400).json({ error: 'Unsupported cover image. Use JPEG, PNG, or WebP.' });
       }
       const key = generateBookStorageKey(ext);
-      const targetPath = resolveBookConfinedPath(BOOKS_COVERS_DIR, key);
-      fs.writeFileSync(targetPath, file.buffer, { mode: 0o600 });
+      const extMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      await saveBookAssetPersistent('cover', key, file.buffer, extMime);
       const coverUrl = `/api/books/media/covers/${key}`;
 
       await db.update(books).set({ coverUrl, updatedAt: new Date() }).where(eq(books.id, id));
@@ -2388,7 +2525,7 @@ export function createBooksRouter(
     const slug = await resolveUniqueSlug(name, 'publishers');
     const [created] = await db
       .insert(bookPublishers)
-      .values({ name, slug, description: String(req.body?.description || '').trim(), website: req.body?.website || null })
+      .values({ name, slug, description: String(req.body?.description || '').trim(), website: sanitizeSafeUrl(req.body?.website) })
       .returning();
     res.status(201).json({ publisher: created });
   });
@@ -2409,6 +2546,10 @@ export function createBooksRouter(
       if (!code || code.length < 3) return res.status(400).json({ error: 'Coupon code must be at least 3 characters.' });
       const discountType = req.body?.discountType === 'fixed' ? 'fixed' : 'percent';
       const discountValue = Math.max(1, Math.round(Number(req.body?.discountValue) || 10));
+      const expiresRaw = req.body?.expiresAt ? new Date(String(req.body.expiresAt)) : null;
+      if (expiresRaw && Number.isNaN(expiresRaw.getTime())) {
+        return res.status(400).json({ error: 'Invalid coupon expiry date.' });
+      }
       const [created] = await db
         .insert(bookCoupons)
         .values({
@@ -2418,14 +2559,18 @@ export function createBooksRouter(
           minOrderBdt: Math.max(0, Math.round(Number(req.body?.minOrderBdt) || 0)),
           maxDiscountBdt: req.body?.maxDiscountBdt ? Math.max(0, Math.round(Number(req.body.maxDiscountBdt))) : null,
           usageLimit: req.body?.usageLimit ? Math.max(1, Math.round(Number(req.body.usageLimit))) : null,
-          expiresAt: req.body?.expiresAt ? new Date(String(req.body.expiresAt)) : null,
+          expiresAt: expiresRaw,
           isActive: req.body?.isActive !== false,
         })
         .returning();
       await logBookAudit(req.dbUser!.id, 'CREATE_COUPON', 'coupon', created.id, { code });
       res.status(201).json({ coupon: created });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create coupon.' });
+      const msg = err instanceof Error ? err.message : 'Failed to create coupon.';
+      if (/unique|duplicate/i.test(msg)) {
+        return res.status(409).json({ error: 'Coupon code already exists.' });
+      }
+      res.status(500).json({ error: msg });
     }
   });
   adminRouter.delete('/coupons/:id', async (req: AuthRequest, res: Response) => {
@@ -2495,35 +2640,30 @@ export function createBooksRouter(
         return res.json({ order: hydrated, alreadyPaid: result.alreadyPaid });
       }
 
-      if (action === 'fail' || action === 'reject' || action === 'refund') {
-        const nextStatus: BookOrderStatus = action === 'refund' ? 'refunded' : 'failed';
-        const now = new Date();
-        const [updated] = await db
-          .update(bookOrders)
-          .set({
-            paymentStatus: nextStatus,
-            adminNote: adminNote || (action === 'refund' ? 'Refund processed by admin' : 'Payment rejected by admin'),
-            refundedAt: action === 'refund' ? now : undefined,
-            updatedAt: now,
-          })
-          .where(eq(bookOrders.id, id))
-          .returning();
-        if (!updated) return res.status(404).json({ error: 'Order not found.' });
+      if (action === 'fail' || action === 'reject' || action === 'cancel' || action === 'refund') {
+        const txResult = await rejectOrRefundBookOrderTx({
+          orderId: id,
+          action: action as 'fail' | 'reject' | 'cancel' | 'refund',
+          adminNote,
+        });
 
-        await db
-          .update(bookPayments)
-          .set({ status: nextStatus, updatedAt: now })
-          .where(eq(bookPayments.orderId, id));
-
-        if (action === 'refund') {
-          await db
-            .update(userBookEntitlements)
-            .set({ isRevoked: true, revokedReason: adminNote || 'Order refunded' })
-            .where(eq(userBookEntitlements.orderId, id));
+        if (txResult.kind === 'not_found') return res.status(404).json({ error: 'Order not found.' });
+        if (txResult.kind === 'already_paid') {
+          return res.status(409).json({ error: 'Paid orders cannot be rejected. Issue a refund instead.' });
+        }
+        if (txResult.kind === 'already_refunded') {
+          const [hydrated] = await hydrateOrders([txResult.order]);
+          return res.json({ order: hydrated, alreadyRefunded: true });
         }
 
-        await logBookAudit(req.dbUser!.id, action === 'refund' ? 'REFUND_ORDER' : 'REJECT_ORDER', 'order', id, { orderRef: updated.orderRef });
-        const [hydrated] = await hydrateOrders([updated]);
+        await logBookAudit(
+          req.dbUser!.id,
+          action === 'refund' ? 'REFUND_ORDER' : action === 'cancel' ? 'CANCEL_ORDER' : 'REJECT_ORDER',
+          'order',
+          id,
+          { orderRef: txResult.order.orderRef }
+        );
+        const [hydrated] = await hydrateOrders([txResult.order]);
         return res.json({ order: hydrated });
       }
 

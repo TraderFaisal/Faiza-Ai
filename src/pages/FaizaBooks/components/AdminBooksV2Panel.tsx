@@ -90,6 +90,7 @@ export const AdminBooksV2Panel: React.FC<{
 
   const [backups, setBackups] = useState<BookBackupRecordItem[]>([]);
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
 
   const [hpSections, setHpSections] = useState<BookHomepageSectionItem[]>([]);
   const [banners, setBanners] = useState<BookBannerItem[]>([]);
@@ -293,14 +294,24 @@ export const AdminBooksV2Panel: React.FC<{
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void booksV2Client.admin.toggleFlashSale(c.id, !c.isActive).then(() => loadSection('flash_sales'))}
+                    onClick={() =>
+                      void booksV2Client.admin
+                        .toggleFlashSale(c.id, !c.isActive)
+                        .then(() => loadSection('flash_sales'))
+                        .catch((x: Error) => setErr(x.message))
+                    }
                     className={BOOKS_BTN_SECONDARY}
                   >
                     {c.isActive ? 'Disable' : 'Enable'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => void booksV2Client.admin.deleteFlashSale(c.id).then(() => loadSection('flash_sales'))}
+                    onClick={() =>
+                      void booksV2Client.admin
+                        .deleteFlashSale(c.id)
+                        .then(() => loadSection('flash_sales'))
+                        .catch((x: Error) => setErr(x.message))
+                    }
                     className="p-2 text-rose-500 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -318,6 +329,10 @@ export const AdminBooksV2Panel: React.FC<{
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (bunBookIds.length === 0) {
+                setErr('Select at least one book to include in the bundle.');
+                return;
+              }
               void booksV2Client.admin
                 .createBundle({
                   title: bunTitle,
@@ -373,7 +388,7 @@ export const AdminBooksV2Panel: React.FC<{
                   <p className="font-semibold text-sm">{b.title}</p>
                   <p className="text-stone-500">{b.bookIds.length} books · {formatBdt(b.bundlePriceBdt)} (was {formatBdt(b.originalTotalBdt)}) · {b.salesCount} sold</p>
                 </div>
-                <button type="button" onClick={() => void booksV2Client.admin.deleteBundle(b.id).then(() => loadSection('bundles'))} className="p-2 text-rose-500 cursor-pointer">
+                <button type="button" onClick={() => void booksV2Client.admin.deleteBundle(b.id).then(() => loadSection('bundles')).catch((x: Error) => setErr(x.message))} className="p-2 text-rose-500 cursor-pointer">
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
@@ -541,7 +556,7 @@ export const AdminBooksV2Panel: React.FC<{
             onChange={(e) => {
               const id = e.target.value;
               setVerBookId(id);
-              void booksV2Client.admin.getBookVersions(id).then((r) => setVersions(r.versions || []));
+              void booksV2Client.admin.getBookVersions(id).then((r) => setVersions(r.versions || [])).catch((x: Error) => setErr(x.message));
             }}
           >
             {allBooks.map((b) => (
@@ -729,7 +744,7 @@ export const AdminBooksV2Panel: React.FC<{
                     {b.impressionsCount} impressions · {b.clicksCount} clicks · {b.ctrPercent}% CTR
                   </p>
                 </div>
-                <button type="button" onClick={() => void booksV2Client.admin.deleteBanner(b.id).then(() => loadSection('banners'))} className="p-1.5 text-rose-500 cursor-pointer">
+                <button type="button" onClick={() => void booksV2Client.admin.deleteBanner(b.id).then(() => loadSection('banners')).catch((x: Error) => setErr(x.message))} className="p-1.5 text-rose-500 cursor-pointer">
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
@@ -803,7 +818,7 @@ export const AdminBooksV2Panel: React.FC<{
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void booksV2Client.admin.updateSeo(seo).then(() => flashOk('SEO settings saved.'));
+            void booksV2Client.admin.updateSeo(seo).then(() => flashOk('SEO settings saved.')).catch((x: Error) => setErr(x.message));
           }}
           className={`${BOOKS_SURFACE} p-4 space-y-3`}
         >
@@ -865,28 +880,56 @@ export const AdminBooksV2Panel: React.FC<{
                   <p className="font-semibold font-mono">{b.filename}</p>
                   <p className="text-stone-500">{(b.sizeBytes / 1024).toFixed(1)} KB · {new Date(b.createdAt).toLocaleString()}</p>
                 </div>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => void booksV2Client.admin.downloadBackup(b.id, b.filename)} className={BOOKS_BTN_SECONDARY}>
-                    <Download className="w-3.5 h-3.5" /> Download
-                  </button>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!window.confirm('Restore bookstore data from this encrypted snapshot? A pre-restore safety backup will be created automatically.')) return;
-                      void booksV2Client.admin
-                        .restoreBackup(b.id)
-                        .then(() => {
-                          flashOk('Backup restored successfully.');
-                          onStoreChanged();
-                          return loadSection('backups');
-                        })
-                        .catch((x: Error) => setErr(x.message));
-                    }}
+                    onClick={() => void booksV2Client.admin.downloadBackup(b.id, b.filename).catch((x: Error) => setErr(x.message))}
                     className={BOOKS_BTN_SECONDARY}
                   >
-                    Restore
+                    <Download className="w-3.5 h-3.5" /> Download
                   </button>
-                  <button type="button" onClick={() => void booksV2Client.admin.deleteBackup(b.id).then(() => loadSection('backups'))} className="p-2 text-rose-500 cursor-pointer">
+                  {confirmRestoreId === b.id ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRestoreId(null);
+                          void booksV2Client.admin
+                            .restoreBackup(b.id)
+                            .then(() => {
+                              flashOk('Backup restored successfully.');
+                              onStoreChanged();
+                              return loadSection('backups');
+                            })
+                            .catch((x: Error) => setErr(x.message));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Confirm Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRestoreId(null)}
+                        className={BOOKS_BTN_SECONDARY}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRestoreId(b.id)}
+                      className={BOOKS_BTN_SECONDARY}
+                    >
+                      Restore
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void booksV2Client.admin.deleteBackup(b.id).then(() => loadSection('backups')).catch((x: Error) => setErr(x.message))}
+                    className="p-2 text-rose-500 cursor-pointer"
+                    aria-label="Delete backup"
+                  >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>

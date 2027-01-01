@@ -1,5 +1,6 @@
 import { auth } from '../../lib/firebase.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type { AiCaptionRequest, AiCaptionResponse } from '../../types/captionStudio.ts';
 
 export async function generateAiCaptions(payload: AiCaptionRequest): Promise<AiCaptionResponse> {
@@ -11,19 +12,18 @@ export async function generateAiCaptions(payload: AiCaptionRequest): Promise<AiC
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(resolveApiUrl('/api/caption-studio/generate'), {
+  const res = await fetchWithRetry(resolveApiUrl('/api/caption-studio/generate'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
   });
 
-  const data = (await res.json().catch(() => ({}))) as Partial<AiCaptionResponse> & {
-    error?: string;
-  };
-
   if (!res.ok) {
-    throw new Error(data.error || `Unable to generate captions (${res.status}).`);
+    const detail = await extractHttpErrorDetail(res, 'Caption Studio API');
+    throw new Error(detail.message);
   }
+
+  const data = await safeParseJsonResponse<Partial<AiCaptionResponse>>(res, 'Caption Studio API');
 
   if (!Array.isArray(data.captions) || data.captions.length === 0) {
     throw new Error('The AI service returned an empty caption list. Please try again.');

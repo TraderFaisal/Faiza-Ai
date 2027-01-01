@@ -59,6 +59,7 @@ import {
 import { MotionInspectorPanels } from '../../components/MotionStudio/MotionInspectorPanels.tsx';
 import { MotionExportModal } from '../../components/MotionStudio/MotionExportModal.tsx';
 import { MotionV2PresetsPanel } from '../../components/MotionStudio/MotionV2PresetsPanel.tsx';
+import { AutoEditorWorkspace } from '../../components/AutoEditor/AutoEditorWorkspace.tsx';
 import { useFaiza } from '../../contexts/FaizaContext.tsx';
 import { getEffectiveStudioAccess } from '../../services/licensing/planAccess.ts';
 import { PlanUpgradeModal } from '../../components/Billing/PlanUpgradeModal.tsx';
@@ -92,6 +93,7 @@ export const MotionStudioPage: React.FC = () => {
     []
   );
 
+  const [studioMode, setStudioMode] = useState<'manual' | 'auto_editor'>('manual');
   const [recentProjects, setRecentProjects] = useState<MotionProject[]>(() => listMotionProjects());
   const [project, setProject] = useState<MotionProject | null>(null);
   const [inspectorTab, setInspectorTab] = useState<MotionInspectorTab>('captions');
@@ -660,59 +662,134 @@ export const MotionStudioPage: React.FC = () => {
     return (
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#05070D]">
         {hiddenInputs}
-        <MotionHomeScreen
-          recentProjects={recentProjects}
-          currentPlanCode={currentPlanCode}
-          unlockedPresetLimit={unlockedPresetLimit}
-          totalPresets={100}
-          canHdExport={canHdExport}
-          can4kExport={can4kExport}
-          canUseAiMotion={canUseAiMotion}
-          isAdmin={isAdmin}
-          onRequestUpgrade={openUpgradeModal}
-          onImportVideo={() => videoInputRef.current?.click()}
-          onStartBlank={(initialTab) => {
-            undoStackRef.current = [];
-            redoStackRef.current = [];
-            setHistoryTick((t) => t + 1);
-            setProject(createEmptyMotionProject('New Motion Edit'));
-            const nextTab = initialTab || 'captions';
-            setInspectorTab(nextTab);
-            setMobilePane(nextTab);
-            setCurrentTimeSec(0);
-          }}
-          onOpenProject={(proj, tab) => {
-            undoStackRef.current = [];
-            redoStackRef.current = [];
-            setHistoryTick((t) => t + 1);
-            setProject(proj);
-            const nextTab = tab || 'captions';
-            setInspectorTab(nextTab);
-            setMobilePane(nextTab);
-            setCurrentTimeSec(0);
-            if (proj.mediaName && !videoUrl) {
-              showToast('Re-import the source video file to preview and export.');
-            }
-          }}
-          onOpenExportCenter={() => {
-            if (recentProjects.length > 0) {
-              setProject(recentProjects[0]);
-              setExportOpen(true);
-            } else {
-              setProject(createEmptyMotionProject('Quick Motion Export'));
-              setExportOpen(true);
-            }
-          }}
-          onDuplicateProject={(proj) => {
-            duplicateMotionProject(proj);
-            setRecentProjects(listMotionProjects());
-            showToast('Project duplicated.');
-          }}
-          onDeleteProject={(id) => {
-            setRecentProjects(deleteMotionProject(id));
-            showToast('Project deleted.');
-          }}
-        />
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#070B14] px-4 py-2">
+          <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setStudioMode('manual')}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                studioMode === 'manual'
+                  ? 'bg-gradient-to-r from-yellow-400/20 to-amber-500/20 border border-yellow-300/35 text-yellow-200'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Manual Motion Studio
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioMode('auto_editor')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                studioMode === 'auto_editor'
+                  ? 'bg-gradient-to-r from-cyan-400/25 to-emerald-400/25 border border-cyan-400/40 text-cyan-100'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              Auto Editor 2.0
+            </button>
+          </div>
+          {studioMode === 'auto_editor' && (
+            <span className="text-[11px] text-cyan-300/80 hidden sm:inline">
+              AI-powered automatic editing, silence cutting &amp; verified FFmpeg rendering
+            </span>
+          )}
+        </div>
+
+        {studioMode === 'auto_editor' ? (
+          <AutoEditorWorkspace
+            onOpenInManualEditor={(exported) => {
+              const name = typeof exported.name === 'string' ? exported.name : 'Auto Edit Export';
+              const nextProj = createEmptyMotionProject(name);
+              const aspect = exported.aspectRatio as MotionAspectRatio | undefined;
+              if (aspect && ['9:16', '16:9', '1:1', '4:5'].includes(aspect)) {
+                nextProj.aspectRatio = aspect;
+              }
+              if (typeof exported.duration === 'number' && exported.duration > 0) {
+                nextProj.durationSec = exported.duration;
+              }
+              const layers = Array.isArray(exported.layers)
+                ? (exported.layers as Array<Record<string, unknown>>)
+                : [];
+              const importedCaptions = layers
+                .filter((l) => l.type === 'caption' && typeof l.text === 'string')
+                .map((l, idx) => {
+                  const startSec = Number(l.startTime) || 0;
+                  const dur = Math.max(0.4, Number(l.duration) || 2);
+                  const text = String(l.text);
+                  return {
+                    id: String(l.id || `ae_cap_${idx}`),
+                    startSec,
+                    endSec: startSec + dur,
+                    text,
+                    words: buildWordTimings(text, startSec, startSec + dur),
+                  };
+                });
+              if (importedCaptions.length > 0) {
+                nextProj.captions = importedCaptions;
+              }
+              setStudioMode('manual');
+              setProject(nextProj);
+              setInspectorTab('captions');
+              setMobilePane('captions');
+              setCurrentTimeSec(0);
+              showToast('Imported Auto Edit plan into Manual Motion Studio.');
+            }}
+          />
+        ) : (
+          <MotionHomeScreen
+            recentProjects={recentProjects}
+            currentPlanCode={currentPlanCode}
+            unlockedPresetLimit={unlockedPresetLimit}
+            totalPresets={100}
+            canHdExport={canHdExport}
+            can4kExport={can4kExport}
+            canUseAiMotion={canUseAiMotion}
+            isAdmin={isAdmin}
+            onRequestUpgrade={openUpgradeModal}
+            onImportVideo={() => videoInputRef.current?.click()}
+            onStartBlank={(initialTab) => {
+              undoStackRef.current = [];
+              redoStackRef.current = [];
+              setHistoryTick((t) => t + 1);
+              setProject(createEmptyMotionProject('New Motion Edit'));
+              const nextTab = initialTab || 'captions';
+              setInspectorTab(nextTab);
+              setMobilePane(nextTab);
+              setCurrentTimeSec(0);
+            }}
+            onOpenProject={(proj, tab) => {
+              undoStackRef.current = [];
+              redoStackRef.current = [];
+              setHistoryTick((t) => t + 1);
+              setProject(proj);
+              const nextTab = tab || 'captions';
+              setInspectorTab(nextTab);
+              setMobilePane(nextTab);
+              setCurrentTimeSec(0);
+              if (proj.mediaName && !videoUrl) {
+                showToast('Re-import the source video file to preview and export.');
+              }
+            }}
+            onOpenExportCenter={() => {
+              if (recentProjects.length > 0) {
+                setProject(recentProjects[0]);
+                setExportOpen(true);
+              } else {
+                setProject(createEmptyMotionProject('Quick Motion Export'));
+                setExportOpen(true);
+              }
+            }}
+            onDuplicateProject={(proj) => {
+              duplicateMotionProject(proj);
+              setRecentProjects(listMotionProjects());
+              showToast('Project duplicated.');
+            }}
+            onDeleteProject={(id) => {
+              setRecentProjects(deleteMotionProject(id));
+              showToast('Project deleted.');
+            }}
+          />
+        )}
         <PlanUpgradeModal
           open={upgradeModal.open}
           onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}

@@ -41,6 +41,7 @@ import {
   bookVersions,
   bookWishlists,
   notifications,
+  payments,
   userBookEntitlements,
   userBookLibrary,
   users,
@@ -49,6 +50,13 @@ import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
 import { requireAdmin, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { getEffectiveAppUrlSync } from '../services/admin/runtimeSecretsVault.ts';
+import { getPaymentMethods } from '../services/licensing/licenseEngine.ts';
+import {
+  acquireTransactionIdLock,
+  checkGlobalDuplicateTransactionId,
+  normalizeCentralMethodCode,
+  recordCentralPaymentForBookOrder,
+} from '../services/books/orderFinalizer.ts';
 import { buildSlicedPreviewPdf } from '../services/books/previewService.ts';
 import {
   computeBundlePrice,
@@ -72,19 +80,46 @@ import {
   BOOKS_COVERS_DIR,
   BOOKS_FILES_DIR,
   detectImageExtensionByMagic,
+  ensureBookAssetLocal,
   generateBookStorageKey,
   isEpubMagicBytes,
   isPdfMagicBytes,
   resolveBookConfinedPath,
+  safeContentDisposition,
   safeUnlinkBookFile,
+  saveBookAssetPersistent,
+  signBookAccessToken,
 } from '../services/books/storageService.ts';
 import type { BookItem } from '../types/books.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_REPORT_TYPES = new Set(['orders', 'books', 'users', 'logs']);
 const uploadAnyFile = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 120 * 1024 * 1024 },
 });
+
+function escapeXml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function sanitizeSafeUrl(raw: unknown): string {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (value.startsWith('/') && !value.startsWith('//')) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+    return '';
+  } catch {
+    return '';
+  }
+}
 
 function genRef(prefix: string): string {
   const d = new Date();
@@ -205,7 +240,8 @@ async function hydrateBooksLite(
     const ent = entMap.get(b.id);
     const prog = progMap.get(b.id);
     const effPrice = computeEffectivePriceWithSales(b, saleMap.get(b.id) || []);
-    const owned = Boolean(effPrice.isFree || isEntitlementActive(ent));
+    const owned = isEntitlementActive(ent);
+    const hasAccess = owned || effPrice.isFree;
     const effectivePreviewLimit =
       b.previewEnabled === false
         ? 0
@@ -269,9 +305,10 @@ async function hydrateBooksLite(
       membershipIncluded: b.membershipIncluded,
       giftEnabled: b.giftEnabled,
       owned,
-      canRead: owned && b.accessPolicy !== 'download_only',
+      canRead: hasAccess && Boolean(file) && b.accessPolicy !== 'download_only',
       canDownload:
-        owned &&
+        hasAccess &&
+        Boolean(file) &&
         b.accessPolicy !== 'online_only' &&
         b.accessPolicy !== 'free_reading' &&
         b.accessPolicy !== 'premium_reading',
@@ -436,6 +473,15 @@ export function createBooksV2Router(
         })),
         seo: seoRows[0] || null,
         settings: settingsRows[0] || null,
+        recommendationsEnabled: settingsRows[0]?.recommendationsEnabled !== false,
+        priceDropAlertsEnabled: settingsRows[0]?.priceDropAlertsEnabled !== false,
+        emailAlertsEnabled: Boolean(settingsRows[0]?.emailAlertsEnabled),
+        readingGoalsEnabled: settingsRows[0]?.readingGoalsEnabled !== false,
+        offlineReadingEnabled: settingsRows[0]?.offlineReadingEnabled !== false,
+        manualPaymentsOnly: settingsRows[0]?.manualPaymentsOnly !== false,
+        manualPaymentGuide: settingsRows[0]?.manualPaymentGuide || '',
+        globalPreviewPageLimit: settingsRows[0]?.globalPreviewPageLimit ?? 2,
+        refundPolicyText: settingsRows[0]?.refundPolicyText || '',
         signedIn: Boolean(userId),
       });
     } catch (err) {
@@ -445,6 +491,10 @@ export function createBooksV2Router(
 
   router.post('/books/v2/banners/:id/event', async (req: Request, res: Response) => {
     try {
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'anon').split(',')[0].trim();
+      if (!checkRateLimit(`books:banner:${ip}`, 60, 60_000)) {
+        return res.status(429).json({ ok: false, error: 'Too many events.' });
+      }
       const id = String(req.params.id || '');
       if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid banner ID.' });
       const eventType = req.body?.eventType === 'click' ? 'click' : 'impression';
@@ -666,13 +716,16 @@ export function createBooksV2Router(
         return res.status(404).json({ error: 'PDF preview is not available for this book yet.' });
       }
 
-      const sourcePath = resolveBookConfinedPath(BOOKS_FILES_DIR, fileRow.storageKey);
-      if (!fs.existsSync(sourcePath)) {
-        return res.status(404).json({ error: 'Book file missing on server.' });
+      const asset = await ensureBookAssetLocal('file', fileRow.storageKey);
+      if (!asset.exists) {
+        return res.status(404).json({
+          error: 'Stored book file is missing on server storage. Please contact the administrator to re-upload this PDF.',
+          code: 'BOOK_FILE_MISSING',
+        });
       }
 
       const sliced = await buildSlicedPreviewPdf({
-        sourcePath,
+        sourcePath: asset.fullPath,
         startPage: bookRow.previewStartPage || 1,
         pageLimit,
         watermark: bookRow.previewWatermark !== false,
@@ -696,7 +749,8 @@ export function createBooksV2Router(
   router.get('/books/seo/sitemap.xml', async (_req: Request, res: Response) => {
     try {
       const [seo] = await db.select().from(bookSeoSettings).where(eq(bookSeoSettings.id, 'default')).limit(1);
-      const base = (seo?.canonicalBaseUrl || getEffectiveAppUrlSync('https://faiza.ai')).replace(/\/$/, '');
+      const rawBase = (seo?.canonicalBaseUrl || getEffectiveAppUrlSync('https://faiza.ai')).replace(/\/$/, '');
+      const base = escapeXml((sanitizeSafeUrl(rawBase) || 'https://faiza.ai').replace(/\/$/, ''));
       const pubBooks = await db
         .select({ slug: books.slug, updatedAt: books.updatedAt })
         .from(books)
@@ -708,10 +762,10 @@ export function createBooksV2Router(
 
       const urls = [
         `<url><loc>${base}/books</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`,
-        ...cats.map((c) => `<url><loc>${base}/books?category=${encodeURIComponent(c.slug)}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`),
+        ...cats.map((c) => `<url><loc>${base}/books?category=${escapeXml(encodeURIComponent(c.slug))}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`),
         ...pubBooks.map(
           (b) =>
-            `<url><loc>${base}/books?book=${encodeURIComponent(b.slug)}</loc><lastmod>${b.updatedAt.toISOString().slice(0, 10)}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`
+            `<url><loc>${base}/books?book=${escapeXml(encodeURIComponent(b.slug))}</loc><lastmod>${escapeXml(b.updatedAt.toISOString().slice(0, 10))}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`
         ),
       ];
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
@@ -848,7 +902,9 @@ export function createBooksV2Router(
       .where(eq(bookPriceAlerts.userId, req.dbUser!.id))
       .orderBy(desc(bookPriceAlerts.createdAt))
       .limit(40);
-    res.json({ alerts: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })) });
+    const formatted = rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
+    const unreadCount = formatted.filter((r) => !r.isRead).length;
+    res.json({ alerts: formatted, unreadCount });
   });
 
   router.post('/books/v2/alerts/mark-read', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -863,7 +919,7 @@ export function createBooksV2Router(
   router.get('/books/v2/reading-stats', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const stats = await computeUserReadingStats(req.dbUser!.id);
-      res.json({ stats });
+      res.json({ ...stats, stats });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load reading stats.' });
     }
@@ -963,7 +1019,9 @@ export function createBooksV2Router(
       const currentPage = Math.max(1, Number(item?.currentPage) || 1);
       const totalPages = Math.max(0, Number(item?.totalPages) || 0);
       const pct = totalPages > 0 ? Math.min(100, Math.round((currentPage / totalPages) * 100)) : 0;
-      const clientTs = item?.updatedAt ? new Date(String(item.updatedAt)) : new Date();
+      const rawTs = item?.clientUpdatedAt || item?.updatedAt;
+      const parsedTs = rawTs ? new Date(String(rawTs)) : new Date();
+      const clientTs = Number.isNaN(parsedTs.getTime()) ? new Date() : parsedTs;
       const [existing] = await db
         .select()
         .from(bookReadingProgress)
@@ -1105,6 +1163,15 @@ export function createBooksV2Router(
       return res.status(403).json({ error: 'Purchase or unlock this book before saving offline.' });
     }
 
+    const [fileRow] = await db
+      .select({ id: bookFiles.id })
+      .from(bookFiles)
+      .where(and(eq(bookFiles.bookId, bookId), eq(bookFiles.isPrimary, true)))
+      .limit(1);
+    if (!fileRow) {
+      return res.status(404).json({ error: 'Digital book file has not been uploaded yet.' });
+    }
+
     const expiresAt = ent?.expiresAt
       ? ent.expiresAt
       : bookRow.offlineAccessDays && bookRow.offlineAccessDays > 0
@@ -1127,11 +1194,19 @@ export function createBooksV2Router(
         set: { expiresAt, lastVerifiedAt: new Date(), isRevoked: false },
       });
 
+    const token = signBookAccessToken(userId, bookId, 'read', 600);
+    const streamUrl = `/api/books/stream/${encodeURIComponent(token)}`;
+    const disclaimer =
+      'Saved for offline reading inside this browser. Browser storage cannot block screenshots or copying.';
+
     res.json({
+      allowed: true,
       authorized: true,
+      streamUrl,
       accessSource: ent?.source || 'free',
       expiresAt: expiresAt ? expiresAt.toISOString() : null,
-      notice: 'Saved for offline reading inside this browser. Browser storage cannot block screenshots or copying.',
+      disclaimer,
+      notice: disclaimer,
     });
   });
 
@@ -1231,12 +1306,15 @@ export function createBooksV2Router(
       .where(or(eq(bookGifts.senderUserId, userId), eq(sql`LOWER(${bookGifts.recipientEmail})`, email)))
       .orderBy(desc(bookGifts.createdAt));
 
+    const gifts = rows.map((g) => ({
+      ...g,
+      claimedAt: g.claimedAt ? g.claimedAt.toISOString() : null,
+      createdAt: g.createdAt.toISOString(),
+    }));
     res.json({
-      gifts: rows.map((g) => ({
-        ...g,
-        claimedAt: g.claimedAt ? g.claimedAt.toISOString() : null,
-        createdAt: g.createdAt.toISOString(),
-      })),
+      gifts,
+      sent: gifts.filter((g) => g.senderUserId === userId),
+      received: gifts.filter((g) => g.recipientEmail.toLowerCase() === email),
     });
   });
 
@@ -1247,13 +1325,25 @@ export function createBooksV2Router(
     const message = String(req.body?.message || '').trim().slice(0, 500);
     const senderNumber = String(req.body?.senderNumber || '').trim().slice(0, 32);
     const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
-    const paymentChannelLabel = String(req.body?.paymentChannelLabel || 'bKash/Nagad/Rocket').trim().slice(0, 64);
+    const rawMethod = String(req.body?.paymentMethod || req.body?.paymentChannelLabel || 'BKASH').trim();
+    const methodCode = normalizeCentralMethodCode(rawMethod);
+    const centralMethods = await getPaymentMethods(false);
+    const matchedMethod = centralMethods.find((m) => m.code.toUpperCase() === methodCode);
+    if (!matchedMethod) {
+      return res.status(400).json({
+        error: `Payment method "${rawMethod || methodCode}" is not enabled in Central Admin → Payments.`,
+      });
+    }
+    const paymentChannelLabel = matchedMethod.label;
 
     if (!UUID_RE.test(bookId) || !recipientEmail.includes('@')) {
       return res.status(400).json({ error: 'Valid book and recipient email are required.' });
     }
-    if (!senderNumber || !transactionId) {
-      return res.status(400).json({ error: 'Sender number and Transaction ID (TrxID) are required for manual payment.' });
+    if (senderNumber && senderNumber.length < 6) {
+      return res.status(400).json({ error: 'Please enter a valid sender number.' });
+    }
+    if (transactionId.length < 5) {
+      return res.status(400).json({ error: 'Valid Transaction ID (5+ chars) is required for manual payment.' });
     }
     const [bookRow] = await db.select().from(books).where(and(eq(books.id, bookId), eq(books.status, 'published'))).limit(1);
     if (!bookRow || bookRow.giftEnabled === false) {
@@ -1264,7 +1354,11 @@ export function createBooksV2Router(
     const orderRef = genRef('GFT');
     const giftCode = `GIFT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
-    const created = await db.transaction(async (tx) => {
+    const giftTx = await db.transaction(async (tx) => {
+      await acquireTransactionIdLock(tx, transactionId);
+      if (await checkGlobalDuplicateTransactionId(transactionId, tx)) {
+        return { kind: 'duplicate' as const };
+      }
       const [ord] = await tx
         .insert(bookOrders)
         .values({
@@ -1275,10 +1369,10 @@ export function createBooksV2Router(
           discountBdt: 0,
           totalBdt: eff.effectivePriceBdt,
           currency: 'BDT',
-          paymentMethod: 'manual',
+          paymentMethod: methodCode,
           paymentChannelLabel,
           paymentStatus: 'pending',
-          senderNumber,
+          senderNumber: senderNumber || null,
           transactionId,
         })
         .returning();
@@ -1294,8 +1388,8 @@ export function createBooksV2Router(
       await tx.insert(bookPayments).values({
         orderId: ord.id,
         userId,
-        gateway: 'manual',
-        mode: 'production',
+        gateway: methodCode,
+        mode: 'manual',
         amountBdt: eff.effectivePriceBdt,
         currency: 'BDT',
         transactionId,
@@ -1316,12 +1410,34 @@ export function createBooksV2Router(
         })
         .returning();
       await tx.update(bookOrders).set({ giftId: gift.id }).where(eq(bookOrders.id, ord.id));
-      return { ord, gift };
+      return { kind: 'created' as const, ord, gift };
+    });
+    if (giftTx.kind === 'duplicate') {
+      return res.status(409).json({ error: 'This Transaction ID has already been submitted.' });
+    }
+    const created = giftTx;
+
+    await recordCentralPaymentForBookOrder({
+      userId,
+      orderId: created.ord.id,
+      orderRef,
+      productType: 'GIFT',
+      productId: bookRow.id,
+      productTitle: `[Gift] ${bookRow.title} → ${recipientEmail}`,
+      amountBdt: eff.effectivePriceBdt,
+      currency: 'BDT',
+      paymentMethod: methodCode,
+      paymentProvider: 'FAIZA_DIRECT_VERIFIED',
+      gatewayTransactionId: transactionId,
+      senderNumber: senderNumber || null,
+      paymentStatus: 'PENDING',
     });
 
     res.status(201).json({
       orderRef: created.ord.orderRef,
       giftCode: created.gift.giftCode,
+      order: created.ord,
+      gift: created.gift,
       message: 'Gift order submitted! After admin verifies your manual payment, the recipient can claim the book.',
     });
   });
@@ -1370,7 +1486,9 @@ export function createBooksV2Router(
       await tx.insert(userBookLibrary).values({ userId, bookId: gift.bookId, addedAt: now }).onConflictDoNothing();
     });
 
-    res.json({ ok: true, message: 'Gift claimed! The book is now in your My Digital Library.' });
+    const [bk] = await db.select({ title: books.title }).from(books).where(eq(books.id, gift.bookId)).limit(1);
+    const bookTitle = bk?.title || 'Digital Edition';
+    res.json({ ok: true, bookTitle, message: `Gift claimed! "${bookTitle}" is now in your My Digital Library.` });
   });
 
   // Manual Bundle Order
@@ -1379,11 +1497,23 @@ export function createBooksV2Router(
     const bundleId = String(req.params.id || '');
     const senderNumber = String(req.body?.senderNumber || '').trim().slice(0, 32);
     const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
-    const paymentChannelLabel = String(req.body?.paymentChannelLabel || 'bKash/Nagad/Rocket').trim().slice(0, 64);
+    const rawMethod = String(req.body?.paymentMethod || req.body?.paymentChannelLabel || 'BKASH').trim();
+    const methodCode = normalizeCentralMethodCode(rawMethod);
+    const centralMethods = await getPaymentMethods(false);
+    const matchedMethod = centralMethods.find((m) => m.code.toUpperCase() === methodCode);
+    if (!matchedMethod) {
+      return res.status(400).json({
+        error: `Payment method "${rawMethod || methodCode}" is not enabled in Central Admin → Payments.`,
+      });
+    }
+    const paymentChannelLabel = matchedMethod.label;
 
     if (!UUID_RE.test(bundleId)) return res.status(400).json({ error: 'Invalid bundle ID.' });
-    if (!senderNumber || !transactionId) {
-      return res.status(400).json({ error: 'Sender number and Transaction ID (TrxID) are required.' });
+    if (senderNumber && senderNumber.length < 6) {
+      return res.status(400).json({ error: 'Please enter a valid sender number.' });
+    }
+    if (transactionId.length < 5) {
+      return res.status(400).json({ error: 'Valid Transaction ID (5+ chars) is required.' });
     }
 
     const [bundle] = await db.select().from(bookBundles).where(and(eq(bookBundles.id, bundleId), eq(bookBundles.isEnabled, true))).limit(1);
@@ -1392,16 +1522,20 @@ export function createBooksV2Router(
     if (bItems.length === 0) return res.status(400).json({ error: 'Bundle has no books configured.' });
 
     const bIds = bItems.map((i) => i.bookId);
-    const [bBooks, entRows] = await Promise.all([
+    const [bBooks, entRows, saleMap] = await Promise.all([
       db.select().from(books).where(inArray(books.id, bIds)),
       db.select().from(userBookEntitlements).where(and(eq(userBookEntitlements.userId, userId), inArray(userBookEntitlements.bookId, bIds))),
+      loadActiveFlashSaleMap(bIds),
     ]);
     const ownedSet = new Set(entRows.filter((e) => isEntitlementActive(e)).map((e) => e.bookId));
     const pricing = computeBundlePrice({
       bundlePriceBdt: bundle.bundlePriceBdt,
       originalTotalBdt: bundle.originalTotalBdt,
       reduceForOwned: bundle.reduceForOwned,
-      items: bBooks.map((b) => ({ bookId: b.id, priceBdt: b.sellingPriceBdt })),
+      items: bBooks.map((b) => ({
+        bookId: b.id,
+        priceBdt: computeEffectivePriceWithSales(b, saleMap.get(b.id) || []).effectivePriceBdt,
+      })),
       ownedBookIds: ownedSet,
     });
     if (pricing.payableBdt <= 0) {
@@ -1409,7 +1543,11 @@ export function createBooksV2Router(
     }
 
     const orderRef = genRef('BND');
-    await db.transaction(async (tx) => {
+    const bundleTx = await db.transaction(async (tx) => {
+      await acquireTransactionIdLock(tx, transactionId);
+      if (await checkGlobalDuplicateTransactionId(transactionId, tx)) {
+        return { kind: 'duplicate' as const };
+      }
       const [ord] = await tx
         .insert(bookOrders)
         .values({
@@ -1421,10 +1559,10 @@ export function createBooksV2Router(
           discountBdt: Math.max(0, bundle.originalTotalBdt - pricing.payableBdt),
           totalBdt: pricing.payableBdt,
           currency: 'BDT',
-          paymentMethod: 'manual',
+          paymentMethod: methodCode,
           paymentChannelLabel,
           paymentStatus: 'pending',
-          senderNumber,
+          senderNumber: senderNumber || null,
           transactionId,
         })
         .returning();
@@ -1442,20 +1580,42 @@ export function createBooksV2Router(
       await tx.insert(bookPayments).values({
         orderId: ord.id,
         userId,
-        gateway: 'manual',
-        mode: 'production',
+        gateway: methodCode,
+        mode: 'manual',
         amountBdt: pricing.payableBdt,
         currency: 'BDT',
         transactionId,
         status: 'pending',
         verifiedOnServer: false,
       });
+      return { kind: 'created' as const, ord };
+    });
+    if (bundleTx.kind === 'duplicate') {
+      return res.status(409).json({ error: 'This Transaction ID has already been submitted.' });
+    }
+    const createdOrd = bundleTx.ord;
+
+    await recordCentralPaymentForBookOrder({
+      userId,
+      orderId: createdOrd.id,
+      orderRef,
+      productType: 'BUNDLE',
+      productId: bundle.id,
+      productTitle: bundle.title,
+      amountBdt: pricing.payableBdt,
+      currency: 'BDT',
+      paymentMethod: methodCode,
+      paymentProvider: 'FAIZA_DIRECT_VERIFIED',
+      gatewayTransactionId: transactionId,
+      senderNumber: senderNumber || null,
+      paymentStatus: 'PENDING',
     });
 
     res.status(201).json({
       orderRef,
       totalBdt: pricing.payableBdt,
-      message: 'Bundle order submitted! All included books will unlock once admin approves your manual payment.',
+      order: createdOrd,
+      message: 'Bundle order submitted! All included books will unlock once approved in Admin → Payments.',
     });
   });
 
@@ -1480,13 +1640,17 @@ export function createBooksV2Router(
       .orderBy(desc(bookSubscriptions.createdAt))
       .limit(10);
 
+    const formatted = subs.map((s) => ({
+      ...s,
+      startsAt: s.startsAt ? s.startsAt.toISOString() : null,
+      expiresAt: s.expiresAt ? s.expiresAt.toISOString() : null,
+      createdAt: s.createdAt.toISOString(),
+    }));
+    const active = formatted.find((s) => s.status === 'active' && (!s.expiresAt || new Date(s.expiresAt) > new Date())) || null;
     res.json({
-      subscriptions: subs.map((s) => ({
-        ...s,
-        startsAt: s.startsAt ? s.startsAt.toISOString() : null,
-        expiresAt: s.expiresAt ? s.expiresAt.toISOString() : null,
-        createdAt: s.createdAt.toISOString(),
-      })),
+      subscriptions: formatted,
+      active,
+      history: formatted,
     });
   });
 
@@ -1495,11 +1659,23 @@ export function createBooksV2Router(
     const planId = String(req.params.planId || '');
     const senderNumber = String(req.body?.senderNumber || '').trim().slice(0, 32);
     const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
-    const paymentChannelLabel = String(req.body?.paymentChannelLabel || 'bKash/Nagad/Rocket').trim().slice(0, 64);
+    const rawMethod = String(req.body?.paymentMethod || req.body?.paymentChannelLabel || 'BKASH').trim();
+    const methodCode = normalizeCentralMethodCode(rawMethod);
+    const centralMethods = await getPaymentMethods(false);
+    const matchedMethod = centralMethods.find((m) => m.code.toUpperCase() === methodCode);
+    if (!matchedMethod) {
+      return res.status(400).json({
+        error: `Payment method "${rawMethod || methodCode}" is not enabled in Central Admin → Payments.`,
+      });
+    }
+    const paymentChannelLabel = matchedMethod.label;
 
     if (!UUID_RE.test(planId)) return res.status(400).json({ error: 'Invalid plan ID.' });
-    if (!senderNumber || !transactionId) {
-      return res.status(400).json({ error: 'Sender number and Transaction ID (TrxID) are required.' });
+    if (senderNumber && senderNumber.length < 6) {
+      return res.status(400).json({ error: 'Please enter a valid sender number.' });
+    }
+    if (transactionId.length < 5) {
+      return res.status(400).json({ error: 'Valid Transaction ID (5+ chars) is required.' });
     }
     const [plan] = await db
       .select()
@@ -1511,7 +1687,11 @@ export function createBooksV2Router(
     }
 
     const orderRef = genRef('MEM');
-    await db.transaction(async (tx) => {
+    const memberTx = await db.transaction(async (tx) => {
+      await acquireTransactionIdLock(tx, transactionId);
+      if (await checkGlobalDuplicateTransactionId(transactionId, tx)) {
+        return { kind: 'duplicate' as const };
+      }
       const [ord] = await tx
         .insert(bookOrders)
         .values({
@@ -1523,10 +1703,10 @@ export function createBooksV2Router(
           discountBdt: 0,
           totalBdt: plan.priceBdt,
           currency: 'BDT',
-          paymentMethod: 'manual',
+          paymentMethod: methodCode,
           paymentChannelLabel,
           paymentStatus: 'pending',
-          senderNumber,
+          senderNumber: senderNumber || null,
           transactionId,
         })
         .returning();
@@ -1545,27 +1725,50 @@ export function createBooksV2Router(
         userId,
         orderId: ord.id,
         amountBdt: plan.priceBdt,
-        paymentMethod: 'manual',
+        paymentMethod: methodCode,
         transactionId,
         status: 'pending',
       });
       await tx.insert(bookPayments).values({
         orderId: ord.id,
         userId,
-        gateway: 'manual',
-        mode: 'production',
+        gateway: methodCode,
+        mode: 'manual',
         amountBdt: plan.priceBdt,
         currency: 'BDT',
         transactionId,
         status: 'pending',
         verifiedOnServer: false,
       });
+      return { kind: 'created' as const, ord, sub };
+    });
+    if (memberTx.kind === 'duplicate') {
+      return res.status(409).json({ error: 'This Transaction ID has already been submitted.' });
+    }
+    const created = memberTx;
+
+    await recordCentralPaymentForBookOrder({
+      userId,
+      orderId: created.ord.id,
+      orderRef,
+      productType: 'MEMBERSHIP',
+      productId: plan.id,
+      productTitle: `${plan.name} (Bookstore-Only)`,
+      amountBdt: plan.priceBdt,
+      currency: 'BDT',
+      paymentMethod: methodCode,
+      paymentProvider: 'FAIZA_DIRECT_VERIFIED',
+      gatewayTransactionId: transactionId,
+      senderNumber: senderNumber || null,
+      paymentStatus: 'PENDING',
     });
 
     res.status(201).json({
       orderRef,
       totalBdt: plan.priceBdt,
-      message: 'Bookstore membership request submitted! It activates after admin approves your manual payment.',
+      order: created.ord,
+      subscription: created.sub,
+      message: 'Bookstore membership request submitted! It activates once approved in Admin → Payments.',
     });
   });
 
@@ -1604,11 +1807,14 @@ export function createBooksV2Router(
         title,
         subtitle: String(req.body?.subtitle || '').trim(),
         campaignType: req.body?.campaignType === 'daily_deal' ? 'daily_deal' : 'flash_sale',
-        bannerUrl: req.body?.bannerUrl ? String(req.body.bannerUrl) : null,
+        bannerUrl: sanitizeSafeUrl(req.body?.bannerUrl) || null,
         startsAt,
         endsAt,
         priority: Number(req.body?.priority) || 10,
-        maxPurchasesPerUser: req.body?.maxPurchasesPerUser ? Number(req.body.maxPurchasesPerUser) : null,
+        maxPurchasesPerUser:
+          req.body?.maxPurchasesPerUser && Number(req.body.maxPurchasesPerUser) >= 1
+            ? Math.floor(Number(req.body.maxPurchasesPerUser))
+            : null,
         isActive: req.body?.isActive !== false,
       })
       .returning();
@@ -1617,14 +1823,26 @@ export function createBooksV2Router(
     for (const it of itemsInput) {
       const bookId = String(it?.bookId || '');
       if (!UUID_RE.test(bookId)) continue;
+      const discountPercent =
+        it?.discountPercent !== undefined && it?.discountPercent !== '' && it?.discountPercent !== null
+          ? Math.min(95, Math.max(1, Math.round(Number(it.discountPercent))))
+          : null;
+      const fixedPriceBdt =
+        it?.fixedPriceBdt !== undefined && it?.fixedPriceBdt !== '' && it?.fixedPriceBdt !== null
+          ? Math.max(0, Math.round(Number(it.fixedPriceBdt)))
+          : null;
+      const stockLimit =
+        it?.stockLimit !== undefined && it?.stockLimit !== '' && it?.stockLimit !== null
+          ? Math.max(1, Math.floor(Number(it.stockLimit)))
+          : null;
       await db
         .insert(bookFlashSaleItems)
         .values({
           campaignId: camp.id,
           bookId,
-          discountPercent: it?.discountPercent ? Number(it.discountPercent) : null,
-          fixedPriceBdt: it?.fixedPriceBdt !== undefined && it?.fixedPriceBdt !== '' && it?.fixedPriceBdt !== null ? Number(it.fixedPriceBdt) : null,
-          stockLimit: it?.stockLimit ? Number(it.stockLimit) : null,
+          discountPercent,
+          fixedPriceBdt,
+          stockLimit,
         })
         .onConflictDoNothing();
 
@@ -1721,38 +1939,65 @@ export function createBooksV2Router(
       return res.status(400).json({ error: 'Invalid refund ID or status.' });
     }
     const now = new Date();
-    const [updated] = await db
-      .update(bookRefundRequests)
-      .set({
-        status,
-        refundTxId: req.body?.refundTxId ? String(req.body.refundTxId).trim().slice(0, 80) : undefined,
-        internalNote: String(req.body?.internalNote || '').slice(0, 500),
-        customerNote: String(req.body?.customerNote || '').slice(0, 500),
-        reviewedByUserId: req.dbUser!.id,
-        reviewedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(bookRefundRequests.id, id))
-      .returning();
-    if (!updated) return res.status(404).json({ error: 'Refund request not found.' });
+    const txRes = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM book_refund_requests WHERE id = ${id} FOR UPDATE`);
+      const [existing] = await tx.select().from(bookRefundRequests).where(eq(bookRefundRequests.id, id)).limit(1);
+      if (!existing) return { kind: 'not_found' as const };
+      if (status === 'refunded' && existing.status === 'refunded') {
+        return { kind: 'already_refunded' as const, refund: existing };
+      }
 
-    if (status === 'refunded') {
-      await db
-        .update(bookOrders)
-        .set({ paymentStatus: 'refunded', refundedAt: now, updatedAt: now })
-        .where(eq(bookOrders.id, updated.orderId));
-      await db
-        .update(userBookEntitlements)
-        .set({ isRevoked: true, revokedReason: 'Approved refund processed' })
-        .where(eq(userBookEntitlements.orderId, updated.orderId));
-      await db
-        .update(bookGifts)
-        .set({ paymentStatus: 'refunded', claimStatus: 'revoked' })
-        .where(eq(bookGifts.orderId, updated.orderId));
-    }
+      const [updated] = await tx
+        .update(bookRefundRequests)
+        .set({
+          status,
+          refundTxId: req.body?.refundTxId ? String(req.body.refundTxId).trim().slice(0, 80) : undefined,
+          internalNote: String(req.body?.internalNote || '').slice(0, 500),
+          customerNote: String(req.body?.customerNote || '').slice(0, 500),
+          reviewedByUserId: req.dbUser!.id,
+          reviewedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(bookRefundRequests.id, id))
+        .returning();
 
-    await logAudit(req.dbUser!.id, `REFUND_${status.toUpperCase()}`, 'refund', id, { orderId: updated.orderId });
-    res.json({ refund: updated });
+      if (status === 'refunded') {
+        await tx
+          .update(bookOrders)
+          .set({ paymentStatus: 'refunded', refundedAt: now, updatedAt: now })
+          .where(eq(bookOrders.id, updated.orderId));
+        await tx
+          .update(bookPayments)
+          .set({ status: 'refunded', updatedAt: now })
+          .where(eq(bookPayments.orderId, updated.orderId));
+        await tx
+          .update(payments)
+          .set({ paymentStatus: 'REFUNDED', refundStatus: 'REFUNDED', updatedAt: now })
+          .where(eq(payments.externalOrderId, updated.orderId));
+        await tx
+          .update(userBookEntitlements)
+          .set({ isRevoked: true, revokedReason: 'Approved refund processed' })
+          .where(eq(userBookEntitlements.orderId, updated.orderId));
+        await tx
+          .update(bookGifts)
+          .set({ paymentStatus: 'refunded', claimStatus: 'revoked' })
+          .where(eq(bookGifts.orderId, updated.orderId));
+        await tx
+          .update(bookSubscriptions)
+          .set({ status: 'refunded', updatedAt: now })
+          .where(eq(bookSubscriptions.lastOrderId, updated.orderId));
+        await tx
+          .update(bookSubscriptionTransactions)
+          .set({ status: 'refunded' })
+          .where(eq(bookSubscriptionTransactions.orderId, updated.orderId));
+      }
+      return { kind: 'updated' as const, refund: updated };
+    });
+    if (txRes.kind === 'not_found') return res.status(404).json({ error: 'Refund request not found.' });
+    if (txRes.kind === 'already_refunded') return res.json({ refund: txRes.refund, alreadyRefunded: true });
+
+    await logAudit(req.dbUser!.id, `REFUND_${status.toUpperCase()}`, 'refund', id, { orderId: txRes.refund.orderId });
+    res.json({ refund: txRes.refund });
   });
 
   // PDF Replacement & Version History
@@ -1815,8 +2060,8 @@ export function createBooksV2Router(
       }
 
       const storageKey = generateBookStorageKey(isPdf ? '.pdf' : '.epub');
-      const fullPath = resolveBookConfinedPath(BOOKS_FILES_DIR, storageKey);
-      fs.writeFileSync(fullPath, file.buffer, { mode: 0o600 });
+      const mimeType = isPdf ? 'application/pdf' : 'application/epub+zip';
+      await saveBookAssetPersistent('file', storageKey, file.buffer, mimeType);
       const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
 
       await db.update(bookFiles).set({ isPrimary: false }).where(eq(bookFiles.bookId, bookId));
@@ -1825,7 +2070,7 @@ export function createBooksV2Router(
         format: isPdf ? 'pdf' : 'epub',
         storageKey,
         originalFilename: file.originalname.slice(0, 140),
-        mimeType: isPdf ? 'application/pdf' : 'application/epub+zip',
+        mimeType,
         sizeBytes: file.buffer.length,
         sha256,
         isPrimary: true,
@@ -1870,8 +2115,8 @@ export function createBooksV2Router(
       .limit(1);
     if (!ver) return res.status(404).json({ error: 'Version not found.' });
 
-    const fullPath = resolveBookConfinedPath(BOOKS_FILES_DIR, ver.storageKey);
-    if (!fs.existsSync(fullPath)) return res.status(404).json({ error: 'Archived file no longer exists on disk.' });
+    const asset = await ensureBookAssetLocal('file', ver.storageKey);
+    if (!asset.exists) return res.status(404).json({ error: 'Archived file no longer exists in storage.', code: 'BOOK_FILE_MISSING' });
 
     await db.update(bookVersions).set({ isActive: false }).where(eq(bookVersions.bookId, bookId));
     await db.update(bookVersions).set({ isActive: true }).where(eq(bookVersions.id, versionId));
@@ -1917,6 +2162,43 @@ export function createBooksV2Router(
         savedPdfs = extracted.savedPdfs;
         savedCovers = extracted.savedCovers;
         errors.push(...extracted.errors);
+
+        for (const [, pdfInfo] of savedPdfs) {
+          try {
+            const p = resolveBookConfinedPath(BOOKS_FILES_DIR, pdfInfo.storageKey);
+            if (fs.existsSync(p)) {
+              const buf = fs.readFileSync(p);
+              await saveBookAssetPersistent(
+                'file',
+                pdfInfo.storageKey,
+                buf,
+                pdfInfo.format === 'pdf' ? 'application/pdf' : 'application/epub+zip'
+              );
+            }
+          } catch (persistErr) {
+            errors.push(`Persistence warning for ${pdfInfo.originalName}: ${persistErr instanceof Error ? persistErr.message : 'failed'}`);
+          }
+        }
+
+        for (const [coverName, coverUrl] of savedCovers) {
+          try {
+            const key = coverUrl.split('/').pop() || '';
+            if (!key) continue;
+            const p = resolveBookConfinedPath(BOOKS_COVERS_DIR, key);
+            if (fs.existsSync(p)) {
+              const buf = fs.readFileSync(p);
+              const lowerKey = key.toLowerCase();
+              const mime = lowerKey.endsWith('.png')
+                ? 'image/png'
+                : lowerKey.endsWith('.webp')
+                  ? 'image/webp'
+                  : 'image/jpeg';
+              await saveBookAssetPersistent('cover', key, buf, mime);
+            }
+          } catch (persistErr) {
+            errors.push(`Cover persistence warning for ${coverName}: ${persistErr instanceof Error ? persistErr.message : 'failed'}`);
+          }
+        }
       } else {
         rows = parseCsvText(file.buffer.toString('utf8'));
       }
@@ -2065,7 +2347,8 @@ export function createBooksV2Router(
     if (!fs.existsSync(full)) return res.status(404).json({ error: 'Backup file missing.' });
     await logAudit(req.dbUser!.id, 'DOWNLOAD_BACKUP', 'backup', id);
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${rec.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', safeContentDisposition(rec.filename, false));
     fs.createReadStream(full).pipe(res);
   });
 
@@ -2151,11 +2434,13 @@ export function createBooksV2Router(
       const ext = detectImageExtensionByMagic(req.file.buffer);
       if (!ext) return res.status(400).json({ error: 'Banner image must be JPEG, PNG, or WebP.' });
       const key = generateBookStorageKey(ext);
-      fs.writeFileSync(resolveBookConfinedPath(BOOKS_COVERS_DIR, key), req.file.buffer, { mode: 0o600 });
+      const extMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      await saveBookAssetPersistent('cover', key, req.file.buffer, extMime);
       imageUrl = `/api/books/media/covers/${key}`;
     }
+    imageUrl = sanitizeSafeUrl(imageUrl);
     const title = String(req.body?.title || '').trim();
-    if (!title || !imageUrl) return res.status(400).json({ error: 'Title and banner image are required.' });
+    if (!title || !imageUrl) return res.status(400).json({ error: 'Title and valid banner image URL are required.' });
     const [created] = await db
       .insert(bookBanners)
       .values({
@@ -2163,7 +2448,7 @@ export function createBooksV2Router(
         subtitle: String(req.body?.subtitle || '').trim(),
         imageUrl,
         ctaText: String(req.body?.ctaText || 'Explore Now').trim(),
-        destinationUrl: String(req.body?.destinationUrl || '').trim(),
+        destinationUrl: sanitizeSafeUrl(req.body?.destinationUrl),
         targetCollection: req.body?.targetCollection ? String(req.body.targetCollection) : null,
         bannerType: String(req.body?.bannerType || 'promo'),
         priority: Number(req.body?.priority) || 10,
@@ -2191,6 +2476,8 @@ export function createBooksV2Router(
   });
 
   admin.put('/seo', async (req: AuthRequest, res: Response) => {
+    const safeOg = sanitizeSafeUrl(req.body?.ogImageUrl);
+    const safeCanonical = sanitizeSafeUrl(req.body?.canonicalBaseUrl);
     const [updated] = await db
       .insert(bookSeoSettings)
       .values({
@@ -2198,8 +2485,8 @@ export function createBooksV2Router(
         metaTitle: String(req.body?.metaTitle || '').trim(),
         metaDescription: String(req.body?.metaDescription || '').trim(),
         metaKeywords: String(req.body?.metaKeywords || '').trim(),
-        ogImageUrl: String(req.body?.ogImageUrl || '').trim(),
-        canonicalBaseUrl: String(req.body?.canonicalBaseUrl || '').trim(),
+        ogImageUrl: safeOg,
+        canonicalBaseUrl: safeCanonical,
         robotsTxt: String(req.body?.robotsTxt || ''),
       })
       .onConflictDoUpdate({
@@ -2208,8 +2495,8 @@ export function createBooksV2Router(
           metaTitle: String(req.body?.metaTitle || '').trim(),
           metaDescription: String(req.body?.metaDescription || '').trim(),
           metaKeywords: String(req.body?.metaKeywords || '').trim(),
-          ogImageUrl: String(req.body?.ogImageUrl || '').trim(),
-          canonicalBaseUrl: String(req.body?.canonicalBaseUrl || '').trim(),
+          ogImageUrl: safeOg,
+          canonicalBaseUrl: safeCanonical,
           robotsTxt: String(req.body?.robotsTxt || ''),
           updatedAt: new Date(),
         },
@@ -2227,17 +2514,21 @@ export function createBooksV2Router(
 
   admin.put('/recommendations/:sectionKey', async (req: AuthRequest, res: Response) => {
     const sectionKey = String(req.params.sectionKey || '');
+    const pinnedBookIds = Array.isArray(req.body?.pinnedBookIds)
+      ? req.body.pinnedBookIds.map((x: unknown) => String(x)).filter((x: string) => UUID_RE.test(x))
+      : [];
     const [updated] = await db
       .update(bookRecommendationConfigs)
       .set({
         title: String(req.body?.title || '').trim(),
         sourceType: String(req.body?.sourceType || 'hybrid'),
         isEnabled: Boolean(req.body?.isEnabled),
-        pinnedBookIdsJson: Array.isArray(req.body?.pinnedBookIds) ? req.body.pinnedBookIds : [],
+        pinnedBookIdsJson: pinnedBookIds,
         updatedAt: new Date(),
       })
       .where(eq(bookRecommendationConfigs.sectionKey, sectionKey))
       .returning();
+    if (!updated) return res.status(404).json({ error: 'Recommendation section not found.' });
     await logAudit(req.dbUser!.id, 'UPDATE_RECOMMENDATIONS', 'recommendation', sectionKey);
     res.json({ config: updated });
   });
@@ -2300,21 +2591,29 @@ export function createBooksV2Router(
   admin.put('/membership-plans/:id', async (req: AuthRequest, res: Response) => {
     const id = String(req.params.id || '');
     if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid plan ID.' });
+    const [existing] = await db.select().from(bookSubscriptionPlans).where(eq(bookSubscriptionPlans.id, id)).limit(1);
+    if (!existing) return res.status(404).json({ error: 'Membership plan not found.' });
     const [updated] = await db
       .update(bookSubscriptionPlans)
       .set({
-        name: String(req.body?.name || '').trim(),
-        priceBdt: Math.max(0, Math.round(Number(req.body?.priceBdt) || 0)),
-        originalPriceBdt: Math.max(0, Math.round(Number(req.body?.originalPriceBdt) || 0)),
-        description: String(req.body?.description || '').trim(),
-        memberDiscountPercent: Math.min(80, Math.max(0, Number(req.body?.memberDiscountPercent) || 0)),
-        benefitsJson: Array.isArray(req.body?.benefits) ? req.body.benefits : [],
-        isEnabled: Boolean(req.body?.isEnabled),
+        name: req.body?.name !== undefined ? String(req.body.name).trim() || existing.name : existing.name,
+        priceBdt: req.body?.priceBdt !== undefined ? Math.max(0, Math.round(Number(req.body.priceBdt) || 0)) : existing.priceBdt,
+        originalPriceBdt:
+          req.body?.originalPriceBdt !== undefined
+            ? Math.max(0, Math.round(Number(req.body.originalPriceBdt) || 0))
+            : existing.originalPriceBdt,
+        description: req.body?.description !== undefined ? String(req.body.description).trim() : existing.description,
+        memberDiscountPercent:
+          req.body?.memberDiscountPercent !== undefined
+            ? Math.min(80, Math.max(0, Number(req.body.memberDiscountPercent) || 0))
+            : existing.memberDiscountPercent,
+        benefitsJson: Array.isArray(req.body?.benefits) ? req.body.benefits : existing.benefitsJson,
+        isEnabled: req.body?.isEnabled !== undefined ? Boolean(req.body.isEnabled) : existing.isEnabled,
         updatedAt: new Date(),
       })
       .where(eq(bookSubscriptionPlans.id, id))
       .returning();
-    await logAudit(req.dbUser!.id, 'UPDATE_MEMBERSHIP_PLAN', 'membership_plan', id, { priceBdt: updated?.priceBdt, isEnabled: updated?.isEnabled });
+    await logAudit(req.dbUser!.id, 'UPDATE_MEMBERSHIP_PLAN', 'membership_plan', id, { priceBdt: updated.priceBdt, isEnabled: updated.isEnabled });
     res.json({ plan: updated });
   });
 
@@ -2398,7 +2697,8 @@ export function createBooksV2Router(
 
   // Advanced Formula-Safe CSV Reports (sales | orders | books | users | logs)
   admin.get('/reports/export', async (req: AuthRequest, res: Response) => {
-    const reportType = String(req.query.type || 'orders').toLowerCase();
+    const rawType = String(req.query.type || 'orders').toLowerCase();
+    const reportType = ALLOWED_REPORT_TYPES.has(rawType) ? rawType : 'orders';
     const lines: string[] = [];
 
     if (reportType === 'books') {
@@ -2453,7 +2753,8 @@ export function createBooksV2Router(
 
     await logAudit(req.dbUser!.id, 'EXPORT_REPORT', 'report', reportType);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="faiza-books-${reportType}-report.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', safeContentDisposition(`faiza-books-${reportType}-report.csv`, false));
     res.send(lines.join('\n'));
   });
 

@@ -1,7 +1,7 @@
 import { auth, getGmailAccessToken } from '../lib/firebase.ts';
 import { getDeviceHeaders, syncDeviceRegistration } from './deviceClient.ts';
 import { resolveApiUrl } from '../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../utils/safeJson.ts';
 import type {
   AccountStatus,
   ActionLogEntry,
@@ -138,7 +138,7 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, requireSess
     ? await getAuthHeaders()
     : { 'Content-Type': 'application/json' };
 
-  const res = await fetch(resolveApiUrl(url), {
+  const res = await fetchWithRetry(resolveApiUrl(url), {
     ...options,
     headers: {
       ...headers,
@@ -147,12 +147,8 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, requireSess
   });
 
   if (!res.ok) {
-    let errMsg = `Request failed (${res.status})`;
-    let errCode: string | undefined;
-    const data = await safeReadErrorPayload(res);
-    if (data?.error) errMsg = data.error;
-    if (data?.code) errCode = data.code;
-    throw new ApiError(errMsg, res.status, errCode);
+    const detail = await extractHttpErrorDetail(res, `API (${url})`);
+    throw new ApiError(detail.message, res.status, detail.code);
   }
   return safeParseJsonResponse<T>(res, `API (${url})`);
 }
@@ -355,10 +351,8 @@ export const apiClient = {
     });
 
     if (!res.ok) {
-      let message = `Voice stream failed (${res.status})`;
-      const errJson = await safeReadErrorPayload(res);
-      if (errJson?.error) message = errJson.error;
-      throw new ApiError(message, res.status);
+      const detail = await extractHttpErrorDetail(res, 'Voice stream');
+      throw new ApiError(detail.message, res.status, detail.code);
     }
 
     if (!res.body) return false;
@@ -828,7 +822,13 @@ export const apiClient = {
   resetAdminLicenseDevice: (id: string) =>
     apiRequest<{ resetCount: number }>(`/api/admin/licenses/${id}/reset-device`, { method: 'POST' }),
 
-  listAdminPayments: () => apiRequest<PaymentRecord[]>('/api/admin/payments'),
+  listAdminPayments: (productType?: string) => {
+    const qs =
+      productType && productType !== 'ALL'
+        ? `?productType=${encodeURIComponent(productType)}`
+        : '';
+    return apiRequest<PaymentRecord[]>(`/api/admin/payments${qs}`);
+  },
 
   updateAdminPaymentStatus: (id: string, paymentStatus: PaymentStatus, gatewayTransactionId?: string) =>
     apiRequest<PaymentRecord>(`/api/admin/payments/${id}/status`, {
@@ -1195,10 +1195,8 @@ export const apiClient = {
     });
 
     if (!response.ok || !response.body) {
-      let errMsg = `Stream error (${response.status})`;
-      const data = await safeReadErrorPayload(response);
-      if (data?.error) errMsg = data.error;
-      params.onError(errMsg);
+      const detail = await extractHttpErrorDetail(response, 'Chat stream');
+      params.onError(detail.message);
       return;
     }
 

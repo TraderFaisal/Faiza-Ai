@@ -64,7 +64,7 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   });
 }
 
-const DesignLabPage = React.lazy(() =>
+const DesignLabPage = lazyWithRetry(() =>
   import('./pages/DesignLab/DesignLabPage.tsx').then((m) => ({ default: m.DesignLabPage }))
 );
 const PosterStudioPage = lazyWithRetry(() =>
@@ -117,44 +117,44 @@ const FaizaBooksPage = lazyWithRetry(() =>
     default: m.FaizaBooksPage,
   }))
 );
-const TaskCenter = React.lazy(() =>
+const TaskCenter = lazyWithRetry(() =>
   import('./pages/Tasks/TaskCenter.tsx').then((m) => ({ default: m.TaskCenter }))
 );
-const MemoryCenter = React.lazy(() =>
+const MemoryCenter = lazyWithRetry(() =>
   import('./pages/Memory/MemoryCenter.tsx').then((m) => ({ default: m.MemoryCenter }))
 );
-const PersonalityStudio = React.lazy(() =>
+const PersonalityStudio = lazyWithRetry(() =>
   import('./pages/PersonalityStudio/PersonalityStudio.tsx').then((m) => ({
     default: m.PersonalityStudio,
   }))
 );
-const SettingsPage = React.lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import('./pages/Settings/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
 );
-const AdminPanel = React.lazy(() =>
+const AdminPanel = lazyWithRetry(() =>
   import('./pages/Admin/AdminPanel.tsx').then((m) => ({ default: m.AdminPanel }))
 );
-const BillingDashboard = React.lazy(() =>
+const BillingDashboard = lazyWithRetry(() =>
   import('./pages/Billing/BillingDashboard.tsx').then((m) => ({ default: m.BillingDashboard }))
 );
-const UserPanelPage = React.lazy(() =>
+const UserPanelPage = lazyWithRetry(() =>
   import('./pages/UserPanel/UserPanelPage.tsx').then((m) => ({ default: m.UserPanelPage }))
 );
-const VoiceModeOverlay = React.lazy(() =>
+const VoiceModeOverlay = lazyWithRetry(() =>
   import('./pages/Voice/VoiceModeOverlay.tsx').then((m) => ({ default: m.VoiceModeOverlay }))
 );
-const BrowserPage = React.lazy(() =>
+const BrowserPage = lazyWithRetry(() =>
   import('./pages/Browser/BrowserPage.tsx').then((m) => ({ default: m.BrowserPage }))
 );
-const ScreenVisionPage = React.lazy(() =>
+const ScreenVisionPage = lazyWithRetry(() =>
   import('./pages/Vision/ScreenVisionPage.tsx').then((m) => ({ default: m.ScreenVisionPage }))
 );
-const DeviceControlPage = React.lazy(() =>
+const DeviceControlPage = lazyWithRetry(() =>
   import('./pages/DeviceControl/DeviceControlPage.tsx').then((m) => ({
     default: m.DeviceControlPage,
   }))
 );
-const MobileControlCenter = React.lazy(() =>
+const MobileControlCenter = lazyWithRetry(() =>
   import('./pages/DeviceControl/MobileControlCenter.tsx').then((m) => ({
     default: m.MobileControlCenter,
   }))
@@ -162,48 +162,48 @@ const MobileControlCenter = React.lazy(() =>
 const CompanionPage = lazyWithRetry(() =>
   import('./pages/Companion/CompanionPage.tsx').then((m) => ({ default: m.CompanionPage }))
 );
-const IslamicGuidePage = React.lazy(() =>
+const IslamicGuidePage = lazyWithRetry(() =>
   import('./pages/Islamic/IslamicGuidePage.tsx').then((m) => ({ default: m.IslamicGuidePage }))
 );
-const BusinessBrainPage = React.lazy(() =>
+const BusinessBrainPage = lazyWithRetry(() =>
   import('./pages/Business/BusinessBrainPage.tsx').then((m) => ({ default: m.BusinessBrainPage }))
 );
-const ToolsCenterPage = React.lazy(() =>
+const ToolsCenterPage = lazyWithRetry(() =>
   import('./pages/Tools/ToolsCenterPage.tsx').then((m) => ({ default: m.ToolsCenterPage }))
 );
-const SavagePage = React.lazy(() =>
+const SavagePage = lazyWithRetry(() =>
   import('./pages/Savage/SavagePage.tsx').then((m) => ({ default: m.SavagePage }))
 );
-const NokiaGamesPage = React.lazy(() =>
+const NokiaGamesPage = lazyWithRetry(() =>
   import('./pages/NokiaGames/NokiaGamesPage.tsx').then((m) => ({ default: m.NokiaGamesPage }))
 );
-const AgentModePage = React.lazy(() =>
+const AgentModePage = lazyWithRetry(() =>
   import('./pages/Agents/AgentModePage.tsx').then((m) => ({ default: m.AgentModePage }))
 );
-const AgenticModePage = React.lazy(() =>
+const AgenticModePage = lazyWithRetry(() =>
   import('./pages/Agentic/AgenticModePage.tsx').then((m) => ({ default: m.AgenticModePage }))
 );
-const RetroSmsStudioPage = React.lazy(() =>
+const RetroSmsStudioPage = lazyWithRetry(() =>
   import('./pages/RetroSms/RetroSmsStudioPage.tsx').then((m) => ({
     default: m.RetroSmsStudioPage,
   }))
 );
-const UltronModePage = React.lazy(() =>
+const UltronModePage = lazyWithRetry(() =>
   import('./pages/Ultron/UltronModePage.tsx').then((m) => ({
     default: m.UltronModePage,
   }))
 );
-const DoctorModePage = React.lazy(() =>
+const DoctorModePage = lazyWithRetry(() =>
   import('./pages/Doctor/DoctorModePage.tsx').then((m) => ({
     default: m.DoctorModePage,
   }))
 );
-const ItachiResearchPage = React.lazy(() =>
+const ItachiResearchPage = lazyWithRetry(() =>
   import('./pages/Research/ItachiResearchPage.tsx').then((m) => ({
     default: m.ItachiResearchPage,
   }))
 );
-const SkydiveModePage = React.lazy(() =>
+const SkydiveModePage = lazyWithRetry(() =>
   import('./pages/Skydive/SkydiveModePage.tsx').then((m) => ({
     default: m.SkydiveModePage,
   }))

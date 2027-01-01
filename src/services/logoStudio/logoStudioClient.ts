@@ -1,5 +1,6 @@
 import { auth } from '../../lib/firebase.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   LogoCanvasDocument,
   LogoCategory,
@@ -41,18 +42,23 @@ async function authFetch<T>(url: string, init?: RequestInit): Promise<T> {
     ...((init?.headers as Record<string, string>) || {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(resolveApiUrl(url), { ...init, headers });
-  const data = await res.json().catch(() => ({}));
+  const res = await fetchWithRetry(resolveApiUrl(url), { ...init, headers });
   if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`) as Error & {
+    const detail = await extractHttpErrorDetail(res, `Logo Studio API (${url})`);
+    const err = new Error(detail.message) as Error & {
       attempts?: LogoGenerationResult['attempts'];
       promptUsed?: string;
     };
-    if (Array.isArray(data?.attempts)) err.attempts = data.attempts;
-    if (typeof data?.promptUsed === 'string') err.promptUsed = data.promptUsed;
+    const payload = detail.payload;
+    if (payload && Array.isArray(payload.attempts)) {
+      err.attempts = payload.attempts as LogoGenerationResult['attempts'];
+    }
+    if (payload && typeof payload.promptUsed === 'string') {
+      err.promptUsed = payload.promptUsed;
+    }
     throw err;
   }
-  return data as T;
+  return safeParseJsonResponse<T>(res, `Logo Studio API (${url})`);
 }
 
 export async function fetchLogoProviders(): Promise<{

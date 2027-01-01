@@ -1,7 +1,7 @@
 import { auth } from '../lib/firebase.ts';
 import { getDeviceHeaders } from './deviceClient.ts';
 import { isCapacitorNative, resolveApiUrl } from '../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../utils/safeJson.ts';
 import type {
   VoiceStudioAspectRatio,
   VoiceStudioAudioProcessingOptions,
@@ -36,14 +36,12 @@ async function getBearerHeaders(isJson = true): Promise<Record<string, string>> 
   return headers;
 }
 
-async function parseApiResponse<T>(res: Response): Promise<T> {
+async function parseApiResponse<T>(res: Response, context = 'Voice Studio API'): Promise<T> {
   if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    const json = await safeReadErrorPayload(res);
-    if (json?.error) msg = json.error;
-    throw new Error(msg);
+    const detail = await extractHttpErrorDetail(res, context);
+    throw new Error(detail.message);
   }
-  return safeParseJsonResponse<T>(res, 'Voice Studio API');
+  return safeParseJsonResponse<T>(res, context);
 }
 
 export async function fetchVoiceStudioProviders(): Promise<{
@@ -52,14 +50,14 @@ export async function fetchVoiceStudioProviders(): Promise<{
   maxFileBytes: number;
 }> {
   const headers = await getBearerHeaders(false);
-  const res = await fetch(resolveApiUrl('/api/voice-studio/providers'), { headers });
-  return parseApiResponse(res);
+  const res = await fetchWithRetry(resolveApiUrl('/api/voice-studio/providers'), { headers });
+  return parseApiResponse(res, 'Voice Studio Providers');
 }
 
 export async function listVoiceStudioProjects(): Promise<VoiceStudioProject[]> {
   const headers = await getBearerHeaders(false);
-  const res = await fetch(resolveApiUrl('/api/voice-studio/projects'), { headers });
-  const data = await parseApiResponse<{ projects: VoiceStudioProject[] }>(res);
+  const res = await fetchWithRetry(resolveApiUrl('/api/voice-studio/projects'), { headers });
+  const data = await parseApiResponse<{ projects: VoiceStudioProject[] }>(res, 'Voice Studio Projects');
   return data.projects;
 }
 
@@ -122,7 +120,7 @@ export async function getVoiceStudioProject(projectId: string): Promise<{
   jobRunning: boolean;
 }> {
   const headers = await getBearerHeaders(false);
-  const res = await fetch(resolveApiUrl(`/api/voice-studio/projects/${encodeURIComponent(projectId)}`), {
+  const res = await fetchWithRetry(resolveApiUrl(`/api/voice-studio/projects/${encodeURIComponent(projectId)}`), {
     headers,
   });
   const data = await parseApiResponse<{
@@ -505,12 +503,14 @@ export async function downloadVoiceStudioExport(
   downloadUrl: string
 ): Promise<DownloadResult> {
   const headers = await getBearerHeaders(false);
-  const res = await fetch(resolveApiUrl(downloadUrl), { headers });
+  const res = await fetchWithRetry(resolveApiUrl(downloadUrl), { headers });
   if (!res.ok) {
-    let msg = `Download failed (${res.status})`;
-    const j = await safeReadErrorPayload(res);
-    if (j?.error) msg = j.error;
-    throw new Error(msg);
+    const detail = await extractHttpErrorDetail(res, 'Voice Studio Download');
+    throw new Error(detail.message);
+  }
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+    await safeParseJsonResponse(res, 'Voice Studio Download');
   }
 
   const blob = await res.blob();

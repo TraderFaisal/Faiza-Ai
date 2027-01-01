@@ -150,8 +150,14 @@ export const AdminLicensesTab: React.FC<{ onChanged?: () => void }> = ({ onChang
 };
 
 // ---------------- PAYMENTS TAB ----------------
-export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
+export const AdminPaymentsTab: React.FC<{
+  onChanged?: () => void;
+  defaultProductFilter?: 'ALL' | 'AI_PLAN' | 'BOOK' | 'BUNDLE' | 'MEMBERSHIP' | 'GIFT';
+}> = ({ onChanged, defaultProductFilter = 'ALL' }) => {
   const [rows, setRows] = useState<PaymentRecord[]>([]);
+  const [productFilter, setProductFilter] = useState<
+    'ALL' | 'AI_PLAN' | 'BOOK' | 'BUNDLE' | 'MEMBERSHIP' | 'GIFT'
+  >(defaultProductFilter);
   const [tplOrders, setTplOrders] = useState<TemplatePurchaseRecord[]>([]);
   const [methods, setMethods] = useState<PaymentMethodInfo[]>([]);
   const [drafts, setDrafts] = useState<Record<string, PaymentMethodInfo>>({});
@@ -173,7 +179,7 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
     setLoading(true);
     try {
       const [payRes, methodRes, tplRes] = await Promise.all([
-        apiClient.listAdminPayments(),
+        apiClient.listAdminPayments(productFilter),
         apiClient.listAdminPaymentMethods(),
         fetchAdminTemplatePurchases('ALL').catch(() => [] as TemplatePurchaseRecord[]),
       ]);
@@ -188,17 +194,25 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [productFilter]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const handleStatusChange = async (id: string, status: PaymentStatus) => {
-    await apiClient.updateAdminPaymentStatus(id, status);
-    setMsg({ ok: true, text: `Updated payment status to ${status}.` });
-    await load();
-    onChanged?.();
+    setMsg(null);
+    try {
+      await apiClient.updateAdminPaymentStatus(id, status);
+      setMsg({ ok: true, text: `Updated payment status to ${status}.` });
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to update payment status.',
+      });
+    }
   };
 
   const handleTemplateOrderReview = async (id: string, status: 'APPROVED' | 'REJECTED') => {
@@ -290,9 +304,9 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
           <div className="flex items-center gap-2">
             <Wallet className="w-4 h-4 text-[#77DDF7]" />
             <div>
-              <h2 className="text-sm font-semibold text-white">Editable Payment Accounts &amp; Wallets</h2>
+              <h2 className="text-sm font-semibold text-white">Central Payment Accounts &amp; Wallets</h2>
               <p className="text-xs text-[#8E9BB2]">
-                Changes here update the user payment page in real time (bKash, Nagad, Binance, USDT TRC-20, or custom).
+                Single source of truth — changes here update <strong className="text-white">both FAIZA AI Plans and FAIZA BOOKS</strong> checkouts in real time.
               </p>
             </div>
           </div>
@@ -497,15 +511,40 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
         </div>
       </div>
 
-      {/* Payment Verification Table */}
+      {/* Central Payment Verification Table (AI Plans + Books + Bundles + Membership + Gifts) */}
       <div className="rounded-xl border border-white/10 bg-[#0C1220] overflow-x-auto">
+        <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">Central Payment Verification</h3>
+            <p className="text-[11px] text-[#8E9BB2]">
+              Approving an AI Plan activates its license only; approving a Book/Bundle/Gift/Membership unlocks only its bookstore entitlement.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(['ALL', 'AI_PLAN', 'BOOK', 'BUNDLE', 'MEMBERSHIP', 'GIFT'] as const).map((pt) => (
+              <button
+                key={pt}
+                type="button"
+                onClick={() => setProductFilter(pt)}
+                className={`px-2.5 py-1 rounded-lg font-mono text-[10px] border transition-all cursor-pointer ${
+                  productFilter === pt
+                    ? 'border-[#00F5D4] bg-[#00F5D4]/15 text-[#00F5D4]'
+                    : 'border-white/10 bg-[#070911] text-[#8E9BB2] hover:border-white/25 hover:text-white'
+                }`}
+              >
+                {pt.replace('_', ' ')}
+              </button>
+            ))}
+          </div>
+        </div>
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-white/10 text-[#8E9BB2] font-mono text-[11px]">
               <th className="py-3 px-4">Reference / TrxID</th>
               <th className="py-3 px-3">User</th>
-              <th className="py-3 px-3">Plan / Amount</th>
-              <th className="py-3 px-3">Method</th>
+              <th className="py-3 px-3">Product / Item</th>
+              <th className="py-3 px-3">Amount</th>
+              <th className="py-3 px-3">Method / Sender</th>
               <th className="py-3 px-3">Status</th>
               <th className="py-3 px-4 text-right">Update Status</th>
             </tr>
@@ -513,60 +552,89 @@ export const AdminPaymentsTab: React.FC<{ onChanged?: () => void }> = ({ onChang
           <tbody className="divide-y divide-white/10 font-mono">
             {loading ? (
               <tr>
-                <td colSpan={6} className="py-6 text-center text-[#8E9BB2]">
+                <td colSpan={7} className="py-6 text-center text-[#8E9BB2]">
                   Loading payments...
                 </td>
               </tr>
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-6 text-center text-[#8E9BB2]">
-                  No payment transactions found.
+                <td colSpan={7} className="py-6 text-center text-[#8E9BB2]">
+                  No payment transactions found for this filter.
                 </td>
               </tr>
             ) : (
-              rows.map((p) => (
-                <tr key={p.id}>
-                  <td className="py-2.5 px-4 text-[11px]">
-                    {p.paymentReference}
-                    {p.gatewayTransactionId && (
-                      <span className="block text-[10px] text-[#77DDF7]">
-                        TX: {p.gatewayTransactionId}
+              rows.map((p) => {
+                const pType = p.productType || 'AI_PLAN';
+                const badgeCls =
+                  pType === 'AI_PLAN'
+                    ? 'border-[#77DDF7]/40 bg-[#77DDF7]/10 text-[#77DDF7]'
+                    : pType === 'BOOK'
+                      ? 'border-amber-400/40 bg-amber-500/10 text-amber-300'
+                      : pType === 'BUNDLE'
+                        ? 'border-violet-400/40 bg-violet-500/10 text-violet-300'
+                        : pType === 'MEMBERSHIP'
+                          ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-300'
+                          : 'border-pink-400/40 bg-pink-500/10 text-pink-300';
+                const isBdtDisplay = p.currency === 'BDT' || (p.amountBdt != null && pType !== 'AI_PLAN');
+                return (
+                  <tr key={p.id}>
+                    <td className="py-2.5 px-4 text-[11px]">
+                      {p.purchaseRef || p.paymentReference}
+                      {p.gatewayTransactionId && (
+                        <span className="block text-[10px] text-[#77DDF7]">
+                          TX: {p.gatewayTransactionId}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 font-sans">{p.userEmail || `User #${p.userId}`}</td>
+                    <td className="py-2.5 px-3 font-sans">
+                      <span className={`inline-block px-1.5 py-0.5 rounded border text-[9px] font-mono uppercase tracking-wider mr-1.5 ${badgeCls}`}>
+                        {pType.replace('_', ' ')}
                       </span>
-                    )}
-                  </td>
-                  <td className="py-2.5 px-3 font-sans">{p.userEmail || `User #${p.userId}`}</td>
-                  <td className="py-2.5 px-3 tabular-nums">
-                    {p.planCode} · {(p.amountCents / 100).toFixed(2)} {p.currency}
-                  </td>
-                  <td className="py-2.5 px-3">{p.paymentMethod}</td>
-                  <td className="py-2.5 px-3">
-                    <span
-                      className={
-                        p.paymentStatus === 'PAID'
-                          ? 'text-emerald-400'
-                          : p.paymentStatus === 'PENDING'
-                            ? 'text-amber-300'
-                            : 'text-rose-400'
-                      }
-                    >
-                      {p.paymentStatus}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-4 text-right">
-                    <select
-                      value={p.paymentStatus}
-                      onChange={(e) => void handleStatusChange(p.id, e.target.value as PaymentStatus)}
-                      className="px-2 py-1 rounded bg-[#070911] border border-white/15 text-[11px]"
-                    >
-                      <option value="PENDING">PENDING</option>
-                      <option value="PAID">PAID (Verify &amp; Activate)</option>
-                      <option value="FAILED">FAILED</option>
-                      <option value="CANCELLED">CANCELLED</option>
-                      <option value="REFUNDED">REFUNDED (Revoke)</option>
-                    </select>
-                  </td>
-                </tr>
-              ))
+                      <span className="text-white text-[11px]">
+                        {p.productTitle || p.planName || p.planCode || '—'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 tabular-nums">
+                      {isBdtDisplay
+                        ? `৳${p.amountBdt ?? Math.round(p.amountCents / 100)}`
+                        : `${(p.amountCents / 100).toFixed(2)} ${p.currency}`}
+                    </td>
+                    <td className="py-2.5 px-3 text-[11px]">
+                      {p.paymentMethod}
+                      {p.senderNumber && (
+                        <span className="block text-[10px] text-[#8E9BB2]">{p.senderNumber}</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span
+                        className={
+                          p.paymentStatus === 'PAID'
+                            ? 'text-emerald-400'
+                            : p.paymentStatus === 'PENDING'
+                              ? 'text-amber-300'
+                              : 'text-rose-400'
+                        }
+                      >
+                        {p.paymentStatus}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-right">
+                      <select
+                        value={p.paymentStatus}
+                        onChange={(e) => void handleStatusChange(p.id, e.target.value as PaymentStatus)}
+                        className="px-2 py-1 rounded bg-[#070911] border border-white/15 text-[11px]"
+                      >
+                        <option value="PENDING">PENDING</option>
+                        <option value="PAID">PAID (Verify &amp; Unlock)</option>
+                        <option value="FAILED">FAILED</option>
+                        <option value="CANCELLED">CANCELLED</option>
+                        <option value="REFUNDED">REFUNDED (Revoke)</option>
+                      </select>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../../lib/firebase.ts';
 import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   OrchestratorConfig,
   OrchestratorStatusPayload,
@@ -35,13 +35,13 @@ async function orchestratorFetch<T>(path: string, init?: RequestInit): Promise<T
     ...((init?.headers as Record<string, string>) || {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(resolveApiUrl(`/api/ai-orchestrator${path}`), {
+  const res = await fetchWithRetry(resolveApiUrl(`/api/ai-orchestrator${path}`), {
     ...init,
     headers,
   });
   if (!res.ok) {
-    const errPayload = await safeReadErrorPayload(res);
-    throw new Error(errPayload?.error || `Request failed (${res.status})`);
+    const detail = await extractHttpErrorDetail(res, `AI Orchestrator (${path})`);
+    throw new Error(detail.message);
   }
   return safeParseJsonResponse<T>(res, `AI Orchestrator (${path})`);
 }

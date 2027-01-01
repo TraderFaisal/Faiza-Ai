@@ -944,14 +944,23 @@ export interface RegisteredDeviceRecord {
   createdAt: string;
 }
 
+export type PaymentProductType = 'AI_PLAN' | 'BOOK' | 'BUNDLE' | 'MEMBERSHIP' | 'GIFT';
+
 export interface PaymentRecord {
   id: string;
   userId: number;
   userEmail?: string;
   userName?: string | null;
-  planId: string;
-  planCode?: string;
-  planName?: string;
+  planId: string | null;
+  planCode?: string | null;
+  planName?: string | null;
+  productType?: PaymentProductType;
+  productId?: string | null;
+  productTitle?: string | null;
+  externalOrderId?: string | null;
+  purchaseRef?: string | null;
+  senderNumber?: string | null;
+  amountBdt?: number | null;
   amountCents: number;
   currency: string;
   paymentMethod: string;
