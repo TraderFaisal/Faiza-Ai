@@ -52,7 +52,7 @@ test('Savage V2 assets, 15 roast styles, quick actions & 12 avatar expressions a
     SAVAGE_AVATAR_IMAGE_SRC,
     '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.webp'
   );
-  assert.equal(SAVAGE_AVATAR_FALLBACK_SRC, '/assets/faiza-savage-character.webp');
+assert.equal(SAVAGE_AVATAR_FALLBACK_SRC, SAVAGE_AVATAR_IMAGE_SRC);
   assert.equal(SAVAGE_CHARACTER_ASPECT_RATIO, '1024 / 1536');
 
   assert.equal(SAVAGE_15_STYLES.length, 15);
