@@ -354,6 +354,34 @@ export function validateAndSanitizeAutoEditPlan(
       burnCaptions: candidate.renderSettings?.burnCaptions ?? true,
       watermark: Boolean(candidate.renderSettings?.watermark),
     },
+    ...(candidate.vfx && typeof candidate.vfx === 'object'
+      ? {
+          vfx: {
+            ...candidate.vfx,
+            enabled: Boolean(candidate.vfx.enabled),
+            typographyLayers: Array.isArray(candidate.vfx.typographyLayers)
+              ? candidate.vfx.typographyLayers.slice(0, 8).map((l) => ({
+                  ...l,
+                  text: String(l?.text || '').slice(0, 120),
+                  subtext: typeof l?.subtext === 'string' ? l.subtext.slice(0, 140) : undefined,
+                  startSec: clamp(l?.startSec, 0, totalOutDur, 0),
+                  durationSec: clamp(l?.durationSec, 0.5, totalOutDur, 3.0),
+                  scale: clamp(l?.scale, 0.4, 2.2, 1.0),
+                  posX: clamp(l?.posX, 0.08, 0.92, 0.5),
+                  posY: clamp(l?.posY, 0.08, 0.92, 0.24),
+                  opacity: clamp(l?.opacity, 0, 1, 1),
+                }))
+              : [],
+            sfxEvents: Array.isArray(candidate.vfx.sfxEvents)
+              ? candidate.vfx.sfxEvents.slice(0, 24).map((e) => ({
+                  ...e,
+                  timeSec: clamp(e?.timeSec, 0, totalOutDur, 0),
+                  volume: clamp(e?.volume, 0.05, 0.9, 0.32),
+                }))
+              : [],
+          },
+        }
+      : {}),
     warnings: corrections,
   };
 

@@ -113,9 +113,12 @@ export function handleFirestoreError(
 }
 
 let onlineRetryAttached = false;
+let connectionRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let connectionCheckPromise: Promise<boolean> | null = null;
+let inflightTokenPromise: Promise<string | null> | null = null;
 let pendingProfileSyncUser: User | null = null;
 let profileSyncOnlineListenerAttached = false;
+let profileSyncRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function isTransientNetworkOrAuthError(err: unknown): boolean {
   const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '').toLowerCase() : '';
@@ -192,22 +195,76 @@ async function verifyFirestoreConfigViaRest(): Promise<'ok' | 'config_error' | '
   }
 }
 
-function attachOnlineRetryForConnection(): void {
-  if (onlineRetryAttached || typeof window === 'undefined') return;
-  onlineRetryAttached = true;
-  window.addEventListener(
-    'online',
-    () => {
-      onlineRetryAttached = false;
-      void testConnection();
-    },
-    { once: true }
-  );
+/**
+ * Deduplicates concurrent getIdToken() calls on boot so testConnection(),
+ * syncUserAccountToFirestore(), and apiClient don't stampede securetoken.googleapis.com
+ * simultaneously and trigger auth/network-request-failed inside the Firestore SDK.
+ */
+export async function getCoordinatedIdToken(
+  user: User | null = auth.currentUser,
+  maxAttempts = 2
+): Promise<string | null> {
+  if (!user) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+  if (inflightTokenPromise) {
+    return inflightTokenPromise;
+  }
+  inflightTokenPromise = (async () => {
+    const delays = maxAttempts <= 1 ? [0] : [0, 750, 1800].slice(0, maxAttempts);
+    for (const delayMs of delays) {
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return null;
+      }
+      try {
+        return await user.getIdToken(false);
+      } catch (err) {
+        if (!isTransientNetworkOrAuthError(err)) {
+          return null;
+        }
+      }
+    }
+    return null;
+  })().finally(() => {
+    inflightTokenPromise = null;
+  });
+  return inflightTokenPromise;
+}
+
+function attachOnlineRetryForConnection(retryAfterMs = 15000): void {
+  if (typeof window === 'undefined') return;
+  if (!onlineRetryAttached) {
+    onlineRetryAttached = true;
+    window.addEventListener(
+      'online',
+      () => {
+        onlineRetryAttached = false;
+        if (connectionRetryTimer) {
+          clearTimeout(connectionRetryTimer);
+          connectionRetryTimer = null;
+        }
+        void testConnection();
+      },
+      { once: true }
+    );
+  }
+  if (!connectionRetryTimer) {
+    connectionRetryTimer = setTimeout(() => {
+      connectionRetryTimer = null;
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void testConnection();
+      }
+    }, retryAfterMs);
+  }
 }
 
 export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    attachOnlineRetryForConnection();
+    attachOnlineRetryForConnection(20000);
     return false;
   }
   if (connectionCheckPromise) {
@@ -217,8 +274,23 @@ export async function testConnection(): Promise<boolean> {
   connectionCheckPromise = (async () => {
     await waitForAuthReady(3000);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      attachOnlineRetryForConnection();
+      attachOnlineRetryForConnection(20000);
       return false;
+    }
+
+    // If a signed-in session is restored from IndexedDB, confirm its ID token can be read
+    // BEFORE invoking getDocFromServer(). Otherwise Firestore logs "Fetching auth token failed:
+    // auth/network-request-failed" when securetoken.googleapis.com hiccups on initial load.
+    if (auth.currentUser) {
+      const token = await getCoordinatedIdToken(auth.currentUser, 2);
+      if (!token) {
+        const restStatus = await verifyFirestoreConfigViaRest();
+        if (restStatus === 'config_error') {
+          console.error('Please check your Firebase configuration (Firestore database or API key rejected).');
+        }
+        attachOnlineRetryForConnection(15000);
+        return false;
+      }
     }
 
     const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
@@ -230,7 +302,7 @@ export async function testConnection(): Promise<boolean> {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        attachOnlineRetryForConnection();
+        attachOnlineRetryForConnection(20000);
         return false;
       }
       try {
@@ -261,7 +333,7 @@ export async function testConnection(): Promise<boolean> {
           'Firestore backend is currently unreachable from this network. Operating in offline fallback until connectivity returns.'
         );
       }
-      attachOnlineRetryForConnection();
+      attachOnlineRetryForConnection(25000);
     }
     return false;
   })().finally(() => {
@@ -274,7 +346,7 @@ export async function testConnection(): Promise<boolean> {
 if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
-  }, 1000);
+  }, 1500);
 }
 
 // In-memory only cache for Google OAuth access token (never persisted in localStorage/sessionStorage)
@@ -791,20 +863,40 @@ export async function connectGmailAccount(options?: {
 
 function scheduleUserSyncOnReconnect(user: User): void {
   pendingProfileSyncUser = user;
-  if (profileSyncOnlineListenerAttached || typeof window === 'undefined') return;
-  profileSyncOnlineListenerAttached = true;
-  window.addEventListener(
-    'online',
-    () => {
-      profileSyncOnlineListenerAttached = false;
+  if (typeof window === 'undefined') return;
+  if (!profileSyncOnlineListenerAttached) {
+    profileSyncOnlineListenerAttached = true;
+    window.addEventListener(
+      'online',
+      () => {
+        profileSyncOnlineListenerAttached = false;
+        if (profileSyncRetryTimer) {
+          clearTimeout(profileSyncRetryTimer);
+          profileSyncRetryTimer = null;
+        }
+        const userToSync = pendingProfileSyncUser;
+        pendingProfileSyncUser = null;
+        if (userToSync && auth.currentUser?.uid === userToSync.uid) {
+          void syncUserAccountToFirestore(userToSync);
+        }
+      },
+      { once: true }
+    );
+  }
+  if (!profileSyncRetryTimer) {
+    profileSyncRetryTimer = setTimeout(() => {
+      profileSyncRetryTimer = null;
       const userToSync = pendingProfileSyncUser;
       pendingProfileSyncUser = null;
-      if (userToSync && auth.currentUser?.uid === userToSync.uid) {
+      if (
+        userToSync &&
+        auth.currentUser?.uid === userToSync.uid &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
         void syncUserAccountToFirestore(userToSync);
       }
-    },
-    { once: true }
-  );
+    }, 12000);
+  }
 }
 
 // Defensive Firestore user profile sync synchronized with firebase-blueprint.json & firestore.rules
@@ -818,6 +910,13 @@ export async function syncUserAccountToFirestore(user: User): Promise<void> {
 
   await waitForAuthReady(3000);
   if (auth.currentUser?.uid !== user.uid) return;
+
+  // Verify auth token is obtainable before opening a Firestore read/write stream
+  const token = await getCoordinatedIdToken(user, 2);
+  if (!token) {
+    scheduleUserSyncOnReconnect(user);
+    return;
+  }
 
   const cleanEmail = user.email.trim().slice(0, 254);
   const cleanDisplayName = (user.displayName || cleanEmail.split('@')[0] || 'FAIZA User')

@@ -1,7 +1,7 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
-import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
-import { safeParseJsonResponse, safeReadErrorPayload } from '../../utils/safeJson.ts';
+import { resolveApiUrl, resolveWsUrl } from '../../utils/nativeRuntime.ts';
+import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   AutoEditPlan,
   AutoEditorAnalysis,
@@ -34,8 +34,8 @@ async function getHeaders(contentType?: string): Promise<Record<string, string>>
 
 async function readOrThrow<T>(res: Response, label: string): Promise<T> {
   if (!res.ok) {
-    const err = await safeReadErrorPayload(res);
-    throw new Error(err?.error || `${label} failed (${res.status})`);
+    const detail = await extractHttpErrorDetail(res, label);
+    throw new Error(detail.message);
   }
   return safeParseJsonResponse<T>(res, label);
 }
@@ -45,14 +45,14 @@ export function resolveAutoEditorUrl(apiPath: string): string {
 }
 
 export async function fetchAutoEditorCapabilities(): Promise<AutoEditorCapabilities> {
-  const res = await fetch(resolveApiUrl('/api/auto-editor/capabilities'), {
+  const res = await fetchWithRetry(resolveApiUrl('/api/auto-editor/capabilities'), {
     headers: await getHeaders(),
   });
   return readOrThrow<AutoEditorCapabilities>(res, 'Auto Editor Capabilities');
 }
 
 export async function listAutoEditorProjects(): Promise<AutoEditorProjectSummary[]> {
-  const res = await fetch(resolveApiUrl('/api/auto-editor/projects'), {
+  const res = await fetchWithRetry(resolveApiUrl('/api/auto-editor/projects'), {
     headers: await getHeaders(),
   });
   const data = await readOrThrow<{ projects: AutoEditorProjectSummary[] }>(res, 'Auto Editor Projects');
@@ -69,7 +69,7 @@ export async function createAutoEditorProject(input: {
   silenceThresholdDb: number;
   silenceMinSec: number;
 }): Promise<{ id: string }> {
-  const res = await fetch(resolveApiUrl('/api/auto-editor/projects'), {
+  const res = await fetchWithRetry(resolveApiUrl('/api/auto-editor/projects'), {
     method: 'POST',
     headers: await getHeaders('application/json'),
     body: JSON.stringify(input),
@@ -79,7 +79,7 @@ export async function createAutoEditorProject(input: {
 }
 
 export async function fetchAutoEditorProjectDetail(projectId: string): Promise<AutoEditorProjectDetail> {
-  const res = await fetch(resolveApiUrl(`/api/auto-editor/projects/${projectId}`), {
+  const res = await fetchWithRetry(resolveApiUrl(`/api/auto-editor/projects/${projectId}`), {
     headers: await getHeaders(),
   });
   const data = await readOrThrow<{ project: AutoEditorProjectDetail }>(res, 'Project Detail');
@@ -375,10 +375,7 @@ export async function connectAutoEditorWebSocket(params: {
   const user = auth.currentUser;
   if (!user) return () => {};
   const token = await user.getIdToken();
-  const base = resolveApiUrl('/ws/auto-editor');
-  const wsUrl = base.startsWith('http')
-    ? `${base.replace(/^http/i, 'ws')}?token=${encodeURIComponent(token)}`
-    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/auto-editor?token=${encodeURIComponent(token)}`;
+  const wsUrl = resolveWsUrl(`/ws/auto-editor?token=${encodeURIComponent(token)}`);
 
   let ws: WebSocket | null = null;
   let closed = false;

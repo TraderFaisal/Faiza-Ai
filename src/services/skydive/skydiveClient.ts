@@ -1,6 +1,6 @@
 import { auth } from '../../lib/firebase.ts';
 import { getDeviceHeaders } from '../deviceClient.ts';
-import { resolveApiUrl } from '../../utils/nativeRuntime.ts';
+import { resolveApiUrl, resolveWsUrl } from '../../utils/nativeRuntime.ts';
 import { extractHttpErrorDetail, fetchWithRetry, safeParseJsonResponse } from '../../utils/safeJson.ts';
 import type {
   SkydiveBootstrapResponse,
@@ -38,17 +38,8 @@ export async function getSkydiveWsUrl(): Promise<string> {
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in first.');
   const token = await user.getIdToken();
-  const baseHttp = resolveApiUrl('/ws/skydive');
-  let url: URL;
-  if (baseHttp.startsWith('http://') || baseHttp.startsWith('https://')) {
-    url = new URL(baseHttp);
-  } else {
-    url = new URL(baseHttp, window.location.origin);
-  }
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.searchParams.set('role', 'ui');
-  url.searchParams.set('token', token);
-  return url.toString();
+  const params = new URLSearchParams({ role: 'ui', token });
+  return resolveWsUrl(`/ws/skydive?${params.toString()}`);
 }
 
 export const skydiveClient = {

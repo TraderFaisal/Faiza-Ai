@@ -132,24 +132,43 @@ function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> 
 }
 
 /**
- * Fetches with bounded jittered backoff retries for idempotent GET/HEAD requests
- * when transient gateway 429 or 502/503/504 responses occur.
+ * Fetches with a bounded connection timeout and jittered backoff retries for
+ * idempotent GET/HEAD requests when transient 429 or 502/503/504 errors occur.
  */
 export async function fetchWithRetry(
   input: RequestInfo | URL,
   init: RequestInit = {},
-  options: { maxRetries?: number } = {}
+  options: { maxRetries?: number; timeoutMs?: number } = {}
 ): Promise<Response> {
   const method = (init.method || 'GET').toUpperCase();
   const isIdempotent = method === 'GET' || method === 'HEAD';
   const maxRetries = isIdempotent ? (options.maxRetries ?? 2) : 0;
+  const timeoutMs = options.timeoutMs ?? 30_000;
 
   let lastResponse: Response | null = null;
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : null;
+    const forwardAbort = () => controller.abort();
+    if (init.signal) {
+      if (init.signal.aborted) {
+        if (timer) clearTimeout(timer);
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      init.signal.addEventListener('abort', forwardAbort, { once: true });
+    }
+
     try {
-      const res = await fetch(input, init);
+      const res = await fetch(input, { ...init, signal: controller.signal });
       if (!TRANSIENT_RETRY_STATUSES.has(res.status) || attempt === maxRetries) {
         return res;
       }
@@ -159,14 +178,23 @@ export async function fetchWithRetry(
       const delayMs = retryAfter ?? (500 * Math.pow(2, attempt) + jitter);
       await sleepWithAbort(delayMs, init.signal);
     } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError' || init.signal?.aborted) {
+      if (init.signal?.aborted) {
         throw err;
       }
-      lastError = err;
-      if (attempt === maxRetries) {
+      const normalizedErr = timedOut
+        ? new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s. Please check your connection and retry.`)
+        : err;
+      if (!timedOut && (err as { name?: string })?.name === 'AbortError') {
         throw err;
+      }
+      lastError = normalizedErr;
+      if (attempt === maxRetries) {
+        throw normalizedErr;
       }
       await sleepWithAbort(450 * (attempt + 1), init.signal);
+    } finally {
+      if (timer) clearTimeout(timer);
+      init.signal?.removeEventListener('abort', forwardAbort);
     }
   }
 

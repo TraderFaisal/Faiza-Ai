@@ -294,23 +294,49 @@ async function logUsage(params: {
 
 async function startServer() {
   const app = express();
+  const allowedProductionOrigins = new Set<string>(['https://faizaai.ai.studio']);
+  const normalizeEnvOrigin = (raw?: string | null) => {
+    if (!raw) return;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        allowedProductionOrigins.add(parsed.origin);
+      }
+    } catch {
+      // ignore invalid origin env entry
+    }
+  };
+  normalizeEnvOrigin(process.env.APP_URL);
+  if (process.env.ALLOWED_ORIGINS) {
+    for (const item of process.env.ALLOWED_ORIGINS.split(',')) {
+      normalizeEnvOrigin(item);
+    }
+  }
+
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (
+    const isAllowedOrigin = Boolean(
       origin &&
-      (origin === 'https://localhost' ||
-        origin === 'http://localhost' ||
-        origin === 'capacitor://localhost' ||
-        origin.startsWith('https://localhost:') ||
-        origin.startsWith('http://localhost:') ||
-        origin.startsWith('http://127.0.0.1:'))
-    ) {
+        (origin === 'https://localhost' ||
+          origin === 'http://localhost' ||
+          origin === 'capacitor://localhost' ||
+          origin === 'ionic://localhost' ||
+          origin.startsWith('https://localhost:') ||
+          origin.startsWith('http://localhost:') ||
+          origin.startsWith('http://127.0.0.1:') ||
+          allowedProductionOrigins.has(origin))
+    );
+    if (isAllowedOrigin && origin) {
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Authorization,Content-Type,X-Device-Id,X-Device-Proof,X-Gmail-Access-Token'
+        'Authorization,Content-Type,X-Device-Id,X-Device-Proof,X-Gmail-Access-Token,X-Requested-With,Range,X-Upload-Id,X-Chunk-Index'
+      );
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Disposition,Content-Length,Content-Range,Accept-Ranges'
       );
       if (req.method === 'OPTIONS') {
         res.status(204).end();
@@ -4873,14 +4899,34 @@ ${transcriptSnippet || '(Call just started)'}`,
     }
   }
 
+  const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|eot|pdf|mp4|webm|mp3|wav|json|xml|txt)$/i;
+  const isMissingStaticAssetRequest = (reqPath: string): boolean => {
+    if (
+      reqPath.startsWith('/assets/') ||
+      reqPath.startsWith('/src/assets/') ||
+      reqPath.startsWith('/ws/')
+    ) {
+      return true;
+    }
+    return STATIC_ASSET_EXT_RE.test(reqPath);
+  };
+
   if (!viteMiddlewareAttached) {
     if (hasDistBuild) {
-      app.use(express.static(distDir));
-      app.get('*', (_req: Request, res: Response) => {
+      app.use(express.static(distDir, { fallthrough: true }));
+      app.get('*', (req: Request, res: Response) => {
+        if (isMissingStaticAssetRequest(req.path)) {
+          res.status(404).type('text/plain').send(`Not found: ${req.path}`);
+          return;
+        }
         res.sendFile(distIndexPath);
       });
     } else {
-      app.get('*', (_req: Request, res: Response) => {
+      app.get('*', (req: Request, res: Response) => {
+        if (isMissingStaticAssetRequest(req.path)) {
+          res.status(404).type('text/plain').send(`Not found: ${req.path}`);
+          return;
+        }
         res.status(503).send('Frontend build is initializing. Please refresh in a moment.');
       });
     }

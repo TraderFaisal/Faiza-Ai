@@ -1,4 +1,6 @@
 import type { AutoEditPlan, AutoEditorAspectRatio, AutoEditorColorProfile } from '../../types/autoEditor.ts';
+import { buildFfmpegTransitionOverlayFilters, resolveFfmpegXfadeForTransition } from '../vfxEngine/transitionEngine.ts';
+import type { PreparedVfxArtifacts } from './vfxRenderBridge.ts';
 
 function ensureEven(n: number): number {
   const rounded = Math.max(16, Math.round(n));
@@ -73,8 +75,10 @@ export function buildFfmpegRenderCommand(params: {
   bgmPath: string | null;
   plan: AutoEditPlan;
   ffmpegMajorVersion?: number;
+  vfxArtifacts?: PreparedVfxArtifacts | null;
 }): BuiltFfmpegRenderCommand {
   const { sourcePath, outputPath, filterScriptPath, assFilePath, bgmPath, plan } = params;
+  const vfxArtifacts = params.vfxArtifacts || null;
   const majorVer = params.ffmpegMajorVersion ?? 4;
 
   const { width: outW, height: outH } = computeOutputDimensions(
@@ -196,7 +200,9 @@ export function buildFfmpegRenderCommand(params: {
     for (let i = 1; i < cuts.length; i += 1) {
       const prevCut = cuts[i - 1];
       const nextCut = cuts[i];
-      const requestedTrans = validXfadeTransitions.has(prevCut.transitionOut) ? prevCut.transitionOut : 'fade';
+      const requestedTrans = validXfadeTransitions.has(prevCut.transitionOut)
+        ? resolveFfmpegXfadeForTransition(plan.vfx?.enabled ? plan.vfx.defaultTransition.id : prevCut.transitionOut)
+        : 'fade';
       const maxAllowedD = Math.max(0.08, Math.min(prevCut.durationSec, nextCut.durationSec) * 0.35);
       const transDur =
         validXfadeTransitions.has(prevCut.transitionOut) && prevCut.transitionDurationSec >= 0.08
@@ -232,9 +238,84 @@ export function buildFfmpegRenderCommand(params: {
 
   expectedDurationSec = Math.round(Math.max(0.2, expectedDurationSec) * 100) / 100;
 
+  const preOverlayFilters: string[] = [];
+  const colorFilter = vfxArtifacts?.extraColorFilter || getColorGradeFilter(plan.colorProfile);
+  if (colorFilter) preOverlayFilters.push(colorFilter);
+
+  if (plan.vfx?.enabled && cuts.length > 1) {
+    const boundaryTimes = cuts.slice(0, -1).map((c) => c.timelineStartSec + c.durationSec);
+    const transOverlays = buildFfmpegTransitionOverlayFilters(boundaryTimes, plan.vfx.defaultTransition);
+    preOverlayFilters.push(...transOverlays);
+  }
+
+  let compLabel = videoCurrentLabel;
+  if (preOverlayFilters.length > 0) {
+    filterLines.push(`[${compLabel}]${preOverlayFilters.join(',')}[vgraded]`);
+    compLabel = 'vgraded';
+  }
+
+  // Track dynamic FFmpeg input indexes (0=source, optional bgm, optional sfx wav, optional mask png, optional vfx pngs)
+  let nextInputIdx = 1;
+  const bgmInputIdx = hasBgm && bgmPath ? nextInputIdx++ : -1;
+  const sfxInputIdx = vfxArtifacts?.sfxWavPath ? nextInputIdx++ : -1;
+  const maskInputIdx = vfxArtifacts?.subjectMaskPngPath ? nextInputIdx++ : -1;
+  const overlayInputs = (vfxArtifacts?.overlays || []).map((ov) => ({
+    ...ov,
+    inputIdx: nextInputIdx++,
+  }));
+
+  // True foreground-background compositing:
+  // 1) Base graded video -> 2) behind_subject VFX PNGs -> 3) Foreground subject cutout (alphamerge) -> 4) front_overlay PNGs
+  const behindOverlays = overlayInputs.filter((o) => o.depthLayer === 'behind_subject');
+  const frontOverlays = overlayInputs.filter((o) => o.depthLayer === 'front_overlay');
+
+  if (behindOverlays.length > 0 && maskInputIdx >= 0) {
+    filterLines.push(`[${compLabel}]split=2[vcomp_bg][vcomp_fgsrc]`);
+    let bgCur = 'vcomp_bg';
+    behindOverlays.forEach((ov, i) => {
+      const ovLabel = `vbov${i}`;
+      const nextBg = `vbgstep${i}`;
+      filterLines.push(
+        `[${ov.inputIdx}:v]format=rgba,fade=t=in:st=${ov.startSec.toFixed(3)}:d=${ov.fadeInSec.toFixed(2)}:alpha=1,fade=t=out:st=${Math.max(ov.startSec + 0.1, ov.endSec - ov.fadeOutSec).toFixed(3)}:d=${ov.fadeOutSec.toFixed(2)}:alpha=1[${ovLabel}]`
+      );
+      filterLines.push(
+        `[${bgCur}][${ovLabel}]overlay=0:0:enable='between(t,${ov.startSec.toFixed(3)},${ov.endSec.toFixed(3)})'[${nextBg}]`
+      );
+      bgCur = nextBg;
+    });
+    filterLines.push(`[${maskInputIdx}:v]format=gray[vsubmask]`);
+    filterLines.push(`[vcomp_fgsrc]format=rgba[vfg_rgba]`);
+    filterLines.push(`[vfg_rgba][vsubmask]alphamerge[vfg_cut]`);
+    filterLines.push(`[${bgCur}][vfg_cut]overlay=0:0[vcomp_merged]`);
+    compLabel = 'vcomp_merged';
+  } else {
+    // Standard overlay ordering when no subject mask is attached
+    behindOverlays.forEach((ov, i) => {
+      const ovLabel = `vbovf${i}`;
+      const nextL = `vbfstep${i}`;
+      filterLines.push(
+        `[${ov.inputIdx}:v]format=rgba,fade=t=in:st=${ov.startSec.toFixed(3)}:d=${ov.fadeInSec.toFixed(2)}:alpha=1,fade=t=out:st=${Math.max(ov.startSec + 0.1, ov.endSec - ov.fadeOutSec).toFixed(3)}:d=${ov.fadeOutSec.toFixed(2)}:alpha=1[${ovLabel}]`
+      );
+      filterLines.push(
+        `[${compLabel}][${ovLabel}]overlay=0:0:enable='between(t,${ov.startSec.toFixed(3)},${ov.endSec.toFixed(3)})'[${nextL}]`
+      );
+      compLabel = nextL;
+    });
+  }
+
+  frontOverlays.forEach((ov, i) => {
+    const ovLabel = `vfov${i}`;
+    const nextL = `vfstep${i}`;
+    filterLines.push(
+      `[${ov.inputIdx}:v]format=rgba,fade=t=in:st=${ov.startSec.toFixed(3)}:d=${ov.fadeInSec.toFixed(2)}:alpha=1,fade=t=out:st=${Math.max(ov.startSec + 0.1, ov.endSec - ov.fadeOutSec).toFixed(3)}:d=${ov.fadeOutSec.toFixed(2)}:alpha=1[${ovLabel}]`
+    );
+    filterLines.push(
+      `[${compLabel}][${ovLabel}]overlay=0:0:enable='between(t,${ov.startSec.toFixed(3)},${ov.endSec.toFixed(3)})'[${nextL}]`
+    );
+    compLabel = nextL;
+  });
+
   const postVideoFilters: string[] = [];
-  const colorFilter = getColorGradeFilter(plan.colorProfile);
-  if (colorFilter) postVideoFilters.push(colorFilter);
   if (assFilePath) {
     postVideoFilters.push(`ass=filename='${escapeFfmpegFilterPath(assFilePath)}'`);
   }
@@ -244,7 +325,7 @@ export function buildFfmpegRenderCommand(params: {
     postVideoFilters.push(`fade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`);
   }
   postVideoFilters.push('format=yuv420p');
-  filterLines.push(`[${videoCurrentLabel}]${postVideoFilters.join(',')}[vout]`);
+  filterLines.push(`[${compLabel}]${postVideoFilters.join(',')}[vout]`);
 
   let hasOutputAudio = false;
   if (audioCurrentLabel) {
@@ -259,10 +340,10 @@ export function buildFfmpegRenderCommand(params: {
       filterLines.push(`[${audioCurrentLabel}]${aChain.join(',')}[aspeech]`);
     }
 
-    if (hasBgm) {
+    if (hasBgm && bgmInputIdx >= 0) {
       const bgmVol = Math.max(0.03, Math.min(0.65, plan.audio.bgmVolume || 0.16));
       filterLines.push(
-        `[1:a]atrim=0:${expectedDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${bgmVol.toFixed(3)},aformat=sample_rates=48000:channel_layouts=stereo[abgm]`
+        `[${bgmInputIdx}:a]atrim=0:${expectedDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${bgmVol.toFixed(3)},aformat=sample_rates=48000:channel_layouts=stereo[abgm]`
       );
       if (plan.audio.duckBgmUnderSpeech) {
         filterLines.push(`[${cleanSpeechLabel}]asplit=2[aspeech_mix][aspeech_sc]`);
@@ -273,13 +354,31 @@ export function buildFfmpegRenderCommand(params: {
       } else {
         filterLines.push(`[${cleanSpeechLabel}][abgm]amix=inputs=2:duration=first:dropout_transition=2[amixed]`);
       }
-      if (plan.ending.style === 'fade_out' && expectedDurationSec > 1.2) {
+      if (sfxInputIdx >= 0) {
+        filterLines.push(`[${sfxInputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo[asfx_in]`);
+        filterLines.push(`[amixed][asfx_in]amix=inputs=2:duration=first:dropout_transition=2[amixed_sfx]`);
+        if (plan.ending.style === 'fade_out' && expectedDurationSec > 1.2) {
+          const fadeDur = Math.min(1.0, Math.max(0.4, plan.ending.durationSec || 0.6));
+          filterLines.push(`[amixed_sfx]afade=t=out:st=${Math.max(0, expectedDurationSec - fadeDur).toFixed(3)}:d=${fadeDur.toFixed(3)}[aout]`);
+        } else {
+          filterLines.push('[amixed_sfx]anull[aout]');
+        }
+      } else if (plan.ending.style === 'fade_out' && expectedDurationSec > 1.2) {
         const fadeDur = Math.min(1.0, Math.max(0.4, plan.ending.durationSec || 0.6));
         filterLines.push(
           `[amixed]afade=t=out:st=${Math.max(0, expectedDurationSec - fadeDur).toFixed(3)}:d=${fadeDur.toFixed(3)}[aout]`
         );
       } else {
         filterLines.push('[amixed]anull[aout]');
+      }
+    } else if (sfxInputIdx >= 0) {
+      filterLines.push(`[${sfxInputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo[asfx_in]`);
+      filterLines.push(`[${cleanSpeechLabel}][asfx_in]amix=inputs=2:duration=first:dropout_transition=2[amixed_sfx]`);
+      if (plan.ending.style === 'fade_out' && expectedDurationSec > 1.2) {
+        const fadeDur = Math.min(1.0, Math.max(0.4, plan.ending.durationSec || 0.6));
+        filterLines.push(`[amixed_sfx]afade=t=out:st=${Math.max(0, expectedDurationSec - fadeDur).toFixed(3)}:d=${fadeDur.toFixed(3)}[aout]`);
+      } else {
+        filterLines.push('[amixed_sfx]anull[aout]');
       }
     } else if (plan.ending.style === 'fade_out' && expectedDurationSec > 1.2) {
       const fadeDur = Math.min(1.0, Math.max(0.4, plan.ending.durationSec || 0.6));
@@ -290,14 +389,19 @@ export function buildFfmpegRenderCommand(params: {
       filterLines.push(`[${cleanSpeechLabel}]anull[aout]`);
     }
     hasOutputAudio = true;
-  } else if (hasBgm) {
+  } else if (hasBgm && bgmInputIdx >= 0) {
     const bgmVol = Math.max(0.05, Math.min(0.85, plan.audio.bgmVolume || 0.25));
     const fadeTail =
       expectedDurationSec > 1.2
         ? `,afade=t=out:st=${Math.max(0, expectedDurationSec - 0.8).toFixed(3)}:d=0.8`
         : '';
     filterLines.push(
-      `[1:a]atrim=0:${expectedDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${bgmVol.toFixed(3)},aformat=sample_rates=48000:channel_layouts=stereo${fadeTail}[aout]`
+      `[${bgmInputIdx}:a]atrim=0:${expectedDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${bgmVol.toFixed(3)},aformat=sample_rates=48000:channel_layouts=stereo${fadeTail}[aout]`
+    );
+    hasOutputAudio = true;
+  } else if (sfxInputIdx >= 0) {
+    filterLines.push(
+      `[${sfxInputIdx}:a]atrim=0:${expectedDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo[aout]`
     );
     hasOutputAudio = true;
   }
@@ -309,8 +413,17 @@ export function buildFfmpegRenderCommand(params: {
   const vp9Crf = quality === 'draft' ? '36' : quality === 'high' ? '24' : '30';
 
   const args: string[] = ['-y', '-hide_banner', '-progress', 'pipe:1', '-nostats', '-i', sourcePath];
-  if (hasBgm && bgmPath) {
+  if (bgmInputIdx >= 0 && bgmPath) {
     args.push('-stream_loop', '-1', '-i', bgmPath);
+  }
+  if (sfxInputIdx >= 0 && vfxArtifacts?.sfxWavPath) {
+    args.push('-i', vfxArtifacts.sfxWavPath);
+  }
+  if (maskInputIdx >= 0 && vfxArtifacts?.subjectMaskPngPath) {
+    args.push('-loop', '1', '-t', expectedDurationSec.toFixed(3), '-i', vfxArtifacts.subjectMaskPngPath);
+  }
+  for (const ov of overlayInputs) {
+    args.push('-loop', '1', '-t', expectedDurationSec.toFixed(3), '-i', ov.pngPath);
   }
 
   args.push('-filter_complex_script', filterScriptPath, '-map', '[vout]');

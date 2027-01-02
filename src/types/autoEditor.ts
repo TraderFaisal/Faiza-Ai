@@ -1,3 +1,5 @@
+import type { AutoEditVfxPlan } from './vfxEngine.ts';
+
 export type AutoEditorPlatform = 'reels' | 'shorts' | 'tiktok' | 'youtube' | 'podcast' | 'custom';
 export type AutoEditorAspectRatio = '9:16' | '16:9' | '1:1' | '4:5';
 export type AutoEditorOrientation = 'portrait' | 'landscape' | 'square';
@@ -312,6 +314,7 @@ export interface AutoEditPlan {
     burnCaptions: boolean;
     watermark: boolean;
   };
+  vfx?: AutoEditVfxPlan;
   warnings: string[];
 }
 

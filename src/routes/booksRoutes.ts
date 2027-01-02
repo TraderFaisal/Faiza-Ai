@@ -162,7 +162,10 @@ function getAppBaseUrl(req: Request): string {
     return configured.replace(/\/$/, '');
   }
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+  if (!host) {
+    throw new Error('Server APP_URL is not configured and request Host header is missing.');
+  }
   return `${proto}://${host}`;
 }
 

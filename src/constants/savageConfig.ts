@@ -34,7 +34,7 @@ import type { SavageIntensityOption } from '../services/savage/savageEngine.ts';
  */
 export const SAVAGE_AVATAR_IMAGE_SRC =
   '/assets/aistudio/file_00000000d9308211895ec693cace9462_f54ad738.webp';
-export const SAVAGE_AVATAR_FALLBACK_SRC = '/assets/faiza-savage-character.webp';
+export const SAVAGE_AVATAR_FALLBACK_SRC = SAVAGE_AVATAR_IMAGE_SRC;
 
 export const SAVAGE_CHARACTER_ASPECT_RATIO = '1024 / 1536';
 

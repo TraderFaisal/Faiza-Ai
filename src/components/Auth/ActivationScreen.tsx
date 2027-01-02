@@ -7,6 +7,8 @@ import {
   getNativeServerUrl,
   isCapacitorNative,
   setNativeServerUrl,
+  validateServerOrigin,
+  VERIFIED_PRODUCTION_SERVER_URL,
 } from '../../utils/nativeRuntime.ts';
 
 export const ActivationScreen: React.FC = () => {
@@ -39,7 +41,13 @@ export const ActivationScreen: React.FC = () => {
   }, [isNative]);
 
   const handleSaveServer = () => {
-    const next = setNativeServerUrl(serverUrl);
+    const check = validateServerOrigin(serverUrl, { allowLocalhost: false });
+    if (!check.ok) {
+      setServerReachable(false);
+      setServerCheckNote(check.error || 'Enter a valid HTTPS backend URL.');
+      return;
+    }
+    const next = setNativeServerUrl(check.origin);
     setServerUrl(next);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
@@ -126,7 +134,7 @@ export const ActivationScreen: React.FC = () => {
                 type="url"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="https://faizaai.ai.studio"
+                placeholder={VERIFIED_PRODUCTION_SERVER_URL}
                 className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#070911] border border-white/15 text-xs text-[#EAF0FA] focus:outline-none focus:border-[#77DDF7]"
               />
               <button
@@ -140,7 +148,7 @@ export const ActivationScreen: React.FC = () => {
             <p className="text-[10px] text-[#8E9BB2] leading-snug break-words">
               {serverCheckNote && serverReachable === false
                 ? serverCheckNote
-                : 'Connected endpoint for FAIZA AI backend & Google Sign-In (default: https://faizaai.ai.studio).'}
+                : `Connected endpoint for FAIZA AI backend & Google Sign-In (default: ${VERIFIED_PRODUCTION_SERVER_URL}).`}
             </p>
           </div>
         )}

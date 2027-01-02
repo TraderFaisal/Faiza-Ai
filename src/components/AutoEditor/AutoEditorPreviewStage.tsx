@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import type { AutoEditPlan, NormalizedBox } from '../../types/autoEditor.ts';
 import { resolveAutoEditorUrl } from '../../services/autoEditor/autoEditorClient.ts';
+import { buildCssPreviewFilter } from '../../services/vfxEngine/colorGrading.ts';
 
 interface Props {
   streamUrl: string | null;
@@ -42,6 +43,21 @@ export const AutoEditorPreviewStage: React.FC<Props> = ({
     return plan.typography.find((t) => currentTime >= t.startSec && currentTime <= t.endSec) || null;
   }, [plan, currentTime]);
 
+  const activeVfxLayer = useMemo(() => {
+    if (!plan?.vfx?.enabled) return null;
+    return (
+      plan.vfx.typographyLayers.find(
+        (t) => currentTime >= t.startSec && currentTime <= t.startSec + t.durationSec
+      ) || null
+    );
+  }, [plan, currentTime]);
+
+  const colorGradeCss = useMemo(() => {
+    if (!plan?.vfx?.enabled) return undefined;
+    const filter = buildCssPreviewFilter(plan.vfx.colorGrading);
+    return filter === 'none' ? undefined : filter;
+  }, [plan]);
+
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
@@ -67,6 +83,7 @@ export const AutoEditorPreviewStage: React.FC<Props> = ({
           ref={videoRef}
           src={resolveAutoEditorUrl(streamUrl)}
           className="h-full w-full object-cover"
+          style={colorGradeCss ? { filter: colorGradeCss } : undefined}
           muted={muted || !hasAudio}
           playsInline
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
@@ -105,6 +122,22 @@ export const AutoEditorPreviewStage: React.FC<Props> = ({
               style={{ color: activeOverlay.accentColor || '#67DFFF' }}
             >
               {activeOverlay.text}
+            </div>
+          </div>
+        )}
+
+        {/* Active 3D VFX headline indicator */}
+        {activeVfxLayer && (
+          <div
+            style={{
+              top: `${activeVfxLayer.posY * 100}%`,
+              left: `${activeVfxLayer.posX * 100}%`,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className="pointer-events-none absolute px-3 py-1 rounded-lg bg-black/55 border border-cyan-400/40 text-center max-w-[90%]"
+          >
+            <div className="text-xs sm:text-sm font-extrabold tracking-tight text-amber-200">
+              {activeVfxLayer.text}
             </div>
           </div>
         )}

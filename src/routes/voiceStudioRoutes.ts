@@ -350,7 +350,7 @@ export function createVoiceStudioRouter(checkRateLimit: RateLimitFn) {
         console.error('[VoiceStudio] Upload analysis error:', message);
         res.status(isBinaryUnavailable ? 503 : 400).json({
           error: isBinaryUnavailable
-            ? `${message} Ensure ffmpeg-static/ffprobe-static are installed or set FFMPEG_PATH/FFPROBE_PATH.`
+            ? `${message} Ensure system ffmpeg/ffprobe are installed or set FFMPEG_PATH/FFPROBE_PATH.`
             : message,
         });
       }

@@ -54,6 +54,7 @@ import {
   safeUnlinkAutoEditorFile,
 } from './storageAdapter.ts';
 import { transcribeVideoForAutoEditor } from './sttBridge.ts';
+import { prepareVfxRenderArtifacts, type PreparedVfxArtifacts } from './vfxRenderBridge.ts';
 import { analyzeKeyframesWithGeminiVision, buildEmptyVisualAnalysis } from './visualAnalyzer.ts';
 
 const WORKER_ID = `ae_${os.hostname()}_${process.pid}`;
@@ -850,7 +851,10 @@ async function runRenderPipeline(
   const probe = (sourceAsset.probeJson || latestAnalysis?.probeJson) as unknown as AutoEditorMediaProbe | null;
   if (!probe || !probe.valid) throw new Error('Source media has not been validated.');
 
-  const visualJson = (latestAnalysis?.visualJson || {}) as { faceBoxes?: AutoEditPlan['composition']['avoidFaceBoxes'] };
+  const visualJson = (latestAnalysis?.visualJson || {}) as {
+    faceBoxes?: AutoEditPlan['composition']['avoidFaceBoxes'];
+    bodyBoxes?: AutoEditPlan['composition']['avoidFaceBoxes'];
+  };
   const rawPlan = planRow.planJson as unknown as AutoEditPlan;
   const settingsOverride = (job.settingsJson || {}) as Partial<{
     resolution: AutoEditPlan['outputFormat']['resolution'];
@@ -958,9 +962,9 @@ async function runRenderPipeline(
       plan.cuts.reduce((acc, c) => acc + c.durationSec, 0)
     );
 
+    const dims = computeOutputDimensions(plan.outputFormat.aspectRatio, plan.outputFormat.resolution);
     let assFilePath: string | null = null;
     if (plan.renderSettings.burnCaptions || plan.typography.length > 0 || plan.ending.style === 'freeze_cta') {
-      const dims = computeOutputDimensions(plan.outputFormat.aspectRatio, plan.outputFormat.resolution);
       const { assContent, captionLinesCount, overlayLinesCount } = buildAssSubtitleDocument({
         plan,
         outputWidth: dims.width,
@@ -976,6 +980,31 @@ async function runRenderPipeline(
       }
     }
 
+    let vfxArtifacts: PreparedVfxArtifacts | null = null;
+    if (plan.vfx?.enabled) {
+      vfxArtifacts = await prepareVfxRenderArtifacts({
+        plan,
+        sourcePath,
+        outWidth: dims.width,
+        outHeight: dims.height,
+        estimatedDurationSec: estimatedDur,
+        faceBoxes: Array.isArray(visualJson.faceBoxes) ? visualJson.faceBoxes : [],
+        bodyBoxes: Array.isArray(visualJson.bodyBoxes) ? visualJson.bodyBoxes : [],
+        workDir,
+        signal,
+      });
+      if (vfxArtifacts.warnings.length > 0) {
+        await appendJobProgress({
+          jobId: job.id,
+          userId: job.userId,
+          projectId: project.id,
+          stage: 'creating_graphics',
+          progressPct: 26,
+          log: { level: 'warn', message: `VFX note: ${vfxArtifacts.warnings.join(' ')}` },
+        });
+      }
+    }
+
     const built = buildFfmpegRenderCommand({
       sourcePath,
       outputPath: outPath,
@@ -984,6 +1013,7 @@ async function runRenderPipeline(
       bgmPath,
       plan,
       ffmpegMajorVersion: parseFfmpegMajorVersion(diag.ffmpeg.version),
+      vfxArtifacts,
     });
 
     fs.writeFileSync(filterScriptPath, built.filterScript, { encoding: 'utf8', mode: 0o600 });
