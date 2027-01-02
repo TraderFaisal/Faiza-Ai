@@ -16,14 +16,17 @@ jobs:
   build-debug-apk:
     name: Build FAIZA AI Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+
+    env:
+      HAS_SIGNING: ${{ secrets.FAIZA_KEYSTORE_BASE64 != '' && secrets.FAIZA_KEYSTORE_PASSWORD != '' && secrets.FAIZA_KEY_ALIAS != '' && secrets.FAIZA_KEY_PASSWORD != '' }}
 
     steps:
-      # 1. Checkout repository
+      # 1. Checkout
       - name: Checkout Source
         uses: actions/checkout@v4
 
-      # 2. Setup Java 21
+      # 2. Java 21
       - name: Setup Java 21
         uses: actions/setup-java@v5
         with:
@@ -31,64 +34,62 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      # 3. Verify Java
-      - name: Verify Java
-        run: java -version
-
-      # 4. Setup Node.js
+      # 3. Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '24.12.0'
 
-      # 5. Install FFmpeg and Bengali Fonts
+      # 4. FFmpeg and Bengali Fonts
       - name: Install FFmpeg and Bengali Fonts
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
 
-          echo "Checking FFmpeg..."
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            fonts-noto-core \
+            fontconfig
+
           command -v ffmpeg
           command -v ffprobe
-          ffmpeg -version | head -n 1
-          ffprobe -version | head -n 1
 
-          echo "Checking Bengali fonts..."
           fc-cache -f
 
-          test -f /usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf
-          test -f /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf
+          REGULAR=$(find /usr/share/fonts -name 'NotoSansBengali-Regular.ttf' -print -quit)
+          BOLD=$(find /usr/share/fonts -name 'NotoSansBengali-Bold.ttf' -print -quit)
 
-          echo "FFmpeg and Bengali fonts installed successfully."
+          test -n "$REGULAR"
+          test -n "$BOLD"
 
-      # 6. Setup Bun (used when bun.lock is present)
+          echo "Bengali Regular: $REGULAR"
+          echo "Bengali Bold: $BOLD"
+
+      # 5. Bun
       - name: Setup Bun
         if: ${{ hashFiles('bun.lock', 'bun.lockb') != '' }}
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
-      # 7. Install dependencies using reproducible lockfile
-      - name: Install Dependencies (Lockfile)
+      # 6. Install Dependencies
+      - name: Install Dependencies
         run: |
           set -euo pipefail
+
           node --version
           npm --version
 
-          if [ -f "package-lock.json" ]; then
-            echo "Installing with npm ci (package-lock.json)"
+          if [ -f package-lock.json ]; then
             npm ci --no-audit --no-fund
-          elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
-            echo "Installing with bun install --frozen-lockfile"
-            bun --version
+          elif [ -f bun.lock ] || [ -f bun.lockb ]; then
             bun install --frozen-lockfile
           else
-            echo "ERROR: No lockfile found."
+            echo "ERROR: No supported lockfile found."
             exit 1
           fi
 
-      # 8. Validate required production environment variables
+      # 7. Production Configuration
       - name: Validate Production Configuration
         env:
           CFG_SERVER_URL: ${{ vars.VITE_APP_SERVER_URL || secrets.VITE_APP_SERVER_URL }}
@@ -98,94 +99,80 @@ jobs:
           SERVER_URL="${CFG_SERVER_URL:-$DEFAULT_PROD_SERVER_URL}"
           SERVER_URL="${SERVER_URL%/}"
 
-          if [ -z "$SERVER_URL" ]; then
-            echo "ERROR: VITE_APP_SERVER_URL is empty."
-            exit 1
-          fi
-
           case "$SERVER_URL" in
             https://*) ;;
             *)
-              echo "ERROR: VITE_APP_SERVER_URL must use https://"
+              echo "ERROR: HTTPS production URL required."
               exit 1
               ;;
           esac
 
           if echo "$SERVER_URL" | grep -qiE '^https://(localhost|127\.0\.0\.1|0\.0\.0\.0|10\.0\.2\.2)(:|/|$)'; then
-            echo "ERROR: Production URL must not point to localhost."
+            echo "ERROR: Localhost URL is not allowed."
             exit 1
           fi
 
-          if [ ! -f "firebase-applet-config.json" ]; then
-            echo "ERROR: firebase-applet-config.json is missing."
-            exit 1
-          fi
+          test -f firebase-applet-config.json
 
           echo "VITE_APP_SERVER_URL=$SERVER_URL" >> "$GITHUB_ENV"
-          echo "Validated production backend URL: $SERVER_URL"
 
-      # 9. TypeScript type-check
+      # 8. TypeScript
       - name: TypeScript Check
         run: npm run lint
 
-      # 10. Run automated unit tests
+      # 9. Frontend Tests
       - name: Run Unit Tests
         run: npm test
 
-      # 11. Build Vite production frontend
+      # 10. Vite Build
       - name: Build Web Application
+        run: npm run build
         env:
           VITE_APP_SERVER_URL: ${{ env.VITE_APP_SERVER_URL }}
-        run: npm run build
 
-      # 12. Verify dist assets and bundle hygiene
-      - name: Verify Web Build Assets & Bundle Hygiene
+      # 11. Verify Web Build
+      - name: Verify Web Build Assets
         run: |
           set -euo pipefail
 
-          for REQUIRED in \
+          for FILE in \
             dist/index.html \
             dist/favicon.ico \
             dist/icon-192.png \
             dist/apple-touch-icon.png; do
 
-            if [ ! -f "$REQUIRED" ]; then
-              echo "ERROR: Required build artifact missing: $REQUIRED"
+            test -s "$FILE" || {
+              echo "Missing build artifact: $FILE"
               exit 1
-            fi
+            }
           done
 
-          if [ ! -d "dist/assets" ] || [ -z "$(ls -A dist/assets)" ]; then
-            echo "ERROR: dist/assets is missing or empty"
-            exit 1
-          fi
+          test -d dist/assets
+          test -n "$(ls -A dist/assets)"
 
           if grep -rnIE \
             "SQL_PASSWORD|BOOK_TOKEN_SECRET|SSLCOMMERZ_STORE_PASSWD|BKASH_APP_SECRET|NAGAD_PRIVATE_KEY|API_KEY_ENCRYPTION_SECRET" \
             dist/assets/ >/dev/null 2>&1; then
-            echo "ERROR: Potential server secret identifier leaked into dist/assets/"
+            echo "ERROR: Potential server secret identifier found."
             exit 1
           fi
 
-          echo "Verified dist/ bundle, icons, and client secret hygiene."
+          echo "Web build verified."
 
-      # 13. Configure Android SDK
+      # 12. Android SDK
       - name: Configure Android SDK
         run: |
           set -euo pipefail
 
-          if [ -z "${ANDROID_HOME:-}" ]; then
-            echo "ERROR: Android SDK (ANDROID_HOME) not found"
-            exit 1
-          fi
+          test -n "${ANDROID_HOME:-}"
 
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
-      # 14. Sync Capacitor Android
+      # 13. Capacitor Sync
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      # 15. Verify Gradle
+      # 14. Gradle Verification
       - name: Verify Gradle
         working-directory: android
         run: |
@@ -193,51 +180,108 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --version
 
-      # 16. Run Android Unit Tests
+      # 15. Android Unit Tests with Maven 429 Retry
       - name: Run Android Unit Tests
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+        shell: bash
+        run: |
+          set -uo pipefail
 
-      # 17. Build Debug APK
+          for attempt in 1 2 3; do
+            echo "Android Unit Test attempt $attempt of 3"
+
+            LOG_FILE="/tmp/faiza-gradle-test-${attempt}.log"
+
+            ./gradlew \
+              --no-daemon \
+              --stacktrace \
+              --max-workers=1 \
+              testDebugUnitTest 2>&1 | tee "$LOG_FILE"
+
+            STATUS=${PIPESTATUS[0]}
+
+            if [ "$STATUS" -eq 0 ]; then
+              echo "Android Unit Tests passed."
+              exit 0
+            fi
+
+            if grep -Eqi '429|Too Many Requests' "$LOG_FILE"; then
+              if [ "$attempt" -lt 3 ]; then
+                WAIT=$((attempt * 60))
+                echo "Maven rate limit detected. Waiting ${WAIT}s..."
+                sleep "$WAIT"
+                continue
+              fi
+            fi
+
+            echo "Android Unit Tests failed. See Gradle log above."
+            exit "$STATUS"
+          done
+
+          exit 1
+
+      # 16. Build Debug APK with Maven 429 Retry
       - name: Build Debug APK
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+        shell: bash
+        run: |
+          set -uo pipefail
 
-      # 18. Verify APK & Merged Manifest
+          for attempt in 1 2 3; do
+            echo "Debug APK build attempt $attempt of 3"
+
+            LOG_FILE="/tmp/faiza-gradle-apk-${attempt}.log"
+
+            ./gradlew \
+              --no-daemon \
+              --stacktrace \
+              --max-workers=1 \
+              assembleDebug 2>&1 | tee "$LOG_FILE"
+
+            STATUS=${PIPESTATUS[0]}
+
+            if [ "$STATUS" -eq 0 ]; then
+              echo "Debug APK build passed."
+              exit 0
+            fi
+
+            if grep -Eqi '429|Too Many Requests' "$LOG_FILE"; then
+              if [ "$attempt" -lt 3 ]; then
+                WAIT=$((attempt * 60))
+                echo "Maven rate limit detected. Waiting ${WAIT}s..."
+                sleep "$WAIT"
+                continue
+              fi
+            fi
+
+            echo "Debug APK build failed."
+            exit "$STATUS"
+          done
+
+          exit 1
+
+      # 17. Verify APK and Manifest
       - name: Verify APK and Manifest
         run: |
           set -euo pipefail
 
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
 
-          if [ ! -f "$APK" ] || [ ! -s "$APK" ]; then
-            echo "ERROR: Debug APK was not generated or is empty"
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: Debug APK missing or empty."
             exit 1
           fi
 
-          echo "APK successfully generated:"
           ls -lh "$APK"
 
-          MERGED="android/app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml"
+          MERGED=$(find android/app/build/intermediates/merged_manifests \
+            -name AndroidManifest.xml -print -quit)
 
-          if [ ! -f "$MERGED" ]; then
-            MERGED=$(find android/app/build/intermediates/merged_manifests -name "AndroidManifest.xml" | head -n 1 || true)
-          fi
+          test -n "$MERGED"
+          test -f "$MERGED"
 
-          if [ -z "$MERGED" ] || [ ! -f "$MERGED" ]; then
-            echo "ERROR: Merged AndroidManifest.xml not found."
-            exit 1
-          fi
-
-          if ! grep -q 'package="com.faiza.ai"' "$MERGED"; then
-            echo "ERROR: Merged manifest package ID is not com.faiza.ai"
-            exit 1
-          fi
-
-          if ! grep -q 'android.permission.INTERNET' "$MERGED"; then
-            echo "ERROR: Missing android.permission.INTERNET"
-            exit 1
-          fi
+          grep -q 'package="com.faiza.ai"' "$MERGED"
+          grep -q 'android.permission.INTERNET' "$MERGED"
 
           for COMP in \
             FaizaNotificationListenerService \
@@ -245,15 +289,15 @@ jobs:
             FaizaAutoReplyService \
             FaizaBootReceiver; do
 
-            if ! grep -q "$COMP" "$MERGED"; then
-              echo "ERROR: Missing $COMP in merged AndroidManifest.xml"
+            grep -q "$COMP" "$MERGED" || {
+              echo "Missing Android component: $COMP"
               exit 1
-            fi
-
-            echo "Verified component: $COMP"
+            }
           done
 
-      # 19. Upload Debug APK artifact
+          echo "APK and manifest verified."
+
+      # 18. Upload Debug APK
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -262,31 +306,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # 20. Optional Signed Release APK
+      # 19. Build Signed Release APK
       - name: Build Signed Release APK
         if: ${{ env.HAS_SIGNING == 'true' }}
+        working-directory: android
         env:
-          HAS_SIGNING: ${{ secrets.FAIZA_KEYSTORE_BASE64 != '' && secrets.FAIZA_KEYSTORE_PASSWORD != '' && secrets.FAIZA_KEY_ALIAS != '' && secrets.FAIZA_KEY_PASSWORD != '' }}
           FAIZA_KEYSTORE_BASE64: ${{ secrets.FAIZA_KEYSTORE_BASE64 }}
           FAIZA_KEYSTORE_PASSWORD: ${{ secrets.FAIZA_KEYSTORE_PASSWORD }}
           FAIZA_KEY_ALIAS: ${{ secrets.FAIZA_KEY_ALIAS }}
           FAIZA_KEY_PASSWORD: ${{ secrets.FAIZA_KEY_PASSWORD }}
-        working-directory: android
         run: |
           set -euo pipefail
 
-          echo "$FAIZA_KEYSTORE_BASE64" | base64 --decode > app/faiza-release-ci.jks
+          echo "$FAIZA_KEYSTORE_BASE64" | base64 --decode \
+            > app/faiza-release-ci.jks
+
           export FAIZA_KEYSTORE_PATH="$(pwd)/app/faiza-release-ci.jks"
+          export FAIZA_KEYSTORE_PASSWORD
+          export FAIZA_KEY_ALIAS
+          export FAIZA_KEY_PASSWORD
 
           trap 'rm -f app/faiza-release-ci.jks' EXIT
 
           ./gradlew --no-daemon --stacktrace assembleRelease
 
-      # 21. Upload Signed Release APK
+      # 20. Upload Signed Release APK
       - name: Upload Signed Release APK
         if: ${{ env.HAS_SIGNING == 'true' }}
-        env:
-          HAS_SIGNING: ${{ secrets.FAIZA_KEYSTORE_BASE64 != '' && secrets.FAIZA_KEYSTORE_PASSWORD != '' && secrets.FAIZA_KEY_ALIAS != '' && secrets.FAIZA_KEY_PASSWORD != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: FAIZA-AI-release-apk
